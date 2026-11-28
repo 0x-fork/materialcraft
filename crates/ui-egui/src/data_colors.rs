@@ -2,12 +2,12 @@
 
 use craft_theme::{Rgba, Tokens};
 use craft_ui::style::TokenGroup;
+use egui::Color32;
 
 /// The ink of the 2D and 3D viewports: lettering, axes, bounds, selection, light and grid. `accent` follows the
 /// theme's solid accent colour.
 #[derive(Clone, Debug, TokenGroup)]
 #[group(path = "materialcraft.viewport")]
-#[allow(dead_code)] // P3(views-w9): vw.A1
 pub(crate) struct ViewportInk {
     /// Lettering over a picture.
     pub text: Rgba,
@@ -31,11 +31,65 @@ pub(crate) struct ViewportInk {
     pub accent: Rgba,
 }
 
-#[allow(dead_code)] // P3(views-w9): vw.A1
 impl ViewportInk {
     /// The group's defaults from the resolved tokens.
     fn derive(tokens: &Tokens) -> Self {
-        let _ = tokens;
-        todo!("vw.A1")
+        ViewportInk {
+            text: Rgba::rgb(0x96, 0x96, 0x96),
+            text_shadow: Rgba([0, 0, 0, 0xc0]),
+            axis_x: Rgba::rgb(0xe0, 0x52, 0x52),
+            axis_y: Rgba::rgb(0x62, 0xc4, 0x62),
+            axis_z: Rgba::rgb(0x52, 0x84, 0xea),
+            bounds: Rgba::rgb(0x7f, 0xc8, 0xff),
+            selection: Rgba::rgb(0xff, 0x9a, 0x2e),
+            light: Rgba::rgb(0xff, 0xff, 0xff),
+            grid: Rgba([0xa0, 0xa0, 0xa0, 96]),
+            accent: tokens.color.accent.solid,
+        }
+    }
+}
+
+/// An ink colour as egui paints it.
+pub(crate) fn color32(rgba: Rgba) -> Color32 {
+    let [r, g, b, a] = rgba.0;
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_ui::runtime::env::Env;
+    use craft_ui::style::StyleCx;
+
+    #[test]
+    fn viewport_lettering_reads_on_the_viewport_in_every_theme() {
+        // PLAN: `PasteboardColor::DarkGray`'s grey 40, written as its `Rgba` because `DataColor`'s colour is not public
+        let surround = Rgba::rgb(40, 40, 40);
+
+        // The runtime carries the root env the hook builds from the prefs; without it every pass reads the default theme.
+        let ctx = egui::Context::default();
+        crate::MaterialCraftApp::install_runtime(&ctx, None).expect("runtime");
+
+        let mut keys = Vec::new();
+        for (pair, mode) in crate::appearance::brightness_choices() {
+            let mut ui_state = crate::UiState::default();
+            ui_state.prefs.appearance = craft_theme::AppChoice::new(Some(pair), Some(mode), None);
+            let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), ui_state);
+            eframe::App::raw_input_hook(&mut app, &ctx, &mut egui::RawInput::default());
+
+            let (mut ratio, mut key) = (0.0, 0);
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let env = Env::of(ui);
+                let cx = StyleCx::of_env(ui.ctx(), &env);
+                key = cx.tokens.key();
+                ratio = craft_theme::contrast_ratio(cx.token_group::<ViewportInk>().text, surround);
+            });
+            assert!(ratio >= 3.0, "{pair:?} {mode:?}: lettering contrast {ratio}");
+            keys.push(key);
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        assert!(keys.len() > 1, "the choices resolved one token set: the prefs never reached the frame");
     }
 }

@@ -2,14 +2,21 @@
 //! an OBJ file, and the view's state as a file to load again later
 
 use crate::MaterialCraftApp;
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
+use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
 
 /// Put the shown frame on the clipboard
 pub(super) fn copy_render(app: &mut MaterialCraftApp, context: &egui::Context) {
     let Some((width, height, pixels)) = &app.view3d.shown else { return };
 
-    context.copy_image(egui::ColorImage::from_rgba_unmultiplied([*width as usize, *height as usize], pixels));
-    app.toast(tr("Render copied to the clipboard"), false);
+    let image = egui::ColorImage::from_rgba_unmultiplied([*width as usize, *height as usize], pixels);
+    match ClipboardHandle::of(context).offer(&[ClipItem::Image(std::sync::Arc::new(image))]) {
+        Ok(_) => app.toast(tr("Render copied to the clipboard"), false),
+        Err(error) => {
+            let reason = error.text().map_or_else(|| format!("{error:?}"), |text| tr(text.english).to_string());
+            app.toast(trf("The render could not be copied: {reason}", &[("reason", &reason)]), true);
+        }
+    }
 }
 
 /// Ask where to save the shown frame as a PNG file
