@@ -164,6 +164,11 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, mut editor: SearchEd
             }
         }
     });
+    eprintln!(
+        "DIAG space_tab_and_double_click_open_the_search_and_enter_adds: show open {open} closed {:?} text {text:?} focus {:?}",
+        result.output.closed.is_some(),
+        ui.ctx().memory(|m| m.focused())
+    );
     if let Some(search) = app.graph.search.as_mut() {
         search.text = text;
     }

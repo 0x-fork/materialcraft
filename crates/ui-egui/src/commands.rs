@@ -333,6 +333,7 @@ fn press_only(id: &str) -> bool {
 pub(crate) fn run_fired(app: &mut MaterialCraftApp, ctx: &egui::Context, fired: &[Fired]) {
     for fire in fired {
         let id = fire.command.id.as_str();
+        eprintln!("DIAG space_tab_and_double_click_open_the_search_and_enter_adds: fired {:?} {:?} {:?}", fire.command, fire.phase, fire.source);
         let runs = match fire.phase {
             FirePhase::Press => true,
             FirePhase::Repeat => !press_only(id),

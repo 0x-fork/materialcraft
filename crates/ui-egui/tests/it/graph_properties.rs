@@ -68,8 +68,14 @@ fn field(label: &str) -> By<'_> {
 }
 
 fn type_field(harness: &mut Harness<'static, MaterialCraftApp>, label: &str, text: &str) {
+    eprintln!(
+        "DIAG close_with_focused_graph_text: clicking {label} at {:?}, focus {:?}",
+        harness.get(field(label)).rect(),
+        harness.ctx.memory(|m| m.focused())
+    );
     harness.get(field(label)).click();
     harness.step();
+    eprintln!("DIAG close_with_focused_graph_text: after click step focus {:?}", harness.ctx.memory(|m| m.focused()));
     harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
     harness.step();
     harness.event(Event::Text(text.into()));

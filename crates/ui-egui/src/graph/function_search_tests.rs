@@ -79,12 +79,28 @@ fn space_tab_and_double_click_open_the_search_and_enter_adds() {
     // The canvas's keys follow focus, which a press gives it (S-H12, S-V8)
     for key in [Key::Space, Key::Tab] {
         frames.click(empty(&frames), Modifiers::NONE);
+        eprintln!("DIAG space_tab_and_double_click_open_the_search_and_enter_adds: {key:?} before press focus {:?}", frames.ctx.memory(|m| m.focused()));
         frames.run(vec![press(key)], Modifiers::NONE);
+        eprintln!(
+            "DIAG space_tab_and_double_click_open_the_search_and_enter_adds: {key:?} pressed: open {} focus {:?}",
+            search(&frames).is_some(),
+            frames.ctx.memory(|m| m.focused())
+        );
         let opened = search(&frames).unwrap_or_else(|| panic!("{key:?} opens the search"));
         assert_eq!(opened.wire, None);
         // The search's field takes the focus in the pass after it opens; Escape there closes it.
         frames.run(Vec::new(), Modifiers::NONE);
+        eprintln!(
+            "DIAG space_tab_and_double_click_open_the_search_and_enter_adds: {key:?} next pass: open {} focus {:?}",
+            search(&frames).is_some(),
+            frames.ctx.memory(|m| m.focused())
+        );
         frames.run(vec![press(Key::Escape)], Modifiers::NONE);
+        eprintln!(
+            "DIAG space_tab_and_double_click_open_the_search_and_enter_adds: {key:?} escaped: open {} focus {:?}",
+            search(&frames).is_some(),
+            frames.ctx.memory(|m| m.focused())
+        );
         assert!(search(&frames).is_none(), "Escape closes it");
     }
 
