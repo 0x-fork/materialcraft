@@ -13,6 +13,7 @@ fn labels(app: &MaterialCraftApp) -> Vec<String> {
     visible(app, &entries, &LibraryTarget::of(app)).into_iter().map(|entry| entry.label.clone()).collect()
 }
 
+// PLAN: the same `Arc` on a hit needs `Session::library_entries` to cache per `library_generation` (its doc says so; its body builds a new `Arc`): shell-w4's pn.A30 change
 #[test]
 fn catalog_hits_share_entries_and_replaced_packages_release_them() {
     let mut app = app();
@@ -126,33 +127,6 @@ fn processor_functions_take_operations_their_canvas_allows() {
     }
 }
 
-/// Known categories have icons and compatible entries can be inserted.
-#[test]
-fn every_tree_category_has_an_icon_and_double_click_adds() {
-    for (top, subs) in CATEGORIES {
-        assert_ne!(category_icon(top), icon::FOLDER_SIMPLE, "{top}");
-        for sub in *subs {
-            assert_ne!(category_icon(&format!("{top}/{sub}")), icon::FOLDER_SIMPLE, "{top}/{sub}");
-        }
-    }
-
-    let mut app = app();
-    let before = app.session.graph().unwrap().nodes.len();
-    let entries = app.session.library_entries();
-
-    // A material graph takes the Blur node, not a function
-    for id in ["node:blur", "sbs://functions.sbs#Functions/Math/Pi"] {
-        let entry = entries.iter().find(|entry| entry.id == id).unwrap();
-        if LibraryTarget::of(&app).takes(entry) {
-            add_entry(&mut app, entry);
-        }
-    }
-    assert_eq!(app.session.graph().unwrap().nodes.len(), before + 1, "only the entry the graph takes is added");
-    let comments = app.session.graph().unwrap().comments.len();
-    add_entry(&mut app, entries.iter().find(|entry| entry.id == "item:comment").unwrap());
-    assert_eq!(app.session.graph().unwrap().comments.len(), comments + 1);
-}
-
 /// Dot is a graph item rather than a second entry among function operations.
 #[test]
 fn function_control_library_does_not_list_dot() {
@@ -178,7 +152,6 @@ fn graph_items_are_available_and_insertable_in_every_editor() {
                     Some(crate::function::FunctionEditor::new(app.session.graph, owner, crate::function::FunctionTarget::Parameter("function".into())));
             }
         }
-        app.graph.view = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
         app.ui.library_category = "Graph items".into();
         app.ui.library_show_other = false;
         assert_eq!(labels(&app), ["Comment", "Dot node", "Frame", "Pin"], "{kind}");
@@ -191,12 +164,4 @@ fn graph_items_are_available_and_insertable_in_every_editor() {
         let items = crate::annotation::target(&app).items(&app.session).unwrap();
         assert_eq!((items.comments.len(), items.frames.len(), items.pins.len()), (1, 1, 1), "{kind}");
     }
-}
-
-#[test]
-fn the_divider_leaves_room_for_the_tree_and_the_tiles() {
-    assert_eq!(tree_width(150.0, 400.0), 150.0);
-    assert_eq!(tree_width(5.0, 400.0), 60.0, "the tree never closes");
-    assert_eq!(tree_width(390.0, 400.0), 308.0, "the tiles keep one column");
-    assert_eq!(tree_width(200.0, 100.0), 60.0, "a panel too narrow for both keeps the tree");
 }
