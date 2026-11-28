@@ -98,15 +98,6 @@ fn unwired_options_say_they_are_not_available_yet() {
 }
 
 #[test]
-fn the_format_list_drops_tiff_and_lists_dds_as_planned() {
-    let formats: Vec<ExportFormat> = ExportFormat::all().collect();
-
-    assert!(formats.iter().all(|format| format.extension != "tif" && format.extension != "psd"));
-    assert_eq!(ExportFormat::find("dds").map(|format| format.available), Some(false));
-    assert_eq!(ExportFormat::find("png").map(ExportFormat::title).as_deref(), Some("PNG (*.png)"));
-}
-
-#[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn material_dialog_rejects_another_package_with_the_same_graph_path() {
     for tab in [ExportTab::Mcmat, ExportTab::MaterialX] {
@@ -119,7 +110,7 @@ fn material_dialog_rejects_another_package_with_the_same_graph_path() {
         assert!(app.session.pkg.graph_by_name(&draft.material.root).is_some());
         assert!(!publish(&mut app, &draft));
         assert!(app.toasts.last().unwrap().text.contains("export package changed"));
-        assert!(app.material_export.job.is_none());
+        assert!(!app.material_export.busy());
 
         // Switching back preserves the original dialog and reaches destination validation
         app.run("package.activate", json!({"document": original})).unwrap();

@@ -104,7 +104,6 @@ pub struct MaterialCraftApp {
     pub(crate) updates_rt: crate::updates_ui::Runtime,
     /// The material export jobs, queued through the host (desktop only)
     #[cfg(not(target_arch = "wasm32"))]
-    #[allow(dead_code)] // P3(panels-w6): pn.A30
     pub(crate) material_export: crate::export::PublishJobs,
     /// The library's entries for the open session, rebuilt when its packages change
     pub(crate) library_entries: crate::library::EntriesCache,
@@ -178,6 +177,11 @@ impl MaterialCraftApp {
             host.files(Arc::new(files))
         };
         app.host = Arc::new(host.build());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ctx = cc.egui_ctx.clone();
+            app.material_export = crate::export::PublishJobs::new(app.host.jobs_shared().clone(), craft_host::Wake::new(move || ctx.request_repaint()));
+        }
 
         #[cfg(target_os = "macos")]
         {
@@ -245,7 +249,7 @@ impl MaterialCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             updates_rt: crate::updates_ui::Runtime::default(),
             #[cfg(not(target_arch = "wasm32"))]
-            material_export: Default::default(),
+            material_export: crate::export::PublishJobs::new(Arc::new(craft_host::InlineJobs), craft_host::Wake::new(|| {})),
             library_entries: Default::default(),
             size_links: Default::default(),
             preset_name: String::new(),
