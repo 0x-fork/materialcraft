@@ -154,6 +154,8 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
     navigation.wheel = WheelScheme::Zoom;
     navigation.pinch_zooms = true;
+    // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
+    let tab_search = app.ui.prefs.tab_opens_node_search;
     let source = keyed(&keys, |key| *key);
     let annotation = layers.selected;
     let start_view = editor.view;
@@ -181,6 +183,9 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                     let mut nodes = NodeGraph::new(&rects, &kinds, &graph_wires)
                         .label(crate::i18n::tr("Function nodes"))
                         .command_scope(crate::commands::GRAPH_SCOPE)
+                        .space(craft_ui::contract::SpaceAction::None)
+                        .keeps_tab(tab_search)
+                        .allow_empty(true)
                         .selection(Bind::given(given.clone()))
                         .wire_selection(Bind::bound(&mut *wire_selection))
                         .port_labels(PortLabels::OnHover)
@@ -211,16 +216,6 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let wire_of = |id: u64| live.iter().zip(&live_ids).find(|(_, live)| **live == id).map(|(wire, _)| wire.wire.clone());
     let mut selection = given;
     for event in &response.collection.events {
-        let name = match event {
-            CollectionEvent::Selection { change, by, .. } => format!("selection {change:?} {by:?}"),
-            CollectionEvent::Move(_) => "move".into(),
-            CollectionEvent::Picked { key, .. } => format!("picked {key:?}"),
-            CollectionEvent::Item(key, NodeEvent::Wired { .. }) => format!("wired {key:?}"),
-            CollectionEvent::Item(key, NodeEvent::WireEnded { .. }) => format!("wire ended {key:?}"),
-            CollectionEvent::Item(key, _) => format!("item {key:?}"),
-            _ => "other".into(),
-        };
-        eprintln!("DIAG function_links_swap_and_delete_without_editing_the_parent_graph: function event {name}");
         match event {
             CollectionEvent::Selection { change, .. } => {
                 selection.apply(change.clone());

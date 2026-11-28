@@ -14,7 +14,7 @@ use craft_behavior::{CanvasView, Selection, keyed};
 use craft_theme::variant::Tone;
 use craft_ui::canvas::{Canvas, NavigationOptions, ViewCommands, ViewRequest, ViewTarget, WheelScheme, canvas_space};
 use craft_ui::canvas_controls::CanvasGrid;
-use craft_ui::contract::{Bind, DropKind, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
+use craft_ui::contract::{Bind, DropKind, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction};
 use craft_ui::display::Text;
 use craft_ui::graph::{AnnotationRect, Node, NodeGraph, NodeGraphResponse, NodeId as GraphNodeId, NodeKind, PortRef, Wire, wire_controls};
 use craft_ui::runtime::env::{Env, with_env};
@@ -185,6 +185,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     navigation.wheel = WheelScheme::Zoom;
     navigation.pinch_zooms = true;
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
+    // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
+    let tab_search = app.ui.prefs.tab_opens_node_search;
 
     let shown = with_env(
         ui,
@@ -201,6 +203,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     let mut graph = NodeGraph::new(&list.positions, &kinds, &list.wires)
                         .label(tr("Node graph"))
                         .command_scope(GRAPH_SCOPE)
+                        .space(SpaceAction::None)
+                        .keeps_tab(tab_search)
+                        .allow_empty(true)
                         .selection(Bind::given(selection.clone()))
                         .wire_selection(Bind::bound(&mut wire_selection))
                         .backdrops(&backdrops)

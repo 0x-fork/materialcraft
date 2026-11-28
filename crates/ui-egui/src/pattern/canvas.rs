@@ -148,6 +148,8 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     navigation.pinch_zooms = true;
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
     let source = keyed(&keys, |key| *key);
+    // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
+    let tab_search = app.ui.prefs.tab_opens_node_search;
     let annotation = layers.selected;
     let start_view = editor.view;
     let kind_refs: Vec<&dyn NodeKind<()>> = kinds.iter().map(|kind| kind as &dyn NodeKind<()>).collect();
@@ -169,6 +171,9 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                     let mut nodes = NodeGraph::new(&rects, &kind_refs, &graph_wires)
                         .label(tr("FX-Map nodes"))
                         .command_scope(crate::commands::GRAPH_SCOPE)
+                        .space(craft_ui::contract::SpaceAction::None)
+                        .keeps_tab(tab_search)
+                        .allow_empty(true)
                         .selection(Bind::given(given.clone()))
                         .wire_selection(Bind::bound(&mut *wire_selection))
                         .port_labels(PortLabels::OnHover)
@@ -193,7 +198,6 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
 
     let mut selection = given;
     for event in &response.collection.events {
-        eprintln!("DIAG pattern_dot_has_vertical_ports_and_can_be_wired_and_moved: pattern event {event:?}");
         match event {
             CollectionEvent::Selection { change, .. } => {
                 selection.apply(change.clone());

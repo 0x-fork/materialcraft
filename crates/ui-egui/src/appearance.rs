@@ -38,7 +38,8 @@ pub(crate) fn brightness_labels() -> [&'static str; 4] {
     [tr("Dark"), tr("Medium dark"), tr("Medium light"), tr("Light")]
 }
 
-/// The root environment each frame: theme and mode from `prefs.appearance`, density from the prefs, repeating shortcuts.
+/// The root environment each frame: theme and mode from `prefs.appearance`, density from the prefs, repeating shortcuts
+/// and number fields that keep Enter.
 pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     let defaults = app_defaults();
     let choice = &prefs.appearance;
@@ -50,6 +51,8 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     let mut root = RootEnv::new().theme(id).mode(mode).density(choice.size.unwrap_or(defaults.size)).scale(Scale::new(prefs.ui_scale));
     // App shortcuts repeat while held, as a held zoom key keeps zooming.
     root.shortcuts_repeat = true;
+    // Enter in a number field commits it and leaves the window open, as production's windows never closed on Enter.
+    root.values.set(craft_ui::text::NumberEnter::Commits);
     root
 }
 

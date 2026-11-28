@@ -125,6 +125,26 @@ fn draft_preview_size_reaches_the_session_only_on_apply_or_ok() {
     assert_eq!(harness.state().session.preview_size, None);
 }
 
+/// board-q151: in the whole app, Enter in a Preferences number field commits the typed value into the draft and the
+/// window stays open, as production's windows never closed on Enter.
+#[test]
+fn enter_in_a_number_field_commits_and_keeps_preferences_open() {
+    let mut harness = app_harness(app());
+    let before = harness.state().session.history_prefs.undo_limit;
+    let typed = if before == 7 { "8" } else { "7" };
+    open(&mut harness);
+    harness.get(By::new().role(Role::SpinButton).label("Undo history (steps)")).click();
+    harness.step();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.event(Event::Text(typed.into()));
+    harness.key_press(Key::Enter);
+    harness.run_steps(4);
+    assert!(harness.state().ui.windows.preferences, "Enter in the number field closed Preferences");
+    assert_eq!(harness.state().session.history_prefs.undo_limit, before, "Enter applied the draft");
+    click(&mut harness, Role::Button, "Apply");
+    assert_eq!(harness.state().session.history_prefs.undo_limit.to_string(), typed, "Enter committed the typed value to the draft");
+}
+
 /// The applied node creation shortcuts, as (command key, binding texts).
 fn node_overrides(harness: &Harness<'static, MaterialCraftApp>) -> Vec<(String, Vec<String>)> {
     harness.state().ui.shortcut_overrides.iter().filter(|(key, _)| key.starts_with("node.add.")).map(|(key, texts)| (key.to_owned(), texts.to_vec())).collect()
