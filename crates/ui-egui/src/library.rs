@@ -165,7 +165,6 @@ fn entry_icon(entry: &LibraryEntry) -> IconId {
 }
 
 /// The library's entries for the open session; the session shares one list until its packages change.
-// PLAN: `material_craft_app.rs` still declares `library_entries: crate::library::EntriesCache` (shell-w4's pn.A30 field); a later decision removes the type, so shell-w4 deletes the field and its `Default` init
 pub(crate) fn entries(app: &mut MaterialCraftApp) -> Arc<Vec<LibraryEntry>> {
     app.session.library_entries()
 }

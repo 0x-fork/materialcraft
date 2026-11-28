@@ -105,8 +105,6 @@ pub struct MaterialCraftApp {
     /// The material export jobs, queued through the host (desktop only)
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) material_export: crate::export::PublishJobs,
-    /// The library's entries for the open session, rebuilt when its packages change
-    pub(crate) library_entries: crate::library::EntriesCache,
     /// Whether a node's width and height are linked, per graph and node
     pub(crate) size_links: std::collections::HashMap<(usize, materialcraft_engine::core::NodeId), bool>,
     /// The name typed for a new preset
@@ -245,7 +243,6 @@ impl MaterialCraftApp {
             updates_rt: crate::updates_ui::Runtime::default(),
             #[cfg(not(target_arch = "wasm32"))]
             material_export: crate::export::PublishJobs::new(Arc::new(craft_host::InlineJobs), craft_host::Wake::new(|| {})),
-            library_entries: Default::default(),
             size_links: Default::default(),
             preset_name: String::new(),
             function_json: None,
