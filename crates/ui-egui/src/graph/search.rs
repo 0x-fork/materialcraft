@@ -115,7 +115,7 @@ pub(crate) fn inspect(app: &MaterialCraftApp, ctx: &egui::Context) -> Option<Val
     } else {
         candidates(app, None, &search.text)
     };
-    let id = egui::Id::new("materialcraft-node-search-list");
+    let id = egui::Id::unique("materialcraft-node-search-list");
     Some(json!({
         "editor": if function { "function" } else { "material" },
         "at": [search.at.x, search.at.y],
@@ -145,10 +145,10 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, mut editor: SearchEd
         SearchEditor::Function(editor) => Some(&**editor),
     };
     let result = Popover::new("Node search", Bind::bound(&mut open)).at_point(at).initial_focus(Initial::FirstField).show(ui, |ui, _| {
-        TextField::search("Search nodes...", Bind::bound(&mut text)).drives(egui::Id::new("materialcraft-node-search-list")).show(ui);
+        TextField::search("Search nodes...", Bind::bound(&mut text)).drives(egui::Id::unique("materialcraft-node-search-list")).show(ui);
         let rows = candidates(app, function, &text);
         let list = List::new("Search results")
-            .id(egui::Id::new("materialcraft-node-search-list"))
+            .id(egui::Id::unique("materialcraft-node-search-list"))
             .select(craft_ui::contract::SelectMode::Single)
             .activate(ActivateOn::Click)
             .lead_on_open(LeadOnOpen::First)

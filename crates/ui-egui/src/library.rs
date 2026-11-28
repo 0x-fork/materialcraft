@@ -197,7 +197,9 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     };
     let stripless = |_: &LibraryPane| true;
     let rules = FrameRules::new(&limits).stripless(&stripless);
-    let split = SplitArea::pair(tr("Library"), Axis::X, (LibraryPane::Tree, LibraryPane::Tiles), SplitSize::FixedFirst(width), rules)
+    // The rules read only the two minimums, so their bits are the revision.
+    let revision = u128::from(tree_min.to_bits()) << 32 | u128::from(tiles_min.to_bits());
+    let split = SplitArea::pair(tr("Library"), Axis::X, (LibraryPane::Tree, LibraryPane::Tiles), SplitSize::FixedFirst(width), rules, revision)
         .divider_label(tr("Library divider"))
         .show(ui, |ui, body| {
             for (pane, rect) in body.group_frames::<LibraryPane>() {

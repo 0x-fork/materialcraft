@@ -630,9 +630,10 @@ impl MaterialCraftApp {
         let show_toolbar = self.ui.prefs.show_toolbar;
         let veil = craft_ui::popover::DropVeil::new(i18n::tr("Drop files to open")).show_with_files(ui, |ui, _| {
             craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
-                .title_bar(|ui, _, app: &mut MaterialCraftApp| title_bar(app, ui))
-                .options_bar(show_toolbar, |ui, cx, app: &mut MaterialCraftApp| toolbar::main_toolbar(app, ui, cx))
-                .status(true, |ui, cx, app: &mut MaterialCraftApp| toolbar::status_bar(app, ui, cx))
+                // The bars read session state that has no version of its own, so they run every pass.
+                .title_bar(|_: &MaterialCraftApp| None, |ui, _, app: &mut MaterialCraftApp| title_bar(app, ui))
+                .options_bar(show_toolbar, |_: &MaterialCraftApp| None, |ui, cx, app: &mut MaterialCraftApp| toolbar::main_toolbar(app, ui, cx))
+                .status(true, |_: &MaterialCraftApp| None, |ui, cx, app: &mut MaterialCraftApp| toolbar::status_bar(app, ui, cx))
                 .body(|ui, _, app: &mut MaterialCraftApp| docking::show(app, ui))
                 .show(ui, &mut *self);
             windows::show(self, ui);

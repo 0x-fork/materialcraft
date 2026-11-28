@@ -777,7 +777,7 @@ fn review_library_drop_respects_grid_preference() {
         let payload = std::sync::Arc::new(super::LibraryDrag("node:blur".into()));
         craft_ui::runtime::drag::start(
             &frames.ctx,
-            egui::Id::new("library tile"),
+            egui::Id::unique("library tile"),
             &env.view(),
             payload,
             Vec::new(),

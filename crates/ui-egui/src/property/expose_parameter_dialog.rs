@@ -32,6 +32,7 @@ impl Default for ExposeDraft {
             min: 0.0,
             max: 1.0,
             options: Vec::new(),
+            connectable: false,
         })
     }
 }
