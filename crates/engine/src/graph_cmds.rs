@@ -129,7 +129,7 @@ fn size(s: &mut Session, p: &J) -> Result<J> {
     };
 
     let (w, h) = (w.clamp(MIN_SIZE_LOG2, MAX_SIZE_LOG2), h.clamp(MIN_SIZE_LOG2, MAX_SIZE_LOG2));
-    target.edit(s, "Graph size", |package| {
+    target.edit_merged(s, &format!("graph.size:{}:{}", target.document, target.graph), "Graph size", |package| {
         package.graph_mut(target.graph)?.size = [w, h];
         Ok(json!({"width": 1u32 << w, "height": 1u32 << h}))
     })

@@ -108,7 +108,6 @@ pub struct MaterialCraftApp {
     /// The library's entries for the open session, rebuilt when its packages change
     pub(crate) library_entries: crate::library::EntriesCache,
     /// Whether a node's width and height are linked, per graph and node
-    #[allow(dead_code)] // P3(panels-w9): pn.A30
     pub(crate) size_links: std::collections::HashMap<(usize, materialcraft_engine::core::NodeId), bool>,
     /// The name typed for a new preset
     #[allow(dead_code)] // P3(panels-w10): pn.A30
@@ -117,8 +116,6 @@ pub struct MaterialCraftApp {
     #[allow(dead_code)] // P3(panels-w10): pn.A30
     pub(crate) function_json: Option<(materialcraft_engine::core::NodeId, String, String)>,
     /// The Levels editor's histograms, per cook result and output port
-    // PLAN: pn.A30 lists panels-w6..w10 as readers, and no sheet names the one that reads `levels_histograms`
-    #[allow(dead_code)]
     pub(crate) levels_histograms: std::collections::HashMap<(u64, usize), Arc<craft_imaging::ui::histogram::HistogramData>>,
     // owed by panels-w10: the property text drafts its files still keep, until its commits replace them (pn.A30).
     pub(crate) folder_property_draft: Option<crate::properties::FolderPropertyDraft>,

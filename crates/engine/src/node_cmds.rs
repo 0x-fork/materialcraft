@@ -137,7 +137,7 @@ fn move_nodes(s: &mut Session, p: &J) -> Result<J> {
 fn rename(s: &mut Session, p: &J) -> Result<J> {
     let id = node_param(s, "graph.node.rename", p, "id")?;
     let label = strp(p, "label").unwrap_or("").trim().to_string();
-    s.edit("Rename node", |s| {
+    s.edit_merged(&format!("rename:{}", id.0), "Rename node", |s| {
         s.graph_mut()?.node_mut(id)?.label = label;
         Ok(J::Null)
     })

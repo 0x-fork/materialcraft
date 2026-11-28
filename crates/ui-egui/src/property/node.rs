@@ -1,47 +1,59 @@
-use super::{input::input_value, parameter::param_row, section};
-use crate::{MaterialCraftApp, i18n::tr, theme::Tokens};
-use egui::{Rect, RichText, Ui, vec2};
-use egui_phosphor::regular as icon;
+use super::{input::input_editor, parameter::param_row, section};
+use crate::{MaterialCraftApp, edit_commit, i18n::tr};
+use craft_behavior::IconId;
+use craft_theme::Srgba;
+use craft_theme::variant::Tone;
+use craft_ui::buttons::Button;
+use craft_ui::choice::{Checkbox, Swatch, SwatchShape};
+use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::display::{Shade, Text};
+use craft_ui::form::SliderField;
+use craft_ui::layout_components::Row;
+use craft_ui::notices::Notice;
+use craft_ui::primitives::IconSpec;
+use craft_ui::runtime::env::Env;
+use craft_ui::style::{StyleCx, TypeRole};
+use craft_ui::text::TextField;
+use egui::Ui;
 use materialcraft_engine::core::{BaseParameter, ExposedParameter, ParameterInheritance, Value};
 use materialcraft_engine::nodes::ParameterDescriptor;
 use serde_json::json;
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
-    let tokens = Tokens::get(ui.ctx());
     let definition = materialcraft_engine::nodes::find(&node.def);
 
     // Header: label (renamable) and description
-    ui.horizontal(|ui| {
-        let header = craft_ui::style::StyleCx::with_root(ui.ctx(), |cx| {
-            craft_ui::style::rgba_color(cx.token_group::<crate::graph::node_colors::NodeColors>().header(&node.def))
-        });
-        ui.painter().rect_filled(Rect::from_min_size(ui.cursor().min + vec2(0.0, 2.0), vec2(4.0, 16.0)), 1.0, header);
-        ui.add_space(8.0);
-        let mut label = if node.label.is_empty() { crate::graph::node_label(node) } else { node.label.clone() };
-        let response = ui.add(egui::TextEdit::singleline(&mut label).desired_width(ui.available_width() - 4.0).font(egui::TextStyle::Heading));
-        crate::widgets::name(&response, egui::Role::TextInput, "Node label");
-        if response.changed() {
-            app.run("graph.node.rename", json!({"id": node.id.0, "label": label}));
-        }
-    });
+    let color = {
+        let env = Env::of(ui);
+        let cx = StyleCx::of_env(ui.ctx(), &env);
+        cx.token_group::<crate::graph::node_colors::NodeColors>().header(&node.def)
+    };
+    let label = if node.label.is_empty() { crate::graph::node_label(node) } else { node.label.clone() };
+    let events = Row::new()
+        .show(ui, |ui, _| {
+            let _ = Swatch::new(tr("Node colour"), Srgba::from(color)).shape(SwatchShape::Bar).read_only(true).show(ui);
+            TextField::new(tr("Node label"), Bind::given(label.clone())).role(TypeRole::Heading).sizing(Sizing::FillWidth).show(ui).events.clone()
+        })
+        .inner
+        .unwrap_or_default();
+    let _ = edit_commit::send(app, &events, "graph.node.rename", |label| json!({"id": node.id.0, "label": label}));
     if let Some(definition) = definition
         && !definition.description.is_empty()
     {
-        ui.label(RichText::new(definition.description).size(11.0).color(tokens.text_dim));
+        let _ = Text::new(definition.description.to_string()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     }
     if let Some(response) = app.session.cooked.nodes.get(&node.id)
         && let Some(entry) = &response.error
     {
-        ui.label(RichText::new(format!("{}  {entry}", icon::WARNING)).color(tokens.danger));
+        let _ = Notice::new(Tone::Bad, entry.to_string()).show(ui);
     }
-    ui.add_space(4.0);
     section(ui, "base", tr("Base parameters"), |ui| base_params(app, ui, node));
     crate::value_input_editor::show(app, ui, node);
     if node.def == "input_value"
         && let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default")
     {
         super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui| {
-            ui.label(tr("Default value"));
+            let _ = Text::new(tr("Default value")).show(ui);
             crate::value_input_editor::default_value(app, ui, node);
         });
     }
@@ -59,7 +71,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     section(ui, "specific", tr("Specific parameters"), |ui| {
         if node.def == "levels" {
             crate::levels_editor::show(app, ui, node);
-            ui.add_space(6.0);
         }
         for parameter in &definition.params {
             if node.def == "input_value" && parameter.id == "default" {
@@ -81,7 +92,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
 fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
     for parameter in BaseParameter::ALL {
         let descriptor = ParameterDescriptor::base(parameter);
-        let driven = super::parameter_control::header(app, ui, node, &descriptor, parameter);
+        let driven = super::parameter_control::row(app, ui, node, &descriptor, Some(parameter), |_, _| {});
         let inheritance = parameter.inheritance(&node.base);
         ui.push_id(parameter, |ui| {
             if !driven && parameter == BaseParameter::OutputSize {
@@ -114,71 +125,75 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
                     max: descriptor.max,
                     options: descriptor.options,
                 };
-                if let Some(value) = ui.add_enabled_ui(editable, |ui| input_value(ui, &input, &value)).inner {
-                    app.run("graph.node.base", json!({"id": node.id, "param": parameter.identifier(), "value": value}));
-                }
-                if parameter == BaseParameter::RandomSeed && ui.button(format!("{}  {}", icon::SHUFFLE, tr("New random seed"))).clicked() {
+                let _ = Row::new().enabled(editable).show(ui, |ui, _| {
+                    input_editor(app, ui, &input, &value, |app, events| {
+                        let _ = edit_commit::send(app, events, "graph.node.base", |value| json!({"id": node.id, "param": parameter.identifier(), "value": value}));
+                    });
+                });
+                if parameter == BaseParameter::RandomSeed && Button::new(tr("New random seed")).icon(IconSpec::svg(IconId::new("shuffle"))).show(ui).clicked() {
                     let seed = (crate::now_ms() as u64 ^ node.id.0).wrapping_mul(2654435761) % 1000;
                     app.run("graph.node.base", json!({"id": node.id, "param": parameter.identifier(), "value": seed}));
                 }
             }
         });
-        ui.add_space(4.0);
     }
 }
 
 fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
-    let link_id = ui.make_persistent_id("size-axes-linked");
-    let mut linked = ui.data(|data| data.get_temp::<bool>(link_id)).unwrap_or(node.base.size[0] == node.base.size[1]);
-    if ui.checkbox(&mut linked, tr("Link width and height")).changed() {
-        ui.data_mut(|data| data.insert_temp(link_id, linked));
+    let key = (app.session.graph, node.id);
+    let mut linked = app.size_links.get(&key).copied().unwrap_or(node.base.size[0] == node.base.size[1]);
+    let toggled = Checkbox::new(Bind::given(linked)).label(tr("Link width and height")).show(ui).events;
+    if let Some(&on) = toggled.value() {
+        linked = on;
+        app.size_links.insert(key, on);
     }
 
     let absolute = node.base.size_mode == materialcraft_engine::core::SizeMode::Absolute;
     for (axis, label) in [(0, "Width"), (1, "Height")] {
-        let mut exponent = node.base.size[axis] as f32;
         let caption = if absolute {
             format!("{}: {} px", tr(label), 1u32 << node.base.size[axis].clamp(4, 13))
         } else {
             format!("{}: ×{}", tr(label), 2f32.powi(node.base.size[axis].clamp(-12, 12)))
         };
-        if crate::widgets::slider(ui, &caption, &mut exponent, if absolute { 4.0..=13.0 } else { -12.0..=12.0 }, 0).changed() {
+        let range = if absolute { 4.0..=13.0 } else { -12.0..=12.0 };
+        let events = SliderField::new(caption, Bind::given(f64::from(node.base.size[axis])), range).step(1.0).typed_decimals(0).show(ui).edit.events;
+        let _ = edit_commit::send(app, &events, "graph.node.base", |exponent| {
             let mut size = node.base.size;
             size[axis] = exponent.round() as i32;
             if linked {
                 size[1 - axis] = size[axis];
             }
 
-            app.run("graph.node.base", json!({"id": node.id, "param": "outputsize", "value": size}));
-        }
+            json!({"id": node.id, "param": "outputsize", "value": size})
+        });
     }
 }
 
 fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
-    let tokens = Tokens::get(ui.ctx());
     let Some((_, subgraph)) = materialcraft_engine::eval::instance_graph(&app.session.pkg, node) else {
-        ui.label(RichText::new(tr("The instanced graph is missing")).color(tokens.danger));
+        let _ = Text::new(tr("The instanced graph is missing")).tone(Tone::Bad).show(ui);
         return;
     };
 
     let exposed = subgraph.exposed.clone();
-    if ui.button(format!("{}  {}", icon::ARROW_SQUARE_OUT, tr("Open graph"))).clicked() {
+    if Button::new(tr("Open graph")).icon(IconSpec::svg(IconId::new("open"))).show(ui).clicked() {
         app.run("graph.select", json!({"ids": [node.id.0]}));
-        crate::menus::invoke(app, ui.ctx(), "graph.node.edit");
+        let ctx = ui.ctx().clone();
+        crate::menus::invoke(app, &ctx, "graph.node.edit");
         return;
     }
 
     if exposed.is_empty() {
-        ui.label(RichText::new(tr("This graph exposes no inputs")).color(tokens.text_dim));
+        let _ = Text::new(tr("This graph exposes no inputs")).shade(Shade::Muted).show(ui);
     }
 
     for entry in exposed {
         let descriptor = ParameterDescriptor::for_node(&app.session.pkg, node, &entry.id);
         let current = node.params.get(&entry.id).unwrap_or_else(|| descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default)).clone();
         let literal = |app: &mut MaterialCraftApp, ui: &mut Ui| {
-            if let Some(value) = input_value(ui, &entry, &current) {
-                app.run("graph.node.param", json!({"id": node.id.0, "param": entry.id, "value": value}));
-            }
+            input_editor(app, ui, &entry, &current, |app, events| {
+                let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
+            });
         };
         if let Some(descriptor) = descriptor
             && descriptor.supports_function
@@ -208,31 +223,29 @@ mod tests {
         app.run("graph.exposed.set", json!({"id": "amount", "value": 0.75})).unwrap();
         app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
         let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
-        let directory = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from);
-        let builder = Harness::builder().with_size(egui::vec2(420.0, 200.0)).with_context_setup(crate::theme::install);
-        let builder = if directory.is_some() { builder.wgpu() } else { builder };
-        let mut harness = builder.build_ui_state(
-            move |ui, app: &mut MaterialCraftApp| {
-                let node = app.session.graph().unwrap().node(instance).unwrap().clone();
-                instance_params(app, ui, &node);
-            },
-            app,
-        );
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 200.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
         harness.run();
-        let input = || By::new().role(egui::accesskit::Role::TextInput).label("Amount");
+        let shown = |harness: &Harness<'_, MaterialCraftApp>| {
+            let field = harness.get(By::new().role(egui::accesskit::Role::SpinButton).label("Amount"));
+            field.value().and_then(|text| text.parse::<f64>().ok())
+        };
 
-        assert_eq!(harness.get(input()).value().as_deref(), Some("0.750"));
-        if let Some(directory) = &directory {
-            std::fs::create_dir_all(directory).unwrap();
-            harness.render().unwrap().save(directory.join("instance-current-input.png")).unwrap();
-        }
+        assert!((shown(&harness).unwrap() - 0.75).abs() < 1e-3);
 
         harness.state_mut().run("graph.node.param", json!({"id": instance, "param": "amount", "value": 0.5})).unwrap();
         harness.run();
 
-        assert_eq!(harness.get(input()).value().as_deref(), Some("0.500"));
-        if let Some(directory) = directory {
-            harness.render().unwrap().save(directory.join("instance-local-override.png")).unwrap();
-        }
+        assert!((shown(&harness).unwrap() - 0.5).abs() < 1e-3);
     }
 }
