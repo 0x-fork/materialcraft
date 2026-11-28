@@ -33,7 +33,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use craft_behavior::GesturePhase;
 use craft_ui::canvas::{Canvas, NavigationOptions, PasteboardColor, ToolHost, tool_pass};
-use craft_ui::contract::{Pad, PadEdges, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{LeastWidth, Pad, PadEdges, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::{Picture, PictureSize};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::ThumbAspect;
@@ -54,7 +54,6 @@ use crate::data_colors::ViewportInk;
 use crate::graph_drag_payload::GraphDragPayload;
 use crate::i18n::tr;
 use crate::view_lettering;
-
 
 /// The name of the shown mesh: a loaded mesh's file name, else the built-in scene's label
 pub fn scene_label(app: &MaterialCraftApp) -> String {
@@ -135,11 +134,10 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         menus::show(app, ui);
         tool_strip::show(app, ui);
 
-        // PLAN: the picture's least width beside the browser needs a `least_width` size role; none is set here
         let _ = Row::new().sizing(Sizing::Fill).show(ui, |ui, _| {
             if app.view3d.scene_browser {
-                let _ = Stack::new().sizing(Sizing::FillHeight).pad(Pad::Control).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
-                    ui.set_width(scene_browser::WIDTH);
+                let browser = Stack::new().sizing(Sizing::FillHeight).width(LeastWidth::SideMenu);
+                let _ = browser.pad(Pad::Control).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
                     scene_browser::show(app, ui);
                 });
             }

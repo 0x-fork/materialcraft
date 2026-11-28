@@ -22,7 +22,7 @@ use craft_behavior::canvas::{ZoomFloor, ZoomScheme};
 use craft_behavior::kurbo::Point;
 use craft_keymap::CommandRef;
 use craft_tracked::Tracked;
-use craft_ui::contract::{Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{MostHeight, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::Divider;
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::rails::{LastUsed, RailTool, ToolRail, ToolSlot};
@@ -38,11 +38,8 @@ pub(crate) use bottom_toolbar::CHANNELS;
 use shown::Shown;
 pub use view2d_state::View2dState;
 
-/// Height of the row with the Information and Histogram panels, when the view is tall enough
-const PANELS_HEIGHT: f32 = 184.0;
 /// The most of the view's height the panels take, so a short view keeps showing the image
 const PANELS_SHARE: f32 = 0.5;
-const MIN_IMAGE_HEIGHT: f32 = 40.0;
 /// The shares of the panel row the Information and Histogram panels take side by side
 const INFORMATION_WEIGHT: f32 = 55.0;
 const HISTOGRAM_WEIGHT: f32 = 45.0;
@@ -125,12 +122,8 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, id: &str) -> bool {
 /// The bars take their content height and the image fills what they and the panel row leave.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let shown = Shown::current(app);
-    let room = ui.available_height();
     let view = &app.session.view2d;
     let (information, histogram) = (shown.is_some() && view.information, shown.is_some() && view.histogram);
-    // The framework has no most-height role for a container, so the row's 184 / half / 40 rule is arithmetic over the
-    // room the view is shown in, handed to the row as the height its panels fill.
-    let panels_height = if information || histogram { PANELS_HEIGHT.min(room * PANELS_SHARE).min(room - MIN_IMAGE_HEIGHT).max(0.0) } else { 0.0 };
     // Read each pass at the use: a window moved to another screen changes the scale.
     let scheme = ZOOM_SCHEME.with_hundred(f64::from(ui.ctx().pixels_per_point()));
 
@@ -154,9 +147,9 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         );
 
         if let Some(shown) = &shown
-            && panels_height > 0.0
+            && (information || histogram)
         {
-            panels(app, ui, shown, panels_height, information, histogram);
+            panels(app, ui, shown, information, histogram);
         }
 
         with_env(
@@ -179,9 +172,10 @@ fn tool_strip(ui: &mut Ui) {
 }
 
 /// The Information and Histogram panels side by side, 55 to 45 with a rule between; one alone fills the row. Each
-/// panel builds its own `Panel` and takes its share as a weight. The row offers its panels `height`.
-fn panels(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, height: f32, information: bool, histogram: bool) {
-    Row::new().sizing(Sizing::FillWidth).room_height(height).show(ui, |ui, _| {
+/// panel builds its own `Panel` and takes its share as a weight. The row takes the panels' height, at most its share of
+/// the view.
+fn panels(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, information: bool, histogram: bool) {
+    Row::new().sizing(Sizing::FillWidth).most_height(MostHeight::Share(PANELS_SHARE)).show(ui, |ui, _| {
         if information {
             information_panel::show(app, ui, shown, INFORMATION_WEIGHT);
         }

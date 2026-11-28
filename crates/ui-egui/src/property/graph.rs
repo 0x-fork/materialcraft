@@ -3,7 +3,9 @@ use crate::edit_commit;
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::{EditEvent, IconId, Selection};
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{ActivateOn, Bind, CollectionEvent, Entry, FieldLayout, ItemCx, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{
+    ActivateOn, Bind, CollectionEvent, Entry, FieldLayout, ItemCx, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
+};
 use craft_ui::display::{Shade, Text};
 use craft_ui::form::{Field, SliderField};
 use craft_ui::layout_components::Row;
@@ -57,7 +59,8 @@ impl Snapshot {
             .filter(|node| node.def == "output")
             .map(|node| {
                 let usage = node.params.get("usage").and_then(Value::as_i32).unwrap_or(0) as u32;
-                let label = format!("{} | {}", materialcraft_engine::core::ComponentUsage::from_index(usage).label, materialcraft_engine::eval::identifier(node));
+                let label =
+                    format!("{} | {}", materialcraft_engine::core::ComponentUsage::from_index(usage).label, materialcraft_engine::eval::identifier(node));
                 (node.id, label)
             })
             .collect();
@@ -126,8 +129,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
     section(ui, "graph-outputs", tr("Outputs"), |ui| {
         let order: Vec<usize> = (0..snapshot.outputs.len()).collect();
         let selection = snapshot.outputs.iter().position(|(node, _)| Some(*node) == shown).map_or_else(Selection::default, Selection::single);
-        let mut item = |index: &usize, _cx: &mut ItemCx<'_, '_, usize>| ListRow::new(snapshot.outputs[*index].1.clone()).icon(IconSpec::svg(IconId::new("sign-out")));
+        let mut item =
+            |index: &usize, _cx: &mut ItemCx<'_, '_, usize>| ListRow::new(snapshot.outputs[*index].1.clone()).icon(IconSpec::svg(IconId::new("sign-out")));
+        // The Properties panel scrolls, so the list takes its rows' height (16.3).
         let response = List::new(tr("Outputs"))
+            .natural_height(true)
             .select(SelectMode::Single)
             .selection(Bind::given(selection))
             .activate(ActivateOn::Click)

@@ -19,7 +19,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
     crate::properties::section_closed(ui, "value-inputs", tr("Value inputs"), |ui| {
         let entries: Vec<(String, ValueType)> = node.input_values.iter().map(|(name, kind)| (name.clone(), *kind)).collect();
         let source = craft_behavior::keyed(&entries, |entry: &(String, ValueType)| entry.0.clone());
-        let response = List::new(tr("Value inputs")).select(SelectMode::Single).show_items(ui, &source, &mut |name, _| {
+        // The Properties panel scrolls, so the list takes its rows' height (16.3).
+        let response = List::new(tr("Value inputs")).select(SelectMode::Single).natural_height(true).show_items(ui, &source, &mut |name, _| {
             let kind = entries.iter().find(|(entry, _)| entry == name).map_or("", |(_, kind)| kind.label());
             ListRow::new(materialcraft_engine::eval::value_input_label(name)).trailing(tr(kind)).trailing_part(
                 TrailingPart::new(0),

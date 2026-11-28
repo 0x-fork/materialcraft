@@ -51,7 +51,6 @@ pub(super) fn tool_for<'a>(app: &'a mut MaterialCraftApp, ctx: &egui::Context, r
     ViewTool { app, ctx: ctx.clone(), area, wheeled: false }
 }
 
-
 impl CanvasTool for ViewTool<'_> {
     fn takes(&self, button: PointerButton, _mods: Mods) -> bool {
         matches!(button, PointerButton::Primary | PointerButton::Secondary | PointerButton::Middle)
@@ -113,7 +112,8 @@ impl CanvasTool for ViewTool<'_> {
     fn paint(&self, _draw: &Draw<'_>, _cx: &ToolContext<'_>) {}
 
     fn wheel(&mut self, wheel: &craft_behavior::Wheel, _pointer: Pos2, _cx: &mut ToolContext<'_>) -> bool {
-        let notches = if wheel.lines.y != 0.0 { wheel.lines.y } else { wheel.scroll.y / self.ctx.options(|options| options.input_options.line_scroll_speed).max(1.0) };
+        let notches =
+            if wheel.lines.y != 0.0 { wheel.lines.y } else { wheel.scroll.y / self.ctx.options(|options| options.input_options.line_scroll_speed).max(1.0) };
         zoom(&mut self.app.session.view3d, -notches * WHEEL_ZOOM);
         self.wheeled = true;
         true
