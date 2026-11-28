@@ -80,7 +80,6 @@ fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
             ("image", "file.importBitmap", "Import bitmap...", true),
         ] {
             IconButton::command(IconSpec::svg(IconId::new(icon)), command)
-
                 .tooltip(tr(tip))
                 .size(ControlSize::Sm)
                 .enabled(!needs_package || has_package)

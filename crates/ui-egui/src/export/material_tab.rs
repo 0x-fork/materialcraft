@@ -27,11 +27,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut Expor
         .collect();
     let sizes = size_entries();
     let depths: Vec<Entry<TextureDepth>> = TextureDepth::ALL.iter().map(|&depth| Entry::new(depth, tr(depth.label()))).collect();
-    let conventions = [
-        Entry::new(None, tr("Automatic")),
-        Entry::new(Some(false), tr("OpenGL (Y+)")),
-        Entry::new(Some(true), tr("DirectX (Y-)")),
-    ];
+    let conventions = [Entry::new(None, tr("Automatic")), Entry::new(Some(false), tr("OpenGL (Y+)")), Entry::new(Some(true), tr("DirectX (Y-)"))];
     let mut scale = Some(f64::from(material.displacement_scale));
     FieldGroup::new(tr("Export options")).show(ui, |ui, _| {
         Field::new(tr("Root graph")).show(ui, |ui, _| {

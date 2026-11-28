@@ -56,7 +56,6 @@ fn explorer_menus_enable_and_dispatch_by_target() {
     assert_eq!(offers(&package, menus::EXPLORER_SHOW_IN_FOLDER), !cfg!(target_arch = "wasm32"));
     assert_eq!(offers(&package, menus::EXPLORER_OPEN_DEPENDENCIES), !cfg!(target_arch = "wasm32"));
 
-
     // Dispatch: each row runs its command, and a row the target does not offer is refused
     invoke(&mut app, resource.clone(), "graph.resource.add").unwrap();
     assert!(app.session.graph().unwrap().nodes.iter().any(|node| node.def == "svg"));

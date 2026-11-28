@@ -31,7 +31,11 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     let panel = harness.get(By::new().role(egui::accesskit::Role::Group).label(&title)).rect();
     for parameter in BaseParameter::ALL {
         let label = format!("Parameter actions: {}", parameter.label());
-        assert!(panel.contains_rect(harness.get(By::new().role(egui::accesskit::Role::Button).label(&label)).rect()), "{} must fit in Properties", parameter.label());
+        assert!(
+            panel.contains_rect(harness.get(By::new().role(egui::accesskit::Role::Button).label(&label)).rect()),
+            "{} must fit in Properties",
+            parameter.label()
+        );
     }
     save(&mut harness, &directory, "parameter-controls");
 

@@ -55,7 +55,6 @@ use crate::graph_drag_payload::GraphDragPayload;
 use crate::i18n::tr;
 use crate::view_lettering;
 
-
 /// The name of the shown mesh: a loaded mesh's file name, else the built-in scene's label
 pub fn scene_label(app: &MaterialCraftApp) -> String {
     let id = &app.session.view3d.scene;

@@ -44,11 +44,8 @@ fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
         .iter()
         .enumerate()
         .map(|(index, &[x, y])| {
-            let source = saved
-                .points
-                .iter()
-                .find(|point| point.x * level == x && point.y * level == y)
-                .or_else(|| saved.points.get(index).filter(|_| same_count));
+            let source =
+                saved.points.iter().find(|point| point.x * level == x && point.y * level == y).or_else(|| saved.points.get(index).filter(|_| same_count));
             let (x, y) = (x / level, y / level);
             source.map_or_else(|| CurvePoint::new(x, y), |point| CurvePoint { x, y, ..*point })
         })

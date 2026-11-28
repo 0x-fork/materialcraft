@@ -42,12 +42,12 @@ fn selecting_4k_cooks_and_displays_4k_material_maps() {
         })
         .with_size(vec2(1200.0, 800.0))
         .build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            app.apply_prefs();
-            view2d::show(app, ui);
-        },
-        app(),
-    );
+            |ui, app: &mut MaterialCraftApp| {
+                app.apply_prefs();
+                view2d::show(app, ui);
+            },
+            app(),
+        );
     h.input_mut().max_texture_side = Some(4096);
     choose_4k(&mut h);
     // A smaller device limit must refresh the texture without losing the cooked source.
@@ -64,12 +64,12 @@ fn four_k_preview_refreshes_texture_after_size_change() {
         })
         .with_size(vec2(1200.0, 800.0))
         .build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            app.apply_prefs();
-            view2d::show(app, ui);
-        },
-        app(),
-    );
+            |ui, app: &mut MaterialCraftApp| {
+                app.apply_prefs();
+                view2d::show(app, ui);
+            },
+            app(),
+        );
     h.input_mut().max_texture_side = Some(4096);
 
     // The cooked key alone does not name the input size, so changing size must still refresh
@@ -109,4 +109,3 @@ fn command_resolution_survives_preferences_and_invalid_requests() {
     assert!(app.run("view.previewSize", json!({"size": -1})).is_none());
     assert_eq!(app.ui.prefs.preview_size, 512);
 }
-

@@ -3,7 +3,9 @@ use crate::edit_commit;
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::{EditEvent, IconId, Selection};
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{ActivateOn, Bind, CollectionEvent, Entry, FieldLayout, ItemCx, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{
+    ActivateOn, Bind, CollectionEvent, Entry, FieldLayout, ItemCx, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
+};
 use craft_ui::display::{Shade, Text};
 use craft_ui::form::{Field, SliderField};
 use craft_ui::layout_components::Row;
@@ -58,7 +60,8 @@ impl Snapshot {
             .filter(|node| node.def == "output")
             .map(|node| {
                 let usage = node.params.get("usage").and_then(Value::as_i32).unwrap_or(0) as u32;
-                let label = format!("{} | {}", materialcraft_engine::core::ComponentUsage::from_index(usage).label, materialcraft_engine::eval::identifier(node));
+                let label =
+                    format!("{} | {}", materialcraft_engine::core::ComponentUsage::from_index(usage).label, materialcraft_engine::eval::identifier(node));
                 (node.id, label)
             })
             .collect();
@@ -128,12 +131,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
     section(ui, "graph-outputs", tr("Outputs"), |ui| {
         let order: Vec<usize> = (0..snapshot.outputs.len()).collect();
         let selection = snapshot.outputs.iter().position(|(node, _)| Some(*node) == shown).map_or_else(Selection::default, Selection::single);
-        let mut item = |index: &usize, _cx: &mut ItemCx<'_, '_, usize>| ListRow::new(snapshot.outputs[*index].1.clone()).icon(IconSpec::svg(IconId::new("sign-out")));
-        let response = List::new(tr("Outputs"))
-            .select(SelectMode::Single)
-            .selection(Bind::given(selection))
-            .activate(ActivateOn::Click)
-            .show_items(ui, &craft_behavior::keyed(order.as_slice(), |index| *index), &mut item);
+        let mut item =
+            |index: &usize, _cx: &mut ItemCx<'_, '_, usize>| ListRow::new(snapshot.outputs[*index].1.clone()).icon(IconSpec::svg(IconId::new("sign-out")));
+        let response = List::new(tr("Outputs")).select(SelectMode::Single).selection(Bind::given(selection)).activate(ActivateOn::Click).show_items(
+            ui,
+            &craft_behavior::keyed(order.as_slice(), |index| *index),
+            &mut item,
+        );
         for event in response.events {
             if let CollectionEvent::Activate(index) = event
                 && let Some((node, _)) = snapshot.outputs.get(index)
@@ -167,8 +171,8 @@ fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
         let events = Select::new(tr("Output format"), Bind::given(current), &entries).show(ui).events;
         let _ = edit_commit::send(app, &events, "graph.format", |format| params(target, json!({"format": format})));
         Row::new().show(ui, |ui, _| {
-            let (mode, _) = super::parameter_control::inheritance_menu(ui, tr("Random seed"), graph.seed_mode, None);
-            if let Some(mode) = mode {
+            let shown = super::parameter_control::inheritance_menu(ui, tr("Random seed"), graph.seed_mode, None);
+            if let Some(mode) = shown.picked {
                 app.run("graph.seed", params(target, json!({"inheritance": mode})));
             }
             let events = SliderField::new(tr("Random seed"), Bind::given(seed), 0.0..=1000.0).step(1.0).typed_decimals(0).show(ui).edit.events;

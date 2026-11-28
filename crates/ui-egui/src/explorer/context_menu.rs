@@ -1,6 +1,6 @@
 use super::{ExplorerTarget, explorer_menu_state::ExplorerMenuState};
-use crate::menus::{self, Row, shortcut_label};
 use crate::i18n::tr;
+use crate::menus::{self, Row, shortcut_label};
 use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Divider;
 use craft_ui::menu::{Menu, MenuItem};

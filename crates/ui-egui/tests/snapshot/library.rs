@@ -1,6 +1,5 @@
 use super::{By, MaterialCraftApp, Queryable, UiState, harness, save, settle, vec2};
 
-
 /// Find a category by its accessible tree label.
 fn tree(label: &str) -> By<'_> {
     By::new().label(label)

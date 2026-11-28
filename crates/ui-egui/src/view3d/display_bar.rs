@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use craft_behavior::IconId;
 use craft_ui::bars::{Bar, BarKind};
 use craft_ui::buttons::Button;
-use craft_ui::controls::disclosure::DisclosureGlyph;
 use craft_ui::contract::{Bind, Entry, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui::controls::disclosure::DisclosureGlyph;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::pickers::Select;
 use egui::Ui;
@@ -21,13 +21,11 @@ use crate::i18n::tr;
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // The body and the trailing group are both held by the bar for the pass, and each runs on its own.
     let app = RefCell::new(app);
-    let _ = Bar::new(tr("3D view display"), BarKind::Options)
-        .trailing(|ui, _| scene_menu(&mut app.borrow_mut(), ui))
-        .show(ui, |ui, _| {
-            let app = &mut app.borrow_mut();
-            channel_menu(app, ui);
-            color_space_menu(app, ui);
-        });
+    let _ = Bar::new(tr("3D view display"), BarKind::Options).trailing(|ui, _| scene_menu(&mut app.borrow_mut(), ui)).show(ui, |ui, _| {
+        let app = &mut app.borrow_mut();
+        channel_menu(app, ui);
+        color_space_menu(app, ui);
+    });
 }
 
 /// Choose the color channels shown, or the material's alpha in their place

@@ -253,12 +253,7 @@ fn edit(app: &mut MaterialCraftApp, node: &Node, descriptor: &ParameterDescripto
 
 /// The inheritance button of the parameter `parameter_label`, showing `current`, and its menu of the three modes.
 /// `held` keeps the menu open while an automation request holds it.
-pub(super) fn inheritance_menu(
-    ui: &mut Ui,
-    parameter_label: &str,
-    current: ParameterInheritance,
-    held: Option<&mut bool>,
-) -> MenuPick<ParameterInheritance> {
+pub(super) fn inheritance_menu(ui: &mut Ui, parameter_label: &str, current: ParameterInheritance, held: Option<&mut bool>) -> MenuPick<ParameterInheritance> {
     let modes = [
         (ParameterInheritance::RelativeToInput, "Relative to input"),
         (ParameterInheritance::RelativeToParent, "Relative to parent"),
