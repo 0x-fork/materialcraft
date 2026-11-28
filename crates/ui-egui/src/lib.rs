@@ -12,7 +12,7 @@ pub mod cook;
 mod data_colors; // P3(views-w9): vw.A1
 pub mod data_root;
 pub mod docking;
-mod edit_commit; // P3(panels-w8): pn.A23
+mod edit_commit;
 pub mod explorer;
 pub mod export;
 pub mod function;

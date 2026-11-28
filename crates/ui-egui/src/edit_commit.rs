@@ -38,7 +38,6 @@ pub(crate) fn send<T>(
 
 /// Runs the command for `Commit` and `Set` only (graph and folder attributes) and returns the last command's
 /// result.
-#[allow(dead_code)] // P3(panels-w8): pn.A24
 pub(crate) fn commit_only<T>(
     app: &mut MaterialCraftApp,
     events: &EditEvents<T>,
