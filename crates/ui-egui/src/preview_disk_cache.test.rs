@@ -64,13 +64,8 @@ fn real_library_previews_survive_relaunch() {
             let image = cache.get_or_render(key, 72, &cancel, || {
                 assert_eq!(phase, "cold", "warm launch must load {graph} without cooking");
 
-<<<<<<< HEAD
                 materialcraft_engine::NodeLibrary::preview_cancellable(&library, package, graph, 72, cancel.flag())
-                    .map(|image| image.resize(72, 72, true).to_rgba8_display())
-=======
-                materialcraft_engine::NodeLibrary::preview_cancellable(&library, package, graph, 72, &cancel)
                     .map(|image| crate::graph_pixels::rgba8(&image.resize(72, 72, true), true))
->>>>>>> e78378a6e8
             });
 
             assert_eq!(image.unwrap().len(), 72 * 72 * 4);

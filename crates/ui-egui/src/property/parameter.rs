@@ -16,7 +16,7 @@ use craft_ui::form::{Field, SliderField, SliderFieldLayout};
 use craft_ui::pickers::Select;
 use craft_ui::text::TextField;
 use egui::Ui;
-use materialcraft_engine::core::{Gradient, GradientKey, NodeId, Value};
+use materialcraft_engine::core::{Curve, CurvePoint, Gradient, GradientKey, NodeId, Value};
 use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 use materialcraft_engine::nodes::ParameterDefinition;
 use serde_json::{Value as JsonValue, json};
@@ -33,6 +33,27 @@ const COARSE_SPAN: f64 = 20.0;
 /// command takes.
 fn send<T>(app: &mut MaterialCraftApp, node: NodeId, parameter: &ParameterDefinition, events: &EditEvents<T>, value: impl Fn(&T) -> JsonValue) {
     let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": value(shown)}));
+}
+
+/// The editor's `shown` points (in `level` units) as an engine curve. The editor moves positions only, so each point
+/// keeps the handles, broken-handle flags and lock of the `saved` point it came from: the saved point at the same
+/// position, or, when the edit kept the count (a drag), the one at its index. An added point gets none.
+fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
+    let same_count = saved.points.len() == shown.len();
+    let points = shown
+        .iter()
+        .enumerate()
+        .map(|(index, &[x, y])| {
+            let source = saved
+                .points
+                .iter()
+                .find(|point| point.x * level == x && point.y * level == y)
+                .or_else(|| saved.points.get(index).filter(|_| same_count));
+            let (x, y) = (x / level, y / level);
+            source.map_or_else(|| CurvePoint::new(x, y), |point| CurvePoint { x, y, ..*point })
+        })
+        .collect();
+    Curve { points }
 }
 
 /// A colour of the engine (linear RGBA) as the picker shows it (encoded sRGB).
@@ -142,21 +163,13 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             send(app, node, parameter, &events, |shown| json!(shown));
         }
         Value::Curve(curve) => {
-<<<<<<< HEAD
             let level = CURVE_LEVELS as f32;
             let shape = CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect());
             let events =
                 CurveEditor::new(label, Bind::given(shape)).fields(false).bars(false).levels(CURVE_LEVELS).max_points(CURVE_MAX_POINTS).show(ui).edit.events;
-            // Only the points are sent: the engine derives the handles from them.
             send(app, node, parameter, &events, |shown| {
-                json!(shown.points().unwrap_or_default().iter().map(|[x, y]| [x / level, y / level]).collect::<Vec<_>>())
+                serde_json::to_value(Value::Curve(with_saved_handles(&curve, shown.points().unwrap_or_default(), level))).unwrap_or_default()
             });
-=======
-            ui.label(RichText::new(tr(parameter.label)).color(tokens.text));
-            if let Some(edited_curve) = curve_editor(ui, &format!("curve-{}-{}", node.0, parameter.id), &curve) {
-                set(app, node, parameter.id, typed(&Value::Curve(edited_curve)));
-            }
->>>>>>> e78378a6e8
         }
         Value::Gradient(gradient) => {
             let stops = GradientStops::new(
@@ -198,5 +211,28 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             }
             super::function_card::show(app, ui, node, parameter.id, &function);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Guards against an edit sending bare positions: the file's handles and broken-handle flags would be lost on
+    /// every point, changing the curve's shape on save.
+    #[test]
+    fn a_curve_edit_keeps_the_saved_handles_of_its_points() {
+        let level = CURVE_LEVELS as f32;
+        let handled = |x: f32, y: f32| CurvePoint { left: Some([x - 0.05, y]), right: Some([x + 0.05, y]), left_broken: true, ..CurvePoint::new(x, y) };
+        let saved = Curve { points: vec![handled(0.0, 0.25), handled(0.5, 0.5), handled(1.0, 0.75)] };
+        let shown = |points: &[[f32; 2]]| points.iter().map(|[x, y]| [x * level, y * level]).collect::<Vec<_>>();
+
+        let dragged = with_saved_handles(&saved, &shown(&[[0.0, 0.25], [0.6, 0.4], [1.0, 0.75]]), level);
+        assert!(dragged.points.iter().zip(&saved.points).all(|(edited, saved)| edited.left == saved.left && edited.left_broken));
+        assert!(dragged.points[1].x > saved.points[1].x);
+
+        let added = with_saved_handles(&saved, &shown(&[[0.0, 0.25], [0.25, 0.3], [0.5, 0.5], [1.0, 0.75]]), level);
+        assert!(added.points[1].left.is_none());
+        assert!([0, 2, 3].iter().all(|&index| added.points[index].right.is_some()));
     }
 }

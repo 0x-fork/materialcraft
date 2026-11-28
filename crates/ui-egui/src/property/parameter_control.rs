@@ -8,7 +8,7 @@ use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _,
 use craft_ui::display::{Icon, Text};
 use craft_ui::form::Field;
 use craft_ui::layout_components::Row;
-use craft_ui::menu::{Menu, MenuRow, menu_rows};
+use craft_ui::menu::{Menu, MenuPick, MenuRow, menu_rows};
 use craft_ui::primitives::IconSpec;
 use craft_ui::style::TypeRole;
 use egui::Ui;
@@ -163,25 +163,8 @@ pub(super) fn row(
         Field::new(label.clone())
             .trailing(|ui, _| {
                 if let Some(parameter) = base {
-                    let current = parameter.inheritance(&node.base);
-                    let modes = [
-                        (ParameterInheritance::RelativeToInput, "Relative to input"),
-                        (ParameterInheritance::RelativeToParent, "Relative to parent"),
-                        (ParameterInheritance::Absolute, "Absolute"),
-                    ];
-                    let mode = modes.iter().find(|(mode, _)| *mode == current).map_or("", |(_, label)| *label);
-                    let glyph = match current {
-                        ParameterInheritance::RelativeToInput => "sign-in",
-                        ParameterInheritance::RelativeToParent => "tree-structure",
-                        ParameterInheritance::Absolute => "equals",
-                    };
-                    let name = trf("{label} inheritance: {mode}", &[("label", &parameter.label()), ("mode", &mode)]);
-                    let button = IconButton::new(IconSpec::svg(IconId::new(glyph))).label(name.clone()).tooltip(tr(mode)).show(ui);
-                    let entries: Vec<Entry<ParameterInheritance>> =
-                        modes.iter().map(|(value, label)| Entry::new(*value, tr(label)).checked(*value == current)).collect();
-                    let menu = Menu::new(name).values().opened_by(&button.response, Trigger::Press);
-                    let menu = if inheritance_request { menu.open(Bind::bound(&mut inheritance_menu_open)) } else { menu };
-                    let shown = menu.pick(ui, &entries);
+                    let held = inheritance_request.then_some(&mut inheritance_menu_open);
+                    let shown = inheritance_menu(ui, parameter.label(), parameter.inheritance(&node.base), held);
                     if let Some(value) = shown.picked {
                         inheritance_picked = Some(value);
                     }
@@ -268,7 +251,33 @@ fn edit(app: &mut MaterialCraftApp, node: &Node, descriptor: &ParameterDescripto
     app.run("graph.node.function.edit", json!({"id": node.id, "param": descriptor.id, "base": base.is_some()}));
 }
 
-<<<<<<< HEAD
+/// The inheritance button of the parameter `parameter_label`, showing `current`, and its menu of the three modes.
+/// `held` keeps the menu open while an automation request holds it.
+pub(super) fn inheritance_menu(
+    ui: &mut Ui,
+    parameter_label: &str,
+    current: ParameterInheritance,
+    held: Option<&mut bool>,
+) -> MenuPick<ParameterInheritance> {
+    let modes = [
+        (ParameterInheritance::RelativeToInput, "Relative to input"),
+        (ParameterInheritance::RelativeToParent, "Relative to parent"),
+        (ParameterInheritance::Absolute, "Absolute"),
+    ];
+    let mode = modes.iter().find(|(mode, _)| *mode == current).map_or("", |(_, label)| *label);
+    let glyph = match current {
+        ParameterInheritance::RelativeToInput => "sign-in",
+        ParameterInheritance::RelativeToParent => "tree-structure",
+        ParameterInheritance::Absolute => "equals",
+    };
+    let name = trf("{label} inheritance: {mode}", &[("label", &parameter_label), ("mode", &mode)]);
+    let button = IconButton::new(IconSpec::svg(IconId::new(glyph))).label(name.clone()).tooltip(tr(mode)).show(ui);
+    let entries: Vec<Entry<ParameterInheritance>> = modes.iter().map(|(value, label)| Entry::new(*value, tr(label)).checked(*value == current)).collect();
+    let menu = Menu::new(name).values().opened_by(&button.response, Trigger::Press);
+    let menu = if let Some(open) = held { menu.open(Bind::bound(open)) } else { menu };
+    menu.pick(ui, &entries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,36 +352,4 @@ mod tests {
         assert!(entries(&rows).iter().all(|(action, _)| !matches!(action, Action::Bind(_))));
         assert!(!matches!(&rows[rows.len() - 2], MenuRow::Entry(entry) if entry.is_separator()));
     }
-=======
-fn inheritance(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, parameter: BaseParameter) {
-    if let Some(mode) = inheritance_menu(ui, parameter.label(), parameter.inheritance(&node.base)) {
-        app.run("graph.node.base", json!({"id": node.id, "param": parameter.identifier(), "inheritance": mode}));
-    }
-}
-
-pub(super) fn inheritance_menu(ui: &mut Ui, parameter_label: &str, current: ParameterInheritance) -> Option<ParameterInheritance> {
-    let modes = [
-        (ParameterInheritance::RelativeToInput, "Relative to input"),
-        (ParameterInheritance::RelativeToParent, "Relative to parent"),
-        (ParameterInheritance::Absolute, "Absolute"),
-    ];
-    let label = modes.iter().find(|(mode, _)| *mode == current).map_or("", |(_, label)| *label);
-    let symbol = match current {
-        ParameterInheritance::RelativeToInput => icon::SIGN_IN,
-        ParameterInheritance::RelativeToParent => icon::TREE_STRUCTURE,
-        ParameterInheritance::Absolute => icon::EQUALS,
-    };
-    let mut selected = None;
-    let menu = ui.menu_button(symbol, |ui| {
-        for (mode, label) in modes {
-            if ui.selectable_label(mode == current, tr(label)).clicked() {
-                selected = Some(mode);
-                ui.close();
-            }
-        }
-    });
-    crate::widgets::name(&menu.response, egui::Role::Button, &format!("{parameter_label} inheritance: {label}"));
-    menu.response.on_hover_text(tr(label));
-    selected
->>>>>>> e78378a6e8
 }

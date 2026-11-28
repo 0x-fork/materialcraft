@@ -143,7 +143,7 @@ fn library_render(library: &Arc<NodeLibrary>, key: &LibraryThumb, side: u32, can
     match key {
         LibraryThumb::Node(id) => render_native(id, side),
         LibraryThumb::Graph { package, graph } => {
-            NodeLibrary::preview_cancellable(library, package, graph, side, cancel.flag()).map(|image| image.resize(side, side, true).to_rgba8_display())
+            NodeLibrary::preview_cancellable(library, package, graph, side, cancel.flag()).map(|image| crate::graph_pixels::rgba8(&image.resize(side, side, true), true))
         }
     }
 }
@@ -311,9 +311,5 @@ fn render_native(id: &str, side: u32) -> Option<Vec<u8>> {
     };
 
     let images = (def.cook)(&ctx).ok()?;
-<<<<<<< HEAD
-    Some(images.first()?.resize(side, side, true).to_rgba8_display())
-=======
-    Some(crate::graph_pixels::rgba8(&images.first()?.resize(LIBRARY_PREVIEW_SIZE, LIBRARY_PREVIEW_SIZE, true), true))
->>>>>>> e78378a6e8
+    Some(crate::graph_pixels::rgba8(&images.first()?.resize(side, side, true), true))
 }

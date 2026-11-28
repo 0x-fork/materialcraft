@@ -188,39 +188,3 @@ pub(super) fn reset_selected(app: &mut MaterialCraftApp) {
         app.run("view.3d.resetCamera", json!({"properties": true}));
     }
 }
-<<<<<<< HEAD
-=======
-
-/// The keys of the view, while the pointer is over it and nothing else has the keyboard
-fn keys(app: &mut MaterialCraftApp, ui: &Ui, response: &Response) {
-    if !response.hovered() || crate::framework::widget_has_keyboard(ui.ctx()) || crate::shell::modality::Modality::capture(app, ui.ctx()).is_blocked() {
-        return;
-    }
-
-    let pressed = |modifiers: Modifiers, key: Key| ui.input(|input| input.modifiers.matches_exact(modifiers) && input.key_pressed(key));
-    if pressed(Modifiers::NONE, Key::F) {
-        super::frame_view(app);
-    }
-    if pressed(Modifiers::NONE, Key::R) {
-        app.run("view.3d.resetCamera", json!({}));
-    }
-    if pressed(Modifiers::SHIFT, Key::R) {
-        reset_selected(app);
-    }
-    if pressed(Modifiers::ALT, Key::S) {
-        super::output::save_render(app);
-    }
-    if pressed(Modifiers::ALT, Key::C) {
-        super::output::copy_render(app, ui.ctx());
-    }
-    if pressed(Modifiers::NONE, Key::C) {
-        app.view3d.tool = Tool::Camera;
-    }
-    if pressed(Modifiers::NONE, Key::L) {
-        app.view3d.tool = Tool::Light;
-    }
-    if ui.input(|input| input.modifiers.is_none()) && crate::framework::escape_pressed(ui.ctx()) {
-        app.view3d.selected = false;
-    }
-}
->>>>>>> e78378a6e8

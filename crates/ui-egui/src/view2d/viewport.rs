@@ -212,7 +212,6 @@ fn stretch_for(physical: [f32; 3], pixels: [u32; 2]) -> f32 {
     if stretch.is_finite() { stretch.clamp(1.0 / MAX_PHYSICAL_STRETCH, MAX_PHYSICAL_STRETCH) } else { 1.0 }
 }
 
-<<<<<<< HEAD
 /// The color sampler: while the Information panel is open the primary button places it on the image, and the pointer
 /// over the image is the pixel the readout shows. It keeps nothing between passes; the app reads what it picked.
 struct SamplerTool {
@@ -227,12 +226,6 @@ struct SamplerTool {
 impl SamplerTool {
     fn fraction(&self, at: Pos2, cx: &ToolContext<'_>) -> Option<[f32; 2]> {
         fraction_under(at, tile(&cx.space()?.view, self.size), self.tiled)
-=======
-/// Space toggles tiling, F fits the image and C, R, G, B and A pick the channels, while the pointer is over the image
-fn keys(app: &mut MaterialCraftApp, ui: &Ui, response: &Response) {
-    if !response.hovered() || crate::framework::widget_has_keyboard(ui.ctx()) || crate::shell::modality::Modality::capture(app, ui.ctx()).is_blocked() {
-        return;
->>>>>>> e78378a6e8
     }
 
     fn pick(&mut self, pointer: &ToolPointer, cx: &ToolContext<'_>) {
