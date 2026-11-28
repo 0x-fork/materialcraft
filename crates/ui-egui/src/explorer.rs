@@ -1,16 +1,21 @@
 //! The package tree, its graphs, inputs, outputs and resources
 
+use craft_behavior::IconId;
+use craft_theme::ControlSize;
+use craft_ui::{
+    buttons::IconButton,
+    contract::{Gap, Props as _, Show as _, ShowContainer as _},
+    layout_components::Row,
+    primitives::IconSpec,
+};
 use egui::Ui;
 
 mod actions;
 mod context_menu;
 mod explorer_menu_state;
-pub(crate) mod explorer_row;
 mod explorer_state;
 mod explorer_target;
 mod explorer_tree;
-mod tree_row;
-use egui_phosphor::regular as icon;
 pub use explorer_state::ExplorerState;
 pub use explorer_target::ExplorerTarget;
 use serde_json::json;
@@ -18,86 +23,83 @@ use serde_json::json;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
+/// Inspects the graph in the Properties panel.
+fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::GraphTarget) {
+    app.inspected_graph = Some(target);
+    app.inspected_folder = None;
+    app.ui.dock.focus(crate::docking::Panel::Properties);
+}
+
+/// Inspects the folder in the Properties panel.
+fn inspect_folder(app: &mut MaterialCraftApp, target: (u64, String)) {
+    app.inspected_folder = Some(target);
+    app.inspected_graph = None;
+    app.ui.dock.focus(crate::docking::Panel::Properties);
+}
+
 /// Selects the row as a click does.
-#[allow(dead_code)] // P3(panels-w4): pn.A38
 pub(crate) fn select(app: &mut MaterialCraftApp, target: ExplorerTarget) {
-    let _ = (app, target);
-    todo!("pn.A38")
+    match &target {
+        ExplorerTarget::Graph { document, index } => inspect_graph(app, materialcraft_engine::GraphTarget { document: *document, graph: *index }),
+        ExplorerTarget::Folder { document, path } => inspect_folder(app, (*document, path.clone())),
+        _ => {}
+    }
+    app.ui.explorer.selected = Some(target);
 }
 
 /// True when the target is in the open package.
-#[allow(dead_code)] // P3(panels-w4): pn.A39
 pub(crate) fn exists(app: &MaterialCraftApp, target: &ExplorerTarget) -> bool {
-    let _ = (app, target);
-    todo!("pn.A39")
+    app.session.package(target.document()).is_ok_and(|package| match target {
+        ExplorerTarget::Folder { path, .. } => package.folder_paths().contains(path),
+        _ => target.name(package).is_some(),
+    })
 }
 
 /// Runs a row-menu command on the target, refusing one the row does not offer; no `egui::Context`. It refuses
 /// `graph.rename` and `folder.rename` with a message that points to `ui.explorer.rename`.
-#[allow(dead_code)] // P3(panels-w4): pn.A40
 pub(crate) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command: &str) -> Result<(), String> {
-    let _ = (app, target, command);
-    todo!("pn.A40")
+    if matches!(command, "graph.rename" | "folder.rename") {
+        return Err("rename is typed in place: use ui.explorer.rename".to_string());
+    }
+    if !context_menu::offers(&target, command) {
+        return Err(format!("the row does not offer {command}"));
+    }
+    actions::invoke(app, target, command);
+    Ok(())
+}
+
+/// The toolbar: each button fires the registered command the menus run.
+fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
+    let has_package = app.session.has_package();
+    Row::new().gap(Gap::Tight).show(ui, |ui, _| {
+        for (icon, command, tip, needs_package) in [
+            ("new_file", "ui.newGraph", "New graph...", false),
+            ("folder_open", "file.open", "Open package...", false),
+            ("save", "file.save", "Save package", true),
+            ("export", "ui.export", "Export outputs...", true),
+            ("image", "file.importBitmap", "Import bitmap...", true),
+        ] {
+            IconButton::command(IconSpec::svg(IconId::new(icon)), command)
+
+                .tooltip(tr(tip))
+                .size(ControlSize::Sm)
+                .enabled(!needs_package || has_package)
+                .show(ui);
+        }
+    });
 }
 
 /// Draw open packages and dispatch selection, resource and context-menu actions.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        if crate::widgets::icon_button(ui, icon::FILE_PLUS, tr("New graph..."), false, 22.0).clicked() {
-            crate::menus::invoke(app, ui.ctx(), "ui.newGraph");
-        }
-        if crate::widgets::icon_button(ui, icon::FOLDER_OPEN, tr("Open package..."), false, 22.0).clicked() {
-            crate::menus::invoke(app, ui.ctx(), "file.open");
-        }
-        ui.add_enabled_ui(app.session.has_package(), |ui| {
-            if crate::widgets::icon_button(ui, icon::FLOPPY_DISK, tr("Save package"), false, 22.0).clicked() {
-                crate::menus::invoke(app, ui.ctx(), "file.save");
-            }
-            if crate::widgets::icon_button(ui, icon::EXPORT, tr("Export outputs..."), false, 22.0).clicked() {
-                crate::export::open(app, crate::export::ExportTab::FromGraph);
-            }
-            if crate::widgets::icon_button(ui, icon::IMAGE, tr("Import bitmap..."), false, 22.0).clicked() {
-                crate::windows::import_resource(app, false);
-            }
-        });
-    });
-    ui.add_space(2.0);
-    let context = ui.ctx().clone();
-    let mut tree = explorer_tree::ExplorerTree {
-        session: &app.session,
-        state: &mut app.ui.explorer,
-        action: None,
-        opened_node: None,
-        assignment: None,
-        movement: None,
-        inspected_graph: None,
-        inspected_folder: None,
-    };
-    let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        for (document, package, path, modified) in tree.session.open_packages() {
-            ui.push_id(document, |ui| tree.package(ui, document, package, path, modified));
-        }
-    });
-    tree.state.hovered = ui.rect_contains_pointer(scroll.inner_rect);
-    let action = tree.action;
-    let opened_node = tree.opened_node;
-    let assignment = tree.assignment;
-    let movement = tree.movement;
-    let inspected_folder = tree.inspected_folder;
-    if let Some(target) = tree.inspected_graph {
-        crate::properties::GraphPropertyDraft::commit(app);
-        app.inspected_graph = Some(target);
-        app.inspected_folder = None;
-        app.ui.dock.focus(crate::docking::Panel::Properties);
+    toolbar(app, ui);
+    let output = explorer_tree::show(app, ui);
+    if let Some(target) = output.inspected_graph {
+        inspect_graph(app, target);
     }
-    if let Some(target) = inspected_folder {
-        crate::properties::GraphPropertyDraft::commit(app);
-        app.inspected_folder = Some(target);
-        app.inspected_graph = None;
-        app.ui.dock.focus(crate::docking::Panel::Properties);
+    if let Some(target) = output.inspected_folder {
+        inspect_folder(app, target);
     }
-    if let Some((document, index, node)) = opened_node {
+    if let Some((document, index, node)) = output.opened_node {
         if !actions::activate(app, document) {
             return;
         }
@@ -107,7 +109,6 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
 
         app.pattern_editor = None;
-        crate::properties::GraphPropertyDraft::commit(app);
         app.inspected_graph = None;
         app.inspected_folder = None;
         app.function_editor = None;
@@ -118,54 +119,101 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.run("view.2d", json!({"node": node.0}));
         app.ui.dock.focus(crate::docking::Panel::View2d);
     }
-    if let Some(parameters) = assignment {
-        app.run("view.3d.assign", parameters);
-    }
-    if let Some((target, parent)) = movement
+    if let Some((target, parent)) = output.movement
         && actions::activate(app, target.document())
     {
         let mut parameters = target.parameters();
         parameters["parent"] = json!(parent);
         app.run("explorer.move", parameters);
     }
-    if let Some((target, command)) = action {
+    if let Some((target, name)) = output.renamed {
+        actions::rename(app, &target, &name);
+    }
+    if let Some((target, command)) = output.action {
         if command == "activate" {
             actions::activate(app, target.document());
         } else {
-            actions::invoke(app, &context, target, command);
+            actions::invoke(app, target, command);
         }
     }
 }
 
-/// Enter opens, F2 renames and Delete removes the selected graph or folder while the pointer is
-/// over the Explorer; elsewhere those keys keep their graph shortcuts. True when a key was used
-pub(crate) fn shortcuts(app: &mut MaterialCraftApp, ctx: &egui::Context) -> bool {
-    if !app.ui.dock.is_visible(crate::docking::Panel::Explorer) || !app.ui.explorer.hovered || app.ui.explorer.rename.is_some() {
-        return false;
+#[cfg(test)]
+mod tests {
+    use crate::{MaterialCraftApp, UiState};
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{By, Queryable as _};
+    use serde_json::json;
+
+    /// The Explorer's row of the graph named `name`.
+    fn row(name: &str) -> By<'_> {
+        By::new().role(Role::TreeItem).label(name)
     }
 
-    let Some(target) = app.ui.explorer.selected.clone() else { return false };
-    let command = match &target {
-        ExplorerTarget::Graph { .. } => [(egui::Key::Enter, "graph.open"), (egui::Key::F2, "graph.rename"), (egui::Key::Delete, "graph.delete")]
-            .into_iter()
-            .find(|(key, _)| pressed(ctx, *key)),
-        ExplorerTarget::Folder { .. } if !target.is_resources_root() => {
-            [(egui::Key::F2, "folder.rename"), (egui::Key::Delete, "folder.remove")].into_iter().find(|(key, _)| pressed(ctx, *key))
+    /// Enter, F2 and Delete act on the selected graph once the Explorer's list has focus, through the whole app's key routing.
+    #[test]
+    fn explorer_keys_act_on_its_selection_while_the_list_has_focus() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        app.run("file.new", json!({"folder": "", "kind": "material", "name": "Second", "template": "empty"})).unwrap();
+        let first = app.session.pkg.graphs[0].name.clone();
+        let count = app.session.pkg.graphs.len();
+        assert_ne!(app.session.graph, 0, "the new graph is the open one");
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+        harness.run();
+        let fields = |harness: &egui_kittest::Harness<'_, MaterialCraftApp>| harness.query_all(By::new().role(Role::TextInput)).count();
+
+        harness.get(row(&first)).click();
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(harness.state().session.graph, 0, "Enter opens the selected graph");
+
+        let before = fields(&harness);
+        harness.key_press(egui::Key::F2);
+        harness.run();
+        assert!(fields(&harness) > before, "F2 opens the in-place rename editor");
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(fields(&harness), before, "Escape cancels it");
+        assert_eq!(harness.state().session.pkg.graphs[0].name, first);
+
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete removes the selected graph");
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        harness.run();
+        assert_eq!(harness.state().session.pkg.graphs.len(), count, "Ctrl+Z restores it");
+
+        // A press away from the Explorer takes the list's focus; the keys then belong to the rest of the app.
+        let pos = egui::pos2(1150.0, 700.0);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
         }
-        _ => None,
-    };
-    let Some((key, command)) = command else { return false };
-    ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
-    actions::invoke(app, ctx, target, command);
-    true
-}
+        harness.run();
+        let before = fields(&harness);
+        harness.key_press(egui::Key::F2);
+        harness.run();
+        assert_eq!(fields(&harness), before, "F2 away from the Explorer does not rename its row");
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(harness.state().session.pkg.graphs.len(), count, "Delete away from the Explorer keeps its graph");
 
-/// Match an unmodified Explorer shortcut key.
-fn pressed(ctx: &egui::Context, key: egui::Key) -> bool {
-    ctx.input(|input| input.modifiers.is_none() && input.key_pressed(key))
-}
+        harness.get(row(&first)).hover();
+        harness.run();
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete over the Explorer removes the selection without focus");
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        harness.run();
+        assert_eq!(harness.state().session.pkg.graphs.len(), count, "Ctrl+Z restores it again");
 
-/// Draw the pending Explorer rename dialog.
-pub(crate) fn dialogs(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    actions::rename_dialog(app, ctx);
+        harness.state_mut().ui.dock.close(crate::docking::Panel::Explorer);
+        harness.run();
+        harness.key_press(egui::Key::Delete);
+        harness.run();
+        assert_eq!(harness.state().session.pkg.graphs.len(), count, "a closed Explorer deletes nothing");
+    }
 }
