@@ -82,6 +82,8 @@ fn space_tab_and_double_click_open_the_search_and_enter_adds() {
         frames.run(vec![press(key)], Modifiers::NONE);
         let opened = search(&frames).unwrap_or_else(|| panic!("{key:?} opens the search"));
         assert_eq!(opened.wire, None);
+        // The search's field takes the focus in the pass after it opens; Escape there closes it.
+        frames.run(Vec::new(), Modifiers::NONE);
         frames.run(vec![press(Key::Escape)], Modifiers::NONE);
         assert!(search(&frames).is_none(), "Escape closes it");
     }
