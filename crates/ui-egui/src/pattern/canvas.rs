@@ -63,61 +63,14 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let present: std::collections::BTreeSet<_> = graph.nodes.iter().map(|node| node.id).collect();
         editor.selection.retain(|id| present.contains(id));
     }
-<<<<<<< HEAD
     canvas(app, &mut editor, ui);
-=======
-    let Some(PatternCanvas { geometry, response, camera, frames, comments, pins }) = paint(app, &mut editor, ui) else { return };
-
-    app.ui.frame_all = false;
-    geometry.publish(&mut app.graph, response.rect);
-    app.graph.frames = frames.iter().map(|frame| (frame.id, frame.rect)).collect();
-    app.graph.comments = comments.clone();
-    app.graph.pins = pins.clone();
-    let on_annotation = ui
-        .input(|input| input.pointer.hover_pos())
-        .is_some_and(|pointer| frames.iter().any(|frame| frame.contains(pointer)) || comments.iter().chain(&pins).any(|(_, rect)| rect.contains(pointer)));
-    super::input::handle(app, &mut editor, ui, &response, &camera, on_annotation);
-    if editor.drag.is_none() {
-        crate::graph::annotation_input::handle(app, ui, &camera, &frames, &comments, &pins);
-        if app.session.annotation_selection.is_some() {
-            editor.selection.clear();
-            editor.selected_wires.clear();
-        }
-    }
-    if let Some(PatternDrag::Wire { node, slot }) = editor.drag
-        && let Some(source) = app.graph.ports.iter().find(|port| {
-            port.node.0 == u64::from(node)
-                && port.output == slot.is_some()
-                && slot.is_none_or(|slot| port.port == format!("output{slot}") || slot == 0 && port.port == "output")
-        })
-        && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
-    {
-        let points = if slot.is_some() { geometry::wire(source.pos, pointer) } else { geometry::wire(pointer, source.pos) };
-        ui.painter_at(response.rect).add(egui::epaint::CubicBezierShape::from_points_stroke(points, false, Color32::TRANSPARENT, Stroke::new(2.0, PORT_COLOR)));
-    }
-    crate::graph::canvas_focus::context_menu(&response, |ui| super::context_menu::show(app, &mut editor, ui));
-    crate::graph::canvas_focus::settle(app, ui, false);
->>>>>>> e78378a6e8
     editor.inspected_node = crate::graph::node_selection::inspected(&editor.selection, editor.inspected_node);
     app.pattern_editor = Some(editor);
 }
 
-<<<<<<< HEAD
 fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     // A copy, so the kinds borrow the graph while the pass's events edit the session.
     let Some(graph) = editor.current(app).cloned() else { return };
-=======
-fn paint(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) -> Option<PatternCanvas> {
-    let size = ui.available_size().max(vec2(100.0, 100.0));
-    let (bounds, response) = crate::graph::canvas_focus::allocate(app, ui, size);
-    app.graph.view = bounds;
-    let graph = editor.current(app)?;
-    let selected: std::collections::BTreeSet<_> = editor.selection.iter().copied().collect();
-    let mut geometry = CanvasGeometry::default();
-    crate::widgets::name(&response, egui::Role::Canvas, "FX-Map graph");
-    let painter = ui.painter_at(bounds);
-    painter.rect_filled(bounds, 0.0, Color32::from_rgb(0x26, 0x28, 0x2c));
->>>>>>> e78378a6e8
     let snap = app.ui.prefs.snap_to_grid;
     let pixels_per_point = ui.ctx().pixels_per_point();
 

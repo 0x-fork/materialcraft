@@ -156,12 +156,7 @@ fn size(s: &mut Session, p: &J) -> Result<J> {
         (Graph::parent_size_log2(w), Graph::parent_size_log2(u64p(p, "height").unwrap_or(w)))
     };
 
-<<<<<<< HEAD
-    let (w, h) = (w.clamp(MIN_SIZE_LOG2, MAX_SIZE_LOG2), h.clamp(MIN_SIZE_LOG2, MAX_SIZE_LOG2));
     target.edit_merged(s, &format!("graph.size:{}:{}", target.document, target.graph), "Graph size", |package| {
-=======
-    target.edit(s, "Graph size", |package| {
->>>>>>> e78378a6e8
         package.graph_mut(target.graph)?.size = [w, h];
         Ok(json!({"width": 1u32 << w, "height": 1u32 << h}))
     })

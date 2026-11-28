@@ -27,8 +27,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, owner: materialcraft
             (18, "Offset gradation"),
         ],
         "blendingmode" => &[(0, "Add"), (1, "Blend"), (2, "Max")],
-<<<<<<< HEAD
-        "imagefiltering" => &[(0, "Nearest"), (1, "Bilinear")],
+        "imagefiltering" => &[(0, "Bilinear with mipmaps"), (1, "Bilinear"), (2, "Nearest")],
         _ => {
             let events = crate::value_editor::show(ui, value);
             let _ = crate::edit_commit::send(
@@ -38,18 +37,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, owner: materialcraft
                 |v| serde_json::json!({"id":owner.0,"edit":materialcraft_engine::PatternEdit::Value{id:node,parameter:parameter.into(),value:Some(v.clone())},"merge":true}),
             );
             return;
-=======
-        "imagefiltering" => &[(0, "Bilinear with mipmaps"), (1, "Bilinear"), (2, "Nearest")],
-        _ => return crate::value_editor::show(ui, value),
-    };
-
-    let Some(mut index) = value.as_i32() else { return false };
-    let previous = index;
-    let label = options.iter().find(|(id, _)| *id == index).map_or("Custom", |(_, label)| *label);
-    egui::ComboBox::from_id_salt(name).selected_text(label).show_ui(ui, |ui| {
-        for (id, label) in options {
-            ui.selectable_value(&mut index, *id, *label);
->>>>>>> e78378a6e8
         }
     };
     if let Some(current) = value.as_i32() {

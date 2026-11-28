@@ -1,5 +1,4 @@
 use super::{input::input_editor, section};
-<<<<<<< HEAD
 use crate::edit_commit;
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::{EditEvent, IconId, Selection};
@@ -15,13 +14,7 @@ use craft_ui::style::TypeRole;
 use craft_ui::text::TextField;
 use egui::Ui;
 use materialcraft_engine::GraphTarget;
-use materialcraft_engine::core::{ExposedParameter, Graph, NodeId, OutputFormat, Value};
-=======
-use crate::{MaterialCraftApp, i18n::tr, theme::Tokens};
-use egui::{RichText, Ui};
-use egui_phosphor::regular as icon;
-use materialcraft_engine::core::{Graph, MAX_SIZE_LOG2, MIN_SIZE_LOG2, OutputFormat, Resource, Value};
->>>>>>> e78378a6e8
+use materialcraft_engine::core::{ExposedParameter, Graph, MAX_SIZE_LOG2, MIN_SIZE_LOG2, NodeId, OutputFormat, ParameterInheritance, Value};
 use serde_json::{Value as JsonValue, json};
 
 /// The command parameters for `target`: every graph command carries the document and graph it edits.
@@ -36,6 +29,7 @@ fn params(target: GraphTarget, mut parameters: JsonValue) -> JsonValue {
 struct Snapshot {
     size: [u32; 2],
     seed: f64,
+    seed_mode: ParameterInheritance,
     format: OutputFormat,
     /// The exposed inputs in first-appearance group order, each with its current value.
     exposed: Vec<(ExposedParameter, Value)>,
@@ -45,64 +39,8 @@ struct Snapshot {
     images: Vec<(String, Option<String>)>,
 }
 
-<<<<<<< HEAD
 impl Snapshot {
     fn of(graph: &Graph) -> Snapshot {
-=======
-    let mut commands = Vec::new();
-    let mut emit = |id: &'static str, mut parameters: JsonValue| {
-        parameters["document"] = serde_json::json!(target.document);
-        parameters["graph"] = serde_json::json!(target.graph);
-        commands.push((id, parameters));
-    };
-    if graph.function.is_some() {
-        return;
-    }
-
-    section(ui, "graph-base", tr("Base parameters"), |ui| {
-        for (axis, label) in [(0usize, "Width"), (1, "Height")] {
-            let exponent = graph.size[axis].min(MAX_SIZE_LOG2);
-            let mut value = exponent as f32;
-            let range = MIN_SIZE_LOG2 as f32..=MAX_SIZE_LOG2 as f32;
-            if crate::widgets::slider(ui, &format!("{}  {} px", tr(label), 1u32 << exponent), &mut value, range, 0).changed() {
-                let mut edited = graph.size;
-                edited[axis] = value.round() as u32;
-                emit("graph.size", json!({"log2": edited}));
-            }
-        }
-        crate::widgets::combo(ui, tr("Output format"), tr(graph.format.label()), |ui| {
-            for (format, key) in [(OutputFormat::U8, "u8"), (OutputFormat::U16, "u16"), (OutputFormat::F16, "f16"), (OutputFormat::F32, "f32")] {
-                if ui.selectable_label(graph.format == format, tr(format.label())).clicked() {
-                    emit("graph.format", json!({"format": key}));
-                }
-            }
-        });
-        ui.horizontal(|ui| {
-            if let Some(mode) = super::parameter_control::inheritance_menu(ui, tr("Random seed"), graph.seed_mode) {
-                emit("graph.seed", json!({"inheritance": mode}));
-            }
-            ui.vertical(|ui| {
-                let mut seed = graph.seed as f32;
-                if crate::widgets::slider(ui, tr("Random seed"), &mut seed, 0.0..=1000.0, 0).changed() {
-                    emit("graph.seed", json!({"seed": seed.round() as i64}));
-                }
-            });
-        });
-    });
-    if target != materialcraft_engine::GraphTarget::active(&app.session) {
-        for (id, parameters) in commands {
-            app.run(id, parameters);
-        }
-        return;
-    }
-
-    section(ui, "graph-inputs", tr("Input parameters"), |ui| {
-        if graph.exposed.is_empty() {
-            ui.label(RichText::new(tr("Right-click a node parameter > Expose as graph input")).size(11.0).color(tokens.text_dim));
-        } else {
-            presets_bar(ui, graph, &mut emit);
-        }
->>>>>>> e78378a6e8
         let mut groups: Vec<&str> = Vec::new();
         for exposed in &graph.exposed {
             if !groups.contains(&exposed.group.as_str()) {
@@ -131,6 +69,7 @@ impl Snapshot {
         Snapshot {
             size: graph.size,
             seed: graph.seed as f64,
+            seed_mode: graph.seed_mode,
             format: graph.format,
             exposed,
             presets: graph.presets.iter().map(|preset| preset.name.clone()).collect(),
@@ -214,8 +153,11 @@ fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
     let current = formats.iter().find(|(format, _)| *format == graph.format).map_or("u8", |(_, key)| *key);
     section(ui, "graph-base", tr("Base parameters"), |ui| {
         for (axis, label) in [(0usize, "Width"), (1, "Height")] {
-            let caption = format!("{}  {} px", tr(label), 1u32 << size[axis]);
-            let events = SliderField::new(caption, Bind::given(f64::from(size[axis])), 4.0..=13.0).step(1.0).typed_decimals(0).show(ui).edit.events;
+            // A size read from a file may lie past the slider's end; it shows at the end
+            let exponent = size[axis].min(MAX_SIZE_LOG2);
+            let caption = format!("{}  {} px", tr(label), 1u32 << exponent);
+            let range = f64::from(MIN_SIZE_LOG2)..=f64::from(MAX_SIZE_LOG2);
+            let events = SliderField::new(caption, Bind::given(f64::from(exponent)), range).step(1.0).typed_decimals(0).show(ui).edit.events;
             let _ = edit_commit::send(app, &events, "graph.size", |value| {
                 let mut edited = size;
                 edited[axis] = value.round() as u32;
@@ -224,8 +166,14 @@ fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
         }
         let events = Select::new(tr("Output format"), Bind::given(current), &entries).show(ui).events;
         let _ = edit_commit::send(app, &events, "graph.format", |format| params(target, json!({"format": format})));
-        let events = SliderField::new(tr("Random seed"), Bind::given(seed), 0.0..=1000.0).step(1.0).typed_decimals(0).show(ui).edit.events;
-        let _ = edit_commit::send(app, &events, "graph.seed", |value| params(target, json!({"seed": value.round() as i64})));
+        Row::new().show(ui, |ui, _| {
+            let (mode, _) = super::parameter_control::inheritance_menu(ui, tr("Random seed"), graph.seed_mode, None);
+            if let Some(mode) = mode {
+                app.run("graph.seed", params(target, json!({"inheritance": mode})));
+            }
+            let events = SliderField::new(tr("Random seed"), Bind::given(seed), 0.0..=1000.0).step(1.0).typed_decimals(0).show(ui).edit.events;
+            let _ = edit_commit::send(app, &events, "graph.seed", |value| params(target, json!({"seed": value.round() as i64})));
+        });
     });
 }
 
