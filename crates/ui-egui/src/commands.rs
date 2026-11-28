@@ -80,6 +80,17 @@ const MENU_ONLY: &[(&str, &str)] = &[
     ("ui.pattern.add", "Add node"),
 ];
 
+/// The Explorer's own row commands, which run on the row their `explorer` parameter names.
+const EXPLORER_ONLY: &[(&str, &str)] = &[
+    (menus::EXPLORER_COMPUTE, "Compute outputs"),
+    (menus::EXPLORER_SHOW_IN_FOLDER, "Show in folder..."),
+    (menus::EXPLORER_OPEN_DEPENDENCIES, "Open dependencies"),
+    (menus::EXPLORER_VIEW_OUTPUTS, "View outputs in 3D view"),
+    (menus::EXPLORER_EXPORT_OUTPUTS, "Export outputs..."),
+    (menus::EXPLORER_EXPORT_MATERIAL, "Export material..."),
+    (menus::EXPLORER_UNAVAILABLE, "Not available yet"),
+];
+
 /// Annotation commands the toolbar and menus run with the parameters of the moment; the bare id answers every one.
 const ANNOTATIONS: &[(&str, &str)] =
     &[("graph.frame.add", "Add frame around the selection"), ("graph.comment.add", "Add comment"), ("graph.pin.add", "Add navigation pin")];
@@ -106,7 +117,7 @@ const VIEW_KEYS: &[(CommandScope, &str, &str, &str)] = &[
 /// The toolbar's commands and the icon each shows.
 const ICONS: &[(&str, &str)] = &[
     ("ui.newGraph", "new_file"),
-    // PLAN: the sheet names `open`, which the catalogue gives an external-link arrow; File > Open shows `folder_open`.
+    // The catalogue's `open` is an external-link arrow; File > Open shows a folder.
     ("file.open", "folder_open"),
     ("file.save", "save"),
     ("edit.undo", "undo"),
@@ -159,7 +170,7 @@ fn quick_nodes() -> Vec<(&'static str, &'static str)> {
 /// Recent packages rows and the node keys. `generation` is the session's `library_generation()`, so the catalog's
 /// moves when the library's node entries change and the board rebuilds its keymap then.
 pub(crate) fn catalog(platform: Platform, library: &NodeLibrary, generation: u64) -> AppCatalog {
-    // PLAN: the defaults are one table on every platform (`Ctrl` in a shortcut text is Command on macOS through the
+    // The defaults are one table on every platform (`Ctrl` in a shortcut text is Command on macOS through the
     // keymap's effective modifiers), so `platform` chooses nothing here; the board builds the keymap per platform.
     let _ = platform;
     let (app, graph) = (Scope::app(), scope(GRAPH_SCOPE));
@@ -184,7 +195,7 @@ pub(crate) fn catalog(platform: Platform, library: &NodeLibrary, generation: u64
     for (id, label) in MENU_ONLY {
         defs.push(def(CommandRef::new(*id), label, &graph, None));
     }
-    for (id, label) in ANNOTATIONS {
+    for (id, label) in ANNOTATIONS.iter().chain(EXPLORER_ONLY) {
         defs.push(def(CommandRef::new(*id), label, &app, None));
     }
     for (home, id, label, chord) in VIEW_KEYS {
@@ -263,6 +274,15 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
         return true;
     }
 
+    if let Some(target) = crate::explorer::row_target(&command.params) {
+        return explorer_enabled(app, &target, id);
+    }
+
+    // The Explorer's own commands run only on the row their menu names
+    if id.starts_with("ui.explorer.") {
+        return false;
+    }
+
     let param = |name: &str| command.params.get(name).and_then(Value::as_str);
     match id {
         "ui.graph.nodeSearch" if param("via").is_some() => app.ui.prefs.tab_opens_node_search && menus::enabled_with(app, id, &command.params),
@@ -276,6 +296,29 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
             }
         }
         _ => menus::enabled_with(app, id, &command.params),
+    }
+}
+
+/// Whether the row `id` of `target`'s Explorer menu can run now: paste needs the Explorer clipboard, reload and
+/// show-in-folder a package file on disk, open-dependencies a linked package file, and the output rows a material
+/// graph (for a package, one of its graphs).
+fn explorer_enabled(app: &MaterialCraftApp, target: &crate::explorer::ExplorerTarget, id: &str) -> bool {
+    let session = &app.session;
+    let package = session.package(target.document()).ok();
+    match id {
+        menus::EXPLORER_UNAVAILABLE => false,
+        "explorer.paste" => package.is_some() && session.explorer_clipboard.is_some(),
+        "file.reload" | menus::EXPLORER_SHOW_IN_FOLDER => {
+            session.open_packages().into_iter().any(|(document, _, path, _)| document == target.document() && path.is_some())
+        }
+        menus::EXPLORER_OPEN_DEPENDENCIES => package.is_some_and(|package| package.dependencies.keys().any(|path| crate::explorer::is_package_file(path))),
+        menus::EXPLORER_COMPUTE | menus::EXPLORER_VIEW_OUTPUTS | menus::EXPLORER_EXPORT_OUTPUTS | menus::EXPLORER_EXPORT_MATERIAL => {
+            package.is_some_and(|package| match target {
+                crate::explorer::ExplorerTarget::Graph { index, .. } => package.graphs.get(*index).is_some_and(|graph| graph.function.is_none()),
+                _ => package.graphs.iter().any(|graph| graph.function.is_none()),
+            })
+        }
+        _ => true,
     }
 }
 
@@ -293,17 +336,20 @@ fn checked(app: &MaterialCraftApp, id: &str) -> Option<bool> {
     }
 }
 
-/// Which commands are enabled, checked and shown, for this frame. `into` is edited only when a state differs, so its
-/// revision moves only on a change.
+/// Which commands are enabled, checked and shown, for this frame: the catalog's, and the rows of the Explorer menu of
+/// the selected row (a right-click selects the row its menu opens on). `into` is rebuilt only when a state differs, so
+/// its revision moves only on a change and the rows of a row no longer selected go then.
 pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tracked<CommandStates>) {
     let modality = Modality::capture(app, ctx);
     let now = Now::of(app);
+    let explorer = app.ui.explorer.selected.as_ref().map_or_else(Vec::new, crate::explorer::row_commands);
     let wanted: Vec<(CommandRef, CommandState)> = app
         .catalog
         .defs()
         .iter()
-        .map(|def| {
-            let command = &def.command;
+        .map(|def| &def.command)
+        .chain(&explorer)
+        .map(|command| {
             let state = CommandState::new().enabled(modality.allows(&command.id) && enabled(app, &now, command));
             let state = match checked(app, &command.id) {
                 Some(checked) => state.checked(checked),
@@ -314,6 +360,7 @@ pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tra
         .collect();
     if wanted.iter().any(|(command, state)| into.get(command) != Some(state)) {
         into.edit(|states| {
+            *states = CommandStates::new();
             for (command, state) in wanted {
                 states.set(command, state);
             }

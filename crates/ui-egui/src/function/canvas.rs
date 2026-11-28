@@ -160,7 +160,6 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let annotation = layers.selected;
     let start_view = editor.view;
     let wire_selection = &mut editor.selected_wires;
-    // PLAN: graph-w6 re-exports ge.A1's `graph_zoom` from `state/mod.rs` (`mod graph_camera` is private there).
     let shown = with_env(
         ui,
         |scope| {

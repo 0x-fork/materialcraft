@@ -13,9 +13,6 @@ use super::Subject;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
-/// Width of the browser, when the view is wide enough to keep showing the mesh beside it
-pub(super) const WIDTH: f32 = 176.0;
-
 /// The number of rows of the scene: the mesh, the material, three lights, the camera and the environment.
 const ROWS: usize = 7;
 

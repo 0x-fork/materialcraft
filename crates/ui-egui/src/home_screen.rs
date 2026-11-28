@@ -26,7 +26,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let source = crate::thumbs::TemplateSource;
     let cards: Vec<craft_ui::shell::Template> = crate::template_card::cards().iter().map(crate::template_card::template).collect();
     // The links run the Help menu's commands, so Home and the menu open a page the one way automation also reaches.
-    // PLAN: the framework's Home rail has no group headings, so "Learn" leads the rail's links and "Community" its footer without their headings
+    // "Learn" leads the rail's links and "Community" its footer; the rail shows no group headings
     let [(_, learn), (_, community)] = LINKS;
     let link_rows = |rows: &[(&'static str, &'static str)]| -> Vec<StartLink> {
         rows.iter().map(|&(label, id)| StartLink::command(tr(label), None, CommandRef::new(id))).collect()

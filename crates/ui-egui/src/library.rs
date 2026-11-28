@@ -169,12 +169,16 @@ pub(crate) fn entries(app: &mut MaterialCraftApp) -> Arc<Vec<LibraryEntry>> {
     app.session.library_entries()
 }
 
+/// The grid of library tiles, before its entries and events.
+fn tile_grid<'a>() -> TileGrid<'a, String> {
+    TileGrid::<String>::new(tr("Library entries"))
+}
+
 /// The room the library's panes need: the tree one control wide, the tiles one tile column.
 fn pane_minimums(ui: &Ui) -> (f32, f32) {
     let env = Env::of(ui);
     let control = StyleCx::of_env(ui.ctx(), &env).control().height;
-    // PLAN: `TileGrid` exposes no cell width from its style; the tiles' minimum needs one (framework gap), so it stays one control until it does
-    (control, control)
+    (control, tile_grid().column_width(ui))
 }
 
 /// Draw the shared library tree and search results for the active editor.
@@ -586,8 +590,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let env = Env::of(ui);
     let cx = StyleCx::of_env(&ctx, &env);
     let (nodes, categories) = (cx.token_group::<NodeColors>(), cx.token_group::<CategoryColors>());
-    // PLAN: the side should be the tile style's picture side; `TileGrid` exposes none (framework gap)
-    let request = ThumbRequest::for_cell(cx.control().height * 2.5, ctx.pixels_per_point());
+    let request = ThumbRequest::for_cell(tile_grid().cell_picture_side(ui), ctx.pixels_per_point());
     let pictures =
         Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library, app.session.library_generation()), request };
     let selection =
@@ -632,7 +635,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
         let (add, favorite) = entry_menu(app, ui, &out.response, menu_key.as_deref(), &rows, target);
         (picked.or(add), favorite)
     } else {
-        let out = TileGrid::<String>::new(tr("Library entries"))
+        let out = tile_grid()
             .select(SelectMode::Single)
             .selection(Bind::given(selection))
             .empty(empty)

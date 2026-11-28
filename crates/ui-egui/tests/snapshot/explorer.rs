@@ -176,9 +176,8 @@ fn explorer_folder_properties_and_saved_package_names() {
     settle(&mut harness, 2);
 
     // Saving while a field still has focus must commit its draft
-    // PLAN: the save dialog's answer needs a host seam (`MaterialCraftApp::host` is `pub(crate)`);
-    // shell-w16's harness should take a scripted file service that answers this path. Until then the
-    // chord commits the draft at the command board and `file.saveAs` stands in for the dialog's answer.
+    // The harness cannot answer the save dialog, so the chord commits the draft at the command board and
+    // `file.saveAs` stands in for the dialog's answer.
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
     settle(&mut harness, 4);
     harness.state_mut().run("file.saveAs", json!({"path": directory.join("Folder attributes.sbs")})).unwrap();

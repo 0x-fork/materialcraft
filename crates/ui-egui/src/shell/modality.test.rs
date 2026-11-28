@@ -35,6 +35,14 @@ fn host_modal(ctx: &egui::Context) {
     });
 }
 
+/// The Expose Parameter dialog as the parameter menu opens it, on a blur's intensity.
+fn expose_parameter(app: &mut MaterialCraftApp) {
+    let added = app.run("graph.node.add", serde_json::json!({"def": "blur"}));
+    if let Some(id) = added.and_then(|added| added["id"].as_u64()) {
+        let _ = crate::properties::expose(app, materialcraft_engine::core::NodeId(id), "intensity");
+    }
+}
+
 #[test]
 fn home_and_the_shortcuts_list_leave_input_free() {
     let mut app = app();
@@ -46,9 +54,8 @@ fn home_and_the_shortcuts_list_leave_input_free() {
 #[test]
 fn every_blocking_source_blocks() {
     type Open = fn(&mut MaterialCraftApp);
-    // PLAN: `ExposeParameterDialog::open` is `pub(super)` in `property` (panels-w12), so this module cannot open the
-    // `expose_parameter_dialog` source; its case waits for an opener the tests can reach.
-    let cases: [(&str, Open, Blocker); 9] = [
+    let cases: [(&str, Open, Blocker); 10] = [
+        ("expose parameter", expose_parameter, Blocker::Dialog),
         ("new graph", |app| app.ui.windows.new_graph = true, Blocker::Dialog),
         ("export", |app| app.ui.windows.export = true, Blocker::Dialog),
         ("preferences", |app| app.ui.windows.preferences = true, Blocker::Dialog),

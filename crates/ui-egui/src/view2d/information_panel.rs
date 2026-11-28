@@ -9,7 +9,7 @@ use craft_ui::display::{Divider, Icon, Shade, Text};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::primitives::IconSpec;
 use craft_ui::sections::{HeaderAction, Panel};
-use craft_ui::style::TypeRole;
+use craft_ui::style::{Ink, TypeRole};
 use egui::Ui;
 use serde_json::{Value, json};
 
@@ -60,8 +60,7 @@ fn readout(ui: &mut Ui, readout: &PixelReadout, levels: Option<u32>, sampler: bo
         Stack::new().show(ui, |ui, _| {
             Swatch::new(name, color).read_only(true).tooltip(name).show(ui);
             if sampler {
-                // PLAN: the look reference draws the eyedropper dim; `Icon` has no muted ink or shade prop (framework gap).
-                Icon::new(IconSpec::svg(IconId::new("eyedropper"))).show(ui);
+                Icon::new(IconSpec::svg(IconId::new("eyedropper")).ink(Ink::Muted)).show(ui);
                 let button = IconButton::new(IconSpec::svg(IconId::new("close"))).label(tr("Remove the color sampler")).size(ControlSize::Sm);
                 remove = clicked(&button.show(ui).response);
             }

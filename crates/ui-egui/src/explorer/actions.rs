@@ -79,7 +79,7 @@ pub(super) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command
 }
 
 /// A dependency that is another package file on disk (not a library package or an unsaved one)
-pub(super) fn is_package_file(path: &str) -> bool {
+pub(crate) fn is_package_file(path: &str) -> bool {
     !path.starts_with("sbs://") && !path.starts_with("unsaved:") && !path.is_empty()
 }
 

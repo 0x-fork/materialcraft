@@ -37,7 +37,6 @@ pub(crate) fn activate(app: &mut MaterialCraftApp, target: materialcraft_engine:
         app.session.annotation_selection = None;
         // Also closes the search, which adds to the editor it opened over; the canvas calls this every pass, so only a
         // change of editor closes it.
-        // PLAN: `GraphView::search` is `pub(super)`; this relies on graph-w6's `cancel_drag` keeping `search = None`.
         app.graph.cancel_drag();
     }
     app.graph.annotation_target = target;

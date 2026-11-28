@@ -133,11 +133,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
         let selection = snapshot.outputs.iter().position(|(node, _)| Some(*node) == shown).map_or_else(Selection::default, Selection::single);
         let mut item =
             |index: &usize, _cx: &mut ItemCx<'_, '_, usize>| ListRow::new(snapshot.outputs[*index].1.clone()).icon(IconSpec::svg(IconId::new("sign-out")));
-        let response = List::new(tr("Outputs")).select(SelectMode::Single).selection(Bind::given(selection)).activate(ActivateOn::Click).show_items(
-            ui,
-            &craft_behavior::keyed(order.as_slice(), |index| *index),
-            &mut item,
-        );
+        // The Properties panel scrolls, so the list takes its rows' height (16.3).
+        let response = List::new(tr("Outputs"))
+            .natural_height(true)
+            .select(SelectMode::Single)
+            .selection(Bind::given(selection))
+            .activate(ActivateOn::Click)
+            .show_items(ui, &craft_behavior::keyed(order.as_slice(), |index| *index), &mut item);
         for event in response.events {
             if let CollectionEvent::Activate(index) = event
                 && let Some((node, _)) = snapshot.outputs.get(index)

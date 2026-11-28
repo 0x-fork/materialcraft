@@ -345,8 +345,8 @@ fn clipboard_events_with_nothing_to_copy_or_paste_stay_with_egui() {
 
 #[test]
 fn a_web_copy_press_runs_edit_copy() {
-    // PLAN: `install_runtime` picks the clipboard setting of `InstallSpec` by build target, so a native test sends the
-    // web's press and its Copy event through the native install; the runtime's one-fire rule is shell-w3's trial.
+    // `install_runtime` picks the clipboard setting of `InstallSpec` by build target, so a native test sends the web's
+    // press and its Copy event through the native install; the runtime's one-fire rule has its own trial.
     let mut app = sample_app();
     app.run("edit.selectAll", json!({}));
     let mut harness = harness_of(app);

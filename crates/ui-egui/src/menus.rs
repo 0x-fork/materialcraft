@@ -62,7 +62,8 @@ pub(crate) const EXPLORER_IMPORT: &[Row] =
 pub(crate) const EXPLORER_RESOURCE: &[Row] = &[it(RESOURCE, "Add to graph", "graph.resource.add", None)];
 
 /// Linking keeps a resource outside the package; MaterialCraft only embeds resources so far
-pub(crate) const EXPLORER_LINK: &[Row] = &[sub(PACKAGE, "Link", "Bitmap", "", None), sub(PACKAGE, "Link", "Vector graphics", "", None)];
+pub(crate) const EXPLORER_LINK: &[Row] =
+    &[sub(PACKAGE, "Link", "Bitmap", EXPLORER_UNAVAILABLE, None), sub(PACKAGE, "Link", "Vector graphics", EXPLORER_UNAVAILABLE, None)];
 pub(crate) const EXPLORER_SEND_TO: &[Row] = &[sub(PACKAGE, "Send to", "TextureCraft", "file.sendToTextureCraft", None)];
 /// Explorer actions that wrap engine commands or the operating system: computing every output,
 /// showing the package file and opening the packages it depends on
@@ -72,6 +73,8 @@ pub(crate) const EXPLORER_OPEN_DEPENDENCIES: &str = "ui.explorer.openDependencie
 pub(crate) const EXPLORER_VIEW_OUTPUTS: &str = "ui.explorer.viewOutputs";
 pub(crate) const EXPLORER_EXPORT_OUTPUTS: &str = "ui.explorer.exportOutputs";
 pub(crate) const EXPLORER_EXPORT_MATERIAL: &str = "ui.explorer.exportMaterial";
+/// The command of an Explorer row MaterialCraft does not offer yet: shown, never enabled
+pub(crate) const EXPLORER_UNAVAILABLE: &str = "ui.explorer.unavailable";
 const PACKAGE_PARTS: &[&[Row]] = &[
     EXPLORER_NEW,
     EXPLORER_IMPORT,
@@ -84,7 +87,7 @@ const PACKAGE_PARTS: &[&[Row]] = &[
         it(PACKAGE, "Save a copy as...", "file.saveCopyAs", None),
         sep(PACKAGE),
         it(PACKAGE, "Export material...", "file.exportMaterial", None),
-        it(PACKAGE, "Export with dependencies...", "", None),
+        it(PACKAGE, "Export with dependencies...", EXPLORER_UNAVAILABLE, None),
     ],
     EXPLORER_SEND_TO,
     &[
@@ -95,7 +98,7 @@ const PACKAGE_PARTS: &[&[Row]] = &[
         sep(PACKAGE),
         it(PACKAGE, "Compute outputs", EXPLORER_COMPUTE, None),
         it(PACKAGE, "Show in folder...", EXPLORER_SHOW_IN_FOLDER, None),
-        it(PACKAGE, "Dependency manager...", "", None),
+        it(PACKAGE, "Dependency manager...", EXPLORER_UNAVAILABLE, None),
         it(PACKAGE, "Open dependencies", EXPLORER_OPEN_DEPENDENCIES, None),
     ],
 ];
@@ -267,6 +270,11 @@ pub fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) {
 
 /// Runs the command `id` with `params` that nothing blocks: the app's UI action of that id, else the engine command.
 pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, params: &Value) {
+    if let Some(target) = crate::explorer::row_target(params) {
+        crate::explorer::fired(app, ctx, target, id);
+        return;
+    }
+
     if crate::graph::editor_actions::invoke(app, id) {
         return;
     }
@@ -332,7 +340,6 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
                 return;
             }
 
-            // PLAN: `windows::file_action` (`windows.rs:367`) still takes `ctx`; sh.A7 drops it in shell-w9, so this call has the two-argument form and builds once shell-w9 lands.
             if crate::windows::file_action(app, id) {
                 return;
             }

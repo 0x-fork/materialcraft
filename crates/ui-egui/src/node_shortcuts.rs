@@ -13,7 +13,6 @@ pub(crate) const CATEGORIES: [&str; 2] = ["Atomic nodes", "Graph items"];
 pub(crate) const NODE_ADD: &str = "node.add.";
 
 /// Whether `entry` can have a creation shortcut: an entry of [`CATEGORIES`] that the library provides.
-// PLAN: the Shortcuts page (shell-w11, `preference/shortcuts_page.rs:51`) lists its entries with this rule.
 pub(crate) fn bindable(entry: &LibraryEntry) -> bool {
     entry.missing.is_none() && CATEGORIES.contains(&entry.category.as_str())
 }

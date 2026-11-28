@@ -13,7 +13,6 @@ fn labels(app: &MaterialCraftApp) -> Vec<String> {
     visible(app, &entries, &LibraryTarget::of(app)).into_iter().map(|entry| entry.label.clone()).collect()
 }
 
-// PLAN: the same `Arc` on a hit needs `Session::library_entries` to cache per `library_generation` (its doc says so; its body builds a new `Arc`): shell-w4's pn.A30 change
 #[test]
 fn catalog_hits_share_entries_and_replaced_packages_release_them() {
     let mut app = app();

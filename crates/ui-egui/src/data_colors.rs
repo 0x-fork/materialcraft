@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn viewport_lettering_reads_on_the_viewport_in_every_theme() {
-        // PLAN: `PasteboardColor::DarkGray`'s grey 40, written as its `Rgba` because `DataColor`'s colour is not public
+        // `PasteboardColor::DarkGray`'s grey 40, written as its `Rgba` because `DataColor`'s colour is not public
         let surround = Rgba::rgb(40, 40, 40);
 
         // The runtime carries the root env the hook builds from the prefs; without it every pass reads the default theme.
