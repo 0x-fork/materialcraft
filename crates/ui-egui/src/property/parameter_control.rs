@@ -268,6 +268,7 @@ fn edit(app: &mut MaterialCraftApp, node: &Node, descriptor: &ParameterDescripto
     app.run("graph.node.function.edit", json!({"id": node.id, "param": descriptor.id, "base": base.is_some()}));
 }
 
+<<<<<<< HEAD
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,4 +343,36 @@ mod tests {
         assert!(entries(&rows).iter().all(|(action, _)| !matches!(action, Action::Bind(_))));
         assert!(!matches!(&rows[rows.len() - 2], MenuRow::Entry(entry) if entry.is_separator()));
     }
+=======
+fn inheritance(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, parameter: BaseParameter) {
+    if let Some(mode) = inheritance_menu(ui, parameter.label(), parameter.inheritance(&node.base)) {
+        app.run("graph.node.base", json!({"id": node.id, "param": parameter.identifier(), "inheritance": mode}));
+    }
+}
+
+pub(super) fn inheritance_menu(ui: &mut Ui, parameter_label: &str, current: ParameterInheritance) -> Option<ParameterInheritance> {
+    let modes = [
+        (ParameterInheritance::RelativeToInput, "Relative to input"),
+        (ParameterInheritance::RelativeToParent, "Relative to parent"),
+        (ParameterInheritance::Absolute, "Absolute"),
+    ];
+    let label = modes.iter().find(|(mode, _)| *mode == current).map_or("", |(_, label)| *label);
+    let symbol = match current {
+        ParameterInheritance::RelativeToInput => icon::SIGN_IN,
+        ParameterInheritance::RelativeToParent => icon::TREE_STRUCTURE,
+        ParameterInheritance::Absolute => icon::EQUALS,
+    };
+    let mut selected = None;
+    let menu = ui.menu_button(symbol, |ui| {
+        for (mode, label) in modes {
+            if ui.selectable_label(mode == current, tr(label)).clicked() {
+                selected = Some(mode);
+                ui.close();
+            }
+        }
+    });
+    crate::widgets::name(&menu.response, egui::Role::Button, &format!("{parameter_label} inheritance: {label}"));
+    menu.response.on_hover_text(tr(label));
+    selected
+>>>>>>> e78378a6e8
 }

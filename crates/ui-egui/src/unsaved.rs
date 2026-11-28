@@ -205,6 +205,7 @@ pub(crate) fn perform(app: &mut MaterialCraftApp, action: Guarded) {
     }
 }
 
+<<<<<<< HEAD
 /// The Save / Discard / Cancel question for the package the held action asks about
 pub fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let Some(pending) = &app.unsaved else { return };
@@ -215,6 +216,35 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     if document != app.session.document_id && !activate(app, document) {
         app.unsaved = None;
         app.pending_load = None;
+=======
+/// The root window was asked to close: whether unsaved work holds it open. Holding asks Save / Discard / Cancel for
+/// the modified packages, and the runtime keeps the window open and brings it forward while the question is up.
+/// Runs in the framework's close path ([`MaterialCraftApp::close_path`]).
+pub fn close_requested(app: &mut MaterialCraftApp) -> bool {
+    if app.quit_confirmed {
+        return false;
+    }
+    // Focused text is still a draft when the OS asks to close the window
+    crate::properties::GraphPropertyDraft::commit(app);
+    // While the Save dialog of a held action is open, the close waits for its answer
+    let holds = app.awaiting_save.is_some() || holds_close(needs_confirmation(&app.session), app.quit_confirmed);
+    if holds {
+        guard(app, Guarded::Quit);
+    }
+    holds
+}
+
+/// Per frame: close the window once a quit is confirmed
+pub fn finish_quit(app: &MaterialCraftApp, ctx: &Context) {
+    if app.quit_confirmed {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+}
+
+/// The Save / Discard / Cancel dialog, while an action is held
+pub fn show(app: &mut MaterialCraftApp, ctx: &Context) {
+    if app.ui.windows.unsaved.is_none() {
+>>>>>>> e78378a6e8
         return;
     }
 
@@ -224,10 +254,44 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     if scope != CloseScope::Revert {
         dialog = dialog.message(format!("{} \"{name}\"?", tr("Save changes to"))).note(tr("Your changes will be lost if you don't save them."));
     }
+<<<<<<< HEAD
     // `app.unsaved`'s Ask step is the open state
     let mut open = true;
     if let Some(answer) = dialog.opened(Bind::bound(&mut open)).show(ui).answer {
         answer_prompt(app, answer);
+=======
+    let mut choice = None;
+    Window::new(tr("Unsaved changes"))
+        .id(egui::Id::unique("unsaved-changes"))
+        .collapsible(false)
+        .resizable(false)
+        .pivot(Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .show(ctx, |ui| {
+            ui.label(RichText::new(format!("{} \"{}\"?", tr("Save changes to"), app.session.pkg.name)).strong());
+            ui.label(tr("Your changes will be lost if you don't save them."));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(tr("Save")).clicked() {
+                    choice = Some(Choice::Save);
+                }
+                if ui.button(tr("Discard")).clicked() {
+                    choice = Some(Choice::Discard);
+                }
+                if ui.button(tr("Cancel")).clicked() {
+                    choice = Some(Choice::Cancel);
+                }
+            });
+        });
+    if choice.is_none() && crate::framework::escape_pressed(ctx) {
+        choice = Some(Choice::Cancel);
+    }
+    let Some(choice) = choice else { return };
+    match answer(&mut app.ui.windows.unsaved, choice) {
+        Step::Run(a) => perform(app, a),
+        Step::Save(a) => save_then(app, ctx, a),
+        Step::Stop => app.pending_load = None,
+>>>>>>> e78378a6e8
     }
 }
 

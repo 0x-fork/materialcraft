@@ -12,6 +12,7 @@ fn harness(scale: f32) -> Harness<'static, MaterialCraftApp> {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     app.ui.windows.preferences = true;
     app.ui.prefs.ui_scale = scale;
+<<<<<<< HEAD
     let mut h = Harness::builder()
         .with_size(vec2(1600.0, 960.0))
         .with_pixels_per_point(1.0)
@@ -20,6 +21,21 @@ fn harness(scale: f32) -> Harness<'static, MaterialCraftApp> {
             MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
         })
         .build_ui_state(|ui, app: &mut MaterialCraftApp| materialcraft_ui_egui::preferences::show(app, ui), app);
+=======
+    let builder = Harness::builder()
+        .with_context_setup(materialcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1600.0, 960.0))
+        .with_pixels_per_point(1.0)
+        .with_step_dt(1.0 / 60.0);
+    let builder = if render { builder.wgpu() } else { builder };
+    let mut h = builder.build_ui_state(
+        |ui, app: &mut MaterialCraftApp| {
+            app.step(&ui.ctx().clone());
+            app.draw(ui);
+        },
+        app,
+    );
+>>>>>>> e78378a6e8
     h.run_steps(10);
     h
 }

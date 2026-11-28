@@ -71,6 +71,7 @@ impl PackageSave {
             });
             true
         });
+<<<<<<< HEAD
         if let Some(request) = &mut app.ui.windows.package_save {
             request.name = form.name;
             request.archive = form.archive;
@@ -79,6 +80,12 @@ impl PackageSave {
             (Some(_), _) => Self::finish(app, true),
             (None, Some(_)) => Self::finish(app, false),
             (None, None) => {}
+=======
+        app.ui.windows.package_save = Some(request);
+        let dismissed = !open || cancel || crate::framework::escape_pressed(ctx);
+        if accept || dismissed {
+            Self::finish(app, accept && !dismissed, download);
+>>>>>>> e78378a6e8
         }
     }
 

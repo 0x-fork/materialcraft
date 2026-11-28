@@ -253,6 +253,7 @@ pub fn font_definitions() -> egui::FontDefinitions {
     fonts
 }
 
+<<<<<<< HEAD
 /// The Phosphor icon faces the app's glyph labels draw from, by font name.
 pub fn icon_faces() -> std::collections::BTreeMap<String, std::sync::Arc<egui::FontData>> {
     let mut fonts = egui::FontDefinitions { font_data: Default::default(), families: Default::default() };
@@ -263,6 +264,84 @@ pub fn icon_faces() -> std::collections::BTreeMap<String, std::sync::Arc<egui::F
 /// Install the fonts.
 pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(font_definitions());
+=======
+/// Gives the context `fonts` through the framework runtime, which keeps its layout memory in step with them. The
+/// framework's chrome (the dock, the update dialogs) also draws in the signature and semibold families; both take the
+/// proportional faces, as MaterialCraft has no bold face. A family left out draws missing-glyph boxes.
+pub fn load_fonts(ctx: &egui::Context, mut fonts: egui::FontDefinitions) {
+    let proportional = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    fonts.families.insert(craft_ui::fonts::FontRef::signature().family(), proportional.clone());
+    fonts.families.insert(FontFamily::Name(craft_ui::fonts::SEMIBOLD.into()), proportional);
+    craft_ui::fonts::load(ctx, fonts);
+}
+
+/// Install the fonts (once, at startup; the app applies the style from its settings).
+pub fn install(ctx: &egui::Context) {
+    load_fonts(ctx, font_definitions());
+}
+
+/// Apply brightness `b` and `accent`: store the tokens for [`Tokens::get`] and style egui with
+/// them. Cheap enough to call on a settings change, not meant for every frame.
+pub fn apply(ctx: &egui::Context, b: Brightness, accent: Accent) {
+    let t = Tokens::for_brightness(b).with_accent(accent);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, t));
+    ctx.all_styles_mut(|s| {
+        s.text_styles = [
+            (TextStyle::Small, FontId::new(10.0, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(12.0, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(12.0, FontFamily::Proportional)),
+            (TextStyle::Heading, FontId::new(14.0, FontFamily::Proportional)),
+            (TextStyle::Monospace, FontId::new(11.5, FontFamily::Monospace)),
+        ]
+        .into();
+        s.spacing.item_spacing = egui::vec2(6.0, 5.0);
+        s.spacing.button_padding = egui::vec2(6.0, 2.0);
+        s.spacing.interact_size = egui::vec2(24.0, 24.0);
+        s.spacing.slider_width = 120.0;
+        s.spacing.menu_margin = egui::Margin::same(6);
+        s.spacing.window_margin = egui::Margin::same(8);
+        s.animation_time = 0.08;
+        let mut v = if t.dark { Visuals::dark() } else { Visuals::light() };
+        v.panel_fill = t.panel;
+        v.window_fill = t.panel;
+        v.extreme_bg_color = t.field;
+        v.text_edit_bg_color = Some(t.field);
+        v.faint_bg_color = t.row;
+        v.code_bg_color = t.field;
+        v.window_stroke = Stroke::new(1.0, t.separator);
+        v.window_corner_radius = CornerRadius::same(10);
+        v.menu_corner_radius = CornerRadius::same(CARD_RADIUS);
+        v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if t.dark { 120 } else { 60 }) };
+        v.window_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(if t.dark { 140 } else { 70 }) };
+        v.selection.bg_fill = t.accent_dim;
+        v.selection.stroke = Stroke::new(1.0, t.accent);
+        v.hyperlink_color = t.accent;
+        let w = &mut v.widgets;
+        for (widget, fill) in [
+            (&mut w.noninteractive, t.panel),
+            (&mut w.inactive, t.button),
+            (&mut w.hovered, t.row_hover),
+            (&mut w.active, t.tool_active),
+            (&mut w.open, t.row_hover),
+        ] {
+            widget.bg_fill = fill;
+            widget.weak_bg_fill = fill;
+            widget.corner_radius = t.cr();
+            widget.fg_stroke = Stroke::new(1.0, t.text);
+        }
+        // Hovered and pressed lettering, and `RichText::strong` (captions), in the strong colour.
+        w.hovered.fg_stroke.color = t.text_strong;
+        w.active.fg_stroke.color = t.text_strong;
+        w.noninteractive.bg_stroke = Stroke::new(1.0, t.separator);
+        // Flat buttons: the outline is the face's own colour, so only text fields show it.
+        w.inactive.bg_stroke = Stroke::new(1.0, t.button);
+        w.hovered.bg_stroke = Stroke::new(1.0, t.field_border);
+        w.active.bg_stroke = Stroke::new(1.0, t.accent);
+        v.slider_trailing_fill = true;
+        v.striped = false;
+        s.visuals = v;
+    });
+>>>>>>> e78378a6e8
 }
 
 /// Uppercase panel caption (the strong text colour).

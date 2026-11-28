@@ -14,10 +14,22 @@ fn harness() -> Harness<'static, MaterialCraftApp> {
     let levels = app.run("graph.node.add", json!({"def": "levels", "connectFrom": {"node": source}})).unwrap()["id"].as_u64().unwrap();
     app.run("graph.select", json!({"ids": [source, levels]})).unwrap();
 
+<<<<<<< HEAD
     let mut harness = Harness::builder().with_size(vec2(1600.0, 960.0)).build_eframe(|cc| {
         MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
+=======
+    let builder = Harness::builder().with_context_setup(materialcraft_ui_egui::framework::install_headless).with_size(vec2(1600.0, 960.0));
+    let builder = if render { builder.wgpu() } else { builder };
+    let mut harness = builder.build_ui_state(
+        |ui, app: &mut MaterialCraftApp| {
+            app.step(&ui.ctx().clone());
+            app.draw(ui);
+        },
+        app,
+    );
+>>>>>>> e78378a6e8
     harness.run_steps(8);
     harness
 }

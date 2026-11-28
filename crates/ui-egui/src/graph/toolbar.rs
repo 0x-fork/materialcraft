@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 use crate::MaterialCraftApp;
 use craft_behavior::{EditEvent, IconId};
 use craft_ui::{
@@ -9,6 +10,13 @@ use craft_ui::{
     pickers::Select,
     runtime::commands::CommandRef,
 };
+=======
+use super::navigation::{add_node_near_selection, view_center};
+use crate::{MaterialCraftApp, i18n::tr, theme::Tokens};
+use egui::Ui;
+use egui_phosphor::regular as icon;
+use materialcraft_engine::core::{MAX_SIZE_LOG2, MIN_SIZE_LOG2};
+>>>>>>> e78378a6e8
 use serde_json::json;
 
 const ALIGN_MODES: [&str; 6] = ["left", "top", "hcenter", "vcenter", "hdistribute", "vdistribute"];
@@ -113,12 +121,38 @@ fn atomic_items() -> Vec<Vec<&'static str>> {
     ATOMIC_QUICK.iter().map(|group| group.to_vec()).collect()
 }
 
+<<<<<<< HEAD
 fn function_items(app: &MaterialCraftApp) -> Vec<Vec<&'static str>> {
     let available = crate::function::library::available_operations(app);
     crate::function::library::QUICK
         .iter()
         .map(|group| group.iter().filter_map(|(operation, _)| available.contains(operation).then_some(*operation)).collect())
         .collect()
+=======
+/// "Parent size: [1024 ▾] × [1024 ▾]"
+fn parent_size(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let Ok(g) = app.session.graph() else { return };
+
+    let [w, h] = g.size;
+    let mut nw = w;
+    let mut nh = h;
+    let combo = |ui: &mut Ui, id: &str, v: &mut u32| {
+        let r = egui::ComboBox::from_id_salt(id).width(64.0).selected_text(format!("{}", 1u32 << (*v).min(MAX_SIZE_LOG2))).show_ui(ui, |ui| {
+            for l in MIN_SIZE_LOG2..=MAX_SIZE_LOG2 {
+                ui.selectable_value(v, l, format!("{}", 1u32 << l));
+            }
+        });
+        crate::widgets::name(&r.response, egui::Role::ComboBox, if id == "parent-w" { "Parent width" } else { "Parent height" });
+    };
+
+    combo(ui, "parent-h", &mut nh);
+    ui.label("x");
+    combo(ui, "parent-w", &mut nw);
+    ui.label(egui::RichText::new(tr("Parent size:")).color(Tokens::get(ui.ctx()).text_dim));
+    if (nw, nh) != (w, h) {
+        app.run("graph.size", json!({"log2": [nw, nh]}));
+    }
+>>>>>>> e78378a6e8
 }
 
 fn annotation_frame(app: &MaterialCraftApp, selection: &[u64]) -> serde_json::Value {

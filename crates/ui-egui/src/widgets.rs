@@ -178,12 +178,23 @@ pub fn elided(painter: &egui::Painter, text: impl Into<String>, size: f32, color
 }
 
 /// A square icon button (Phosphor glyph) in a rounded tool well: `selected` sits in the accent
-/// tinted well (the shared Craft icon button, `craft_ui::buttons`).
+/// tinted well, a hovered one in the row-hover well and a pressed one in the tool well; keyboard
+/// focus draws an inset accent outline. `tooltip` is its accessible name and tooltip. A
+/// non-finite, non-positive or oversized (over 4096 points) size gives an inert zero-size response.
 pub fn icon_button(ui: &mut Ui, icon: &str, tooltip: &str, selected: bool, size: f32) -> Response {
     // P3(shell-w12): removed upstream: `craft_ui::buttons::{ButtonVisuals, IconButton, IconButtonStyle}`; a plain
     // painted well stands in until this file is deleted.
     let tk = Tokens::get(ui.ctx());
+<<<<<<< HEAD
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+=======
+    let valid = size.is_finite() && size > 0.0 && size <= 4096.0;
+    let (rect, response) = ui.allocate_exact_size(if valid { vec2(size, size) } else { egui::Vec2::ZERO }, if valid { Sense::click() } else { Sense::hover() });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, valid && ui.is_enabled(), selected, tooltip));
+    if !valid {
+        return response;
+    }
+>>>>>>> e78378a6e8
     let (fill, color) = if selected || response.is_pointer_button_down_on() {
         (tk.tool_active, tk.text_strong)
     } else if response.hovered() {
@@ -191,9 +202,20 @@ pub fn icon_button(ui: &mut Ui, icon: &str, tooltip: &str, selected: bool, size:
     } else {
         (Color32::TRANSPARENT, tk.text)
     };
+<<<<<<< HEAD
     ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(size * 0.62), color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
+=======
+    let radius = CornerRadius::same(6);
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, radius, fill);
+    }
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(size * 0.62), color);
+    if response.has_focus() && rect.width() > 4.0 && rect.height() > 4.0 {
+        ui.painter().rect_stroke(rect.shrink(2.0), radius, Stroke::new(1.0, tk.accent), egui::StrokeKind::Inside);
+    }
+>>>>>>> e78378a6e8
     response.on_hover_text(tooltip)
 }
 

@@ -79,11 +79,32 @@ fn clicked_wires_swap_with_x_and_delete_together() {
     let mut frames = Frames::new(materialcraft_engine::sample_session());
     frames.app.run("file.new", json!({"template": "empty"}));
     let id = |v: Option<serde_json::Value>| v.and_then(|v| v["id"].as_u64()).unwrap();
+<<<<<<< HEAD
     let a = id(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, -150]})));
     let b = id(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 150]})));
     let blend = id(frames.app.run("graph.node.add", json!({"def": "blend", "at": [450, 0]})));
     frames.app.run("graph.connect", json!({"from": a, "to": blend, "toPort": "foreground"}));
     frames.app.run("graph.connect", json!({"from": b, "to": blend, "toPort": "background"}));
+=======
+    let a = id(app.run("graph.node.add", json!({"def": "uniform", "at": [0, -150]})));
+    let b = id(app.run("graph.node.add", json!({"def": "uniform", "at": [0, 150]})));
+    let blend = id(app.run("graph.node.add", json!({"def": "blend", "at": [450, 0]})));
+    app.run("graph.connect", json!({"from": a, "to": blend, "toPort": "foreground"}));
+    app.run("graph.connect", json!({"from": b, "to": blend, "toPort": "background"}));
+    let ctx = egui::Context::default();
+    crate::framework::install_headless(&ctx);
+    let mut frame = |app: &mut MaterialCraftApp, mut events: Vec<egui::Event>, modifiers: egui::Modifiers| {
+        events.insert(0, egui::Event::ModifiersChanged(modifiers));
+        let input = egui::RawInput { events, ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            app.step(&ui.ctx().clone());
+            app.draw(ui);
+        })
+        .textures_delta
+        .clear();
+    };
+
+>>>>>>> e78378a6e8
     for _ in 0..3 {
         frames.run(Vec::new(), egui::Modifiers::NONE);
     }

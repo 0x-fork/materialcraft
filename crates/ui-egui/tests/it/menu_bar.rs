@@ -8,11 +8,28 @@ use materialcraft_ui_egui::{MaterialCraftApp, UiState, menus};
 
 fn harness() -> Harness<'static, MaterialCraftApp> {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    // Menu behavior needs a real cook, but not a large material preview on a busy CI runner.
+    app.ui.prefs.preview_size = 16;
+    app.apply_prefs();
     app.ui.windows.home = false;
+<<<<<<< HEAD
     let mut harness = Harness::builder().with_size(vec2(1600.0, 960.0)).with_pixels_per_point(1.0).build_eframe(move |cc| {
         MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
+=======
+    let mut harness = Harness::builder()
+        .with_context_setup(materialcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1600.0, 960.0))
+        .with_pixels_per_point(1.0)
+        .build_ui_state(
+            |ui, app: &mut MaterialCraftApp| {
+                app.step(&ui.ctx().clone());
+                app.draw(ui);
+            },
+            app,
+        );
+>>>>>>> e78378a6e8
     harness.run_steps(6);
     harness
 }

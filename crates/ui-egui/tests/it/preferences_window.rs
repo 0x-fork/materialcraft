@@ -9,6 +9,7 @@ use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 fn app() -> MaterialCraftApp {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     app.ui.windows.home = false;
+<<<<<<< HEAD
     app
 }
 
@@ -39,6 +40,19 @@ fn app_harness(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
         MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
+=======
+    let mut harness = Harness::builder()
+        .with_context_setup(materialcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1600.0, 960.0))
+        .with_pixels_per_point(1.0)
+        .build_ui_state(
+            |ui, app: &mut MaterialCraftApp| {
+                app.step(&ui.ctx().clone());
+                app.draw(ui);
+            },
+            app,
+        );
+>>>>>>> e78378a6e8
     harness.run_steps(6);
     harness
 }

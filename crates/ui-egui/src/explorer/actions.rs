@@ -137,6 +137,7 @@ fn open_dependencies(app: &mut MaterialCraftApp) {
 #[cfg(target_arch = "wasm32")]
 fn open_dependencies(_: &mut MaterialCraftApp) {}
 
+<<<<<<< HEAD
 /// Apply a graph or folder rename the in-place editor committed, then select the renamed row.
 pub(super) fn rename(app: &mut MaterialCraftApp, target: &ExplorerTarget, name: &str) {
     if !activate(app, target.document()) {
@@ -151,5 +152,45 @@ pub(super) fn rename(app: &mut MaterialCraftApp, target: &ExplorerTarget, name: 
         } else {
             Some(target.clone())
         };
+=======
+/// Apply a validated graph or folder rename through the engine.
+pub(super) fn rename_dialog(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+    let Some((target, mut name)) = app.ui.explorer.rename.clone() else { return };
+    let mut open = true;
+    let mut accept = false;
+    let mut cancel = false;
+    egui::Window::new(tr("Rename"))
+        .id(egui::Id::unique("explorer-rename"))
+        .collapsible(false)
+        .resizable(false)
+        .open(&mut open)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            let response = ui.text_edit_singleline(&mut name);
+            crate::widgets::name(&response, egui::Role::TextInput, "Name");
+            if !ctx.memory(|memory| memory.has_focus(response.id)) && !crate::framework::widget_has_keyboard(ctx) {
+                response.request_focus();
+            }
+            accept |= response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                accept |= ui.button(tr("Rename")).clicked();
+                cancel |= ui.button(tr("Cancel")).clicked();
+            });
+        });
+    cancel |= crate::framework::escape_pressed(ctx);
+    app.ui.explorer.rename = if open && !cancel { Some((target.clone(), name.clone())) } else { None };
+    if accept && activate(app, target.document()) {
+        let mut parameters = target.parameters();
+        parameters["name"] = json!(name);
+        let command = if matches!(target, ExplorerTarget::Folder { .. }) { "folder.rename" } else { "graph.rename" };
+        if let Some(result) = app.run(command, parameters) {
+            app.ui.explorer.rename = None;
+            app.ui.explorer.selected = if let Some(path) = result.get("folder").and_then(|path| path.as_str()) {
+                Some(ExplorerTarget::Folder { document: target.document(), path: path.into() })
+            } else {
+                Some(target)
+            };
+        }
+>>>>>>> e78378a6e8
     }
 }

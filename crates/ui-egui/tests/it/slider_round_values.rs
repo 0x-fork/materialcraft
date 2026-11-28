@@ -20,6 +20,7 @@ fn harness(ppp: f32, definition: &str) -> (Harness<'static, MaterialCraftApp>, N
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     let id = NodeId(app.run("graph.node.add", json!({"def":definition})).unwrap()["id"].as_u64().unwrap());
     app.session.reset_history();
+<<<<<<< HEAD
     let mut h = Harness::builder()
         .with_size(vec2(1600.0, 960.0))
         .with_pixels_per_point(ppp)
@@ -34,6 +35,21 @@ fn harness(ppp: f32, definition: &str) -> (Harness<'static, MaterialCraftApp>, N
             },
             app,
         );
+=======
+    let builder = Harness::builder()
+        .with_context_setup(materialcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1600.0, 960.0))
+        .with_pixels_per_point(ppp)
+        .with_step_dt(1.0 / 60.0);
+    let builder = if render { builder.wgpu() } else { builder };
+    let mut h = builder.build_ui_state(
+        |ui, app: &mut MaterialCraftApp| {
+            app.step(&ui.ctx().clone());
+            app.draw(ui);
+        },
+        app,
+    );
+>>>>>>> e78378a6e8
     h.run_steps(8);
     (h, id)
 }
@@ -123,8 +139,90 @@ fn dragging_can_reach_exact_round_angles_at_multiple_pixel_scales() {
 
 #[test]
 fn fractional_parameter_values_remain_reachable() {
+<<<<<<< HEAD
     let (mut h, id) = harness(1.0, "transformation");
     drag_to(&mut h, "Y", 0.25, 1.0, FINE_STEP, |h| offset(h, id)[1]);
     drag_to(&mut h, "X", -0.5, 1.0, FINE_STEP, |h| offset(h, id)[0]);
     assert_eq!(offset(&h, id), [-0.5, 0.25]);
+=======
+    let (mut h, id) = harness(1.0, false, "transformation");
+    drag_near(&mut h, "Y", 0, 0.25, -1.0, 1.0);
+    drag_near(&mut h, "X", 0, -0.5, -1.0, 1.0);
+    let n = h.state().session.graph().unwrap().node(id).unwrap();
+    assert_eq!(n.params.get("offset"), Some(&Value::Float2([-0.5, 0.25])));
+}
+
+#[test]
+fn bar_slider_drag_reaches_exact_round_values() {
+    let mut h = Harness::builder()
+        .with_context_setup(materialcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(800.0, 400.0))
+        .with_pixels_per_point(1.0)
+        .build_ui_state(
+            |ui, value: &mut f32| {
+                widgets::bar_slider(ui, "Brightness", value, 0.0..=1.0, 128.0);
+            },
+            0.0f32,
+        );
+    h.run_steps(3);
+    let rect = h.get(By::new().role(egui::accesskit::Role::Slider).label("Brightness")).rect();
+    let start = pos2(rect.left() + rect.width() * 0.2, rect.center().y);
+    // Aim AIM_OFFSET_PHYSICAL_PIXELS to the right of 0.5, as the other drags do.
+    let target = pos2(rect.left() + 4.0 + (rect.width() - 8.0) * 0.5 + AIM_OFFSET_PHYSICAL_PIXELS / h.ctx.pixels_per_point(), rect.center().y);
+    h.event(Event::PointerMoved(start));
+    h.step();
+    h.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    h.event(Event::PointerMoved(start + vec2(10.0, 0.0)));
+    h.step();
+    h.event(Event::PointerMoved(target));
+    h.step();
+    h.event(Event::PointerButton { pos: target, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.step();
+    h.run_steps(3);
+    assert_eq!(*h.state(), 0.5);
+}
+
+#[test]
+fn bar_slider_drag_preserves_fractional_values() {
+    let mut h = Harness::builder()
+        .with_context_setup(materialcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(800.0, 400.0))
+        .with_pixels_per_point(1.0)
+        .build_ui_state(
+            |ui, value: &mut f32| {
+                widgets::bar_slider(ui, "Brightness", value, 0.0..=1.0, 128.0);
+            },
+            0.0f32,
+        );
+    h.run_steps(3);
+    let rect = h.get(By::new().role(egui::accesskit::Role::Slider).label("Brightness")).rect();
+    let start = pos2(rect.left() + rect.width() * 0.2, rect.center().y);
+    // Aim exactly at 33/120 = 0.275, a fractional value between hundredths
+    // (0.27 and 0.28), so round-value aiming must not move it.
+    let target = pos2(rect.left() + 4.0 + 33.0, rect.center().y);
+    h.event(Event::PointerMoved(start));
+    h.step();
+    h.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    h.event(Event::PointerMoved(start + vec2(10.0, 0.0)));
+    h.step();
+    h.event(Event::PointerMoved(target));
+    h.step();
+    h.event(Event::PointerButton { pos: target, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.step();
+    h.run_steps(3);
+    assert_eq!(*h.state(), 33.0 / 120.0);
+}
+
+#[test]
+#[ignore = "requires an offscreen GPU"]
+fn exact_angle_screenshot() {
+    let (mut h, id) = harness(1.0, true, "directional_blur");
+    drag_near(&mut h, "Angle", 0, 90.0, -360.0, 360.0);
+    assert_eq!(angle_value(&h, id), 0.25);
+    let dir = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").expect("set MC_SNAPSHOT_DIR"));
+    std::fs::create_dir_all(&dir).unwrap();
+    h.render().unwrap().save(dir.join("rotation-90.png")).unwrap();
+>>>>>>> e78378a6e8
 }

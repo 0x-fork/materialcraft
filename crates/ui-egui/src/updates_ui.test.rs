@@ -117,7 +117,11 @@ fn frame(app: &mut MaterialCraftApp, ctx: &egui::Context) {
 fn the_menu_command_starts_a_check_on_the_next_frame() {
     let (mut app, checks, _) = app_with_source();
     let ctx = egui::Context::default();
+<<<<<<< HEAD
     MaterialCraftApp::install_runtime(&ctx, None).expect("runtime");
+=======
+    crate::framework::install_headless(&ctx);
+>>>>>>> e78378a6e8
     frame(&mut app, &ctx);
     menus::invoke(&mut app, &ctx, COMMAND);
     assert!(app.updates_rt.check_requested);
@@ -172,6 +176,7 @@ fn an_offered_release_opens_the_prompt_over_the_window() {
 
     offer(app.updates_rt.updater.as_mut().unwrap());
 
+<<<<<<< HEAD
     let ctx = egui::Context::default();
     MaterialCraftApp::install_runtime(&ctx, None).expect("runtime");
     let host = craft_ui::shell::WindowDialogs::of(&ctx, &craft_ui::runtime::env::WindowKey::main());
@@ -181,6 +186,22 @@ fn an_offered_release_opens_the_prompt_over_the_window() {
     }
     host.with(|host| assert!(host.get::<craft_update::stack_dialogs::UpdatePromptDialog>().is_some()));
     assert!(prompt_open(&app));
+=======
+    assert!(blocks_input(&app));
+
+    let mut harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(
+        |ui, app: &mut MaterialCraftApp| {
+            crate::windows::show(app, ui.ctx());
+            app.framework_dialogs.run(ui);
+        },
+        app,
+    );
+
+    harness.run_steps(3);
+
+    let _ = harness.get_by_label("Later");
+    assert!(harness.state().updates_rt.updater.as_ref().unwrap().prompt_open());
+>>>>>>> e78378a6e8
 }
 
 /// The whole window around `app`, with the runtime installed, as the eframe driver runs it.
@@ -206,7 +227,22 @@ fn app_with_a_running_check() -> (MaterialCraftApp, std::sync::mpsc::Sender<()>)
     });
     app.updates_rt.updater = Some(Updater::new(&crate::UPDATE_APP, "0.1.0").with_pins_path(no_pins()).with_source(source));
     check(&mut app);
+<<<<<<< HEAD
     (app, release)
+=======
+    tick(&mut app, &egui::Context::default());
+
+    let mut harness = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_ui_state(
+        |ui, app: &mut MaterialCraftApp| {
+            crate::windows::show(app, ui.ctx());
+            app.framework_dialogs.run(ui);
+        },
+        app,
+    );
+    harness.run_steps(3);
+    let _ = harness.get_by_label("Checking for updates…");
+    drop(release);
+>>>>>>> e78378a6e8
 }
 
 #[test]

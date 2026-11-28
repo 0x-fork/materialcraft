@@ -142,6 +142,7 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             send(app, node, parameter, &events, |shown| json!(shown));
         }
         Value::Curve(curve) => {
+<<<<<<< HEAD
             let level = CURVE_LEVELS as f32;
             let shape = CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect());
             let events =
@@ -150,6 +151,12 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             send(app, node, parameter, &events, |shown| {
                 json!(shown.points().unwrap_or_default().iter().map(|[x, y]| [x / level, y / level]).collect::<Vec<_>>())
             });
+=======
+            ui.label(RichText::new(tr(parameter.label)).color(tokens.text));
+            if let Some(edited_curve) = curve_editor(ui, &format!("curve-{}-{}", node.0, parameter.id), &curve) {
+                set(app, node, parameter.id, typed(&Value::Curve(edited_curve)));
+            }
+>>>>>>> e78378a6e8
         }
         Value::Gradient(gradient) => {
             let stops = GradientStops::new(

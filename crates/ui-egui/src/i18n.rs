@@ -62,8 +62,22 @@ pub fn set_language(code: &str) {
 
 /// The current UI language.
 pub fn current() -> &'static Language {
+<<<<<<< HEAD
     let code = I18N.code(lang());
     LANGUAGES.iter().find(|language| language.code.eq_ignore_ascii_case(code)).unwrap_or(&LANGUAGES[0])
+=======
+    LANGUAGES.get(CURRENT.load(Ordering::Relaxed)).unwrap_or(&LANGUAGES[0])
+}
+
+/// Returns true if `code` is a right-to-left language (e.g. Arabic `"ar"`).
+pub fn is_rtl_code(code: &str) -> bool {
+    craft_i18n::direction(code) == craft_i18n::Direction::Rtl
+}
+
+/// Returns true if the current UI language is right-to-left.
+pub fn is_rtl() -> bool {
+    is_rtl_code(current().code)
+>>>>>>> e78378a6e8
 }
 
 /// `text` in the current language (unchanged when it has no translation).

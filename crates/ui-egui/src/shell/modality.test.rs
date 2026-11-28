@@ -140,12 +140,20 @@ fn a_file_dropped_behind_a_prompt_does_not_reach_the_package() {
     use materialcraft_engine::formats::{Depth, encode};
     use materialcraft_engine::image::{Image, Kind};
 
+<<<<<<< HEAD
     let mut harness = egui_kittest::Harness::builder().build_eframe(|cc| {
         MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
         app()
     });
     harness.step();
     harness.step();
+=======
+    let mut app = app();
+    let ctx = egui::Context::default();
+    crate::framework::install_headless(&ctx);
+    frame(&mut app, &ctx, Vec::new());
+    frame(&mut app, &ctx, Vec::new());
+>>>>>>> e78378a6e8
     let png = encode(&Image::filled(2, 2, Kind::Gray, [0.5; 4]), "png", Depth::U8, false).unwrap();
     // An OS drop lands where the pointer is, and its target takes it once the pass after the drop has resolved it.
     let drop = |harness: &mut egui_kittest::Harness<'_, MaterialCraftApp>| {

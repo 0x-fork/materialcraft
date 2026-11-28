@@ -7,6 +7,14 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct GraphView {
     pub(crate) inspected_node: Option<NodeId>,
+<<<<<<< HEAD
+=======
+    pub(crate) keyboard_was_focused: bool,
+    /// The document, graph and nested editor shown last frame
+    pub(super) shown: Option<(u64, usize, materialcraft_engine::AnnotationTarget)>,
+    /// The passes left in which the canvas asks for the keyboard focus, after what is shown changed
+    pub(super) focus_passes: u8,
+>>>>>>> e78378a6e8
     pub(super) thumbnails_cleared: bool,
     pub(crate) search: Option<NodeSearch>,
     /// Node rectangles on screen last frame (for `ui.inspect` and scripted input)
@@ -107,6 +115,12 @@ impl Default for GraphView {
     fn default() -> Self {
         GraphView {
             inspected_node: None,
+<<<<<<< HEAD
+=======
+            keyboard_was_focused: false,
+            shown: None,
+            focus_passes: 0,
+>>>>>>> e78378a6e8
             thumbnails_cleared: false,
             search: None,
             rects: Vec::new(),
