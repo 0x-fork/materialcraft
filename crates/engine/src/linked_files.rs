@@ -66,6 +66,7 @@ impl crate::Session {
                     aliases.into_iter().filter(|uri| registry.dependencies.get(uri).is_some_and(|source| self.linked_sources.get(uri) != Some(source))),
                 );
                 self.linked_sources.extend(registry.dependencies);
+                self.library_installed();
             }
         }
         self.refresh_links_from(changed);
@@ -93,12 +94,8 @@ impl crate::Session {
             self.linked_sources.extend(package.dependencies);
         }
 
-<<<<<<< HEAD
-        self.refresh_links_from(std::collections::BTreeSet::from([path.to_string()]));
-        self.library_installed();
-=======
         self.refresh_links_from(BTreeSet::from([path.to_string()]));
->>>>>>> e78378a6e8
+        self.library_installed();
     }
 }
 

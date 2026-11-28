@@ -48,8 +48,7 @@ fn harness(render: bool) -> Harness<'static, MaterialCraftApp> {
 }
 
 fn app_harness(app: MaterialCraftApp, render: bool) -> Harness<'static, MaterialCraftApp> {
-    let builder =
-        Harness::builder().with_context_setup(materialcraft_ui_egui::framework::install_headless).with_size(vec2(1600.0, 1000.0)).with_step_dt(1.0 / 60.0);
+    let builder = Harness::builder().with_size(vec2(1600.0, 1000.0)).with_step_dt(1.0 / 60.0);
     let builder = if render { builder.wgpu() } else { builder };
     let mut harness = builder.build_eframe(|cc| {
         MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
@@ -172,19 +171,7 @@ fn close_with_focused_graph_text(native_close: bool) {
     assert!(!harness.state().session.modified);
 
     if native_close {
-<<<<<<< HEAD
         harness.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
-=======
-        let mut input = egui::RawInput::default();
-        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
-        let ctx = egui::Context::default();
-        materialcraft_ui_egui::framework::install_headless(&ctx);
-        let mut output = ctx.run_ui(input, |ui| harness.state_mut().close_path(ui.ctx()));
-
-        // This close-event frame has no renderer to consume texture updates
-        output.textures_delta.clear();
-        assert!(output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&egui::ViewportCommand::CancelClose));
->>>>>>> e78378a6e8
     } else {
         harness.key_press_modifiers(Modifiers::COMMAND, Key::Q);
     }

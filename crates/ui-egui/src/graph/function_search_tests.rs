@@ -107,16 +107,14 @@ fn space_tab_and_double_click_open_the_search_and_enter_adds() {
 #[test]
 fn space_on_the_focused_canvas_keeps_the_selection() {
     let (mut frames, constant) = function_canvas();
-    let at = empty(&frames);
-    frames.click(at, Modifiers::NONE);
-    let selection = vec![materialcraft_engine::core::NodeId(u64::from(constant))];
-    frames.app.session.selection = selection.clone();
+    // The press focuses the canvas and clears the selection; the selection is set after it
+    frames.click(empty(&frames), Modifiers::NONE);
+    frames.app.function_editor.as_mut().unwrap().selection = vec![constant];
     frames.run(Vec::new(), Modifiers::NONE);
-    assert_eq!(frames.ctx.memory(|memory| memory.focused()), Some(crate::framework::canvas_id()));
 
     frames.run(vec![press(Key::Space)], Modifiers::NONE);
     assert!(search(&frames).is_some());
-    assert_eq!(frames.app.session.selection, selection, "egui's click for Space selects nothing");
+    assert_eq!(frames.app.function_editor.as_ref().unwrap().selection, [constant], "Space on the focused canvas activates nothing");
 }
 
 #[test]

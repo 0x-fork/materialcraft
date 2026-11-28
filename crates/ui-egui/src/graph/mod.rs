@@ -3,11 +3,7 @@ pub(crate) mod add_node_menu;
 // The Function and FX-Map hosts build and apply their annotations through it too.
 pub(crate) mod annotations;
 pub(crate) mod canvas;
-<<<<<<< HEAD
 mod canvas_events;
-=======
-pub(crate) mod canvas_focus;
->>>>>>> e78378a6e8
 mod context_menu;
 #[cfg(test)]
 mod frames;

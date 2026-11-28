@@ -11,6 +11,8 @@ fn toolbar_can_select_small_rectangular_parents() {
     for (axis, pixels) in [("Parent width", "1"), ("Parent height", "8")] {
         harness.get(By::new().role(Role::ComboBox).label(axis)).click();
         settle(&mut harness, 2);
+        harness.get_by_label(pixels).scroll_to_me();
+        settle(&mut harness, 2);
         harness.get_by_label(pixels).click();
         settle(&mut harness, 3);
     }
@@ -29,7 +31,7 @@ fn graph_properties_can_change_seed_inheritance() {
     settle(&mut harness, 4);
     harness.get(By::new().role(Role::Button).label("Random seed inheritance: Relative to input")).click();
     settle(&mut harness, 2);
-    harness.get(By::new().role(Role::Button).label("Absolute")).click();
+    harness.get(By::new().role(Role::MenuItem).label("Absolute")).click();
     settle(&mut harness, 3);
     assert_eq!(harness.state().session.graph().unwrap().seed_mode, materialcraft_engine::core::ParameterInheritance::Absolute);
     harness.get(By::new().role(Role::Slider).label("Random seed")).click();
@@ -78,11 +80,7 @@ fn navigation_pin_library_drop_and_properties_in_every_canvas() {
         assert_eq!(target.items(&harness.state().session).unwrap().pins.len(), 1, "{kind}");
         let input = By::new().role(Role::TextInput).label("Navigation Pin description");
         assert!(harness.query(input.clone()).is_some(), "{kind}");
-<<<<<<< HEAD
         assert!(harness.get(input.clone()).is_focused(), "new pin description must receive focus: {kind}");
-=======
-        assert!(harness.ctx.text_edit_focused(), "new pin description must receive focus: {kind}");
->>>>>>> e78378a6e8
         harness.event(Event::ModifiersChanged(Modifiers::COMMAND));
         harness.event(Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND });
         harness.step();
