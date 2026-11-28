@@ -71,6 +71,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     // A copy, so the kinds borrow the graph while the pass's events edit the session.
     let Some(graph) = editor.current(app).cloned() else { return };
+    let shown_key = crate::graph::shown_key(app);
     let snap = app.ui.prefs.snap_to_grid;
     let pixels_per_point = ui.ctx().pixels_per_point();
 
@@ -165,6 +166,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                 .layer_bounds(&layer_bounds)
                 .queued(&queued)
                 .navigation(navigation)
+                .focus_on_show(shown_key)
                 .view(start_view)
                 .show(ui, |ui, body| {
                     let space = canvas_space(&body.env)?;

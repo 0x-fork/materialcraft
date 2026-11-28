@@ -68,6 +68,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut navigation = NavigationOptions::default();
     navigation.wheel = WheelScheme::Zoom;
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
+    // A drag pans the image 1:1 and stops with the pointer, as in production: no glide after the release
+    navigation.flick_panning = false;
     // While the fit holds every pass places the view again, so the image follows the area; a user's move ends it.
     let queued: &[ViewRequest] = if camera.fit { &[ViewRequest::Place(ViewCommands::FitOnScreen)] } else { &[] };
     let sampling = settings.information;

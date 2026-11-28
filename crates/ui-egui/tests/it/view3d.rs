@@ -5,7 +5,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use materialcraft_engine::View3d;
 use materialcraft_ui_egui::view3d::Tool;
 use materialcraft_ui_egui::{MaterialCraftApp, UiState, properties, view3d};
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// The 3D view above the Properties panel, as one small window
 fn harness() -> Harness<'static, MaterialCraftApp> {
@@ -71,10 +71,10 @@ fn show_part(harness: &mut Harness<'static, MaterialCraftApp>, label: &str) {
     click(harness, Role::RadioButton, label);
 }
 
-/// Open a menu of the view's menu bar and click through to an item
+/// Open a menu of the view's menu bar and click through to an item: the bar's titles are menu items too
 fn choose(harness: &mut Harness<'static, MaterialCraftApp>, path: &[&str]) {
-    for (depth, label) in path.iter().enumerate() {
-        click(harness, if depth == 0 { Role::Button } else { Role::MenuItem }, label);
+    for label in path {
+        click(harness, Role::MenuItem, label);
     }
 }
 

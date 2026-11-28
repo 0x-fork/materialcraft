@@ -197,3 +197,32 @@ fn a_shortcut_is_captured_refused_when_taken_and_adds_its_node_over_the_graph() 
     assert_eq!(graph.nodes.len(), nodes + 1, "the keys over the focused graph add a node");
     assert_eq!(graph.nodes.last().unwrap().def, "levels");
 }
+
+/// q162: F6 moves to the next pane by default, but a node shortcut on F6 in the user's overrides (an old node map
+/// migrates there) takes the key: F6 over the focused graph adds the node and leaves the keyboard on the graph.
+#[test]
+fn a_users_f6_node_shortcut_wins_over_the_pane_move() {
+    let mut app = app();
+    let library = std::sync::Arc::clone(&app.session.library);
+    let blur = library.entries(&library.packages).into_iter().find(|entry| entry.label == "Blur" && entry.missing.is_none()).expect("the library lists Blur");
+    app.ui.shortcut_overrides.insert(format!("node.add.{}", blur.id), vec!["F6".to_owned()]);
+    app.apply_prefs();
+    let mut harness = app_harness(app);
+
+    let nodes = harness.state().session.graph().unwrap().nodes.len();
+    let blank = harness.state().graph.view.left_bottom() + vec2(12.0, -12.0);
+    harness.hover_at(blank);
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton { pos: blank, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        harness.step();
+    }
+    harness.run_steps(2);
+    let focused = harness.ctx.memory(|memory| memory.focused());
+    assert!(focused.is_some(), "a press on the graph gives it the keyboard");
+    harness.key_press(Key::F6);
+    harness.run_steps(3);
+    let graph = harness.state().session.graph().unwrap();
+    assert_eq!(graph.nodes.len(), nodes + 1, "F6 over the focused graph adds the node");
+    assert_eq!(graph.nodes.last().unwrap().def, "blur");
+    assert_eq!(harness.ctx.memory(|memory| memory.focused()), focused, "F6 moved no pane");
+}

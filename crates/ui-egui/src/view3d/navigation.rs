@@ -2,11 +2,11 @@
 //! Alt, or Ctrl with the right button) pans, the wheel and the right button zoom, Shift turns the
 //! environment and Ctrl+Shift (or the Light tool) moves the first point light. A Shift+click, or
 //! a click with the Select tool, selects the mesh. The gestures are a [`CanvasTool`]; the keys are
-//! command rows run through [`fired`].
+//! command rows run through [`fired`], but Escape, which the canvas hands its tool, clears the selection there.
 
 use craft_behavior::{CancelReason, PointerButton};
 use craft_keymap::Mods;
-use craft_ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolPath, ToolPointer};
+use craft_ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolKey, ToolPath, ToolPointer};
 use craft_ui::primitives::Draw;
 use egui::{Pos2, Rect, Vec2};
 use materialcraft_engine::View3d;
@@ -105,6 +105,15 @@ impl CanvasTool for ViewTool<'_> {
         self.app.view3d.press = Press::default();
     }
 
+    /// Escape on the focused picture clears the mesh selection; with none it stays the scopes' around the canvas.
+    fn key(&mut self, key: &ToolKey, _cx: &mut ToolContext<'_>) -> bool {
+        let deselects = matches!(key, ToolKey::Cancel) && self.app.view3d.selected;
+        if deselects {
+            self.app.view3d.selected = false;
+        }
+        deselects
+    }
+
     fn command_form(&self) -> ToolPath {
         ToolPath::Freehand("the 3D view's camera, lights and selection are set with the view.3d commands")
     }
@@ -172,7 +181,6 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) -
         "view3d.copyRender" => super::output::copy_render(app, ctx),
         "view3d.tool.camera" => app.view3d.tool = Tool::Camera,
         "view3d.tool.light" => app.view3d.tool = Tool::Light,
-        "view3d.deselect" => app.view3d.selected = false,
         _ => return false,
     }
     true
