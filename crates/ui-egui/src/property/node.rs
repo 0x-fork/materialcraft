@@ -81,7 +81,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
                 && descriptor.supports_function
             {
-                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui| param_row(app, ui, node.id, parameter, current, true));
+                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui| param_row(app, ui, node.id, parameter, current.clone(), true));
             } else {
                 param_row(app, ui, node.id, parameter, current, false);
             }
@@ -127,7 +127,8 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
                 };
                 let _ = Row::new().enabled(editable).show(ui, |ui, _| {
                     input_editor(app, ui, &input, &value, |app, events| {
-                        let _ = edit_commit::send(app, events, "graph.node.base", |value| json!({"id": node.id, "param": parameter.identifier(), "value": value}));
+                        let _ =
+                            edit_commit::send(app, events, "graph.node.base", |value| json!({"id": node.id, "param": parameter.identifier(), "value": value}));
                     });
                 });
                 if parameter == BaseParameter::RandomSeed && Button::new(tr("New random seed")).icon(IconSpec::svg(IconId::new("shuffle"))).show(ui).clicked() {

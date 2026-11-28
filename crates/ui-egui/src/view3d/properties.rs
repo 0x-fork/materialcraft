@@ -80,7 +80,7 @@ fn set(app: &mut MaterialCraftApp, parameter: &str, value: impl Into<Value>) {
 }
 
 /// A check box; the new state when the user changed it
-fn checkbox(ui: &mut Ui, label: &str, on: bool, enabled: bool) -> Option<bool> {
+fn checkbox(ui: &mut Ui, label: &'static str, on: bool, enabled: bool) -> Option<bool> {
     let mut shown = on;
     let _ = Checkbox::new(Bind::bound(&mut shown)).label(tr(label)).enabled(enabled).show(ui);
     (shown != on).then_some(shown)
@@ -88,9 +88,18 @@ fn checkbox(ui: &mut Ui, label: &str, on: bool, enabled: bool) -> Option<bool> {
 
 /// A slider over `track` with its number; typing may reach `typed`. Rows of whole numbers have `decimals` 0.
 /// The new value when the user changed it
-fn slider(ui: &mut Ui, label: &str, value: f32, track: RangeInclusive<f32>, typed: Option<RangeInclusive<f32>>, decimals: usize, enabled: bool) -> Option<f32> {
+fn slider(
+    ui: &mut Ui,
+    label: &'static str,
+    value: f32,
+    track: RangeInclusive<f32>,
+    typed: Option<RangeInclusive<f32>>,
+    decimals: usize,
+    enabled: bool,
+) -> Option<f32> {
     let mut shown = f64::from(value);
-    let mut field = SliderField::new(tr(label), Bind::bound(&mut shown), f64::from(*track.start())..=f64::from(*track.end())).typed_decimals(decimals).enabled(enabled);
+    let mut field =
+        SliderField::new(tr(label), Bind::bound(&mut shown), f64::from(*track.start())..=f64::from(*track.end())).typed_decimals(decimals).enabled(enabled);
     if decimals == 0 {
         field = field.step(1.0);
     }
@@ -103,12 +112,12 @@ fn slider(ui: &mut Ui, label: &str, value: f32, track: RangeInclusive<f32>, type
 }
 
 /// A repeat count: the track stops at `TILING_SLIDER_LIMIT` (or the value when higher) and typing reaches the engine's limit
-fn repeats(ui: &mut Ui, label: &str, value: f32) -> Option<f32> {
+fn repeats(ui: &mut Ui, label: &'static str, value: f32) -> Option<f32> {
     slider(ui, label, value, *View3d::REPEATS.start()..=TILING_SLIDER_LIMIT.max(value), Some(View3d::REPEATS), 2, true)
 }
 
 /// A colour well for a linear colour; the new linear colour when the user changed it
-fn color_row(ui: &mut Ui, label: &str, color: [f32; 3], enabled: bool) -> Option<[f32; 3]> {
+fn color_row(ui: &mut Ui, label: &'static str, color: [f32; 3], enabled: bool) -> Option<[f32; 3]> {
     let [r, g, b] = color.map(linear_to_srgb);
     let mut picked = PickedColor::rgb(Srgba::rgb(r, g, b));
     Field::new(tr(label)).enabled(enabled).show(ui, |ui, _| {
@@ -119,7 +128,7 @@ fn color_row(ui: &mut Ui, label: &str, color: [f32; 3], enabled: bool) -> Option
 }
 
 /// A labelled number field dragged `speed` per point; the new number when the user changed it
-fn number_row(ui: &mut Ui, label: &str, value: f32, range: RangeInclusive<f32>, speed: f32, enabled: bool) -> Option<f32> {
+fn number_row(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusive<f32>, speed: f32, enabled: bool) -> Option<f32> {
     let mut shown = value;
     Field::new(tr(label)).enabled(enabled).show(ui, |ui, _| {
         let _ = NumberField::named(tr(label), Bind::bound(&mut shown))
@@ -133,11 +142,10 @@ fn number_row(ui: &mut Ui, label: &str, value: f32, range: RangeInclusive<f32>, 
 }
 
 /// A drop-down over `entries`; the new pick when the user changed it. `placeholder` shows while the value is no entry
-fn choice<T: BoundValue>(ui: &mut Ui, label: &str, current: &T, entries: Vec<Entry<T>>, placeholder: Option<String>, enabled: bool) -> Option<T> {
+fn choice<T: BoundValue>(ui: &mut Ui, label: &'static str, current: &T, entries: Vec<Entry<T>>, placeholder: Option<String>, enabled: bool) -> Option<T> {
     let mut shown = current.clone();
     let mut select = Select::new(tr(label), Bind::bound(&mut shown), &entries).enabled(enabled);
     if let Some(placeholder) = placeholder {
-
         select = select.placeholder(placeholder);
     }
     let _ = select.show(ui);
@@ -408,7 +416,9 @@ fn parameter_control(ui: &mut Ui, parameter: &MaterialParameter, value: Material
         (ParameterKind::Slider { min, max, .. }, MaterialValue::Number(number)) => {
             slider(ui, parameter.label, number, min..=max, None, 2, enabled).map(MaterialValue::Number)
         }
-        (ParameterKind::Level { .. }, MaterialValue::Number(number)) => slider(ui, parameter.label, number, 0.0..=1.0, None, 2, enabled).map(MaterialValue::Number),
+        (ParameterKind::Level { .. }, MaterialValue::Number(number)) => {
+            slider(ui, parameter.label, number, 0.0..=1.0, None, 2, enabled).map(MaterialValue::Number)
+        }
         (ParameterKind::Color { .. }, MaterialValue::Color(color)) => color_row(ui, parameter.label, color, enabled).map(MaterialValue::Color),
         (ParameterKind::Toggle { .. }, MaterialValue::Toggle(on)) => checkbox(ui, parameter.label, on, enabled).map(MaterialValue::Toggle),
         _ => None,

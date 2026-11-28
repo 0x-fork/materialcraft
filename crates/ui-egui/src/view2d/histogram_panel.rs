@@ -40,7 +40,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weigh
     let mut bits_pick = None;
     let mut sqrt_pick = None;
 
-    let panel = Panel::new(tr("Histogram")).titled().actions([HeaderAction::Close]).fill().fill_weight(weight).show(ui, |ui, _| {
+    let panel = Panel::new(tr("Histogram")).titled().actions([HeaderAction::Close]).fill_weight(weight).show(ui, |ui, _| {
         Row::new().fill().show(ui, |ui, _| {
             let plot = Plot::new(tr("Histogram plot"), &data).height(PlotHeight::Fill).selection(Bind::given(given)).used(used).show(ui);
             if let Some(now) = plot.selection.value() {
@@ -62,7 +62,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weigh
                     let pick = Select::new(tr("Histogram bit depth"), Bind::given(bits), &entries).show(ui);
                     bits_pick = pick.value().copied();
 
-                    let toggle = ToggleButton::new(tr("Sqrt"), Bind::given(sqrt)).tooltip(tr("Plot the square root of the counts, so small counts stay visible")).show(ui);
+                    let toggle = ToggleButton::new(tr("Sqrt"), Bind::given(sqrt))
+                        .tooltip(tr("Plot the square root of the counts, so small counts stay visible"))
+                        .show(ui);
                     sqrt_pick = toggle.value().copied();
                 });
             });
@@ -86,7 +88,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weigh
         app.run("view.2d", json!({"histogram": false}));
     }
 }
-
 
 /// A level of the plot as a fraction of the range, the inverse of [`column`]
 fn fraction(level: f32) -> f32 {

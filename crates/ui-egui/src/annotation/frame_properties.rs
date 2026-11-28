@@ -1,6 +1,6 @@
 use crate::{MaterialCraftApp, i18n::tr};
-use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_behavior::{DocKey, value::EditEvents};
+use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::Srgba;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
@@ -11,7 +11,7 @@ use serde_json::json;
 
 /// A caption above a text field that fills the width. The field keeps its own accessible `name`; the caption
 /// describes it.
-pub(super) fn text_row(ui: &mut Ui, caption: &str, name: &str, value: &str, lines: usize, doc_key: Option<DocKey>) -> EditEvents<String> {
+pub(super) fn text_row(ui: &mut Ui, caption: &'static str, name: &'static str, value: &str, lines: usize, doc_key: Option<DocKey>) -> EditEvents<String> {
     Field::new(caption)
         .layout(FieldLayout::Above)
         .show(ui, |ui, _| {

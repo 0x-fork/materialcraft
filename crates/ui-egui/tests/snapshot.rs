@@ -25,9 +25,6 @@ mod library;
 #[path = "snapshot/menus_and_preferences.rs"]
 mod menus_and_preferences;
 
-#[path = "snapshot/view2d.rs"]
-mod view2d;
-
 use std::{sync::Arc, time::Duration};
 
 use egui::vec2;

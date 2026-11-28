@@ -39,8 +39,6 @@ pub fn close_requested(app: &mut MaterialCraftApp) -> CloseDecision {
     if app.quit_confirmed {
         return CloseDecision::Close;
     }
-    // Focused text is still a draft when the window is asked to close
-    crate::properties::GraphPropertyDraft::commit(app);
     if app.unsaved.is_none() && !needs_confirmation(&app.session) {
         return CloseDecision::Close;
     }
@@ -76,9 +74,6 @@ pub fn guard(app: &mut MaterialCraftApp, action: Guarded) {
     if app.unsaved.is_some() {
         return;
     }
-
-    // A graph property typed but not yet committed counts as an edit to ask about.
-    crate::properties::GraphPropertyDraft::commit(app);
     let (scope, documents) = match &action {
         Guarded::Package { document, reload } => {
             let scope = if *reload { CloseScope::Revert } else { CloseScope::Close };

@@ -25,6 +25,7 @@ use craft_tracked::Tracked;
 use craft_ui::contract::{Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::Divider;
 use craft_ui::layout_components::{Row, Stack};
+use craft_ui::rails::{LastUsed, RailTool, ToolRail, ToolSlot};
 use craft_ui::runtime::env::with_env;
 use egui::{Rect, Ui};
 use serde_json::json;
@@ -70,7 +71,7 @@ const fn rungs() -> [f64; RUNG_COUNT] {
 pub const ZOOM_SCHEME: ZoomScheme = ZoomScheme::new(&RUNGS, ZoomFloor::ShorterSide(2.0), 64.0);
 
 /// The tools of the strip beside the image: the color sampler is the only one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, craft_ui::contract::MemoProps, craft_ui::contract::PlainData)]
 enum StripTool {
     Sampler,
 }
@@ -171,12 +172,10 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 /// The strip of tools beside the image while the Information panel is open: the color sampler, shown active, as it is
 /// what the primary button does then.
 fn tool_strip(ui: &mut Ui) {
-    // PLAN: assumed `Tracked::new(value)`, `ToolSlot::new(SlotId, Vec<RailTool<T>>)`, `SlotId::new(&str)`, `LastUsed::default()`
-    // and the derives `Value`/`MemoProps`/`PlainData` on `StripTool`; the `view2d.sampler` command row is shell-w5's.
     let tool = RailTool::new(StripTool::Sampler, CommandRef::new("view2d.sampler"));
-    let slots = Tracked::new(vec![ToolSlot::new(SlotId::new("sampler"), vec![tool])]);
+    let slots = Tracked::new(vec![ToolSlot::new(0, vec![tool])]);
     let last_used = Tracked::new(LastUsed::default());
-    ToolRail::new(tr("Color sampler tool"), &slots, &StripTool::Sampler, &last_used).show(ui);
+    ToolRail::new(tr("Color sampler tool"), &slots, &StripTool::Sampler, &last_used).show_column(ui, |_, _| {});
 }
 
 /// The Information and Histogram panels side by side, 55 to 45 with a rule between; one alone fills the row. Each

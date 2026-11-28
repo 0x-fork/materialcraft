@@ -47,7 +47,7 @@ pub(super) fn from_picked(picked: &PickedColor) -> [f32; 3] {
 
 /// `body`'s control named by `label`: in the row's own `Field` it is the control itself (`inline`), alone it gets a
 /// `Field` of its own.
-fn labelled<T>(ui: &mut Ui, inline: bool, label: &str, body: impl Fn(&mut Ui) -> EditEvents<T>) -> EditEvents<T> {
+fn labelled<T>(ui: &mut Ui, inline: bool, label: &'static str, body: impl Fn(&mut Ui) -> EditEvents<T>) -> EditEvents<T> {
     if inline { body(ui) } else { Field::new(label).show(ui, |ui, _| body(ui)).inner.unwrap_or_default() }
 }
 
@@ -129,9 +129,9 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             send(app, node, parameter, &events, |shown| json!(shown));
         }
         Value::Text(text) if parameter.resource => {
-            let entries: Vec<Entry<String>> = app.session.pkg.resources.iter().map(|resource| Entry::new(resource.name.clone(), resource.name.clone())).collect();
-            let events =
-                labelled(ui, inline, label, |ui| Select::new(label, Bind::given(text.clone()), &entries).placeholder(tr("(checker)")).show(ui).events);
+            let entries: Vec<Entry<String>> =
+                app.session.pkg.resources.iter().map(|resource| Entry::new(resource.name.clone(), resource.name.clone())).collect();
+            let events = labelled(ui, inline, label, |ui| Select::new(label, Bind::given(text.clone()), &entries).placeholder(tr("(checker)")).show(ui).events);
             send(app, node, parameter, &events, |shown| json!(shown));
             if Button::new(tr("Import bitmap...")).icon(IconId::new("image")).show(ui).clicked() {
                 crate::menus::invoke(app, ui.ctx(), "file.importBitmap");
@@ -144,7 +144,8 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
         Value::Curve(curve) => {
             let level = CURVE_LEVELS as f32;
             let shape = CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect());
-            let events = CurveEditor::new(label, Bind::given(shape)).fields(false).bars(false).levels(CURVE_LEVELS).max_points(CURVE_MAX_POINTS).show(ui).events;
+            let events =
+                CurveEditor::new(label, Bind::given(shape)).fields(false).bars(false).levels(CURVE_LEVELS).max_points(CURVE_MAX_POINTS).show(ui).edit.events;
             // Only the points are sent: the engine derives the handles from them.
             send(app, node, parameter, &events, |shown| {
                 json!(shown.points().unwrap_or_default().iter().map(|[x, y]| [x / level, y / level]).collect::<Vec<_>>())

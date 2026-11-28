@@ -55,7 +55,6 @@ pub(crate) fn color32(rgba: Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,7 +73,7 @@ mod tests {
         let mut keys = Vec::new();
         for (pair, mode) in crate::appearance::brightness_choices() {
             let mut ui_state = crate::UiState::default();
-            ui_state.prefs.appearance = craft_theme::AppChoice::new(Some(pair), Some(mode), None);
+            ui_state.prefs.appearance = craft_theme::AppChoice::new(Some(pair.clone()), Some(mode), None);
             let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), ui_state);
             eframe::App::raw_input_hook(&mut app, &ctx, &mut egui::RawInput::default());
 

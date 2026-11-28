@@ -68,7 +68,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         if uv != view.uv {
             acts.push(Act::View(json!({"uv": uv})));
         }
-        for (glyph, name, parameter, on) in [("info", "Image information", "information", view.information), ("chart_line", "Histogram", "histogram", view.histogram)] {
+        for (glyph, name, parameter, on) in
+            [("info", "Image information", "information", view.information), ("chart_line", "Histogram", "histogram", view.histogram)]
+        {
             if IconButton::new(icon(glyph)).label(tr(name)).tooltip(tr(name)).selected(on).show(ui).clicked() {
                 acts.push(Act::View(json!({parameter: !on})));
             }
@@ -128,18 +130,12 @@ pub(crate) fn copy_image(app: &mut MaterialCraftApp, context: &egui::Context) ->
 /// shown node. Returns the `view.2d` parameters of the row picked this pass.
 fn output_menu(ui: &mut Ui, choices: &[OutputChoice]) -> Option<serde_json::Value> {
     let name = tr("Select output");
-    let opener = IconButton::new(icon("open"))
-        .label(name)
-        .tooltip(name)
-        .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::Menu)
-        .enabled(choices.len() > 1)
-        .show(ui);
+    let opener = IconButton::new(icon("open")).label(name).tooltip(name).popup(PopupKind::Menu).popup_mark(PopupMark::Menu).enabled(choices.len() > 1).show(ui);
 
     let mut chosen = None;
     Menu::new(name).values().opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
         for choice in choices {
-            if MenuItem::new(choice.label.as_str()).radio_mark(choice.current).show(ui).ran {
+            if MenuItem::new(choice.label.clone()).radio_mark(choice.current).show(ui).ran {
                 chosen = Some(choice.parameters.clone());
             }
         }

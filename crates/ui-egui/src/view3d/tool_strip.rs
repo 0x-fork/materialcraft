@@ -63,20 +63,20 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 /// An icon button whose label and tooltip are `tooltip`; the response and whether it was clicked
-fn button(ui: &mut Ui, icon: &'static str, tooltip: &str, on: bool) -> (egui::Response, bool) {
+fn button(ui: &mut Ui, icon: &'static str, tooltip: &'static str, on: bool) -> (egui::Response, bool) {
     let output = IconButton::new(IconId::new(icon)).label(tr(tooltip)).tooltip(tr(tooltip)).selected(on).show(ui);
     (output.response, output.clicks > 0)
 }
 
 /// A button that makes `tool` the one dragging uses
-fn tool(app: &mut MaterialCraftApp, ui: &mut Ui, icon: &'static str, tooltip: &str, tool: Tool) {
+fn tool(app: &mut MaterialCraftApp, ui: &mut Ui, icon: &'static str, tooltip: &'static str, tool: Tool) {
     if button(ui, icon, tooltip, app.view3d.tool == tool).1 {
         app.view3d.tool = tool;
     }
 }
 
 /// A toggle button for one boolean `view.3d` setting
-fn setting(app: &mut MaterialCraftApp, ui: &mut Ui, icon: &'static str, tooltip: &str, parameter: &str, on: bool) {
+fn setting(app: &mut MaterialCraftApp, ui: &mut Ui, icon: &'static str, tooltip: &'static str, parameter: &str, on: bool) {
     if button(ui, icon, tooltip, on).1 {
         app.run("view.3d", json!({parameter: !on}));
     }

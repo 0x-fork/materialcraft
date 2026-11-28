@@ -10,6 +10,7 @@ use craft_ui::display::Text;
 use craft_ui::form::SliderField;
 use craft_ui::layout_components::Stack;
 use craft_ui::pickers::Select;
+use craft_ui::runtime::env::Label;
 use craft_ui::text::NumberField;
 use egui::Ui;
 use materialcraft_engine::core::{ExposedParameter, ParameterEditor, Value};
@@ -27,26 +28,26 @@ pub(super) fn input_editor(
     current: &Value,
     send: impl FnOnce(&mut crate::MaterialCraftApp, &EditEvents<Value>),
 ) {
-    let label = if exposed.label.is_empty() { exposed.id.as_str() } else { exposed.label.as_str() };
+    let label = Label::from(if exposed.label.is_empty() { exposed.id.clone() } else { exposed.label.clone() });
     let stack = Stack::new().id_salt(exposed.id.as_str());
-    let stack = if exposed.description.is_empty() { stack } else { stack.tooltip(exposed.description.as_str()) };
-    let events = stack.show(ui, |ui, _| edit(ui, exposed, current, label)).inner.unwrap_or_default();
+    let stack = if exposed.description.is_empty() { stack } else { stack.tooltip(exposed.description.clone()) };
+    let events = stack.show(ui, |ui, _| edit(ui, exposed, current, &label)).inner.unwrap_or_default();
     if !events.is_empty() {
         send(app, &events);
     }
 }
 
-fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &str) -> EditEvents<Value> {
+fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label) -> EditEvents<Value> {
     if exposed.editor() == ParameterEditor::Input {
-        Text::new(label).show(ui);
+        Text::new(label.clone()).show(ui);
         return numeric_fields(ui, exposed, current);
     }
 
     if exposed.editor() == ParameterEditor::Color
         && let Some(value) = current.as_vec4().filter(|_| matches!(current, Value::Float3(_) | Value::Float4(_)))
     {
-        Text::new(label).show(ui);
-        let events = ColorPopover::new(label, Bind::given(to_picked([value[0], value[1], value[2], 1.0]))).show(ui).events;
+        Text::new(label.clone()).show(ui);
+        let events = ColorPopover::new(label.clone(), Bind::given(to_picked([value[0], value[1], value[2], 1.0]))).show(ui).events;
         let four = matches!(current, Value::Float4(_));
         return events.map(|picked| {
             let [r, g, b] = from_picked(&picked);
@@ -55,25 +56,25 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &str) -
     }
 
     match current {
-        Value::Float(value) => slider(exposed, label, f64::from(*value)).show(ui).edit.events.map(|shown| Value::Float(shown as f32)),
-        Value::Int(value) => slider(exposed, label, f64::from(*value)).show(ui).edit.events.map(|shown| Value::Int(shown.round() as i32)),
-        Value::Bool(value) => Checkbox::new(Bind::given(*value)).label(label).show(ui).events.map(Value::Bool),
+        Value::Float(value) => slider(exposed, label.as_str(), f64::from(*value)).show(ui).edit.events.map(|shown| Value::Float(shown as f32)),
+        Value::Int(value) => slider(exposed, label.as_str(), f64::from(*value)).show(ui).edit.events.map(|shown| Value::Int(shown.round() as i32)),
+        Value::Bool(value) => Checkbox::new(Bind::given(*value)).label(label.clone()).show(ui).events.map(Value::Bool),
         Value::Enum(selected) => {
             // The options are the input author's words, shown as they are.
             let entries: Vec<Entry<u32>> = exposed.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, option.clone())).collect();
-            Select::new(label, Bind::given(*selected), &entries).show(ui).events.map(Value::Enum)
+            Select::new(label.clone(), Bind::given(*selected), &entries).show(ui).events.map(Value::Enum)
         }
         Value::Color(color) => {
-            Text::new(label).show(ui);
+            Text::new(label.clone()).show(ui);
             let color = *color;
-            let events = ColorPopover::new(label, Bind::given(to_picked(color))).show(ui).events;
+            let events = ColorPopover::new(label.clone(), Bind::given(to_picked(color))).show(ui).events;
             events.map(|picked| {
                 let [r, g, b] = from_picked(&picked);
                 Value::Color([r, g, b, color[3]])
             })
         }
         other => {
-            Text::new(label).show(ui);
+            Text::new(label.clone()).show(ui);
             numeric_fields(ui, exposed, other)
         }
     }
@@ -170,7 +171,7 @@ mod tests {
     use crate::{MaterialCraftApp, state::UiState};
     use egui_kittest::{
         Harness,
-        kittest::{By, Queryable},
+        kittest::{By, NodeT as _, Queryable},
     };
     use serde_json::json;
 
@@ -210,7 +211,7 @@ mod tests {
 
             let field = harness
                 .get_all(By::new().label("Amount"))
-                .find(|node| matches!(node.role(), egui::accesskit::Role::TextInput | egui::accesskit::Role::SpinButton))
+                .find(|node| matches!(node.accesskit_node().role(), egui::accesskit::Role::TextInput | egui::accesskit::Role::SpinButton))
                 .expect("the slider's number field");
             field.click();
             harness.run();

@@ -78,15 +78,19 @@ fn evaluated(app: &MaterialCraftApp, node: NodeId, id: &str, base: Option<BasePa
 
 /// The rows of a parameter's actions menu: what each offers follows from whether the parameter is driven, bound and
 /// has a cooked value.
-fn actions(node: &Node, descriptor: &ParameterDescriptor, base: Option<BaseParameter>, graph: Option<&Graph>, evaluated: Option<&Value>) -> Vec<MenuRow<Action>> {
+fn actions(
+    node: &Node,
+    descriptor: &ParameterDescriptor,
+    base: Option<BaseParameter>,
+    graph: Option<&Graph>,
+    evaluated: Option<&Value>,
+) -> Vec<MenuRow<Action>> {
     let function = function(node, &descriptor.id, base);
     let bound = bound(node, &descriptor.id, base, graph);
     let driven = function.is_some() || bound.is_some();
     let can_capture = function.is_none() || evaluated.is_some();
-    let mut rows: Vec<MenuRow<Action>> = vec![
-        Entry::new(Action::Empty, tr("Empty function")).into(),
-        Entry::new(Action::Constant, tr("Constant value")).enabled(can_capture).into(),
-    ];
+    let mut rows: Vec<MenuRow<Action>> =
+        vec![Entry::new(Action::Empty, tr("Empty function")).into(), Entry::new(Action::Constant, tr("Constant value")).enabled(can_capture).into()];
     if driven {
         rows.push(Entry::new(Action::EditFunction, tr("Edit function")).into());
     }
@@ -138,11 +142,8 @@ pub(super) fn row(
     let rows = actions(node, descriptor, base, app.session.graph().ok(), evaluated.as_ref());
 
     // A request naming this row opens its menu; the request stays until that menu reports closed.
-    let request = app
-        .hooks
-        .parameter_menu
-        .as_ref()
-        .is_some_and(|request| request.node == node.id && request.param == descriptor.id && request.base == base.is_some());
+    let request =
+        app.hooks.parameter_menu.as_ref().is_some_and(|request| request.node == node.id && request.param == descriptor.id && request.base == base.is_some());
     let inheritance_request = request && base.is_some() && app.hooks.parameter_menu.as_ref().is_some_and(|request| request.inheritance);
     if request {
         app.hooks.parameter_menu_shown = true;
@@ -156,10 +157,10 @@ pub(super) fn row(
     let mut edit_clicked = false;
     let mut inheritance_picked = None;
     let mut menu_closed = false;
-    let label = tr(&descriptor.label);
+    let label = tr(&descriptor.label).to_owned();
     let actions_name = format!("{}: {}", tr("Parameter actions"), descriptor.label);
     ui.push_id((node.id, base.is_some(), &descriptor.id), |ui| {
-        Field::new(label)
+        Field::new(label.clone())
             .trailing(|ui, _| {
                 if let Some(parameter) = base {
                     let current = parameter.inheritance(&node.base);
@@ -176,7 +177,8 @@ pub(super) fn row(
                     };
                     let name = trf("{label} inheritance: {mode}", &[("label", &parameter.label()), ("mode", &mode)]);
                     let button = IconButton::new(IconSpec::svg(IconId::new(glyph))).label(name.clone()).tooltip(tr(mode)).show(ui);
-                    let entries: Vec<Entry<ParameterInheritance>> = modes.iter().map(|(value, label)| Entry::new(*value, tr(label)).checked(*value == current)).collect();
+                    let entries: Vec<Entry<ParameterInheritance>> =
+                        modes.iter().map(|(value, label)| Entry::new(*value, tr(label)).checked(*value == current)).collect();
                     let menu = Menu::new(name).values().opened_by(&button.response, Trigger::Press);
                     let menu = if inheritance_request { menu.open(Bind::bound(&mut inheritance_menu_open)) } else { menu };
                     let shown = menu.pick(ui, &entries);
@@ -199,7 +201,7 @@ pub(super) fn row(
             })
             .show(ui, |ui, _| {
                 if driven {
-                    Text::new(label).tone(craft_theme::variant::Tone::Accent).show(ui);
+                    Text::new(label.clone()).tone(craft_theme::variant::Tone::Accent).show(ui);
                 } else if base.is_none() {
                     literal(app, ui);
                 }
@@ -211,7 +213,7 @@ pub(super) fn row(
     if let Some(input) = bound {
         Row::new().show(ui, |ui, _| {
             Icon::new(IconSpec::svg(IconId::new("link"))).show(ui);
-            Text::new(input).role(TypeRole::Caption).tone(craft_theme::variant::Tone::Accent).show(ui);
+            Text::new(input.to_owned()).role(TypeRole::Caption).tone(craft_theme::variant::Tone::Accent).show(ui);
         });
     }
 

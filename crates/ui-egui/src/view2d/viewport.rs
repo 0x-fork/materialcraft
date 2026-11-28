@@ -76,29 +76,29 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let hand = &mut app.view2d.hand;
     let mut hosted: Option<ToolHostResponse> = None;
 
-    let canvas = Canvas::new(tr("2D view"))
-        .document(target)
-        .queued(queued)
-        .navigation(navigation)
-        .pasteboard(PasteboardColor::DarkGray)
-        .view(Bind::given(given))
-        .show(ui, |ui, body| {
-            // The host runs only in the real run of the body, so a pass's press and drags reach the tool once.
-            if let Some(pass) = tool_pass(&body.env) {
-                let tool: &mut dyn CanvasTool = if sampling { &mut sampler } else { &mut *hand };
-                hosted = Some(ToolHost::new().run(ui, &pass, tool));
-            }
-            let mut display = RasterDisplay::new(tr("Image"), &source).picture();
-            if all_channels && settings.checkerboard {
-                display = display.checkerboard(Checker::new().size(CHECKER_SIDE).colors(DataColor::new(CHECKER_LIGHT), DataColor::new(CHECKER_DARK)));
-            }
-            if settings.tiled {
-                display = display.extent(Extent::Tiled).uncapped(true);
-            }
-            display.show_at(ui, body.rect);
-            let paint = AppPaint::new(|painter, view: CanvasView| paint_overlays(painter, &view, size, settings.tiled, edges.as_deref().map(Vec::as_slice), sampler_mark));
-            RasterDisplay::painted(Label::Empty, PixelSize::new(size[0], size[1]), paint).id_salt("overlays").show_at(ui, body.rect);
-        });
+    let canvas =
+        Canvas::new(tr("2D view")).document(target).queued(queued).navigation(navigation).pasteboard(PasteboardColor::DarkGray).view(Bind::given(given)).show(
+            ui,
+            |ui, body| {
+                // The host runs only in the real run of the body, so a pass's press and drags reach the tool once.
+                if let Some(pass) = tool_pass(&body.env) {
+                    let tool: &mut dyn CanvasTool = if sampling { &mut sampler } else { &mut *hand };
+                    hosted = Some(ToolHost::new().run(ui, &pass, tool));
+                }
+                let mut display = RasterDisplay::new(tr("Image"), &source).picture();
+                if all_channels && settings.checkerboard {
+                    display = display.checkerboard(Checker::new().size(CHECKER_SIDE).colors(DataColor::new(CHECKER_LIGHT), DataColor::new(CHECKER_DARK)));
+                }
+                if settings.tiled {
+                    display = display.extent(Extent::Tiled).uncapped(true);
+                }
+                display.show_at(ui, body.rect);
+                let paint = AppPaint::new(|painter, view: CanvasView| {
+                    paint_overlays(painter, &view, size, settings.tiled, edges.as_deref().map(Vec::as_slice), sampler_mark)
+                });
+                RasterDisplay::painted(Label::Empty, PixelSize::new(size[0], size[1]), paint).id_salt("overlays").show_at(ui, body.rect);
+            },
+        );
 
     let output = canvas.output;
     let hosted = hosted.unwrap_or_default();
@@ -307,7 +307,7 @@ fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown) {
     let backing = corner.painter().add(Shape::Noop);
     let run = DocRun::new(line, FontRef::proportional(), size, DataColor::new(rgba_color(ink.text)));
     let text = Text::spans(&[run]).show(&mut corner);
-    corner.painter().set(backing, Shape::rect_filled(text.rect.expand(pad), env.tokens.size.radius.sm, Color32::from_black_alpha(SIZE_LINE_BACKING)));
+    corner.painter().set(backing, Shape::rect_filled(text.rect.expand(pad), env.tokens.shape.radius.sm, Color32::from_black_alpha(SIZE_LINE_BACKING)));
 }
 
 /// The position under `pointer` as fractions of the image; with tiling every repeat counts as the image
@@ -391,10 +391,12 @@ mod tests {
         for index in 0..8u64 {
             let image = Image::filled(2048, 64, materialcraft_engine::image::Kind::Color, [index as f32 / 8.0; 4]);
             let shown = Shown { node: NodeId(0), image, key: index + 1, levels: None, bits: "32" };
-            fill_screenshot(&mut app, &shown, revision(&shown, &app.session.view2d));
+            let revision = revision(&shown, &app.session.view2d);
+            fill_screenshot(&mut app, &shown, revision);
             let retained = app.view2d.shown.as_ref().map_or(0, |(_, _, pixels)| pixels.capacity());
             assert!(retained <= bytes, "the screenshot buffer holds no more than the image: {retained} bytes");
-            app.view2d.histogram = Some((1, super::histogram::Histogram { series: vec![[0; super::histogram::BINS]], pixels: 0, used: [0.0, 1.0] }));
+            app.view2d.histogram =
+                Some((1, crate::view2d::histogram::Histogram { series: vec![[0; crate::view2d::histogram::BINS]], pixels: 0, used: [0.0, 1.0] }));
             app.view2d.image_size = Some([2048, 64]);
             app.view2d.hover = Some([1, 1]);
 

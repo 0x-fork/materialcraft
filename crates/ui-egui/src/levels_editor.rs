@@ -1,7 +1,7 @@
 use craft_behavior::value::{EditEvent, EditEvents, Mixed};
 use craft_imaging::ui::adjust::{Levels, LevelsEditor, LevelsPart};
 use craft_imaging::ui::histogram::{ChannelColor, HistogramData};
-use craft_ui::contract::{Bind, Props as _, Show as _};
+use craft_ui::contract::{Bind, Show as _};
 use craft_ui::display::{Shade, Text};
 use egui::Ui;
 use materialcraft_engine::core::{Node, NodeId, Value};
@@ -76,7 +76,8 @@ fn input_histogram(app: &mut MaterialCraftApp, node: NodeId) -> Option<Arc<Histo
     let data = Arc::new(match bins.as_slice() {
         [gray] => HistogramData::tone(&gray[..], ChannelColor::Neutral),
         [red, green, blue, ..] => HistogramData::rgb([&red[..], &green[..], &blue[..]]),
-        [] => return None,
+        // `histogram` gives one channel or three; anything else has nothing to plot.
+        _ => return None,
     });
     // Keep only the histograms whose cooked result still exists, so the map is bounded by the live cooks.
     // PLAN: assumed `levels_histograms: HashMap<(u64, usize), Arc<HistogramData>>` (sh.A30, shell-w4)

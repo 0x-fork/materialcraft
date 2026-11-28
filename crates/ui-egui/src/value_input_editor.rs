@@ -1,5 +1,5 @@
 use craft_ui::buttons::Button;
-use craft_ui::contract::{Bind, CollectionEvent, Entry, ItemCx, Props as _, SelectMode, Show as _, ShowCollection as _, Trigger};
+use craft_ui::contract::{Bind, CollectionEvent, Entry, SelectMode, Show as _, ShowCollection as _, Trigger};
 use craft_ui::list::{List, ListRow, RowEvent, TrailingFace, TrailingPart};
 use craft_ui::menu::Menu;
 use craft_ui::pickers::Select;
@@ -19,12 +19,14 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
     crate::properties::section_closed(ui, "value-inputs", tr("Value inputs"), |ui| {
         let entries: Vec<(String, ValueType)> = node.input_values.iter().map(|(name, kind)| (name.clone(), *kind)).collect();
         let source = craft_behavior::keyed(&entries, |entry: &(String, ValueType)| entry.0.clone());
-        let mut item = |entry: &(String, ValueType), _: &mut ItemCx<'_, '_, String>| {
-            ListRow::new(materialcraft_engine::eval::value_input_label(&entry.0))
-                .trailing(tr(entry.1.label()))
-                .trailing_part(TrailingPart::new(0), TrailingFace::Strong(tr("Remove").into()), tr("Remove"))
-        };
-        let response = List::new(tr("Value inputs")).select(SelectMode::Single).show_items(ui, &source, &mut item);
+        let response = List::new(tr("Value inputs")).select(SelectMode::Single).show_items(ui, &source, &mut |name, _| {
+            let kind = entries.iter().find(|(entry, _)| entry == name).map_or("", |(_, kind)| kind.label());
+            ListRow::new(materialcraft_engine::eval::value_input_label(name)).trailing(tr(kind)).trailing_part(
+                TrailingPart::new(0),
+                TrailingFace::Strong(tr("Remove").into()),
+                tr("Remove"),
+            )
+        });
         for event in response.events {
             if let CollectionEvent::Item(name, RowEvent::Trailing { .. }) = event {
                 app.run("graph.node.value_input", json!({"id": node.id.0, "name": name, "remove": true}));

@@ -3,10 +3,10 @@
 use craft_behavior::IconId;
 use craft_theme::{ControlSize, Srgba};
 use craft_ui::buttons::IconButton;
+use craft_ui::choice::Swatch;
 use craft_ui::contract::{Props as _, Show as _, ShowContainer as _, clicked};
 use craft_ui::display::{Divider, Icon, Shade, Text};
 use craft_ui::layout_components::{Row, Stack};
-use craft_ui::choice::Swatch;
 use craft_ui::primitives::IconSpec;
 use craft_ui::sections::{HeaderAction, Panel};
 use craft_ui::style::TypeRole;
@@ -21,7 +21,7 @@ use crate::i18n::tr;
 /// `weight` is the panel's share of the row it fills; the caller (views-w4) passes it and adds no container.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weight: f32) {
     let mut remove_sampler = false;
-    let panel = Panel::new(tr("Information")).titled().actions([HeaderAction::Close]).fill().fill_weight(weight).show(ui, |ui, _| {
+    let panel = Panel::new(tr("Information")).titled().actions([HeaderAction::Close]).fill_weight(weight).show(ui, |ui, _| {
         Stack::new().show(ui, |ui, _| {
             ui.push_id("pointer", |ui| match app.view2d.hover {
                 Some(position) => {
@@ -29,7 +29,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weigh
                 }
                 None => {
                     Text::new(tr("Move the pointer over the image to read its pixels")).shade(Shade::Muted).show(ui);
-
                 }
             });
 

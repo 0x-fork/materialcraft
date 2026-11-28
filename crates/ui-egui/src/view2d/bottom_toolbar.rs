@@ -40,7 +40,7 @@ fn icon(name: &'static str) -> IconSpec<'static> {
 }
 
 /// A toggle button for one boolean `view.2d` setting, named by its tooltip text
-fn setting(ui: &mut Ui, acts: &mut Vec<Act>, glyph: &'static str, name: &str, parameter: &str, on: bool, enabled: bool) {
+fn setting(ui: &mut Ui, acts: &mut Vec<Act>, glyph: &'static str, name: &'static str, parameter: &str, on: bool, enabled: bool) {
     let mut value = on;
     ToggleButton::new(tr(name), Bind::bound(&mut value)).icon(icon(glyph)).icon_only().tooltip(tr(name)).enabled(enabled).show(ui);
     if value != on {
@@ -53,22 +53,21 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let channel = settings.channel.clone();
     // Zoom In, Zoom Out and 1:1 keep the view's centre, so any rect with area places it; the canvas puts it in its own.
     let unit = Rect::from_min_size(egui::Pos2::ZERO, vec2(1.0, 1.0));
-    let image = shown.map(|shown| (super::viewport::image_view(app, unit, &shown.image), Size::new(f64::from(shown.image.width()), f64::from(shown.image.height()))));
+    let image =
+        shown.map(|shown| (super::viewport::image_view(app, unit, &shown.image), Size::new(f64::from(shown.image.width()), f64::from(shown.image.height()))));
     let fit = app.ui.image_camera.fit;
     let mut body_acts = Vec::new();
     let mut trailing_acts = Vec::new();
 
-    Bar::new(tr("2D view display"), BarKind::Options)
-        .trailing(|ui, _| zoom_controls(ui, &mut trailing_acts, &settings, image, fit))
-        .show(ui, |ui, _| {
-            channel_menu(ui, &mut body_acts, &channel);
+    Bar::new(tr("2D view display"), BarKind::Options).trailing(|ui, _| zoom_controls(ui, &mut trailing_acts, &settings, image, fit)).show(ui, |ui, _| {
+        channel_menu(ui, &mut body_acts, &channel);
 
-            // The backdrop and alpha handling only act with all channels; the bar keeps its members either way
-            let all_channels = channel == "rgba";
-            setting(ui, &mut body_acts, "grid", "Show a checkerboard behind transparent pixels", "checkerboard", settings.checkerboard, all_channels);
-            setting(ui, &mut body_acts, "blend", "The colors are already multiplied by their alpha", "premultiplied", settings.premultiplied, all_channels);
-            setting(ui, &mut body_acts, "monitor", "The values are sRGB encoded; off shows them as linear light", "srgb", settings.srgb, true);
-        });
+        // The backdrop and alpha handling only act with all channels; the bar keeps its members either way
+        let all_channels = channel == "rgba";
+        setting(ui, &mut body_acts, "grid", "Show a checkerboard behind transparent pixels", "checkerboard", settings.checkerboard, all_channels);
+        setting(ui, &mut body_acts, "blend", "The colors are already multiplied by their alpha", "premultiplied", settings.premultiplied, all_channels);
+        setting(ui, &mut body_acts, "monitor", "The values are sRGB encoded; off shows them as linear light", "srgb", settings.srgb, true);
+    });
 
     let ppp = ui.ctx().pixels_per_point();
     let scheme = Env::of(ui).view().get::<craft_behavior::ZoomScheme>();

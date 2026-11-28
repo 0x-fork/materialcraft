@@ -4,8 +4,7 @@ use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, Sel
 use craft_theme::variant::Tone;
 use craft_ui::{
     contract::{
-        Bind, CollectionEvent, DeleteTarget, DropAt, DropKind, DropPlace, LeadSource, ListDrag, Props as _, SelectMode, ShowCollection as _,
-        ShowContainer as _,
+        Bind, CollectionEvent, DeleteTarget, DropAt, DropKind, DropPlace, LeadSource, ListDrag, Props as _, SelectMode, ShowCollection as _, ShowContainer as _,
     },
     list::{List, ListRow},
     menu::Menu,
@@ -115,11 +114,7 @@ impl ExplorerRows {
             Some(path) => line.tooltip(path.clone()),
             None => line,
         };
-        if row.warning.is_empty() {
-            line
-        } else {
-            line.trailing_icon(IconSpec::svg(IconId::new("warning")), row.warning.clone()).trailing_tone(Tone::Warn)
-        }
+        if row.warning.is_empty() { line } else { line.trailing_icon(IconSpec::svg(IconId::new("warning")), row.warning.clone()).trailing_tone(Tone::Warn) }
     }
 }
 
@@ -374,9 +369,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
             }
             target => {
                 let state = menu_state(&app.session, target);
-                // PLAN: assumed `context_menu::rows(&ExplorerTarget, &ExplorerMenuState) -> Vec<craft_menu::Node>` (panels-w5, q127); routing the Rename rows to the in-place editor is panels-w5's.
-                let rows = context_menu::rows(target, &state);
-                let _ = Menu::context(tr("Explorer menu"), &list.response).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
+                if let Some(command) = context_menu::show(ui, &list.response, target, &state) {
+                    out.action = Some((target.clone(), command));
+                }
             }
         }
     }

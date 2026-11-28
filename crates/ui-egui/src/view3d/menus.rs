@@ -46,7 +46,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 /// A menu item that runs a command without parameters
-fn command(app: &mut MaterialCraftApp, ui: &mut Ui, label: &str, id: &str) {
+fn command(app: &mut MaterialCraftApp, ui: &mut Ui, label: &'static str, id: &str) {
     if MenuItem::new(tr(label)).show(ui).ran {
         app.run(id, json!({}));
     }
@@ -60,7 +60,7 @@ fn edit_properties(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject) {
 }
 
 /// A check row that switches one boolean `view.3d` setting and leaves the menu open
-fn toggle(app: &mut MaterialCraftApp, ui: &mut Ui, label: &str, parameter: &str, on: bool) {
+fn toggle(app: &mut MaterialCraftApp, ui: &mut Ui, label: &'static str, parameter: &str, on: bool) {
     if MenuItem::new(tr(label)).check(on).keep_open(true).show(ui).ran {
         app.run("view.3d", json!({parameter: !on}));
     }
