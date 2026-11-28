@@ -68,14 +68,8 @@ fn field(label: &str) -> By<'_> {
 }
 
 fn type_field(harness: &mut Harness<'static, MaterialCraftApp>, label: &str, text: &str) {
-    eprintln!(
-        "DIAG close_with_focused_graph_text: clicking {label} at {:?}, focus {:?}",
-        harness.get(field(label)).rect(),
-        harness.ctx.memory(|m| m.focused())
-    );
     harness.get(field(label)).click();
     harness.step();
-    eprintln!("DIAG close_with_focused_graph_text: after click step focus {:?}", harness.ctx.memory(|m| m.focused()));
     harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
     harness.step();
     harness.event(Event::Text(text.into()));
@@ -176,11 +170,17 @@ fn close_with_focused_graph_text(native_close: bool) {
     type_field(&mut harness, "Label", "Pending label");
     assert!(!harness.state().session.modified);
 
-    if native_close {
-        harness.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
-    } else {
+    if !native_close {
+        // Quit asks the root window to close; the windowing layer (egui-winit) hands that back as the window's close
+        // request, which the harness does not model.
         harness.key_press_modifiers(Modifiers::COMMAND, Key::Q);
+        let asked = (0..3).any(|_| {
+            harness.step();
+            harness.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|root| root.commands.contains(&egui::ViewportCommand::Close))
+        });
+        assert!(asked, "Quit asks the root window to close");
     }
+    harness.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
     harness.run_steps(3);
 
     assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_some());

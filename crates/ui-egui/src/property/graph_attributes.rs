@@ -36,15 +36,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
             let editor = if key == "description" { egui::TextEdit::multiline(&mut text).desired_rows(6) } else { egui::TextEdit::singleline(&mut text) };
             let response = ui.add(editor.id(widget).desired_width(ui.available_width()));
             crate::widgets::name(&response, egui::Role::TextInput, label);
-            if key == "label" {
-                eprintln!(
-                    "DIAG close_with_focused_graph_text: label widget {widget:?} rect {:?} clicked {} focus {} clip {:?}",
-                    response.rect,
-                    response.clicked(),
-                    response.has_focus(),
-                    ui.clip_rect()
-                );
-            }
             if response.changed() {
                 *draft = Some(GraphPropertyDraft { target, key, original: current.clone(), text, widget });
             }
