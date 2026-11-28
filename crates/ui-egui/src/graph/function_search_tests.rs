@@ -15,6 +15,10 @@ fn press(key: Key) -> Event {
     Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
 }
 
+fn release(key: Key) -> Event {
+    Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE }
+}
+
 /// A Function Graph holding one constant, framed in the canvas
 fn function_canvas() -> (Frames, u32) {
     let mut frames = Frames::new(new_session());
@@ -82,9 +86,11 @@ fn space_tab_and_double_click_open_the_search_and_enter_adds() {
         frames.run(vec![press(key)], Modifiers::NONE);
         let opened = search(&frames).unwrap_or_else(|| panic!("{key:?} opens the search"));
         assert_eq!(opened.wire, None);
-        // The search's field takes the focus in the pass after it opens; Escape there closes it.
-        frames.run(Vec::new(), Modifiers::NONE);
+        // The search's field takes the focus in the pass after it opens; Escape there closes it. Each key is let go,
+        // as a key still down when it is pressed again is a repeat, and a repeated Escape closes nothing.
+        frames.run(vec![release(key)], Modifiers::NONE);
         frames.run(vec![press(Key::Escape)], Modifiers::NONE);
+        frames.run(vec![release(Key::Escape)], Modifiers::NONE);
         assert!(search(&frames).is_none(), "Escape closes it");
     }
 
