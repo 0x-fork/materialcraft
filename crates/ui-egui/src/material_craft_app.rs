@@ -104,7 +104,6 @@ pub struct MaterialCraftApp {
     pub(crate) updates_rt: crate::updates_ui::Runtime,
     /// The material export jobs, queued through the host (desktop only)
     #[cfg(not(target_arch = "wasm32"))]
-<<<<<<< HEAD
     pub(crate) material_export: crate::export::PublishJobs,
     /// Whether a node's width and height are linked, per graph and node
     pub(crate) size_links: std::collections::HashMap<(usize, materialcraft_engine::core::NodeId), bool>,
@@ -116,31 +115,6 @@ pub struct MaterialCraftApp {
     pub(crate) levels_histograms: std::collections::HashMap<(u64, usize), Arc<craft_imaging::ui::histogram::HistogramData>>,
     /// What Copy or Cut put on the clipboard this frame, for the system clipboard
     pub(crate) system_clipboard: Option<String>,
-=======
-    pub(crate) dialogs: crate::native_dialogs::Dialogs,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) material_export_job: Option<std::sync::mpsc::Receiver<Result<Value, String>>>,
-    /// The held action waiting for the Save dialog the unsaved-changes prompt opened
-    pub(crate) awaiting_save: Option<crate::unsaved::Guarded>,
-    /// Keyboard shortcuts and their dispatch
-    pub(crate) keymap: craft_keymap::Keymap,
-    pub(crate) dispatcher: crate::shortcut_dispatch::Dispatcher,
-    /// The dock area's workspace and panel specs between passes
-    pub(crate) docks: docking::LiveDock,
-    /// The framework dialogs (the update dialogs), run once per pass after MaterialCraft's own UI
-    pub framework_dialogs: craft_ui::dialog::DialogHost,
-    /// Who MaterialCraft is to the framework's dialogs
-    pub(crate) framework_host: std::sync::Arc<craft_host::Host>,
-    /// What Copy or Cut put on the clipboard this frame, for the system clipboard
-    pub(crate) system_clipboard: Option<String>,
-    /// Fallback fonts for Arabic
-    pub fonts: fonts::UiFonts,
-    /// The icon font is installed (it takes effect on the frame after `set_fonts`)
-    fonts_ready: bool,
-    /// The frame that only installed the fonts: egui runs it again once they are loaded.
-    fonts_frame: Option<u64>,
-    ui_gesture_active: bool,
->>>>>>> e78378a6e8
     /// The version this build names itself with: the Launcher's feed identity for a Nightly.
     pub build_version: String,
     /// The commit this build was made from, empty when the build could not tell.
@@ -206,9 +180,11 @@ impl MaterialCraftApp {
         app
     }
 
-    /// The Host's services every app shares: the app's identity and the translation catalog in the current language.
+    /// The Host's services every app shares: the app's identity and icon (the update dialogs show both) and the
+    /// translation catalog in the current language.
     fn host_builder() -> craft_host::HostBuilder {
         craft_host::Host::builder(craft_host::AppInfo { id: "materialcraft", name: "MaterialCraft", version: materialcraft_engine::VERSION })
+            .icon_png(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.materialcraft.png"))
             .i18n(i18n::host_i18n())
             .lang(i18n::lang())
     }
@@ -265,29 +241,12 @@ impl MaterialCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             updates_rt: crate::updates_ui::Runtime::default(),
             #[cfg(not(target_arch = "wasm32"))]
-<<<<<<< HEAD
             material_export: crate::export::PublishJobs::new(Arc::new(craft_host::InlineJobs), craft_host::Wake::new(|| {})),
             size_links: Default::default(),
             preset_name: String::new(),
             function_json: None,
             levels_histograms: Default::default(),
             system_clipboard: None,
-=======
-            dialogs: crate::native_dialogs::unattached(),
-            #[cfg(not(target_arch = "wasm32"))]
-            material_export_job: None,
-            awaiting_save: None,
-            keymap: menus::keymap(craft_keymap::Platform::current()),
-            dispatcher: crate::shortcut_dispatch::Dispatcher::default(),
-            docks: docking::LiveDock::default(),
-            framework_dialogs: craft_ui::dialog::DialogHost::new(),
-            framework_host: crate::framework::host(),
-            system_clipboard: None,
-            fonts: fonts::UiFonts::default(),
-            fonts_ready: false,
-            fonts_frame: None,
-            ui_gesture_active: false,
->>>>>>> e78378a6e8
             build_version: materialcraft_engine::VERSION.to_owned(),
             build_commit: String::new(),
             at_exit: None,
@@ -550,7 +509,6 @@ impl eframe::App for MaterialCraftApp {
         }
     }
 
-<<<<<<< HEAD
     /// Once per frame, before its passes: hands the runtime the app's root env, command states, overrides, catalog
     /// and Host, and takes the commands fired since the last frame for `step` to run.
     fn raw_input_hook(&mut self, ctx: &egui::Context, _raw: &mut egui::RawInput) {
@@ -565,29 +523,16 @@ impl eframe::App for MaterialCraftApp {
             input.host = Some(self.host.clone());
             input
         });
-=======
-    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        control::feed_input(self, raw);
-        self.before_input(ctx);
->>>>>>> e78378a6e8
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.step(ctx);
-<<<<<<< HEAD
         craft_ui::shell::embed::logic(ctx, || crate::unsaved::close_requested(self));
-=======
-        self.close_path(ctx);
->>>>>>> e78378a6e8
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         #[cfg(not(target_arch = "wasm32"))]
-<<<<<<< HEAD
         craft_ui::shell::embed::before_ui(ui.ctx(), frame);
-=======
-        crate::framework::before_ui(ui.ctx(), &*frame);
->>>>>>> e78378a6e8
         self.draw(ui);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(panels) = &mut self.file_panels {
@@ -599,24 +544,9 @@ impl eframe::App for MaterialCraftApp {
 }
 
 impl MaterialCraftApp {
-<<<<<<< HEAD
     /// Per-frame logic before drawing, once per frame (eframe's `logic`, never a second pass): the control channel,
     /// picks and jobs, cooking, autosave, the fired commands, the clipboard and the notices.
     pub fn step(&mut self, ctx: &egui::Context) {
-=======
-    /// Per-frame logic before drawing: styles, the control channel, cooking, shortcuts
-    pub fn step(&mut self, ctx: &egui::Context) {
-        if !self.fonts_ready {
-            theme::install(ctx);
-            ctx.request_repaint();
-            return;
-        }
-        if self.reruns_fonts_frame(ctx) {
-            ctx.request_repaint();
-            return;
-        }
-
->>>>>>> e78378a6e8
         i18n::set_language(&self.ui.prefs.language);
         let lang = i18n::lang();
         if self.host.lang() != lang {
@@ -629,19 +559,6 @@ impl MaterialCraftApp {
         }
         self.last_time = now;
 
-<<<<<<< HEAD
-=======
-        let scale = self.ui.prefs.ui_scale.clamp(0.5, 3.0);
-        if (ctx.zoom_factor() - scale).abs() > 1e-3 && !ctx.input(|input| input.pointer.any_down()) {
-            ctx.set_zoom_factor(scale);
-        }
-
-        if ctx.input(|input| input.pointer.any_pressed()) {
-            self.session.finish_edit();
-        }
-
-        crate::unsaved::finish_quit(self, ctx);
->>>>>>> e78378a6e8
         control::poll(self, ctx);
         control_hooks::step(self, ctx);
         crate::native_dialogs::poll(self);
@@ -705,7 +622,6 @@ impl MaterialCraftApp {
         }
     }
 
-<<<<<<< HEAD
     /// Draw the whole window into `ui`, once per pass: the title bar with the menus, the toolbar, the dock, the status
     /// bar and the app's windows, under the drop veil. Files dropped in this pass are opened in this pass.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
@@ -728,54 +644,6 @@ impl MaterialCraftApp {
         }
         control::ui_pass(self, ui.ctx());
         control_hooks::after_draw(self);
-=======
-    /// Whether this pass is egui's rerun of the frame that only installed the fonts
-    fn reruns_fonts_frame(&mut self, ctx: &egui::Context) -> bool {
-        self.fonts_frame = self.fonts_frame.filter(|frame| *frame == ctx.cumulative_frame_nr());
-        self.fonts_frame.is_some()
-    }
-
-    /// Draw the whole window into `ui`
-    pub fn draw(&mut self, ui: &mut egui::Ui) {
-        crate::annotation::activate(self, crate::annotation::target(self));
-        let ctx = ui.ctx().clone();
-        if !self.fonts_ready {
-            self.fonts_ready = true;
-            self.fonts_frame = Some(ctx.cumulative_frame_nr());
-            return;
-        }
-        if self.reruns_fonts_frame(&ctx) {
-            return;
-        }
-
-        let t0 = now_ms();
-
-        // Tab can focus a menu or toolbar button while drawing; preserve keyboard ownership
-        self.graph.keyboard_was_focused = crate::framework::widget_has_keyboard(&ctx);
-        menus::menu_bar(self, ui);
-        if self.ui.prefs.show_toolbar {
-            toolbar::main_toolbar(self, ui);
-        }
-        toolbar::status_bar(self, ui);
-        self.ui.explorer.hovered = false;
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::Tokens::get(&ctx).chrome)).show(ui, |ui| docking::show(self, ui));
-        windows::show(self, &ctx);
-        self.framework_dialogs.run(ui);
-        crate::framework::release_keyboard(&ctx);
-        #[cfg(not(target_arch = "wasm32"))]
-        if crate::window_controls::app_draws_frame(&ctx) {
-            crate::window_controls::resize_zones(ui);
-        }
-
-        let gesture_active = ctx.input(|input| input.pointer.any_down()) || crate::framework::widget_has_keyboard(&ctx);
-        if !gesture_active && (self.ui_gesture_active || ctx.input(|input| input.pointer.any_released())) {
-            self.session.finish_edit();
-        }
-        self.ui_gesture_active = gesture_active;
-        self.publish_clipboard(&ctx);
-        crate::toast::show(self, &ctx);
-        control::request_screenshots(self, &ctx);
->>>>>>> e78378a6e8
         let dt = (now_ms() - t0) as f32;
         self.ui_ms = if self.ui_ms == 0.0 { dt } else { self.ui_ms * 0.9 + dt * 0.1 };
     }

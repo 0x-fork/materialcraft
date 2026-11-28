@@ -75,7 +75,6 @@ impl GraphRef {
     }
 }
 
-<<<<<<< HEAD
 /// Whether a file pick is open or waiting for its answer: the file-dialog source of `Modality::capture`.
 pub(crate) fn pending(app: &MaterialCraftApp) -> bool {
     !app.picks.is_empty()
@@ -85,17 +84,6 @@ pub(crate) fn pending(app: &MaterialCraftApp) -> bool {
 /// host cannot bring an open picker forward.
 pub(crate) fn ask(app: &mut MaterialCraftApp, request: PickRequest, then: Then) {
     start(app, then, |files| files.pick(request));
-=======
-/// A queue for an app that has no window to wake yet (offscreen snapshots and tests)
-pub(crate) fn unattached() -> Dialogs {
-    craft_dialogs::Dialogs::new(craft_dialogs::Wake::none())
-}
-
-/// A queue whose answers wake the window
-pub(crate) fn attached(ctx: &egui::Context) -> Dialogs {
-    let ctx = ctx.clone();
-    craft_dialogs::Dialogs::new(craft_dialogs::Wake::new(move || ctx.request_repaint()))
->>>>>>> e78378a6e8
 }
 
 /// Asks the host to write `bytes` where the user picks (a download in the browser), then does `then` with the answer.
@@ -177,7 +165,6 @@ pub(crate) fn poll(app: &mut MaterialCraftApp) {
     }
 }
 
-<<<<<<< HEAD
 fn answered(app: &mut MaterialCraftApp, then: Then, picked: Picked) {
     match picked {
         // A hosted browser page answers a package save with the file it made
@@ -208,22 +195,6 @@ fn answered(app: &mut MaterialCraftApp, then: Then, picked: Picked) {
         Picked::Failed(message) => {
             app.toast(message, true);
             cancelled(app, then);
-=======
-/// Apply the answers that arrived since the last frame. Call once per frame
-pub(crate) fn poll(app: &mut MaterialCraftApp) {
-    for (then, answer) in app.dialogs.take_answers() {
-        match answer {
-            Answer::Paths(paths) => match paths.into_iter().next() {
-                Some(path) => chosen(app, then, &path),
-                None => cancelled(app, then),
-            },
-            Answer::Saved { path, .. } => chosen(app, then, &path),
-            Answer::Cancelled | Answer::Message(_) => cancelled(app, then),
-            Answer::Unavailable(why) => {
-                app.toast(format!("{}: {why}", tr("The file dialog could not be shown")), true);
-                cancelled(app, then);
-            }
->>>>>>> e78378a6e8
         }
     }
 }

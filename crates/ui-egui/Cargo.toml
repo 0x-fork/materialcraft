@@ -14,7 +14,6 @@ materialcraft-render = { workspace = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "persistence"] }
 egui = { workspace = true }
 craft-ui = { workspace = true }
-<<<<<<< HEAD
 craft-keymap = { workspace = true }
 craft-behavior = { workspace = true }
 craft-host = { workspace = true }
@@ -28,14 +27,6 @@ craft-automation = { workspace = true, features = ["ui"] }
 craft-imaging = { workspace = true, features = ["ui"] }
 craft-color-ui = { workspace = true, features = ["ui"] }
 craft-window = { workspace = true, features = ["ui"] }
-=======
-craft-behavior = { workspace = true }
-craft-host = { workspace = true }
-craft-theme = { workspace = true }
-craft-i18n = { workspace = true }
-craft-window = { workspace = true, features = ["ui"] }
-craft-keymap = { workspace = true, features = ["egui"] }
->>>>>>> e78378a6e8
 egui-phosphor = { version = "0.14", features = ["regular"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -54,13 +45,9 @@ craft-atomic = { workspace = true }
 craft-png = { workspace = true }
 sha2 = { workspace = true }
 craft-update = { workspace = true }
-<<<<<<< HEAD
 # The Host's file service uses these native panels, pumped on the UI thread each pass.
 craft-dialogs = { workspace = true, features = ["ui"] }
 craft-quit = { workspace = true, features = ["ui"] }
-=======
-craft-dialogs = { workspace = true }
->>>>>>> e78378a6e8
 
 # Browser file I/O (web_files.rs): async pickers and Blob downloads.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -72,6 +59,9 @@ web-sys = { version = "0.3", features = ["Window", "Navigator"] }
 craft-ui = { workspace = true, features = ["testing"] }
 # The in-memory settings files (settings.rs tests).
 craft-settings = { workspace = true, features = ["testing"] }
+# Archive samples and an independent reader for the archive and download tests.
+craft-zip = { workspace = true, features = ["test-support"] }
+zip = { workspace = true }
 
 # winit needs a window system on Linux, so the crate's own tests build with X11.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
@@ -79,7 +69,3 @@ tempfile = "3"
 eframe = { workspace = true, features = ["x11"] }
 # Offscreen renders of the real UI (tests/snapshot.rs).
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot", "eframe"] }
-
-[dev-dependencies]
-craft-zip = { workspace = true, features = ["test-support"] }
-zip = { workspace = true }

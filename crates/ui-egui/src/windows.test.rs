@@ -7,30 +7,11 @@ mod home_modality_tests {
 
     use crate::{MaterialCraftApp, state::UiState};
 
-<<<<<<< HEAD
     /// Home over a recent package, with a file pick waiting on the user, as the window draws it
     fn home_behind_a_pick() -> (egui_kittest::Harness<'static, MaterialCraftApp>, Arc<ScriptedFiles>) {
         let files = Arc::new(ScriptedFiles::held());
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         app.host = Arc::new(app.host.with_files(files.clone()));
-=======
-    fn harness(block: impl FnOnce(&mut MaterialCraftApp)) -> egui_kittest::Harness<'static, MaterialCraftApp> {
-        let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
-        // The icon font has to be in place for the frame that first draws Home
-        let mut fonts_installed = false;
-        let mut harness =
-            egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(1200.0, 800.0)).build_ui_state(
-                move |ui, app: &mut MaterialCraftApp| {
-                    if std::mem::replace(&mut fonts_installed, true) {
-                        crate::windows::show(app, ui.ctx());
-                    } else {
-                        crate::theme::install(ui.ctx());
-                    }
-                },
-                app,
-            );
-        let app = harness.state_mut();
->>>>>>> e78378a6e8
         app.ui.windows.home = true;
         app.ui.recent.push("recent.sbs".into());
         crate::native_dialogs::ask(&mut app, PickRequest::open("document"), crate::native_dialogs::Then::OpenPackage);

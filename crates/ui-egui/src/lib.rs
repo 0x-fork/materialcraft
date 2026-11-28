@@ -15,11 +15,6 @@ pub mod docking;
 mod edit_commit;
 pub mod explorer;
 pub mod export;
-<<<<<<< HEAD
-=======
-pub mod fonts;
-pub mod framework;
->>>>>>> e78378a6e8
 pub mod function;
 pub mod graph;
 mod graph_drag_payload;
@@ -41,11 +36,7 @@ mod preview_resolution;
 pub mod properties;
 mod settings;
 mod shell;
-<<<<<<< HEAD
 mod shortcuts_list;
-=======
-mod shortcut_dispatch;
->>>>>>> e78378a6e8
 pub mod state;
 // owed by the panels and views sets: shell-w12 deletes this module; its readers move off it in their own sets.
 pub mod theme;

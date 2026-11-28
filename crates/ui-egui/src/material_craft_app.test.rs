@@ -64,24 +64,6 @@ mod lib_tests {
         assert!(app.session.embedded_clipboard.is_some());
     }
 
-<<<<<<< HEAD
-=======
-    /// A frame which does not draw Explorer clears hover state left by its previous frame.
-    #[test]
-    fn review_hidden_explorer_drawing_clears_hover() {
-        let mut app = MaterialCraftApp::headless(sample_session(), UiState::default());
-        app.fonts_ready = true;
-        app.ui.explorer.hovered = true;
-        app.ui.dock.close(crate::docking::Panel::Explorer);
-        let context = egui::Context::default();
-        crate::framework::install_headless(&context);
-
-        context.run_ui(egui::RawInput::default(), |ui| app.draw(ui)).textures_delta.clear();
-
-        assert!(!app.ui.explorer.hovered);
-    }
-
->>>>>>> e78378a6e8
     #[test]
     fn run_reports_errors_as_toasts_and_keeps_the_session() {
         let mut app = MaterialCraftApp::headless(sample_session(), UiState::default());
@@ -107,7 +89,6 @@ mod title_bar_tests {
     fn labels(frame: Decision) -> Vec<String> {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         let ctx = egui::Context::default();
-<<<<<<< HEAD
         MaterialCraftApp::install_runtime(&ctx, Some(frame.clone())).unwrap();
         app.frame = Some(frame);
         ctx.enable_accesskit();
@@ -127,20 +108,6 @@ mod title_bar_tests {
                 .unwrap_or_default();
         }
         labels
-=======
-        crate::framework::install_headless(&ctx);
-        let mut input = egui::RawInput::default();
-        input.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
-        let mut canceled = false;
-        ctx.run_ui(input, |ui| {
-            app.step(ui.ctx());
-            app.close_path(ui.ctx());
-            canceled = ui.ctx().viewport(|viewport| viewport.commands.contains(&egui::ViewportCommand::CancelClose));
-        })
-        .textures_delta
-        .clear();
-        canceled
->>>>>>> e78378a6e8
     }
 
     #[test]
@@ -150,20 +117,12 @@ mod title_bar_tests {
         let shown = labels(native);
         assert!(!shown.iter().any(|label| label.starts_with("Close")), "the system draws the window buttons: {shown:?}");
 
-<<<<<<< HEAD
         let integrated = decision(TitleBarPref::Integrated);
         assert!(matches!(integrated.frame, Frame::Integrated(_)));
         let shown = labels(integrated);
         for button in ["Minimize", "Maximize", "Close"] {
             assert!(shown.iter().any(|label| label.starts_with(button)), "the app's bar shows {button}: {shown:?}");
         }
-=======
-        let mut clean = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
-        clean.fonts_ready = true;
-        clean.session.modified = false;
-        // Only the app's decision: a close that goes ahead ends in the platform's quit, which macOS answers by canceling it.
-        assert!(!crate::unsaved::close_requested(&mut clean), "nothing to hold: the hook sees a close to take over");
->>>>>>> e78378a6e8
     }
 }
 

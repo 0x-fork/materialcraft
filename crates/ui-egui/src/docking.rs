@@ -1,15 +1,8 @@
 //! The dock host: every panel (explorer, library, graph, 3D view, 2D view, properties, console,
-<<<<<<< HEAD
 //! history) is a tab that can be docked, tabbed, resized, floated and closed. craft-ui's dock area
 //! (`craft_ui::patterns::dock::DockArea`) draws the frames, tab strips, floating windows and drop
 //! previews and owns the gestures; this module names the panels, builds the default arrangement,
 //! applies the dock's changes under the graph's rules and hosts the panel bodies.
-=======
-//! history) is a tab that can be docked, tabbed, resized, floated and closed. craft-ui's
-//! `DockArea` draws the frames, tab strips, floating windows and drop previews and owns the
-//! gestures; this module names the panels, builds the default arrangement, applies the dock's
-//! changes and hosts the panel bodies.
->>>>>>> e78378a6e8
 //!
 //! The graph is the central canvas: it stays docked, never takes tabs and is the only panel that
 //! cannot close or float. The layout persists with `UiState` as a craft-behavior `Workspace`; a
@@ -17,7 +10,6 @@
 
 use std::sync::Arc;
 
-<<<<<<< HEAD
 use craft_behavior::Axis as SplitAxis;
 use craft_behavior::dock::{Action, DockPlacement, Layout, Location, Node, PanelState, Permissions, SplitSize};
 use craft_host::target::WindowKind;
@@ -27,14 +19,6 @@ use craft_ui::docking::{ColumnCards, DockConfig, DockPanels, PanelSpec, PanelSpe
 use craft_ui::patterns::dock::DockArea;
 use craft_ui::tabs::PanelTabLook;
 use egui::{Ui, vec2};
-=======
-use craft_behavior::dock::{Action, DockPlacement, Layout, Location, Node, PanelState, Permissions, SplitSize};
-use craft_behavior::flow::Axis;
-use craft_ui::contract::{Bind, BodyCx, PlainData, SizeLimits, Tracked};
-use craft_ui::docking::{DockConfig, DockPanels, GroupAt, PanelSpec, PanelSpecs};
-use craft_ui::patterns::dock::DockArea;
-use egui::{Margin, Rect, Ui, vec2};
->>>>>>> e78378a6e8
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -86,22 +70,18 @@ impl Panel {
         }
     }
 
-    /// Where the panel floats when it has never been laid out, cascaded.
-    fn float_rect(self) -> Option<Rect> {
+    /// Where the panel floats when it has never been laid out: `[x, y, width, height]`, cascaded.
+    fn float_rect(self) -> Option<[f32; 4]> {
         let slot = match self {
             Panel::Console => 0.0,
             Panel::History => 1.0,
             _ => return None,
         };
-        Some(Rect::from_min_size(egui::pos2(900.0, 120.0 + 50.0 * slot), vec2(420.0, 320.0)))
+        Some([900.0, 120.0 + 50.0 * slot, 420.0, 320.0])
     }
 }
 
-<<<<<<< HEAD
 /// The saved panel arrangement: craft-ui's workspace over MaterialCraft's panels.
-=======
-/// The saved panel arrangement: craft-behavior's workspace over MaterialCraft's panels.
->>>>>>> e78378a6e8
 pub type Workspace = craft_behavior::dock::Workspace<Panel>;
 
 /// The graph never moves, floats, closes or takes tabs; panels dock beside it.
@@ -113,11 +93,7 @@ fn tabs(panels: &[Panel]) -> Node<Panel> {
     Node::tabs(panels.to_vec(), 0)
 }
 
-<<<<<<< HEAD
 fn split(axis: SplitAxis, ratio: f32, first: Node<Panel>, second: Node<Panel>) -> Node<Panel> {
-=======
-fn split(axis: Axis, ratio: f32, first: Node<Panel>, second: Node<Panel>) -> Node<Panel> {
->>>>>>> e78378a6e8
     Node::split(axis, SplitSize::Ratio(ratio), first, second)
 }
 
@@ -125,7 +101,6 @@ fn split(axis: Axis, ratio: f32, first: Node<Panel>, second: Node<Panel>) -> Nod
 /// middle; properties on the right. Console and history are closed and open floating.
 pub fn default_workspace() -> Workspace {
     use Panel::*;
-<<<<<<< HEAD
     let left = split(SplitAxis::Y, 0.36, tabs(&[Explorer]), tabs(&[Library]));
     let views = split(SplitAxis::X, 0.5, tabs(&[View3d]), tabs(&[View2d]));
     let center = split(SplitAxis::Y, 0.52, tabs(&[Graph]), views);
@@ -138,21 +113,6 @@ pub fn default_workspace() -> Workspace {
             hidden.push((panel, location));
         }
     }
-=======
-    let left = split(Axis::Y, 0.36, tabs(&[Explorer]), tabs(&[Library]));
-    let views = split(Axis::X, 0.5, tabs(&[View3d]), tabs(&[View2d]));
-    let center = split(Axis::Y, 0.52, tabs(&[Graph]), views);
-    let root = split(Axis::X, 0.15, left, split(Axis::X, 0.8, center, tabs(&[Properties])));
-    let hidden = Panel::ALL
-        .into_iter()
-        .filter_map(|panel| {
-            let rect = panel.float_rect()?;
-            let mut location = Location::new(None, DockPlacement::tab(None));
-            location.floating = Some(rect);
-            Some((panel, location))
-        })
-        .collect();
->>>>>>> e78378a6e8
     Workspace::from_parts(Layout::new(Some(root), Vec::new()), hidden, Vec::new())
 }
 
@@ -161,11 +121,7 @@ pub fn default_workspace() -> Workspace {
 pub fn validate(workspace: &Workspace) -> Result<(), String> {
     workspace.validate().map_err(|error| error.to_string())?;
     let layout = workspace.layout();
-<<<<<<< HEAD
     if layout.floating.iter().any(|window| window.column.panels().any(|panel| *panel == Panel::Graph)) {
-=======
-    if layout.floating.iter().any(|window| window.contains(&Panel::Graph)) {
->>>>>>> e78378a6e8
         return Err("The graph cannot float".into());
     }
     if workspace.hidden().iter().any(|(panel, _)| *panel == Panel::Graph) {
@@ -287,15 +243,15 @@ impl Dock {
     /// Open and the front tab of its group.
     pub fn is_visible(&self, p: Panel) -> bool {
         self.workspace.layout().panel_state(&p) == PanelState::Front
-<<<<<<< HEAD
-=======
     }
 
     /// Puts the default layout back. It replaces the workspace instead of editing it, which ends a drag in progress.
     pub fn reset(&mut self) {
-        self.workspace.replace(default_workspace());
+        let mut next = Workspace::clone(&self.workspace);
+        next.replace(default_workspace());
+        self.workspace = Arc::new(next);
         self.raise = None;
->>>>>>> e78378a6e8
+        self.focus = None;
     }
 
     /// Hide a visible panel, otherwise bring it up.
@@ -304,26 +260,17 @@ impl Dock {
     }
 
     pub fn close(&mut self, p: Panel) {
-<<<<<<< HEAD
         let mut next = Workspace::clone(&self.workspace);
         match next.set_visible(p, false, None, false, permissions) {
             Ok(()) => self.workspace = Arc::new(next),
             Err(error) => log::warn!("panel {p:?} was not closed: {error}"),
-=======
-        if let Err(error) = self.workspace.set_visible(p, false, None, false, permissions) {
-            log::warn!("panel {p:?} was not closed: {error}");
->>>>>>> e78378a6e8
         }
     }
 
     /// Open `p` (where it was when closed, else where it lives by default), bring it to the
     /// front and give its group key focus on the next pass.
     pub fn focus(&mut self, p: Panel) {
-<<<<<<< HEAD
         let mut next = Workspace::clone(&self.workspace);
-=======
-        let mut next = self.workspace.clone();
->>>>>>> e78378a6e8
         match next.set_visible(p, true, None, false, permissions) {
             Ok(()) if validate(&next).is_ok() => {
                 self.workspace = Arc::new(next);
@@ -338,89 +285,18 @@ impl Dock {
     /// One change from the dock area. A change that is rejected, or that would break the graph's
     /// rules, leaves the layout as it was.
     fn apply(&mut self, action: Action<Panel>) {
-<<<<<<< HEAD
         let mut next = Workspace::clone(&self.workspace);
         match next.apply(action, false, permissions) {
             Ok(_) if validate(&next).is_ok() => self.workspace = Arc::new(next),
-=======
-        let mut next = self.workspace.clone();
-        match next.apply(action, false, permissions) {
-            Ok(_) if validate(&next).is_ok() => self.workspace = next,
->>>>>>> e78378a6e8
             Ok(_) => log::warn!("a panel move would break the graph's rules"),
             Err(error) => log::warn!("a panel move was not applied: {error}"),
         }
     }
 }
 
-/// What the dock area keeps between passes: the workspace it shows and the panels' specs.
-#[derive(Default)]
-pub(crate) struct LiveDock {
-    shown: Option<Arc<Workspace>>,
-    specs: Tracked<DockSpecs>,
-}
-
-impl LiveDock {
-    /// The `Arc` the dock shows for `workspace`: the last one while the arrangement is the same,
-    /// so an idle pass keeps the workspace's revision and the dock reads no spec.
-    fn shown(&mut self, workspace: &Workspace) -> Arc<Workspace> {
-        if let Some(shown) = self.shown.as_ref().filter(|shown| ***shown == *workspace) {
-            return Arc::clone(shown);
-        }
-        let shown = Arc::new(workspace.clone());
-        self.shown = Some(Arc::clone(&shown));
-        shown
-    }
-}
-
-/// What the dock reads of the panels: their tab names, in [`Panel::ALL`] order.
-#[derive(Clone, Debug, Default, PartialEq, PlainData)]
-struct DockSpecs {
-    labels: Vec<String>,
-}
-
-impl PanelSpecs<Panel> for DockSpecs {
-    fn spec(&self, panel: &Panel) -> PanelSpec {
-        let label = Panel::ALL.iter().position(|p| p == panel).and_then(|index| self.labels.get(index)).cloned().unwrap_or_default();
-        // Every panel body is MaterialCraft's own egui code: the dock runs it with the window's style.
-        let spec = PanelSpec::new(label).limits(limits(panel)).float_size(vec2(420.0, 320.0)).host_body();
-        if *panel == Panel::Graph { spec.canvas() } else { spec }
-    }
-
-    fn permissions(&self, panel: &Panel) -> Permissions {
-        permissions(panel)
-    }
-}
-
-/// Smallest body sizes a divider drag leaves.
-fn limits(panel: &Panel) -> SizeLimits {
-    SizeLimits::at_least(if *panel == Panel::Graph { vec2(240.0, 160.0) } else { vec2(120.0, 60.0) })
-}
-
-/// The tab name of `panel`: what it shows (the selection, the scene, the image) in the interface
-/// language.
-fn label(app: &MaterialCraftApp, panel: Panel) -> String {
-    match panel {
-        Panel::Properties => crate::properties::title(app),
-        Panel::Graph => app.session.graph().map(|g| format!("{} - {}", g.name, tr("Graph"))).unwrap_or_else(|_| tr("Graph").into()),
-        Panel::View3d => format!("{} - {}", crate::view3d::scene_label(app), tr("3D View")),
-        Panel::View2d => crate::view2d::title(app),
-        p => tr(p.name()).to_string(),
-    }
-}
-
-/// Reads the tab names, moving the specs' revision only when one changed.
-fn refresh_specs(app: &mut MaterialCraftApp) {
-    let labels: Vec<String> = Panel::ALL.iter().map(|panel| label(app, *panel)).collect();
-    if app.docks.specs.labels != labels {
-        app.docks.specs.labels = labels;
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Drawing
 
-<<<<<<< HEAD
 /// The tab text of `panel`: what it shows, where that has a name.
 fn logical_label(app: &MaterialCraftApp, panel: Panel) -> String {
     match panel {
@@ -462,37 +338,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     app.ui.dock.specs = specs;
     if let Some(error) = &output.error {
         log::warn!("docking: {error:?}");
-=======
-/// Draw the dock (graph and panels) into `ui`.
-pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let ctx = ui.ctx().clone();
-    refresh_specs(app);
-    let shown = app.docks.shown(&app.ui.dock.workspace);
-    // The specs leave the app while its panels borrow it, and come back with their revision.
-    let specs = std::mem::take(&mut app.docks.specs);
-    let raise = app.ui.dock.raise.take();
-    // Panels arrange in a split tree around the graph; floating title bars only move windows.
-    let config = DockConfig::default().new_dock_zones(false).title_bar_docks(false);
-    let output = {
-        let mut panels = Panels { app: &mut *app };
-        let mut area = DockArea::new("Panels", Bind::given(Arc::clone(&shown)), &specs, &mut panels, config);
-        if let Some(panel) = raise {
-            area = area.raise(panel);
-        }
-        area.show(ui)
-    };
-    app.docks.specs = specs;
-    if let Some(error) = &output.error {
-        log::warn!("docking: {:?}", error.error);
     }
-    // A body that changed the layout (a panel opened from its own menu) wins over this frame's
-    // gestures, which were made against the old one.
-    if app.ui.dock.workspace != *shown {
-        craft_ui::runtime::drag::cancel(&ctx, craft_behavior::CancelReason::HostChanged);
-        return;
->>>>>>> e78378a6e8
-    }
-    for action in output.actions.into_iter().chain(output.requested) {
+    for action in output.actions {
         app.ui.dock.apply(action);
     }
     for action in output.requested {
@@ -500,25 +347,16 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
-<<<<<<< HEAD
 /// The panels' bodies for the dock area.
-=======
-/// The panels' contents for the dock area.
->>>>>>> e78378a6e8
 struct Panels<'a> {
     app: &'a mut MaterialCraftApp,
 }
 
 impl DockPanels<Panel> for Panels<'_> {
-<<<<<<< HEAD
     fn body(&mut self, panel: &Panel, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
-=======
-    fn body(&mut self, panel: &Panel, ui: &mut Ui, _: &mut BodyCx<'_>) {
->>>>>>> e78378a6e8
         let app = &mut *self.app;
         match panel {
-            // The graph is its group's `group_view`.
-            Panel::Graph => {}
+            Panel::Graph => crate::graph::show(app, ui),
             Panel::View3d => crate::view3d::show(app, ui),
             Panel::View2d => crate::view2d::show(app, ui),
             Panel::Explorer => crate::explorer::show(app, ui),
@@ -529,21 +367,10 @@ impl DockPanels<Panel> for Panels<'_> {
         }
     }
 
-<<<<<<< HEAD
     fn footer(&mut self, panel: &Panel, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
         if *panel == Panel::History {
             crate::windows::history_footer(self.app, ui);
         }
-=======
-    /// The graph editor, edge to edge in its group.
-    fn group_view(&mut self, panels: &[Panel], _: usize, ui: &mut Ui, at: GroupAt, _: &mut BodyCx<'_>) -> Option<f32> {
-        let GroupAt::Show(rect) = at else { return None };
-        if !panels.contains(&Panel::Graph) {
-            return None;
-        }
-        crate::graph::show(self.app, ui);
-        Some(rect.height())
->>>>>>> e78378a6e8
     }
 }
 
@@ -560,46 +387,23 @@ mod tests {
         }
     }
 
-    #[test]
-<<<<<<< HEAD
-=======
-    fn floating_panels_stop_while_a_dialog_is_open() {
-        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
-        let ctx = egui::Context::default();
-        let modal = |app: &mut crate::MaterialCraftApp| app.frame_input(&ctx, Default::default(), 1.0).app_modal;
-
-        assert_eq!(modal(&mut app), None);
-        app.ui.windows.unsaved = Some(crate::unsaved::Guarded::Quit);
-        assert_eq!(modal(&mut app), Some(egui::ViewportId::ROOT), "the panels stop on the frame the prompt opens");
-        app.ui.windows.unsaved = None;
-        app.ui.windows.shortcuts = true;
-        assert_eq!(modal(&mut app), None, "the Shortcuts list does not block");
-    }
-
+    /// A panel a command shows comes in front of the floating windows on the next pass, and only then.
     #[test]
     fn a_focused_panel_is_raised_for_one_frame() {
         let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
-        let ctx = egui::Context::default();
-        crate::framework::install_headless(&ctx);
         app.ui.dock.focus(Panel::Properties);
         assert_eq!(app.ui.dock.raise, Some(Panel::Properties));
 
-        // The first frame only installs the fonts
-        for _ in 0..2 {
-            ctx.run_ui(egui::RawInput::default(), |ui| app.draw(ui)).textures_delta.clear();
-        }
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
+            crate::MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        harness.run_steps(2);
 
-        assert_eq!(app.ui.dock.raise, None);
+        assert_eq!(harness.state().ui.dock.raise, None);
     }
 
-    #[test]
-    fn default_dock_round_trips() {
-        let dock = Dock::default();
-        let json = serde_json::to_string(&dock).unwrap();
-        let back: Dock = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, dock);
-    }
-
+    /// A reset ends a tab drag in progress: it replaces the workspace, which moves its generation; edits keep it.
     #[test]
     fn only_a_reset_replaces_the_workspace() {
         let mut dock = Dock::default();
@@ -613,7 +417,6 @@ mod tests {
     }
 
     #[test]
->>>>>>> e78378a6e8
     fn the_graph_stays_put_and_panels_come_back() {
         let mut dock = Dock::default();
         dock.close(Panel::Graph);

@@ -154,26 +154,10 @@ fn picture(ui: &mut Ui, store: &Thumbnails<LibraryThumb>, source: &LibrarySource
     }
 }
 
-<<<<<<< HEAD
 /// What a chord recorded for `command` does: bare Escape stops recording, bare Backspace or Delete clears the entry,
 /// a chord an app command holds is refused with an error toast, and any other chord becomes the entry's shortcut in
 /// the draft, taken off another node entry that had it. Returns whether the draft changed.
 fn take_chord(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &CommandRef, chord: Chord) -> bool {
-=======
-/// While a field waits, the next key press with its modifiers becomes that entry's shortcut
-fn capture(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let Some(entry) = app.ui.preferences.capturing.clone() else { return };
-
-    // A plain Escape cancels the wait; with no field of MaterialCraft's focused it is the window's cancel
-    if crate::framework::take_window_cancel(ui.ctx()) {
-        app.ui.preferences.capturing = None;
-        return;
-    }
-    let platform = craft_keymap::egui::platform(ui.ctx());
-    let chord = ui.input(|input| input.events.iter().find_map(|event| crate::node_shortcuts::event_chord(event, platform)));
-    let Some(chord) = chord else { return };
-
->>>>>>> e78378a6e8
     app.ui.preferences.capturing = None;
     let Some(overrides) = app.ui.preferences.draft.as_ref().map(|draft| draft.overrides.clone()) else { return false };
     if chord == Chord::plain(Key::Escape) {

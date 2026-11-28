@@ -262,14 +262,9 @@ fn main() {
         prev(info);
     }));
     let session = initial_session(&args);
-<<<<<<< HEAD
     use craft_window::policy;
     let window_frame = policy::decide_for(craft_window::Prefix::new("MATERIALCRAFT"), policy::Backend::from_env(), policy::TitleBarPref::Integrated);
     let mut viewport = policy::apply(
-=======
-    let window_frame = materialcraft_ui_egui::framework::decide_frame();
-    let mut viewport = craft_window::policy::apply(
->>>>>>> e78378a6e8
         egui::ViewportBuilder::default().with_title(os_window::name_for(os_window::identity())).with_inner_size(DEFAULT_SIZE).with_min_inner_size(MIN_SIZE),
         &window_frame.frame,
     );
@@ -314,12 +309,7 @@ fn main() {
         os_window::name_for(os_window::identity()),
         options,
         Box::new(move |cc| {
-<<<<<<< HEAD
             let mut app = MaterialCraftApp::new(cc, session, start);
-=======
-            materialcraft_ui_egui::framework::install(&cc.egui_ctx, window_frame)?;
-            let mut app = MaterialCraftApp::new(cc, session);
->>>>>>> e78378a6e8
             app.build_version = BUILT_VERSION.to_owned();
             app.build_commit = BUILD_SHA.to_owned();
             // macOS quits inside AppKit's terminate, so the record is finished from the exit hook.
@@ -328,14 +318,6 @@ fn main() {
             app.at_exit = Some(Box::new(move || {
                 nightly_session::finish_once(&hook_session, hook_notice.load(std::sync::atomic::Ordering::Relaxed));
             }));
-<<<<<<< HEAD
-=======
-            // Called from the creator: winit installs its default menu before this runs. On error winit's menu stays, whose Quit does not ask
-            #[cfg(target_os = "macos")]
-            if let Err(error) = craft_menu::mac::install_app_menu(&cc.egui_ctx, os_window::name_for(os_window::identity())) {
-                log::warn!("could not install the app menu: {error}");
-            }
->>>>>>> e78378a6e8
             app.set_startup_update_check(startup_update_check);
             if let Some((requests, listening)) = control.and_then(|port| control_server::start(port, cc.egui_ctx.clone())) {
                 app.control = Some(craft_automation::ControlChannel::new(requests));
