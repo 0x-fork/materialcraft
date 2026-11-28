@@ -63,7 +63,7 @@ fn parts(value: &mut Value) -> Option<(Parts<'_>, &'static [&'static str])> {
 }
 
 /// `value` with component `index` set to `number`, rounded for an integer component.
-fn with_component(value: &Value, index: usize, number: f64) -> Value {
+pub(crate) fn with_component(value: &Value, index: usize, number: f64) -> Value {
     let mut value = value.clone();
     match parts(&mut value) {
         Some((Parts::Floats(components), _)) => {

@@ -80,7 +80,6 @@ fn input_histogram(app: &mut MaterialCraftApp, node: NodeId) -> Option<Arc<Histo
         _ => return None,
     });
     // Keep only the histograms whose cooked result still exists, so the map is bounded by the live cooks.
-    // PLAN: assumed `levels_histograms: HashMap<(u64, usize), Arc<HistogramData>>` (sh.A30, shell-w4)
     app.levels_histograms.retain(|(cooked, _), _| app.session.cooked.nodes.values().any(|live| live.key == *cooked));
     app.levels_histograms.insert(key, data.clone());
     Some(data)

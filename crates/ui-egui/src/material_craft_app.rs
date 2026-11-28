@@ -57,7 +57,6 @@ pub struct MaterialCraftApp {
     /// The shared services, replaced as a whole on a language change.
     pub(crate) host: Arc<craft_host::Host>,
     /// The native file panels behind the Host's file service: they open on the main thread, once per pass.
-    // PLAN: sh.A2 names no field for the panels `FileService::new` returns with the Host's files (sh.A1 "the Host gets files"); held here
     #[cfg(not(target_arch = "wasm32"))]
     file_panels: Option<craft_dialogs::service::FilePanels>,
     /// The open Shortcuts list.

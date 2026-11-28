@@ -70,8 +70,6 @@ impl GraphView {
 
     /// Stores what the canvas drew this pass: the view, the node, port and wire rects, and the frames', comments' and
     /// pins' rects as `annotations::screen_rects` returns them.
-    // PLAN: ge.A2 lists frames, comments and pins as three parameters (eight with `self`, over clippy's
-    // too_many_arguments); they come as the one tuple `screen_rects` returns, so graph-w9 and graph-w15 pass that.
     pub(crate) fn publish(
         &mut self,
         view: Rect,

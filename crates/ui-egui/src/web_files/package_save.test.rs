@@ -255,7 +255,6 @@ fn browser_save_copy_preserves_the_original_path_and_unsaved_changes() {
 
 #[test]
 fn browser_save_dialog_buttons_and_escape_complete_or_cancel_the_close() {
-    // PLAN: the sheet names the title row's close "Close window"; the framework's title-row close is labelled "Close" (`sections.titleRowClose`).
     for button in ["Download", "Cancel", "Close", "Escape"] {
         let (app, files) = app();
         let document = app.session.document_id;

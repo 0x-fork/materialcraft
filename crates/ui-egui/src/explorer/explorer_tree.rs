@@ -1,4 +1,4 @@
-use super::{ExplorerState, ExplorerTarget, actions, context_menu, explorer_menu_state::ExplorerMenuState};
+use super::{ExplorerState, ExplorerTarget, context_menu};
 use crate::{MaterialCraftApp, graph_drag_payload::GraphDragPayload, i18n::tr};
 use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft_theme::variant::Tone;
@@ -23,7 +23,7 @@ use std::{
 /// What one pass of the tree asks the Explorer to do once the list has been shown.
 #[derive(Default)]
 pub(super) struct Output {
-    /// A row command to run on its target: a menu pick, a double click or Enter, or Delete.
+    /// A row command to run on its target: a double click or Enter, or Delete.
     pub action: Option<(ExplorerTarget, &'static str)>,
     /// A port row was activated: its document, graph and node.
     pub opened_node: Option<(u64, usize, NodeId)>,
@@ -233,19 +233,9 @@ fn pick(state: &mut ExplorerState, out: &mut Output, target: ExplorerTarget) {
     state.selected = Some(target);
 }
 
-/// What the right-clicked row's menu allows right now.
-fn menu_state(session: &Session, target: &ExplorerTarget) -> ExplorerMenuState {
-    let Ok(package) = session.package(target.document()) else { return ExplorerMenuState::default() };
-    let outputs = match target {
-        ExplorerTarget::Graph { index, .. } => package.graphs.get(*index).is_some_and(|graph| graph.function.is_none()),
-        _ => package.graphs.iter().any(|graph| graph.function.is_none()),
-    };
-    ExplorerMenuState {
-        paste: session.explorer_clipboard.is_some(),
-        saved: session.open_packages().into_iter().any(|(document, _, path, _)| document == target.document() && path.is_some()),
-        dependencies: package.dependencies.keys().any(|path| actions::is_package_file(path)),
-        outputs,
-    }
+/// The id the tree's `List` is built with, which a rename request names.
+pub(super) fn list_id() -> egui::Id {
+    egui::Id::NULL.with("materialcraft.explorer.tree")
 }
 
 /// Whether a drop can land on the row: packages and folders take drops.
@@ -268,6 +258,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
         let mut selection = selected.map_or_else(Selection::default, Selection::single);
         let paths = Arc::clone(&rows.graph_paths);
         List::<ExplorerTarget>::new(tr("Explorer"))
+            .id(list_id())
             .select(SelectMode::Single)
             .tree(true)
             .rename(true)
@@ -367,12 +358,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                     let _ = Menu::context(tr("Port menu"), &list.response).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
                 }
             }
-            target => {
-                let state = menu_state(&app.session, target);
-                if let Some(command) = context_menu::show(ui, &list.response, target, &state) {
-                    out.action = Some((target.clone(), command));
-                }
-            }
+            target => context_menu::show(ui, &list.response, target),
         }
     }
     out

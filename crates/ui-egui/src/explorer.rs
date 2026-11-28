@@ -12,10 +12,11 @@ use egui::Ui;
 
 mod actions;
 mod context_menu;
-mod explorer_menu_state;
 mod explorer_state;
 mod explorer_target;
 mod explorer_tree;
+pub(crate) use actions::is_package_file;
+pub(crate) use context_menu::{commands as row_commands, target as row_target};
 pub use explorer_state::ExplorerState;
 pub use explorer_target::ExplorerTarget;
 use serde_json::json;
@@ -68,6 +69,18 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command
     Ok(())
 }
 
+/// Runs the Explorer row command `command` its menu fired on `target`: Rename opens the row's in-place editor, every
+/// other row runs through [`invoke`].
+pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, target: ExplorerTarget, command: &str) {
+    if matches!(command, "graph.rename" | "folder.rename") && context_menu::offers(&target, command) {
+        craft_ui::contract::request_rename(ctx, explorer_tree::list_id(), &target);
+        return;
+    }
+    if let Err(error) = invoke(app, target, command) {
+        log::warn!("{error}");
+    }
+}
+
 /// The toolbar: each button fires the registered command the menus run.
 fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
     let has_package = app.session.has_package();
@@ -80,7 +93,6 @@ fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
             ("image", "file.importBitmap", "Import bitmap...", true),
         ] {
             IconButton::command(IconSpec::svg(IconId::new(icon)), command)
-
                 .tooltip(tr(tip))
                 .size(ControlSize::Sm)
                 .enabled(!needs_package || has_package)
@@ -142,12 +154,45 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 mod tests {
     use crate::{MaterialCraftApp, UiState};
     use egui::accesskit::Role;
-    use egui_kittest::kittest::{By, Queryable as _};
+    use egui_kittest::kittest::{By, NodeT as _, Queryable as _};
     use serde_json::json;
 
     /// The Explorer's row of the graph named `name`.
     fn row(name: &str) -> By<'_> {
         By::new().role(Role::TreeItem).label(name)
+    }
+
+    /// The menu row whose name starts with `label`; the name may go on with the row's shortcut text.
+    fn menu_row<'h>(harness: &'h egui_kittest::Harness<'static, MaterialCraftApp>, label: &'h str) -> egui_kittest::Node<'h> {
+        harness
+            .query_all_by_label_contains(label)
+            .find(|node| node.accesskit_node().role() == Role::MenuItem && node.accesskit_node().label().is_some_and(|name| name.starts_with(label)))
+            .unwrap_or_else(|| panic!("no menu row named {label}"))
+    }
+
+    /// A row of a graph's menu fires its command through the board with the right-clicked graph, not the open one, and
+    /// its enabled state comes from the command states for that graph.
+    #[test]
+    fn an_explorer_menu_row_acts_on_the_right_clicked_row() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        app.run("file.new", json!({"folder": "", "kind": "material", "name": "Second", "template": "empty"})).unwrap();
+        let first = app.session.pkg.graphs[0].name.clone();
+        let open = app.session.graph().unwrap().name.clone();
+        assert_ne!(first, open, "the new graph is the open one");
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+        harness.run();
+
+        harness.get(row(&first)).click_secondary();
+        harness.run_steps(3);
+        assert!(menu_row(&harness, "Paste").accesskit_node().is_disabled(), "Paste waits for something copied");
+        menu_row(&harness, "Remove").click();
+        harness.run_steps(3);
+        let names: Vec<String> = harness.state().session.pkg.graphs.iter().map(|graph| graph.name.clone()).collect();
+        assert!(!names.contains(&first), "the right-clicked graph is removed");
+        assert!(names.contains(&open), "the open graph stays");
     }
 
     /// Enter, F2 and Delete act on the selected graph once the Explorer's list has focus, through the whole app's key routing.

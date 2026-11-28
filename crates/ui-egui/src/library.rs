@@ -12,11 +12,11 @@ use craft_behavior::{Axis, DisplayOrder, IconId, ItemSource, Selection, Selectio
 use craft_theme::variant::Tone;
 use craft_theme::{Rgba, Tokens};
 use craft_ui::buttons::IconButton;
+use craft_ui::choice::Segmented;
 use craft_ui::contract::{
     ActivateOn, Bind, CollectionEvent, Entry, LeadSource, ListDrag, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits,
     Sizing, Trigger,
 };
-use craft_ui::choice::Segmented;
 use craft_ui::docking::tree::FrameRules;
 use craft_ui::docking::{SplitArea, SplitFramesCx as _};
 use craft_ui::layout_components::{Row, Stack};
@@ -169,12 +169,16 @@ pub(crate) fn entries(app: &mut MaterialCraftApp) -> Arc<Vec<LibraryEntry>> {
     app.session.library_entries()
 }
 
+/// The grid of library tiles, before its entries and events.
+fn tile_grid<'a>() -> TileGrid<'a, String> {
+    TileGrid::<String>::new(tr("Library entries"))
+}
+
 /// The room the library's panes need: the tree one control wide, the tiles one tile column.
 fn pane_minimums(ui: &Ui) -> (f32, f32) {
     let env = Env::of(ui);
     let control = StyleCx::of_env(ui.ctx(), &env).control().height;
-    // PLAN: `TileGrid` exposes no cell width from its style; the tiles' minimum needs one (framework gap), so it stays one control until it does
-    (control, control)
+    (control, tile_grid().column_width(ui))
 }
 
 /// Draw the shared library tree and search results for the active editor.
@@ -343,7 +347,6 @@ impl CategoryRows {
         rows.extend(extra.into_iter().map(|top| row(top, top, 0, None, count(entries, top))));
         CategoryRows(rows)
     }
-
 }
 
 impl DisplayOrder<String> for CategoryRows {
@@ -378,10 +381,7 @@ impl ItemSource<String> for CategoryRows {}
 fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntry]) {
     let rows = CategoryRows::of(app, entries);
     let selection = rows.index_of(&app.ui.library_category).map_or_else(Selection::default, |_| Selection::single(app.ui.library_category.clone()));
-    let list = List::<String>::new(tr("Library categories"))
-        .tree(true)
-        .select(SelectMode::Single)
-        .selection(Bind::given(selection));
+    let list = List::<String>::new(tr("Library categories")).tree(true).select(SelectMode::Single).selection(Bind::given(selection));
     let out = list.show_items(ui, &rows, &mut |category, _| {
         let Some(row) = rows.0.iter().find(|row| &row.category == category) else { return ListRow::new("") };
         let name = &row.label;
@@ -588,29 +588,29 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let env = Env::of(ui);
     let cx = StyleCx::of_env(&ctx, &env);
     let (nodes, categories) = (cx.token_group::<NodeColors>(), cx.token_group::<CategoryColors>());
-    // PLAN: the side should be the tile style's picture side; `TileGrid` exposes none (framework gap)
-    let request = ThumbRequest::for_cell(cx.control().height * 2.5, ctx.pixels_per_point());
-    let pictures = Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library, app.session.library_generation()), request };
-    let selection = app.ui.library_selected.as_ref().filter(|id| rows.at.contains_key(id.as_str())).map_or_else(Selection::default, |id| Selection::single(id.clone()));
+    let request = ThumbRequest::for_cell(tile_grid().cell_picture_side(ui), ctx.pixels_per_point());
+    let pictures =
+        Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library, app.session.library_generation()), request };
+    let selection =
+        app.ui.library_selected.as_ref().filter(|id| rows.at.contains_key(id.as_str())).map_or_else(Selection::default, |id| Selection::single(id.clone()));
     let hue = |entry: &LibraryEntry| match &entry.item {
         LibraryItem::Node { def } if entry.missing.is_none() => nodes.header(def),
         _ => categories.of(&entry.category),
     };
     let (for_canvas, for_function) = (entries.clone(), entries.clone());
     let (canvas_target, function_target) = (target.clone(), target.clone());
-    let library_drag = move |drag: &ListDrag<String>| for_canvas.iter().find(|entry| entry.id == drag.grabbed).and_then(|entry| library_payload(&canvas_target, entry));
+    let library_drag =
+        move |drag: &ListDrag<String>| for_canvas.iter().find(|entry| entry.id == drag.grabbed).and_then(|entry| library_payload(&canvas_target, entry));
     let function_drag =
         move |drag: &ListDrag<String>| for_function.iter().find(|entry| entry.id == drag.grabbed).and_then(|entry| function_payload(&function_target, entry));
     let favorites = &app.ui.library_favorites;
 
     let (add, favorite) = if app.ui.prefs.library_list {
-
         let out = List::<String>::new(tr("Library entries"))
             .select(SelectMode::Single)
             .selection(Bind::given(selection))
             .activate(ActivateOn::DoubleClick)
             .empty(empty)
-
             .drag_payload(library_drag)
             .drag_payload(function_drag)
             .show_items(ui, &rows, &mut |id, _| {
@@ -633,7 +633,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
         let (add, favorite) = entry_menu(app, ui, &out.response, menu_key.as_deref(), &rows, target);
         (picked.or(add), favorite)
     } else {
-        let out = TileGrid::<String>::new(tr("Library entries"))
+        let out = tile_grid()
             .select(SelectMode::Single)
             .selection(Bind::given(selection))
             .empty(empty)
@@ -653,7 +653,12 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                     tile = tile.mark(TileMark::new(IconId::new("star"), tr("Favorite")));
                 }
                 if entry.missing.is_some() {
-                    tile = tile.badge(TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("clock")), Tone::Neutral, Some(tr("Not in MaterialCraft yet").into())));
+                    tile = tile.badge(TileBadge::new(
+                        BadgeSlot::EndTop,
+                        BadgeKind::Glyph(IconId::new("clock")),
+                        Tone::Neutral,
+                        Some(tr("Not in MaterialCraft yet").into()),
+                    ));
                 }
                 match &entry.warning {
                     Some(warning) => tile.status(TileStatus::Offline(Some(warning.clone().into()))),

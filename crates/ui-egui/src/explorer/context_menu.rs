@@ -1,13 +1,18 @@
-use super::{ExplorerTarget, explorer_menu_state::ExplorerMenuState};
-use crate::menus::{self, Row, shortcut_label};
+use super::ExplorerTarget;
 use crate::i18n::tr;
-use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
-use craft_ui::display::Divider;
-use craft_ui::menu::{Menu, MenuItem};
+use crate::menus::{self, Row};
+use craft_keymap::CommandRef;
+use craft_menu::{Item, Node};
+use craft_ui::contract::ShowContainer as _;
+use craft_ui::menu::Menu;
+use serde_json::{Value, json};
 
 #[cfg(test)]
 #[path = "context_menu.test.rs"]
 mod tests;
+
+/// The parameter an Explorer row's command carries its right-clicked item in.
+const TARGET: &str = "explorer";
 
 /// Rows the browser can't offer: it has no folders to show or package files to open
 fn hidden(command: &str) -> bool {
@@ -22,10 +27,10 @@ const fn folder_row(label: &'static str, id: &'static str, shortcut: &'static st
 /// The separator row.
 const SEPARATOR: Row = Row { menu: "explorer.folder", sub: None, label: "-", id: "", shortcut: None };
 
-/// The rows the menu of `target` lists, in order (a separator is the label `"-"`). `show` draws exactly these and
-/// `offers` reads exactly these, so the two cannot drift.
+/// The rows the menu of `target` lists, in order (a separator is the label `"-"`), without those the platform hides.
+/// `show`, `commands` and `offers` read exactly these, so they cannot drift.
 fn listed(target: &ExplorerTarget) -> Vec<Row> {
-    match target {
+    let mut rows = match target {
         ExplorerTarget::Package { .. } => menus::EXPLORER_PACKAGE.to_vec(),
         // Resource folders hold folders and resources, not graphs
         ExplorerTarget::Folder { .. } if target.is_resources() => {
@@ -45,48 +50,56 @@ fn listed(target: &ExplorerTarget) -> Vec<Row> {
         ExplorerTarget::Graph { .. } => menus::EXPLORER_GRAPH.to_vec(),
         ExplorerTarget::Resource { .. } => menus::EXPLORER_RESOURCE.to_vec(),
         ExplorerTarget::Node { .. } => Vec::new(),
-    }
+    };
+    rows.retain(|row| !hidden(row.id));
+    rows
 }
 
-/// Draw one action row; an empty id is a row that is not available yet.
-fn item(ui: &mut egui::Ui, row: &Row, state: &ExplorerMenuState, action: &mut Option<&'static str>) {
-    // PLAN: q127 — the shortcut text and the enabled rule wait for the answer on command rows for these menus.
-    let mut entry = MenuItem::new(tr(row.label)).enabled(state.enabled(row.id));
-    if let Some(shortcut) = row.shortcut {
-        entry = entry.shortcut(shortcut_label(ui.ctx(), shortcut));
+/// The command a row of `target`'s menu fires: its id with the target. A row MaterialCraft does not offer yet keeps
+/// its label as well, which tells such rows apart.
+fn command(target: &ExplorerTarget, row: &Row) -> CommandRef {
+    let mut params = json!({});
+    params[TARGET] = json!(target);
+    if row.id == menus::EXPLORER_UNAVAILABLE {
+        params["row"] = json!(row.label);
     }
-    if row.id.is_empty() {
-        entry = entry.description(tr("Not available yet"));
-    }
-    if entry.show(ui).ran {
-        *action = Some(row.id);
-    }
+    CommandRef::with_params(row.id, params)
 }
 
-/// Draw menu rows; consecutive rows that share a submenu draw as that submenu.
-fn draw(ui: &mut egui::Ui, rows: &[Row], state: &ExplorerMenuState, action: &mut Option<&'static str>) {
+/// The command row of one table row, or a separator.
+fn node(target: &ExplorerTarget, row: &Row) -> Node {
+    if row.label == "-" {
+        return Node::Separator;
+    }
+    let mut item = Item::new(command(target, row), tr(row.label)).english(row.label);
+    if row.id == menus::EXPLORER_UNAVAILABLE {
+        item = item.enabled(false).tooltip(tr("Not available yet"));
+    }
+    if let Some(chord) = row.shortcut.and_then(menus::parse_shortcut) {
+        item = item.shortcut(chord);
+    }
+    Node::Item(item)
+}
+
+/// The menu of `target` as command rows; consecutive rows that share a submenu become that submenu, whose rows show no
+/// shortcut.
+fn nodes(target: &ExplorerTarget) -> Vec<Node> {
+    let rows = listed(target);
+    let mut nodes = Vec::new();
     let mut at = 0;
     while at < rows.len() {
         let row = rows[at];
         let Some(label) = row.sub else {
-            if row.label == "-" {
-                Divider::horizontal().show(ui);
-            } else if !hidden(row.id) {
-                item(ui, &row, state, action);
-            }
+            nodes.push(node(target, &row));
             at += 1;
             continue;
         };
         let end = rows[at..].iter().position(|entry| entry.sub != Some(label)).map_or(rows.len(), |len| at + len);
-        let entries = &rows[at..end];
+        let children = rows[at..end].iter().map(|entry| node(target, &Row { shortcut: None, ..*entry })).collect();
+        nodes.push(Node::submenu(tr(label), children).english(label));
         at = end;
-        let enabled = entries.iter().any(|entry| state.enabled(entry.id));
-        let _ = Menu::submenu_row_enabled(ui, tr(label), enabled, |ui, _| {
-            for entry in entries {
-                item(ui, &Row { shortcut: None, ..*entry }, state, action);
-            }
-        });
     }
+    nodes
 }
 
 /// The name of the menu for the access tree: the kind of row it hangs from.
@@ -100,19 +113,26 @@ fn kind(target: &ExplorerTarget) -> &'static str {
     }
 }
 
-/// Build the context menu for a package, folder, graph or resource, hung from the `List`'s response, and return the
-/// command id a row ran this pass. A node has no menu.
-pub(super) fn show(ui: &mut egui::Ui, opener: &egui::Response, target: &ExplorerTarget, state: &ExplorerMenuState) -> Option<&'static str> {
-    let rows = listed(target);
-    if rows.is_empty() {
-        return None;
+/// Shows the context menu of a package, folder, graph or resource, hung from the `List`'s response. Its rows fire their
+/// commands with the target; `menus::dispatch` runs them. A node has no menu.
+pub(super) fn show(ui: &mut egui::Ui, opener: &egui::Response, target: &ExplorerTarget) {
+    let rows = nodes(target);
+    if !rows.is_empty() {
+        let _ = Menu::context(tr(kind(target)), opener).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
     }
-    let mut action = None;
-    let _ = Menu::context(tr(kind(target)), opener).show(ui, |ui, _| draw(ui, &rows, state, &mut action));
-    action
+}
+
+/// Every command the menu of `target` fires, for the command states.
+pub(crate) fn commands(target: &ExplorerTarget) -> Vec<CommandRef> {
+    listed(target).iter().filter(|row| row.label != "-").map(|row| command(target, row)).collect()
+}
+
+/// The right-clicked item an Explorer row's command `params` carry.
+pub(crate) fn target(params: &Value) -> Option<ExplorerTarget> {
+    serde_json::from_value(params.get(TARGET)?.clone()).ok()
 }
 
 /// True when the target's row menu lists the command and the platform does not hide it, built from the same rows as `show`.
 pub(super) fn offers(target: &ExplorerTarget, command: &str) -> bool {
-    !command.is_empty() && !hidden(command) && listed(target).iter().any(|row| row.id == command)
+    command != menus::EXPLORER_UNAVAILABLE && listed(target).iter().any(|row| row.label != "-" && row.id == command)
 }

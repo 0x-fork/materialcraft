@@ -122,24 +122,6 @@ fn split(value: &Value) -> Option<(Vec<f64>, bool)> {
     }
 }
 
-/// `value` with number `index` set to `number`, rounded for an integer.
-// PLAN: the same mapping is `value_editor::with_component` (shell-w12, private); share it when that file exposes it.
-fn with_number(value: &Value, index: usize, number: f64) -> Value {
-    let mut value = value.clone();
-    match &mut value {
-        Value::Float(target) => *target = number as f32,
-        Value::Float2(values) => values[index] = number as f32,
-        Value::Float3(values) => values[index] = number as f32,
-        Value::Float4(values) | Value::Color(values) => values[index] = number as f32,
-        Value::Int(target) => *target = number.round() as i32,
-        Value::Int2(values) => values[index] = number.round() as i32,
-        Value::Int3(values) => values[index] = number.round() as i32,
-        Value::Int4(values) => values[index] = number.round() as i32,
-        _ => {}
-    }
-    value
-}
-
 /// One field per number of `value`, each edit carrying the whole value; a value that is no number goes to the
 /// function value editor.
 fn numeric_fields(ui: &mut Ui, exposed: &ExposedParameter, value: &Value) -> EditEvents<Value> {
@@ -147,7 +129,7 @@ fn numeric_fields(ui: &mut Ui, exposed: &ExposedParameter, value: &Value) -> Edi
     let names: &[&'static str] = if numbers.len() == 1 { &["Value"] } else { &AXES[..numbers.len()] };
     let mut events = EditEvents::new();
     for (index, (number, name)) in numbers.into_iter().zip(names.iter().copied()).enumerate() {
-        events.extend(number_field(ui, exposed, name, number, integer).map(|typed| with_number(value, index, typed)));
+        events.extend(number_field(ui, exposed, name, number, integer).map(|typed| crate::value_editor::with_component(value, index, typed)));
     }
     events
 }

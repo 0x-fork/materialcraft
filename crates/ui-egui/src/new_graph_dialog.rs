@@ -58,7 +58,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let templates = app.thumbs.templates(ui.ctx());
     let source = crate::thumbs::TemplateSource;
     let title = if app.ui.new_graph_kind == GraphKind::Function { tr("New function graph") } else { tr("New graph") };
-    // PLAN: the dialog's card grid has no groups, so "All templates" lists the cards without the "Material"/"Function" heading lines; each card's line names its kind
+    // "All templates" lists every card in one grid with no kind headings; each card's line names its kind
     let categories: Vec<PresetCategory<TemplateCard>> = CATEGORIES
         .iter()
         .map(|&(kind, label)| {
@@ -229,7 +229,7 @@ impl DocumentSettings for NewGraph {
 
     /// Size (a material graph only: two sides and the link that keeps them equal), then the package the graph goes in
     fn details(ui: &mut Ui, values: &mut Self, _cx: &mut DetailsCx<'_, Self>) {
-        // PLAN: the name row is the dialog's own ("Name", without production's help mark); a taken name still gets a number from the engine
+        // The dialog's own row takes the name; a taken name still gets a number from the engine
         if values.kind == GraphKind::Material {
             let sides: Vec<Entry<u32>> = SIDES.iter().map(|&side| Entry::new(side, format!("{side} px"))).collect();
             Field::new(tr("Size")).layout(FieldLayout::Above).id_salt("size").show(ui, |ui, _| {

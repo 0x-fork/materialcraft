@@ -182,8 +182,6 @@ fn tool_strip(ui: &mut Ui) {
 /// panel builds its own `Panel` and takes its share as a weight. The row offers its panels `height`.
 fn panels(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, height: f32, information: bool, histogram: bool) {
     Row::new().sizing(Sizing::FillWidth).room_height(height).show(ui, |ui, _| {
-        // PLAN: assumed `information_panel::show` and `histogram_panel::show` take `(app, ui, shown, weight: f32)` and set
-        // `fill_weight(weight)` on the `Panel` they build (views-w5).
         if information {
             information_panel::show(app, ui, shown, INFORMATION_WEIGHT);
         }

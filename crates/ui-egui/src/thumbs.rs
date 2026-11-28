@@ -204,7 +204,6 @@ impl Thumbs {
 
     /// The source that renders the library's pictures from `library`; `generation` is the session's
     /// `library_generation`, so a reload re-renders graph pictures while the old ones stand in.
-    // PLAN: the K2 decision keys graph pictures on `library_generation`, which the library alone does not carry; callers (panels-w7 `library.rs`, shell-w11 `shortcuts_page.rs`) pass `app.session.library_generation()` as the second argument
     pub fn library_source(&self, library: &Arc<NodeLibrary>, generation: u64) -> LibrarySource {
         LibrarySource {
             library: Arc::clone(library),
