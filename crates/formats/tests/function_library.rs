@@ -37,6 +37,31 @@ fn nested_function_paths_and_library_aliases_survive_save() {
 }
 
 #[test]
+fn local_function_calls_save_their_owning_package_dependency() {
+    let local = LIBRARY.replace("sbs://functions.sbs", "?himself");
+    for source in [local.replace("?dependency=9", ""), local] {
+        let package = read_sbs(source.as_bytes(), "source.sbs", &|_| None).unwrap().pkg;
+        let bytes = write_sbs(&package).unwrap();
+        let xml = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+        let owner = xml
+            .descendants()
+            .find(|node| {
+                node.has_tag_name("dependency") && node.children().any(|child| child.has_tag_name("filename") && child.attribute("v") == Some("?himself"))
+            })
+            .unwrap();
+        let uid = owner.children().find(|child| child.has_tag_name("uid")).unwrap().attribute("v").unwrap();
+        let call = xml.descendants().find(|node| node.has_tag_name("constantValueString")).unwrap().attribute("v").unwrap();
+
+        assert_eq!(call, format!("pkg:///Functions/Math/Pi?dependency={uid}"));
+        let saved = read_sbs(&bytes, "saved.sbs", &|_| None).unwrap().pkg;
+        let caller = saved.graph_by_name("Caller").unwrap().1.function.as_ref().unwrap();
+        let instance = caller.nodes[0].instance.as_ref().unwrap();
+        assert!(instance.package.is_empty());
+        assert_eq!(instance.graph, "Functions/Math/Pi");
+    }
+}
+
+#[test]
 fn unknown_operations_keep_their_data_and_output() {
     let xml = LIBRARY.replace("const_float1", "future_operation");
     let read = read_sbs(xml.as_bytes(), "missing.sbs", &|_| None).unwrap();
@@ -161,14 +186,21 @@ fn bundled_library_has_complete_bodies_and_current_export_metadata() {
     let bytes = include_bytes!("../../../assets/sbs/functions.sbs");
     let read = read_sbs(bytes, "functions.sbs", &|_| None).unwrap();
     let xml = roxmltree::Document::parse(std::str::from_utf8(bytes).unwrap()).unwrap();
-    let version = xml.descendants().find(|element| element.has_tag_name("updaterVersion")).unwrap().attribute("v").unwrap();
 
-    assert_eq!(version, env!("CARGO_PKG_VERSION"));
+    // The SBS schema version is independent of the MaterialCraft release version
+    for (field, expected) in [("formatVersion", "1.1.0.202401"), ("updaterVersion", env!("CARGO_PKG_VERSION"))] {
+        let version = xml.root_element().children().find(|element| element.has_tag_name(field)).unwrap().attribute("v").unwrap();
+
+        assert_eq!(version, expected, "bundled functions {field}");
+    }
+
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
     assert_eq!(read.pkg.graphs.len(), 171);
     assert_eq!(read.pkg.graphs.iter().flat_map(|graph| graph.functions()).map(|function| function.nodes.len()).sum::<usize>(), 2334);
+
     for graph in &read.pkg.graphs {
         let function = graph.function.as_ref().unwrap();
+
         assert!(function.output.is_some(), "{}", graph.sbs_path());
         assert!(function.nodes.iter().all(|node| node.missing.is_none()), "{}", graph.sbs_path());
         assert!(!graph.attributes.description.is_empty());
@@ -176,15 +208,19 @@ fn bundled_library_has_complete_bodies_and_current_export_metadata() {
         assert!(graph.frames.is_empty() && graph.comments.is_empty() && graph.pins.is_empty());
     }
     let pi = &read.pkg.graph_by_name("Functions/Math/Pi").unwrap().1.attributes;
+
     assert!(pi.category.is_empty());
     assert_eq!(pi.tags, "Constant");
+
     let saved = write_sbs(&read.pkg).unwrap();
     let reopened = read_sbs(&saved, "functions.sbs", &|_| None).unwrap();
     for graph in &read.pkg.graphs {
         let reloaded = reopened.pkg.graph_by_name(&graph.sbs_path()).unwrap().1;
+
         assert_eq!(reloaded.attributes.category, graph.attributes.category);
         assert_eq!(reloaded.attributes.tags, graph.attributes.tags);
     }
+
     assert!(!xml.descendants().any(|element| element.has_tag_name("icon")));
 }
 
