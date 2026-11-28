@@ -110,10 +110,8 @@ pub struct MaterialCraftApp {
     /// Whether a node's width and height are linked, per graph and node
     pub(crate) size_links: std::collections::HashMap<(usize, materialcraft_engine::core::NodeId), bool>,
     /// The name typed for a new preset
-    #[allow(dead_code)] // P3(panels-w10): pn.A30
     pub(crate) preset_name: String,
-    /// The Function JSON being edited: the node, the text and the text last applied
-    #[allow(dead_code)] // P3(panels-w10): pn.A30
+    /// The node, the parameter and the Function JSON text being edited
     pub(crate) function_json: Option<(materialcraft_engine::core::NodeId, String, String)>,
     /// The Levels editor's histograms, per cook result and output port
     pub(crate) levels_histograms: std::collections::HashMap<(u64, usize), Arc<craft_imaging::ui::histogram::HistogramData>>,
