@@ -10,6 +10,8 @@ pub(super) struct Frames {
     pub(super) time: f64,
     pub(super) canvas_text: Vec<String>,
     pub(super) access: Option<AccessTree>,
+    /// The window's size in points.
+    pub(super) size: egui::Vec2,
 }
 
 impl Frames {
@@ -19,7 +21,7 @@ impl Frames {
         // The passes' access trees are read by `rect_of`; a context makes none unless asked
         ctx.enable_accesskit();
         let app = MaterialCraftApp::headless(session, crate::UiState::default());
-        let mut f = Frames { ctx, app, time: 0.0, canvas_text: Vec::new(), access: None };
+        let mut f = Frames { ctx, app, time: 0.0, canvas_text: Vec::new(), access: None, size: vec2(1600.0, 960.0) };
         MaterialCraftApp::install_runtime(&f.ctx, None).expect("runtime");
         f.logic();
         for _ in 0..3 {
@@ -40,7 +42,7 @@ impl Frames {
     pub(super) fn run(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) {
         self.time += 0.05;
         let events = std::iter::once(egui::Event::ModifiersChanged(modifiers)).chain(events).collect();
-        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 960.0)));
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, self.size));
         let input = egui::RawInput { events, screen_rect, time: Some(self.time), ..Default::default() };
         let app = &mut self.app;
         let mut output = self.ctx.run_ui(input, |ui| app.draw(ui));
