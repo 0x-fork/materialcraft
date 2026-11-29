@@ -35,9 +35,24 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 }
 
 impl Session {
-    /// The library's entries, resolved against this session's loaded packages, shared: the same `Arc` while `library_generation` is unchanged.
+    /// The library's entries, resolved against this session's loaded packages, shared: the same `Arc` while the
+    /// library and the `sbs://` packages are the same. Project files are left out of the check: entries never list
+    /// them, and they change on every edit of a saved document.
     pub fn library_entries(&self) -> std::sync::Arc<Vec<LibraryEntry>> {
-        std::sync::Arc::new(self.library.entries(&self.pkg.dependencies))
+        let key = || {
+            let sources = self.pkg.dependencies.iter().filter(|(path, _)| path.starts_with("sbs://"));
+            std::iter::once(("", std::sync::Arc::as_ptr(&self.library) as usize))
+                .chain(sources.map(|(path, package)| (path.as_str(), std::sync::Arc::as_ptr(package) as usize)))
+        };
+        let mut held = self.library_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*held {
+            Some((resolved, entries)) if resolved.iter().map(|(path, address)| (path.as_str(), *address)).eq(key()) => entries.clone(),
+            _ => {
+                let entries = std::sync::Arc::new(self.library.entries(&self.pkg.dependencies));
+                *held = Some((key().map(|(path, address)| (path.to_owned(), address)).collect(), entries.clone()));
+                entries
+            }
+        }
     }
 }
 

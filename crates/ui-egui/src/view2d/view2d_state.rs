@@ -28,6 +28,8 @@ pub struct View2dState {
     /// The canvas tool a primary drag pans with while the Information panel is closed; it keeps its drag and glide
     /// between passes, as the tool host asks of the tool's owner.
     pub(super) hand: HandTool,
+    /// The image canvas's rect last pass, where a holding fit places the image
+    pub(super) area: Option<egui::Rect>,
 }
 
 impl Default for View2dState {
@@ -42,6 +44,7 @@ impl Default for View2dState {
             hover: None,
             uv_edges: None,
             hand: HandTool::new(NavigationOptions::default()),
+            area: None,
         }
     }
 }

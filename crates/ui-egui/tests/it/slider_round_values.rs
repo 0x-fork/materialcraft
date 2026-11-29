@@ -38,8 +38,17 @@ fn harness(ppp: f32, definition: &str) -> (Harness<'static, MaterialCraftApp>, N
     (h, id)
 }
 
+/// The `index`th slider named `label` among the node's own parameters: Pixel size in Base parameters has X and Y too.
 fn slider(h: &Harness<'static, MaterialCraftApp>, label: &str, index: usize) -> Rect {
-    h.get_all(By::new().role(egui::accesskit::Role::Slider).label(label)).nth(index).unwrap().rect()
+    let specific = h.get(By::new().role(egui::accesskit::Role::Group).label("Specific parameters"));
+    specific.get_all(By::new().role(egui::accesskit::Role::Slider).label(label)).nth(index).unwrap().rect()
+}
+
+/// Scrolls the Properties panel until the slider shows: the node's own parameters start below the Base parameters.
+fn reveal(h: &mut Harness<'static, MaterialCraftApp>, label: &str) {
+    let specific = h.get(By::new().role(egui::accesskit::Role::Group).label("Specific parameters"));
+    specific.get_all(By::new().role(egui::accesskit::Role::Slider).label(label)).next().unwrap().scroll_to_me();
+    h.run_steps(4);
 }
 
 /// Presses on the slider's track at `from` (a share of its width), drags to `x` and releases there.
@@ -73,6 +82,7 @@ fn drag_to(
     step: f32,
     probe: impl Fn(&Harness<'static, MaterialCraftApp>) -> f32,
 ) -> f32 {
+    reveal(h, label);
     // The slider's track travel insets each end by half the thumb, so measure its value scale with a probe drag.
     let rect = slider(h, label, 0);
     drag(h, label, 0, 0.2, rect.center().x + rect.width() / 4.0);

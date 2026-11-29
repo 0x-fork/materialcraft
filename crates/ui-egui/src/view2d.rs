@@ -40,6 +40,8 @@ pub use view2d_state::View2dState;
 
 /// The most of the view's height the panels take, so a short view keeps showing the image
 const PANELS_SHARE: f32 = 0.5;
+/// Height of the panel row, as in production, so the histogram plot and its readouts show without a scroll
+const PANELS_HEIGHT: f32 = 184.0;
 /// The shares of the panel row the Information and Histogram panels take side by side
 const INFORMATION_WEIGHT: f32 = 55.0;
 const HISTOGRAM_WEIGHT: f32 = 45.0;
@@ -175,7 +177,7 @@ fn tool_strip(ui: &mut Ui) {
 /// panel builds its own `Panel` and takes its share as a weight. The row takes the panels' height, at most its share of
 /// the view.
 fn panels(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, information: bool, histogram: bool) {
-    Row::new().sizing(Sizing::FillWidth).most_height(MostHeight::Share(PANELS_SHARE)).show(ui, |ui, _| {
+    Row::new().sizing(Sizing::FillWidth).most_height(MostHeight::Share(PANELS_SHARE)).least_height(PANELS_HEIGHT).show(ui, |ui, _| {
         if information {
             information_panel::show(app, ui, shown, INFORMATION_WEIGHT);
         }

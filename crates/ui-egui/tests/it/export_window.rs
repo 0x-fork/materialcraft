@@ -23,8 +23,8 @@ fn open_from_the_graph_menu(harness: &mut Harness<'static, MaterialCraftApp>, it
     harness.get(By::new().role(Role::TreeItem).label(graph.as_str())).click_secondary();
     harness.run_steps(3);
 
-    // The menu item follows the identically named toolbar button
-    harness.get_all(By::new().role(Role::Button).label(item)).last().unwrap().click();
+    // The menu's command row, not the identically named toolbar button
+    harness.get(By::new().role(Role::MenuItem).label(item)).click();
     harness.run_steps(3);
 }
 
@@ -49,7 +49,8 @@ fn close_drops_the_windows_changes_and_save_settings_keeps_them() {
     harness.state_mut().ui.export_draft.as_mut().unwrap().pattern = "$(identifier)".into();
     harness.run_steps(2);
     assert_eq!(pattern_field(&harness), "$(identifier)");
-    harness.get(By::new().role(Role::Button).label("Close")).click();
+    // The footer's Close, after the title bar's
+    harness.get_all(By::new().role(Role::Button).label("Close")).last().unwrap().click();
     harness.run_steps(3);
     assert!(!harness.state().ui.windows.export);
     assert!(harness.state().ui.export_draft.is_none(), "Close drops the draft");
@@ -127,8 +128,8 @@ fn publishes_the_graph_chosen_in_the_dialog() {
     // The queue runs on the app's inline jobs: the archive is written within the frames that drain the result
     harness.run_steps(5);
     assert!(archive.exists(), "the export wrote the archive");
-    let cards = craft_ui::runtime::toast::cards(&harness.ctx, &craft_ui::runtime::env::WindowKey::main());
-    assert!(cards.iter().any(|card| format!("{:?}", card.toast.message).contains("Material exported")), "the finished export toasts");
+    // The app hands its toasts to the notice center, which shows them
+    assert!(harness.query_all_by_label_contains("Material exported").next().is_some(), "the finished export toasts");
     let (package, entry) = materialcraft_engine::formats::material::read_material(&std::fs::read(archive).unwrap()).unwrap();
     assert_eq!(package.graph(entry).unwrap().sbs_path(), "Chosen");
     assert_ne!(harness.state().session.graph().unwrap().name, "Chosen");

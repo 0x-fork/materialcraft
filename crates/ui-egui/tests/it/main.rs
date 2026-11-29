@@ -2,6 +2,7 @@
 //! Keep snapshot.rs standalone.
 //! resize.rs isolates its bounded render wait from unrelated tests sharing the global Rayon pool.
 
+mod canvas_focus;
 mod clipboard_shortcuts;
 mod export_window;
 mod graph_properties;

@@ -50,6 +50,15 @@ pub(crate) mod edit_menu;
 pub(crate) mod editor_actions;
 pub(crate) mod editor_target;
 
+/// What the graph editors show, as the key of each editor canvas's `focus_on_show`: the document, its open graph and
+/// the canvas that owns the selection. An opened or newly active graph takes the keyboard, as in production.
+pub(crate) fn shown_key(app: &crate::MaterialCraftApp) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (app.session.document_id, app.session.graph, &app.graph.annotation_target).hash(&mut hasher);
+    hasher.finish()
+}
+
 pub use navigation::import_bitmap_bytes;
 #[cfg(not(target_arch = "wasm32"))]
 pub use navigation::import_bitmap_file;

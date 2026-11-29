@@ -111,7 +111,6 @@ const VIEW_KEYS: &[(CommandScope, &str, &str, &str)] = &[
     (VIEW3D_SCOPE, "view3d.copyRender", "Copy Render to Clipboard", "Alt+C"),
     (VIEW3D_SCOPE, "view3d.tool.camera", "Camera tool", "C"),
     (VIEW3D_SCOPE, "view3d.tool.light", "Light tool", "L"),
-    (VIEW3D_SCOPE, "view3d.deselect", "Deselect", "Escape"),
 ];
 
 /// The toolbar's commands and the icon each shows.

@@ -63,8 +63,10 @@ fn select(harness: &mut Harness<'static, MaterialCraftApp>, name: &str) {
     harness.run_steps(5);
 }
 
+/// The text field named `label`; Description is the one multi-line attribute.
 fn field(label: &str) -> By<'_> {
-    By::new().role(egui::Role::TextInput).label(label)
+    let role = if label == "Description" { egui::Role::MultilineTextInput } else { egui::Role::TextInput };
+    By::new().role(role).label(label)
 }
 
 fn type_field(harness: &mut Harness<'static, MaterialCraftApp>, label: &str, text: &str) {

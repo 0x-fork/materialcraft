@@ -187,6 +187,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
     let tab_search = app.ui.prefs.tab_opens_node_search;
+    let shown_key = super::shown_key(app);
 
     let shown = with_env(
         ui,
@@ -194,9 +195,14 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
             scope.values.set(graph_zoom(pixels_per_point));
         },
         |ui| {
-            Canvas::new(tr("Graph")).document(target).layer_bounds(&layer_bounds).queued(&queued).navigation(navigation).view(Bind::given(given)).show(
-                ui,
-                |ui, body| {
+            Canvas::new(tr("Graph"))
+                .document(target)
+                .layer_bounds(&layer_bounds)
+                .queued(&queued)
+                .navigation(navigation)
+                .focus_on_show(shown_key)
+                .view(Bind::given(given))
+                .show(ui, |ui, body| {
                     let space = canvas_space(&body.env)?;
                     let _ =
                         CanvasGrid::new(tr("Grid")).spacing(DocVec::new(GRID_STEP, GRID_STEP)).subdivisions(GRID_SUBDIVISIONS).picture().show_at(ui, body.rect);
@@ -224,8 +230,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                         node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
                     });
                     Some((response, space.view))
-                },
-            )
+                })
         },
     );
 
