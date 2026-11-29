@@ -507,10 +507,13 @@ struct Pictures<'a> {
     request: ThumbRequest,
 }
 
+/// Paints one entry's thumbnail in the rect it is given.
+type ThumbPainter = Box<dyn FnOnce(&ContentPainterCx, Rect)>;
+
 impl Pictures<'_> {
     /// The painter of `entry`'s thumbnail when it has one to show now (the cooked picture, or an older one standing in).
     /// Only the entries the collection asks for are cooked, which are the ones in view.
-    fn of(&self, entry: &LibraryEntry) -> Option<Box<dyn FnOnce(&ContentPainterCx, Rect)>> {
+    fn of(&self, entry: &LibraryEntry) -> Option<ThumbPainter> {
         let key = match &entry.item {
             LibraryItem::Node { def } if entry.missing.is_none() && def != "dot" => LibraryThumb::Node(def.clone()),
             LibraryItem::Instance { package, graph } if entry.missing.is_none() => LibraryThumb::Graph { package: package.clone(), graph: graph.clone() },
