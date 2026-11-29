@@ -268,7 +268,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
 
     for event in &response.wires {
         let (wire, at) = match *event {
-            WireEvent::ContextMenu { wire, at } => (wire, to_graph(&view, at)),
+            WireEvent::ContextMenu { wire, at, .. } => (wire, to_graph(&view, at)),
             WireEvent::DoubleClicked { .. } => continue,
             _ => continue,
         };

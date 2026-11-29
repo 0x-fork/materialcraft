@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use craft_behavior::{ColumnKey, ColumnWidth, keyed};
-use craft_ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, Props as _, Show as _, ShowCollection as _, ToggleColumn};
+use craft_ui::contract::{Bind, CollectionEvent, ColumnSpec, Entry, Props as _, ShowCollection as _, ToggleColumn};
 use craft_ui::list::{ListRow, RowInk, ToggleCell, ToggleState};
 use craft_ui::pickers::Select;
 use craft_ui::table::Table;
