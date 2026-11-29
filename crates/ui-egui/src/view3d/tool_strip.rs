@@ -55,8 +55,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             setting(app, ui, "vector-three", "Axis", "axis", view.show_axis);
             setting(app, ui, "cube-transparent", "Backface culling", "backfaceCulling", view.backface_culling);
             setting(app, ui, "bounding-box", "Bounding box", "boundingBox", view.bounding_box);
-            setting(app, ui, "arrows-out-cardinal", "Vertex tangent space", "vertexTangentSpace", view.vertex_tangent_space);
-            setting(app, ui, "polygon", "Wireframe", "wireframe", view.wireframe);
+            setting(app, ui, "move", "Vertex tangent space", "vertexTangentSpace", view.vertex_tangent_space);
+            setting(app, ui, "pentagon", "Wireframe", "wireframe", view.wireframe);
             setting(app, ui, "lightbulb-filament", "Light", "lightHelpers", view.light_helpers);
         }
     });

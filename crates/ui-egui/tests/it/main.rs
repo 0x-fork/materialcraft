@@ -6,6 +6,7 @@ mod canvas_focus;
 mod clipboard_shortcuts;
 mod export_window;
 mod graph_properties;
+mod graph_toolbar;
 mod interface_scale;
 mod library_layout;
 mod menu_bar;

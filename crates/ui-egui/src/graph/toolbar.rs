@@ -25,16 +25,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     ];
 
     let mut frame_all = false;
-    Bar::new(crate::i18n::tr("Graph tools"), BarKind::Options).trailing(|ui, _| trailing(app, ui, function, pattern)).show(ui, |ui, _| {
-        let frame = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("frame_all"))).label(crate::i18n::tr("Frame all"));
+    Bar::new(crate::i18n::tr("Graph tools"), BarKind::Tool).trailing(|ui, _| trailing(app, ui, function, pattern)).show(ui, |ui, _| {
+        let frame = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("maximize_2"))).label(crate::i18n::tr("Frame all (F)"));
         frame_all = frame.show(ui).clicked();
 
-        let align_items = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode})))).collect();
-        BarItems::new(align_items).show(ui);
-        BarItems::new(vec![BarItem::new(CommandRef::new("ui.graph.snapToGrid"))]).show(ui);
-
-        let items = actions.iter().map(|(id, params)| BarItem::new(CommandRef::with_params(*id, params.clone())).section(1)).collect();
-        BarItems::new(items).show(ui);
+        let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
+        let snap = std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).section(1));
+        let annotations = actions.iter().map(|(id, params)| BarItem::new(CommandRef::with_params(*id, params.clone())).section(2));
+        BarItems::new(align.chain(snap).chain(annotations).collect()).show(ui);
     });
     if frame_all {
         app.ui.frame_all = true;
@@ -42,12 +40,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     if !pattern {
         let groups = if function { function_items(app) } else { atomic_items() };
-        Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Options).show(ui, |ui, _| {
-            for (section, group) in groups.iter().enumerate() {
-                let items =
-                    group.iter().map(|def| BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16)).collect();
-                BarItems::new(items).show(ui);
-            }
+        Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Tool).show(ui, |ui, _| {
+            let items = groups.iter().enumerate().flat_map(|(section, group)| {
+                group.iter().map(move |def| BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16))
+            });
+            BarItems::new(items.collect()).show(ui);
         });
     }
 }
@@ -79,13 +76,13 @@ fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, function: bool, patte
                 Text::new(crate::i18n::tr("Set a node as the root")).show(ui);
             }
         } else {
+            if !function {
+                parent_size(app, ui);
+            }
             ToggleButton::new(crate::i18n::tr("Show node thumbnails"), Bind::bound(&mut app.ui.prefs.thumbnails))
                 .icon(craft_ui::primitives::IconSpec::svg(IconId::new("image")))
                 .icon_only()
                 .show(ui);
-            if !function {
-                parent_size(app, ui);
-            }
         }
     });
 }
@@ -95,17 +92,17 @@ fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let [width, height] = graph.size;
     let entries: Vec<_> = (4..=13u32).map(|level| Entry::new(level, (1u32 << level).to_string())).collect();
     Text::new(crate::i18n::tr("Parent size:")).shade(Shade::Muted).show(ui);
-    let picked = Select::new(crate::i18n::tr("Parent height"), Bind::given(height), &entries).show(ui).events;
-    let _ = crate::edit_commit::send(app, &picked, "graph.size", |height| json!({"log2": [width, *height]}));
+    let picked = Select::new(crate::i18n::tr("Parent width"), Bind::given(width), &entries).show(ui).events;
+    let _ = crate::edit_commit::send(app, &picked, "graph.size", |width| json!({"log2": [*width, height]}));
     Row::new().show(ui, |ui, _| {
         Text::new("x").show(ui);
-        let picked = Select::new(crate::i18n::tr("Parent width"), Bind::given(width), &entries).show(ui).events;
-        let _ = crate::edit_commit::send(app, &picked, "graph.size", |width| json!({"log2": [*width, height]}));
+        let picked = Select::new(crate::i18n::tr("Parent height"), Bind::given(height), &entries).show(ui).events;
+        let _ = crate::edit_commit::send(app, &picked, "graph.size", |height| json!({"log2": [width, *height]}));
     });
 }
 
 fn atomic_items() -> Vec<Vec<&'static str>> {
-    ATOMIC_QUICK.iter().map(|group| group.to_vec()).collect()
+    ATOMIC_QUICK.iter().map(|group| group.iter().map(|(def, _)| *def).collect()).collect()
 }
 
 fn function_items(app: &MaterialCraftApp) -> Vec<Vec<&'static str>> {
@@ -127,33 +124,33 @@ fn annotation_frame(app: &MaterialCraftApp, selection: &[u64]) -> serde_json::Va
     json!({"rect": [start.x as f32 - 24.0, start.y as f32 - 44.0, size.x + 48.0, size.y + 68.0]})
 }
 
-/// The quick atomic nodes, by toolbar section; the command catalog reads it too.
-pub(crate) const ATOMIC_QUICK: &[&[&str]] = &[
+/// The quick atomic nodes and their icons, by toolbar section; the command catalog reads it too.
+pub(crate) const ATOMIC_QUICK: &[&[(&str, &str)]] = &[
     &[
-        "bitmap",
-        "blend",
-        "blur",
-        "channels_shuffle",
-        "curve",
-        "directional_blur",
-        "directional_warp",
-        "distance",
-        "emboss",
-        "fx_map",
-        "gradient_dynamic",
-        "gradient_map",
-        "grayscale_conversion",
-        "hsl",
-        "levels",
-        "normal",
-        "pixel_processor",
-        "svg",
-        "sharpen",
-        "text",
-        "transformation",
-        "uniform",
-        "value_processor",
-        "warp",
+        ("bitmap", "image"),
+        ("blend", "layers"),
+        ("blur", "droplet"),
+        ("channels_shuffle", "swap_horizontal"),
+        ("curve", "chart_line"),
+        ("directional_blur", "chevrons_right"),
+        ("directional_warp", "move"),
+        ("distance", "ruler"),
+        ("emboss", "mountains"),
+        ("fx_map", "layout_grid"),
+        ("gradient_dynamic", "swap_vertical"),
+        ("gradient_map", "gradient"),
+        ("grayscale_conversion", "contrast"),
+        ("hsl", "swatch_book"),
+        ("levels", "adjustments"),
+        ("normal", "web_colors"),
+        ("pixel_processor", "math-operations"),
+        ("svg", "spline"),
+        ("sharpen", "diamond"),
+        ("text", "text"),
+        ("transformation", "refresh"),
+        ("uniform", "palette"),
+        ("value_processor", "function"),
+        ("warp", "wave-sine"),
     ],
-    &["input_color", "input_grayscale", "input_value", "output", "dot"],
+    &[("input_color", "paint_bucket"), ("input_grayscale", "sign-in"), ("input_value", "hash"), ("output", "open"), ("dot", "dot-outline")],
 ];

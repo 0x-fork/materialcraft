@@ -58,14 +58,14 @@ pub(crate) const GRAPH_DEFAULTS: &[GraphKey] = &[
     GraphKey { id: "ui.graph.nodeSearch", via: Some("tab"), label: "Open node search (Tab)", chord: "Tab" },
 ];
 
-/// The modes of `graph.align`, as the graph toolbar offers them.
-const ALIGN: &[(&str, &str)] = &[
-    ("left", "Align left"),
-    ("top", "Align top"),
-    ("hcenter", "Align centers horizontally"),
-    ("vcenter", "Align centers vertically"),
-    ("hdistribute", "Distribute horizontally"),
-    ("vdistribute", "Distribute vertically"),
+/// The modes of `graph.align`, as the graph toolbar offers them, with their icons.
+const ALIGN: &[(&str, &str, &str)] = &[
+    ("left", "Align left", "align_edge_left"),
+    ("top", "Align top", "align_edge_top"),
+    ("hcenter", "Align centers horizontally", "align_edge_hcenter"),
+    ("vcenter", "Align centers vertically", "align_edge_vcenter"),
+    ("hdistribute", "Distribute horizontally", "distribute_horizontal"),
+    ("vdistribute", "Distribute vertically", "distribute_vertical"),
 ];
 
 /// UI actions only menus show; graph-w8 routes them.
@@ -91,9 +91,13 @@ const EXPLORER_ONLY: &[(&str, &str)] = &[
     (menus::EXPLORER_UNAVAILABLE, "Not available yet"),
 ];
 
-/// Annotation commands the toolbar and menus run with the parameters of the moment; the bare id answers every one.
-const ANNOTATIONS: &[(&str, &str)] =
-    &[("graph.frame.add", "Add frame around the selection"), ("graph.comment.add", "Add comment"), ("graph.pin.add", "Add navigation pin")];
+/// Annotation commands the toolbar and menus run with the parameters of the moment, with their icons; the bare id
+/// answers every one.
+const ANNOTATIONS: &[(&str, &str, &str)] = &[
+    ("graph.frame.add", "Add frame around the selection", "rect_dashed"),
+    ("graph.comment.add", "Add comment", "note"),
+    ("graph.pin.add", "Add navigation pin", "pin"),
+];
 
 /// The view keys: (scope, command id, label, chord).
 const VIEW_KEYS: &[(CommandScope, &str, &str, &str)] = &[
@@ -121,7 +125,9 @@ const ICONS: &[(&str, &str)] = &[
     ("file.save", "save"),
     ("edit.undo", "undo"),
     ("edit.redo", "redo"),
-    ("ui.export", "export"),
+    // No catalog meaning is an export glyph; the external-link box is the nearest.
+    ("ui.export", "open"),
+    ("ui.graph.snapToGrid", "grid_small"),
 ];
 
 /// The scope a [`CommandScope`] names; its names are constants that [`Scope::new`] accepts.
@@ -149,19 +155,19 @@ fn kind(id: &str) -> CommandKind {
     }
 }
 
-/// The graph toolbar's quick nodes: atomic node definitions and Function operations, each once.
-fn quick_nodes() -> Vec<(&'static str, &'static str)> {
+/// The graph toolbar's quick nodes: atomic node definitions with their icons and Function operations, each once.
+fn quick_nodes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
     // The catalog and the graph toolbar read one list.
-    let atomic = crate::graph::toolbar::ATOMIC_QUICK.iter().flat_map(|group| group.iter().copied()).map(|def: &'static str| {
+    let atomic = crate::graph::toolbar::ATOMIC_QUICK.iter().flat_map(|group| group.iter().copied()).map(|(def, icon): (&'static str, &'static str)| {
         let label: &'static str = materialcraft_engine::nodes::find(def).map_or(def, |definition| definition.label);
-        (def, label)
+        (def, label, Some(icon))
     });
     let function = crate::function::library::QUICK.iter().flat_map(|group| group.iter().copied()).map(|(operation, _): (&'static str, &'static str)| {
         let label: &'static str = materialcraft_engine::nodes::function::definition(operation).map_or(operation, |definition| definition.label);
-        (operation, label)
+        (operation, label, None)
     });
     let mut seen = BTreeSet::new();
-    atomic.chain(function).filter(|(def, _)| seen.insert(*def)).collect()
+    atomic.chain(function).filter(|(def, _, _)| seen.insert(*def)).collect()
 }
 
 /// Every command of the app, including `node.add.<entry id>` per node entry of `library`: the menu catalog's rows
@@ -185,16 +191,25 @@ pub(crate) fn catalog(platform: Platform, library: &NodeLibrary, generation: u64
     for key in GRAPH_DEFAULTS {
         defs.push(def(key.command(), key.label, &graph, Some(key.chord)));
     }
-    for (mode, label) in ALIGN {
-        defs.push(def(CommandRef::with_params("graph.align", json!({ "mode": mode })), label, &graph, None));
+    // The toolbar above the canvases shows the align and quick-node commands, so they are app commands, as the
+    // annotation commands beside them are: a toolbar outside every graph-scope instance resolves no graph command.
+    for (mode, label, icon) in ALIGN {
+        defs.push(def(CommandRef::with_params("graph.align", json!({ "mode": mode })), label, &app, None).with_icon(*icon));
     }
-    for (node, label) in quick_nodes() {
-        defs.push(def(CommandRef::with_params("ui.graph.quickAdd", json!({ "def": node })), label, &graph, None));
+    for (node, label, icon) in quick_nodes() {
+        let quick = def(CommandRef::with_params("ui.graph.quickAdd", json!({ "def": node })), label, &app, None);
+        defs.push(match icon {
+            Some(icon) => quick.with_icon(icon),
+            None => quick,
+        });
     }
     for (id, label) in MENU_ONLY {
         defs.push(def(CommandRef::new(*id), label, &graph, None));
     }
-    for (id, label) in ANNOTATIONS.iter().chain(EXPLORER_ONLY) {
+    for (id, label, icon) in ANNOTATIONS {
+        defs.push(def(CommandRef::new(*id), label, &app, None).with_icon(*icon));
+    }
+    for (id, label) in EXPLORER_ONLY {
         defs.push(def(CommandRef::new(*id), label, &app, None));
     }
     for (home, id, label, chord) in VIEW_KEYS {
@@ -290,7 +305,7 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
             let Some(node) = param("def") else { return false };
             match now.editor {
                 EditorTarget::Function => now.available.contains(&node),
-                EditorTarget::Material => now.graph && crate::graph::toolbar::ATOMIC_QUICK.iter().any(|group| group.contains(&node)),
+                EditorTarget::Material => now.graph && crate::graph::toolbar::ATOMIC_QUICK.iter().any(|group| group.iter().any(|(def, _)| *def == node)),
                 EditorTarget::Pattern => false,
             }
         }

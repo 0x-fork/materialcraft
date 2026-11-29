@@ -1,7 +1,6 @@
 //! The package tree, its graphs, inputs, outputs and resources
 
 use craft_behavior::IconId;
-use craft_theme::ControlSize;
 use craft_ui::{
     buttons::IconButton,
     contract::{Gap, Props as _, Show as _, ShowContainer as _},
@@ -89,14 +88,10 @@ fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
             ("new_file", "ui.newGraph", "New graph...", false),
             ("folder_open", "file.open", "Open package...", false),
             ("save", "file.save", "Save package", true),
-            ("export", "ui.export", "Export outputs...", true),
+            ("open", "ui.export", "Export outputs...", true),
             ("image", "file.importBitmap", "Import bitmap...", true),
         ] {
-            IconButton::command(IconSpec::svg(IconId::new(icon)), command)
-                .tooltip(tr(tip))
-                .size(ControlSize::Sm)
-                .enabled(!needs_package || has_package)
-                .show(ui);
+            IconButton::command(IconSpec::svg(IconId::new(icon)), command).tooltip(tr(tip)).enabled(!needs_package || has_package).show(ui);
         }
     });
 }
