@@ -130,6 +130,8 @@ vello_common = { version = "0.2", default-features = false, features = ["std"] }
 ron = "0.12"
 # Atomic persistence, at the suite's current revision
 craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "0b8bbaf4c842da2d47de7b3fddd7170ba6115541" }
+# Nightly profile isolation, launch protocol, and security fence: storytold/craft-libs, MIT OR Apache-2.0
+craft-nightly = { git = "https://github.com/storytold/craft-libs", rev = "0b8bbaf4c842da2d47de7b3fddd7170ba6115541" }
 craft-png = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "0b8bbaf4c842da2d47de7b3fddd7170ba6115541" }
 # Parse the optional shared font catalog at build time; the font repository is not a dependency
 craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "0b8bbaf4c842da2d47de7b3fddd7170ba6115541" }
@@ -264,6 +266,7 @@ craft-mime = { path = "../craft-libs/crates/mime" }
 craft-pdf = { path = "../craft-libs/crates/pdf" }
 craft-platform = { path = "../craft-libs/crates/platform" }
 craft-png = { path = "../craft-libs/crates/png" }
+craft-nightly = { path = "../craft-libs/crates/nightly" }
 craft-quit = { path = "../craft-libs/crates/quit" }
 craft-sbs = { path = "../craft-libs/crates/sbs" }
 craft-settings = { path = "../craft-libs/crates/settings" }
