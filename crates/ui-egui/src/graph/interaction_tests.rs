@@ -34,6 +34,19 @@ fn output_port_drags_branch_to_two_fresh_processors() {
     assert!(graph.connections.iter().all(|wire| wire.from == ids[0]));
 }
 
+/// Guards the new-graph view: an empty graph opens at the default camera, with the graph origin near the canvas's
+/// top left, not centred (a never-shown view anchored its top-left pan at the centre).
+#[test]
+fn a_new_empty_graph_opens_with_its_origin_at_the_top_left() {
+    let mut frames = Frames::new(new_session());
+    let node = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    frames.run(Vec::new(), Modifiers::NONE);
+    let canvas = frames.app.graph.view;
+    let card = frames.app.graph.rects.iter().find(|(id, _)| *id == node).map(|(_, rect)| *rect).expect("the node is on screen");
+    assert!(canvas.contains_rect(card), "the node {card:?} lies inside the canvas {canvas:?}");
+    assert!(card.max.x < canvas.center().x && card.max.y < canvas.center().y, "the node {card:?} sits in the top-left quarter of {canvas:?}");
+}
+
 #[test]
 fn placement_and_dragging_snap_by_default_and_can_be_disabled() {
     let mut frames = Frames::new(new_session());
