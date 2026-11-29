@@ -35,11 +35,19 @@ fn output_port_drags_branch_to_two_fresh_processors() {
 }
 
 /// Guards the new-graph view: an empty graph opens at the default camera, with the graph origin near the canvas's
-/// top left, not centred (a never-shown view anchored its top-left pan at the centre).
+/// top left, not centred or shifted (the view anchors at its centre through last pass's canvas rect).
 #[test]
 fn a_new_empty_graph_opens_with_its_origin_at_the_top_left() {
     let mut frames = Frames::new(new_session());
-    let node = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    frames.app.run("graph.node.add", json!({"def": "uniform", "at": [2000, 2000]}));
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.app.run("package.closeAll", json!({"discard": true}));
+    frames.app.run("file.new", json!({"template": "empty", "name": "New_graph"}));
+    // The canvas last had another size (another layout): the default camera still anchors in its new rect.
+    frames.app.graph.camera_rect = egui::Rect::from_min_size(Pos2::ZERO, vec2(300.0, 900.0));
+    frames.run(Vec::new(), Modifiers::NONE);
+    let node = NodeId(frames.app.run("graph.node.add", json!({"def": "curve", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
     frames.run(Vec::new(), Modifiers::NONE);
     let canvas = frames.app.graph.view;
     let card = frames.app.graph.rects.iter().find(|(id, _)| *id == node).map(|(_, rect)| *rect).expect("the node is on screen");
