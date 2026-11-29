@@ -95,7 +95,8 @@ pub(crate) fn ui_pass(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         channel.finish_captures(expired, &mut refuse_write);
     }
     channel.poll_input(&host);
-    if channel.captures.any_unissued() {
+    // An issued capture arrives with a later frame, so the app keeps painting until every capture is answered.
+    if channel.captures.any_unissued() || channel.captures.any_pending() {
         ctx.request_repaint();
     }
 }
