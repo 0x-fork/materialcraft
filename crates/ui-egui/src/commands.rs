@@ -64,8 +64,8 @@ const ALIGN: &[(&str, &str, &str)] = &[
     ("top", "Align top", "align_edge_top"),
     ("hcenter", "Align centers horizontally", "align_edge_hcenter"),
     ("vcenter", "Align centers vertically", "align_edge_vcenter"),
-    ("hdistribute", "Distribute horizontally", "distribute_horizontal"),
-    ("vdistribute", "Distribute vertically", "distribute_vertical"),
+    ("hdistribute", "Distribute horizontally", "columns"),
+    ("vdistribute", "Distribute vertically", "rows"),
 ];
 
 /// UI actions only menus show; graph-w8 routes them.
@@ -96,7 +96,7 @@ const EXPLORER_ONLY: &[(&str, &str)] = &[
 const ANNOTATIONS: &[(&str, &str, &str)] = &[
     ("graph.frame.add", "Add frame around the selection", "rect_dashed"),
     ("graph.comment.add", "Add comment", "note"),
-    ("graph.pin.add", "Add navigation pin", "pin"),
+    ("graph.pin.add", "Add navigation pin", "map-pin"),
 ];
 
 /// The view keys: (scope, command id, label, chord).

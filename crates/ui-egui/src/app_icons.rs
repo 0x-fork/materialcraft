@@ -45,6 +45,16 @@ pub(crate) static APP_ICONS: AppIcons = AppIcons::new(
         "vector-three",
         "lightbulb-filament",
         "package",
+        "corners-out",
+        "columns",
+        "rows",
+        "map-pin",
+        "shuffle",
+        "wind",
+        "arrows-out-line-horizontal",
+        "code",
+        "waves",
+        "sign-out",
     ],
 );
 

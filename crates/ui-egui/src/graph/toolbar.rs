@@ -26,7 +26,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     let mut frame_all = false;
     Bar::new(crate::i18n::tr("Graph tools"), BarKind::Tool).trailing(|ui, _| trailing(app, ui, function, pattern)).show(ui, |ui, _| {
-        let frame = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("maximize_2"))).label(crate::i18n::tr("Frame all (F)"));
+        let frame = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("corners-out"))).label(crate::i18n::tr("Frame all (F)"));
         frame_all = frame.show(ui).clicked();
 
         let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
@@ -40,7 +40,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     if !pattern {
         let groups = if function { function_items(app) } else { atomic_items() };
-        Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Tool).show(ui, |ui, _| {
+        Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Options).show(ui, |ui, _| {
             let items = groups.iter().enumerate().flat_map(|(section, group)| {
                 group.iter().map(move |def| BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16))
             });
@@ -130,10 +130,10 @@ pub(crate) const ATOMIC_QUICK: &[&[(&str, &str)]] = &[
         ("bitmap", "image"),
         ("blend", "layers"),
         ("blur", "droplet"),
-        ("channels_shuffle", "swap_horizontal"),
+        ("channels_shuffle", "shuffle"),
         ("curve", "chart_line"),
-        ("directional_blur", "chevrons_right"),
-        ("directional_warp", "move"),
+        ("directional_blur", "wind"),
+        ("directional_warp", "arrows-out-line-horizontal"),
         ("distance", "ruler"),
         ("emboss", "mountains"),
         ("fx_map", "layout_grid"),
@@ -143,14 +143,14 @@ pub(crate) const ATOMIC_QUICK: &[&[(&str, &str)]] = &[
         ("hsl", "swatch_book"),
         ("levels", "adjustments"),
         ("normal", "web_colors"),
-        ("pixel_processor", "math-operations"),
+        ("pixel_processor", "code"),
         ("svg", "spline"),
         ("sharpen", "diamond"),
         ("text", "text"),
         ("transformation", "refresh"),
         ("uniform", "palette"),
         ("value_processor", "function"),
-        ("warp", "wave-sine"),
+        ("warp", "waves"),
     ],
-    &[("input_color", "paint_bucket"), ("input_grayscale", "sign-in"), ("input_value", "hash"), ("output", "open"), ("dot", "dot-outline")],
+    &[("input_color", "paint_bucket"), ("input_grayscale", "sign-in"), ("input_value", "hash"), ("output", "sign-out"), ("dot", "dot-outline")],
 ];
