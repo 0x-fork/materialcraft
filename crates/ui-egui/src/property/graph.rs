@@ -165,7 +165,10 @@ fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
                 params(target, json!({"log2": edited}))
             });
         }
-        let events = Select::new(tr("Output format"), Bind::given(current), &entries).show(ui).events;
+        let events = Field::new(tr("Output format"))
+            .show(ui, |ui, _| Select::new(tr("Output format"), Bind::given(current), &entries).sizing(Sizing::FillWidth).show(ui).events)
+            .inner
+            .unwrap_or_default();
         let _ = edit_commit::send(app, &events, "graph.format", |format| params(target, json!({"format": format})));
         let events = SliderField::new(tr("Random seed"), Bind::given(seed), 0.0..=1000.0).step(1.0).typed_decimals(0).show(ui).edit.events;
         let _ = edit_commit::send(app, &events, "graph.seed", |value| params(target, json!({"seed": value.round() as i64})));

@@ -215,6 +215,31 @@ mod tests {
     };
     use materialcraft_engine::core::NodeId;
 
+    /// Guards each base enum showing its own value: a fresh node's Pixel ratio reads production's default, Stretch,
+    /// whatever the dropdowns before it show.
+    #[test]
+    fn base_enums_show_their_own_values() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let id = NodeId(app.run("graph.node.add", json!({"def": "curve"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(260.0, 900.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(id).unwrap().clone();
+                    base_params(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+        let shown: Vec<String> = harness.get_all(By::new().role(egui::accesskit::Role::ComboBox)).filter_map(|select| select.value()).collect();
+
+        assert!(shown.iter().any(|value| value == "Stretch"), "the Pixel ratio select shows its default: {shown:?}");
+        assert!(!shown.iter().any(|value| value == "Square"), "no select shows another parameter's value: {shown:?}");
+    }
+
     #[test]
     fn instance_properties_show_current_source_values_and_local_overrides() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
