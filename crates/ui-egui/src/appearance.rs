@@ -1,6 +1,6 @@
 //! The app's look as the framework resolves it: theme defaults, the root environment and the interface fonts.
 
-use craft_theme::{AppDefaults, AppSizes, ComponentSet, ModeChoice, Size, ThemeId, ThemePair};
+use craft_theme::{AppDefaults, AppSizes, ComponentSet, ModeChoice, Size, SizeMap, SizeValue, ThemeId, ThemePair};
 use craft_ui::fonts::{FontRef, I18nScripts, Stack, UiFonts};
 use craft_ui::runtime::env::{RootEnv, Scale};
 
@@ -17,9 +17,19 @@ fn theme(id: &str) -> ThemeId {
     ThemeId::parse(id).unwrap_or_else(|_| ThemeId::suite_default())
 }
 
+/// The side of the large thumbnail: the library's tiles, whose pictures are larger than the suite's so a node's preview
+/// reads at a glance.
+const LARGE_THUMB: f32 = 68.0;
+
+/// MaterialCraft's own base sizes over the suite's, in every density.
+fn app_sizes() -> AppSizes {
+    let all = SizeMap::from([("size.thumb.lg".to_owned(), SizeValue::Number(LARGE_THUMB))]);
+    AppSizes { all, ..AppSizes::default() }
+}
+
 /// What MaterialCraft shows where the suite has chosen nothing: the Modern Medium theme in both slots, dark, compact.
 pub(crate) fn app_defaults() -> AppDefaults {
-    AppDefaults { theme: ThemePair::same(theme(MEDIUM)), mode: ModeChoice::Dark, size: Size::Compact, sizes: AppSizes::default(), set: ComponentSet::Creative }
+    AppDefaults { theme: ThemePair::same(theme(MEDIUM)), mode: ModeChoice::Dark, size: Size::Compact, sizes: app_sizes(), set: ComponentSet::Creative }
 }
 
 /// The old brightness levels as theme and mode choices, for the one-time settings migration, in the order Dark,
@@ -49,6 +59,7 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     // app's own fallback mode.
     let id = if mode == ModeChoice::Light { pair.light } else { pair.dark };
     let mut root = RootEnv::new().theme(id).mode(mode).density(choice.size.unwrap_or(defaults.size)).scale(Scale::new(prefs.ui_scale));
+    root.sizes = std::sync::Arc::new(defaults.sizes);
     // App shortcuts repeat while held, as a held zoom key keeps zooming.
     root.shortcuts_repeat = true;
     // Enter in a number field commits it and leaves the window open, as production's windows never closed on Enter.

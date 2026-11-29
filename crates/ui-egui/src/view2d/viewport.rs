@@ -66,7 +66,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     // The canvas's own rect from last pass: the room left here also holds the panel row laid out after the canvas
     let area = app.view2d.area.unwrap_or_else(|| ui.available_rect_before_wrap());
     let given = camera.view(area).aspect(f64::from(physical_stretch(app, &shown.image)));
-    let target = ViewTarget::new(document).fit_ceiling(super::ZOOM_SCHEME.with_hundred(f64::from(ppp)).max_device());
+    // The fitted image fills the view edge to edge, as in production
+    let target = ViewTarget::new(document).fit_margin(0.0).fit_ceiling(super::ZOOM_SCHEME.with_hundred(f64::from(ppp)).max_device());
     let mut navigation = NavigationOptions::default();
     navigation.wheel = WheelScheme::Zoom;
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;

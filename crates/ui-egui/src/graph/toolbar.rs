@@ -1,5 +1,6 @@
 use crate::MaterialCraftApp;
 use craft_behavior::IconId;
+use craft_theme::ControlSize;
 use craft_ui::{
     bars::{Bar, BarItem, BarItems, BarKind, BreadcrumbBar},
     buttons::{IconButton, ToggleButton},
@@ -26,22 +27,26 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     ];
 
     let mut frame_all = false;
-    Bar::new(crate::i18n::tr("Graph tools"), BarKind::Tool).trailing(|ui, _| trailing(app, ui, function, pattern)).show(ui, |ui, _| {
-        let frame = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("corners-out"))).label(crate::i18n::tr("Frame all (F)"));
-        frame_all = frame.show(ui).clicked();
+    // Small controls: production's graph toolbars set their many icon buttons at a 24 px pitch
+    Bar::new(crate::i18n::tr("Graph tools"), BarKind::Tool).control_size(ControlSize::Sm).trailing(|ui, _| trailing(app, ui, function, pattern)).show(
+        ui,
+        |ui, _| {
+            let frame = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("corners-out"))).label(crate::i18n::tr("Frame all (F)"));
+            frame_all = frame.show(ui).clicked();
 
-        let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
-        let snap = std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).section(1));
-        let annotations = actions.iter().map(|(id, params)| BarItem::new(CommandRef::with_params(*id, params.clone())).section(2));
-        BarItems::new(align.chain(snap).chain(annotations).collect()).show(ui);
-    });
+            let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
+            let snap = std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).section(1));
+            let annotations = actions.iter().map(|(id, params)| BarItem::new(CommandRef::with_params(*id, params.clone())).section(2));
+            BarItems::new(align.chain(snap).chain(annotations).collect()).show(ui);
+        },
+    );
     if frame_all {
         app.ui.frame_all = true;
     }
 
     if !pattern {
         let groups = if function { function_items(app) } else { atomic_items() };
-        Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Tool).show(ui, |ui, _| {
+        Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Sm).show(ui, |ui, _| {
             let items = groups.iter().enumerate().flat_map(|(section, group)| {
                 group.iter().map(move |def| BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16))
             });

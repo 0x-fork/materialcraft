@@ -168,8 +168,8 @@ pub(crate) fn entries(app: &mut MaterialCraftApp) -> Arc<Vec<LibraryEntry>> {
     app.session.library_entries()
 }
 
-/// The grid of library tiles, before its entries and events: large thumbnails, so a column of tiles stands beside the
-/// tree in a docked panel.
+/// The grid of library tiles, before its entries and events: large thumbnails (the app's own `size.thumb.lg`), so a
+/// column of tiles stands beside the tree in a docked panel.
 fn tile_grid<'a>() -> TileGrid<'a, String> {
     TileGrid::<String>::new(tr("Library entries")).thumb_size(ThumbSize::Large)
 }

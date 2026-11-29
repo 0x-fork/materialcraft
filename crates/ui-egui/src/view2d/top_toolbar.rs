@@ -42,7 +42,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let choices = shown.map(|shown| OutputChoice::all(app, shown)).unwrap_or_default();
     let mut acts = Vec::new();
 
-    Bar::new(tr("2D view tools"), BarKind::Tool).trailing(|ui, _| crate::preview_resolution::show(app, ui)).show(ui, |ui, _| {
+    Bar::new(tr("2D view tools"), BarKind::Tool).compact().trailing(|ui, _| crate::preview_resolution::show(app, ui)).show(ui, |ui, _| {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let in_use = view.background.is_some();

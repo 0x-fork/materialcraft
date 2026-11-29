@@ -141,6 +141,11 @@ fn the_zoom_buttons_step_the_zoom_and_fit_fills_the_view_exactly() {
     let fitted = harness.state().ui.image_camera;
     assert!(fitted.fit, "a resize keeps the fit");
     assert!(fitted.zoom < first.zoom, "a smaller area fits a smaller zoom: {first:?} then {fitted:?}");
+    // The square image fills the wide view's height edge to edge, with no margin around it
+    let area = image_area(&harness);
+    let side = fitted.zoom * f64::from(GRAPH_SIZE);
+    assert!(area.width() > area.height(), "the view is wider than tall: {area:?}");
+    assert!((side - f64::from(area.height())).abs() < 1.0, "the fitted image is {side} high in {area:?}");
 
     click(&mut harness, "Zoom in");
     let closer = harness.state().ui.image_camera;

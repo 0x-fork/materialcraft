@@ -59,15 +59,18 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut body_acts = Vec::new();
     let mut trailing_acts = Vec::new();
 
-    Bar::new(tr("2D view display"), BarKind::Options).trailing(|ui, _| zoom_controls(ui, &mut trailing_acts, &settings, image, fit)).show(ui, |ui, _| {
-        channel_menu(ui, &mut body_acts, &channel);
+    Bar::new(tr("2D view display"), BarKind::Options).compact().trailing(|ui, _| zoom_controls(ui, &mut trailing_acts, &settings, image, fit)).show(
+        ui,
+        |ui, _| {
+            channel_menu(ui, &mut body_acts, &channel);
 
-        // The backdrop and alpha handling only act with all channels; the bar keeps its members either way
-        let all_channels = channel == "rgba";
-        setting(ui, &mut body_acts, "grid", "Show a checkerboard behind transparent pixels", "checkerboard", settings.checkerboard, all_channels);
-        setting(ui, &mut body_acts, "blend", "The colors are already multiplied by their alpha", "premultiplied", settings.premultiplied, all_channels);
-        setting(ui, &mut body_acts, "monitor", "The values are sRGB encoded; off shows them as linear light", "srgb", settings.srgb, true);
-    });
+            // The backdrop and alpha handling only act with all channels; the bar keeps its members either way
+            let all_channels = channel == "rgba";
+            setting(ui, &mut body_acts, "grid", "Show a checkerboard behind transparent pixels", "checkerboard", settings.checkerboard, all_channels);
+            setting(ui, &mut body_acts, "blend", "The colors are already multiplied by their alpha", "premultiplied", settings.premultiplied, all_channels);
+            setting(ui, &mut body_acts, "monitor", "The values are sRGB encoded; off shows them as linear light", "srgb", settings.srgb, true);
+        },
+    );
 
     let ppp = ui.ctx().pixels_per_point();
     let scheme = Env::of(ui).view().get::<craft_behavior::ZoomScheme>();
