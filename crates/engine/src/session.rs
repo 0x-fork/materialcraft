@@ -47,6 +47,9 @@ impl CameraPrefs {
 /// The prefix of warning lines in [`Session::log`].
 pub const WARNING_PREFIX: &str = "Warning: ";
 
+/// The library's entries, beside what they were resolved against: the library and each `sbs://` source, by address.
+pub(crate) type ResolvedEntries = (Vec<(String, usize)>, Arc<Vec<crate::node_library::LibraryEntry>>);
+
 pub struct Session {
     pub environment: materialcraft_core::EvaluationEnvironment,
     pub document_id: u64,
@@ -115,7 +118,7 @@ pub struct Session {
     /// Counts installs of the library or of linked sources.
     library_generation: u64,
     /// The library's entries, beside what they were resolved against: the library and each `sbs://` source, by address.
-    pub(crate) library_entries: Mutex<Option<(Vec<(String, usize)>, Arc<Vec<crate::node_library::LibraryEntry>>)>>,
+    pub(crate) library_entries: Mutex<Option<ResolvedEntries>>,
 }
 
 impl Session {

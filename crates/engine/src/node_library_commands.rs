@@ -70,10 +70,10 @@ fn tree(session: &mut Session, parameters: &Value) -> Result<Value> {
     let entries: Vec<_> = session
         .library_entries()
         .iter()
-        .cloned()
         .filter(|entry| category.is_empty() || entry.category == category || entry.category.starts_with(&format!("{category}/")))
         .filter(|entry| canvas.is_none_or(|canvas| entry.canvas == LibraryCanvas::Any || entry.canvas == canvas))
         .filter(|entry| filter.is_empty() || entry.label.to_lowercase().contains(&filter) || entry.id.to_lowercase().contains(&filter))
+        .cloned()
         .collect();
     let categories: Vec<_> = CATEGORIES.iter().map(|(name, subcategories)| json!({"name": name, "subcategories": subcategories})).collect();
     Ok(json!({"categories": categories, "layouts": session.library.layouts, "entries": entries}))
