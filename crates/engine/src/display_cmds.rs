@@ -98,8 +98,8 @@ fn encode_render(command: &str, format: RenderFormat, width: u32, height: u32, p
         RenderFormat::OpenExr => {
             let linear = |channel: u8| materialcraft_core::srgb_to_linear(f32::from(channel) / 255.0);
             let mut floats = Vec::with_capacity(pixels.len() * 4);
-            for pixel in pixels.chunks_exact(4) {
-                for value in [linear(pixel[0]), linear(pixel[1]), linear(pixel[2]), f32::from(pixel[3]) / 255.0] {
+            for &[red, green, blue, alpha] in pixels.as_chunks::<4>().0 {
+                for value in [linear(red), linear(green), linear(blue), f32::from(alpha) / 255.0] {
                     floats.extend_from_slice(&value.to_ne_bytes());
                 }
             }
