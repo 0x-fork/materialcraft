@@ -40,7 +40,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     if !pattern {
         let groups = if function { function_items(app) } else { atomic_items() };
-        Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Options).show(ui, |ui, _| {
+        Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Tool).show(ui, |ui, _| {
             let items = groups.iter().enumerate().flat_map(|(section, group)| {
                 group.iter().map(move |def| BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16))
             });
