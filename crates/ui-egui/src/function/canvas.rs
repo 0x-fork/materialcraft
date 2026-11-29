@@ -329,9 +329,9 @@ fn value_edit(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, id: u32, 
 /// Takes `wire` off its input.
 fn disconnect(app: &mut MaterialCraftApp, editor: &FunctionEditor, wire: WireRef) {
     let target = editor.command_target().map(materialcraft_engine::SelectionTarget::Function);
-    let mut wires = vec![wire];
+    let wires = vec![wire];
     let mut selected = Selection::default();
-    crate::graph::wire_actions::edit(app, &mut wires, &mut selected, target, "graph.wire.delete");
+    crate::graph::wire_actions::edit(app, &wires, &mut selected, target, "graph.wire.delete");
 }
 
 /// A drop from outside the canvas at graph point `at`: a library function or operation, a graph from the Explorer as
@@ -358,6 +358,9 @@ fn dropped(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, payload: &Dr
     }
 }
 
+/// What a function canvas pass hit-tests: node rects, ports and wire curves on screen.
+type Hits = (Vec<(GraphNodeId, Rect)>, Vec<PortHit>, Vec<(WireRef, [Pos2; 4])>);
+
 /// Stores what the pass drew, in screen points, for `ui.inspect` and scripted input.
 fn publish_geometry(
     nodes: &[materialcraft_engine::core::FunctionNode],
@@ -366,7 +369,7 @@ fn publish_geometry(
     live: &[FunctionWire],
     view: &CanvasView,
     rows: Rows,
-) -> (Vec<(GraphNodeId, Rect)>, Vec<PortHit>, Vec<(WireRef, [Pos2; 4])>) {
+) -> Hits {
     let kinds: Vec<FunctionKind<'_>> = nodes.iter().map(|node| FunctionKind::new(node, false, 1.0, rows)).collect();
     let port_at = |at: usize, port: usize| rects.get(at).zip(kinds.get(at)).map(|(rect, kind)| rect.min + kind.port_offset(port, rect.size()));
     let screen_rects =

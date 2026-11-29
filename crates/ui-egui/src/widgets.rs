@@ -24,23 +24,6 @@ pub fn slider(ui: &mut Ui, label: &str, value: &mut f32, range: std::ops::RangeI
     slider_with_settings(ui, label, value, range, decimals, None, None)
 }
 
-/// Keep a short slider track while allowing the full supported numeric range
-pub(crate) fn slider_with_numeric_range(
-    ui: &mut Ui,
-    label: &str,
-    value: &mut f32,
-    track_range: std::ops::RangeInclusive<f32>,
-    numeric_range: std::ops::RangeInclusive<f32>,
-    decimals: usize,
-) -> Response {
-    slider_with_settings(ui, label, value, track_range, decimals, None, Some(numeric_range))
-}
-
-pub(crate) fn input_slider(ui: &mut Ui, label: &str, value: &mut f32, input: &materialcraft_engine::core::ExposedParameter, decimals: usize) -> Response {
-    let range = if input.clamp { input.min..=input.max } else { input.min.min(*value)..=input.max.max(*value) };
-    slider_with_settings(ui, label, value, range, decimals, Some(input), None)
-}
-
 fn slider_with_settings(
     ui: &mut Ui,
     label: &str,

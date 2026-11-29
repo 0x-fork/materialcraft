@@ -57,7 +57,8 @@ pub(crate) enum Then {
         /// The path the save was requested for.
         path: String,
     },
-    /// A download with no follow-up beyond its toast.
+    /// A download with no follow-up beyond its toast (the browser build's exports).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     Download,
 }
 

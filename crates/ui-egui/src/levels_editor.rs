@@ -132,7 +132,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
         }
     }
     if let Some(data) = &data {
-        editor = editor.histogram(&**data);
+        editor = editor.histogram(data);
     }
     let events = editor.show(ui).edit.events;
     if data.is_none() {

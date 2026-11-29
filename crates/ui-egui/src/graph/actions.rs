@@ -31,7 +31,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
         "graph.align" => Some(selected > 1),
         "ui.graph.quickAdd" => Some(target != super::editor_target::EditorTarget::Pattern && params.get("def").and_then(Value::as_str).is_some()),
         "ui.graph.nodeSearch" | "ui.graph.frame" => Some(true),
-        "edit.delete" | "edit.deleteRelink" if target == super::editor_target::EditorTarget::Material && refs.is_empty() => return None,
+        "edit.delete" | "edit.deleteRelink" if target == super::editor_target::EditorTarget::Material && refs.is_empty() => None,
         "edit.delete" | "edit.deleteRelink" if target == super::editor_target::EditorTarget::Material => Some(true),
         "graph.wire.swap" | "graph.wire.delete" | "edit.delete" if !refs.is_empty() => {
             super::wire_actions::enabled(app, command, &refs, selection_target.as_ref())

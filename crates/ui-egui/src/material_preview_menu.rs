@@ -26,7 +26,7 @@ pub(crate) fn rows(app: &crate::MaterialCraftApp, graph: usize, node: NodeId) ->
         .map(|(title, reset)| {
             let children = ports
                 .iter()
-                .map(|(port, label)| {
+                .flat_map(|(port, label)| {
                     let channels: Vec<_> = MaterialChannel::ALL
                         .into_iter()
                         .map(|channel| {
@@ -42,7 +42,6 @@ pub(crate) fn rows(app: &crate::MaterialCraftApp, graph: usize, node: NodeId) ->
                         .collect();
                     if ports.len() == 1 { channels } else { vec![craft_menu::Node::submenu(crate::i18n::tr(label), channels)] }
                 })
-                .flatten()
                 .collect();
             craft_menu::Node::submenu(crate::i18n::tr(title), children)
         })

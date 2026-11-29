@@ -23,7 +23,7 @@ const BUILT_IN: &str = "projects.builtIn";
 pub(super) fn page(prefs: &Prefs) -> PageSpec<'_> {
     let view = prefs.default_view3d.clone().unwrap_or_default();
     let environment = ENVIRONMENTS.iter().find(|(id, _)| *id == view.environment).map_or("", |(id, _)| *id);
-    let environments = ENVIRONMENTS.iter().map(|(id, label)| Entry::new(*id, tr(*label))).collect();
+    let environments = ENVIRONMENTS.iter().map(|(id, label)| Entry::new(*id, tr(label))).collect();
 
     let mut page = PageSpec::new(PROJECTS, tr(PROJECTS_TITLE), Vec::new());
     page.groups = vec![

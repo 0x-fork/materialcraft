@@ -106,22 +106,23 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 dialog.set_installing(updater.is_installing());
                 dialog.set_message(updater.status_message());
             }
-            if !opened && let Some(result) = host.take::<UpdateCheckDialog>() {
-                if let Some(choice) = result.ok() {
-                    match choice {
-                        CheckChoice::Close => updater.dismiss_status(),
-                        CheckChoice::CheckAgain | CheckChoice::CheckNow => check_again = true,
-                        CheckChoice::RestartToUpdate => updater.restart_to_update(),
-                        CheckChoice::Update => {
-                            updater.request_install(clean);
-                        }
-                        CheckChoice::Download => {
-                            if let Some(release) = updater.available() {
-                                ctx.open_url(egui::OpenUrl::new_tab(release.html_url.clone()));
-                            }
-                        }
-                        _ => {}
+            if !opened
+                && let Some(result) = host.take::<UpdateCheckDialog>()
+                && let Some(choice) = result.ok()
+            {
+                match choice {
+                    CheckChoice::Close => updater.dismiss_status(),
+                    CheckChoice::CheckAgain | CheckChoice::CheckNow => check_again = true,
+                    CheckChoice::RestartToUpdate => updater.restart_to_update(),
+                    CheckChoice::Update => {
+                        updater.request_install(clean);
                     }
+                    CheckChoice::Download => {
+                        if let Some(release) = updater.available() {
+                            ctx.open_url(egui::OpenUrl::new_tab(release.html_url.clone()));
+                        }
+                    }
+                    _ => {}
                 }
             }
         } else if host.get::<UpdateCheckDialog>().is_some() {

@@ -223,8 +223,8 @@ fn pick_candidate(app: &mut MaterialCraftApp, editor: &mut SearchEditor<'_>, sea
                     }
                 }
                 Some(SearchWire::To((to, input))) => {
-                    if let (Ok(from), Ok(to), Ok(input)) = (u32::try_from(id), u32::try_from(to.0), input.parse()) {
-                        editor.edit(app, FunctionEdit::Connect { from, to, input }, false);
+                    if let (Ok(to), Ok(input)) = (u32::try_from(to.0), input.parse()) {
+                        editor.edit(app, FunctionEdit::Connect { from: id, to, input }, false);
                     }
                 }
                 None => {}

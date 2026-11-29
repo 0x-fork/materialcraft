@@ -56,16 +56,6 @@ impl FunctionEditor {
         Self::with_target(graph, None, FunctionTarget::Graph)
     }
 
-    /// The live view of the canvas.
-    pub(crate) fn camera(&self) -> CanvasView {
-        self.view
-    }
-
-    /// Shows `view` from the canvas's next pass on.
-    pub(crate) fn set_camera(&mut self, view: CanvasView) {
-        self.view = view;
-    }
-
     pub fn new(graph: usize, node: NodeId, target: FunctionTarget) -> Self {
         Self::with_target(graph, Some(node), target)
     }

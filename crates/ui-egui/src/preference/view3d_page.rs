@@ -23,7 +23,7 @@ const MAX_PAN_LIMIT: f64 = 20.0;
 pub(super) fn page(prefs: &Prefs) -> PageSpec<'_> {
     let view = prefs.default_view3d.clone().unwrap_or_default();
     let samples = SAMPLE_COUNTS.iter().find(|(count, ..)| *count == view.samples).map_or("", |(_, id, _)| *id);
-    let options = SAMPLE_COUNTS.iter().map(|(_, id, label)| Entry::new(*id, tr(*label))).collect();
+    let options = SAMPLE_COUNTS.iter().map(|(_, id, label)| Entry::new(*id, tr(label))).collect();
 
     let mut page = PageSpec::new(VIEW3D, tr(VIEW3D_TITLE), Vec::new());
     page.groups = vec![

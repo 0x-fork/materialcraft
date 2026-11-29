@@ -48,14 +48,6 @@ pub(super) fn wires(graph: &PatternGraph) -> Vec<PatternWire> {
 }
 
 impl PatternEditor {
-    pub(crate) fn camera(&self) -> CanvasView {
-        self.view
-    }
-
-    pub(crate) fn set_camera(&mut self, view: CanvasView) {
-        self.view = view;
-    }
-
     pub fn new(graph: usize, node: NodeId) -> Self {
         Self {
             node,

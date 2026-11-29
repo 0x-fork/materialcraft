@@ -113,7 +113,7 @@ fn numbers(ui: &mut Ui, value: &Value, stacked: bool) -> EditEvents<Value> {
     };
     let mut events = EditEvents::new();
     for (index, (number, caption)) in numbers.into_iter().zip(captions).enumerate() {
-        let caption = tr(*caption);
+        let caption = tr(caption);
         let edits = if stacked {
             // The component's first letter sits inside the field's box; the single value field shows no caption.
             let kind = if captions.len() == 1 {

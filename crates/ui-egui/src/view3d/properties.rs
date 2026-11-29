@@ -155,7 +155,7 @@ fn choice<T: BoundValue>(ui: &mut Ui, label: &'static str, current: &T, entries:
 fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
-    section(ui, "view3d-camera", &tr("Camera"), |ui| {
+    section(ui, "view3d-camera", tr("Camera"), |ui| {
         if let Some(value) = slider(ui, "Focal Length (mm)", view.focal_length, View3d::FOCAL_LENGTH, None, 2, true) {
             set(app, "focalLength", value);
         }
@@ -172,7 +172,7 @@ fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
     });
 
-    section(ui, "view3d-resolution", &tr("Render resolution"), |ui| {
+    section(ui, "view3d-resolution", tr("Render resolution"), |ui| {
         if let Some(on) = checkbox(ui, "Override Render Resolution", view.override_resolution, true) {
             set(app, "overrideResolution", on);
         }
@@ -194,7 +194,7 @@ fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
     });
 
-    section(ui, "view3d-clip", &tr("Clip planes"), |ui| {
+    section(ui, "view3d-clip", tr("Clip planes"), |ui| {
         if let Some(on) = checkbox(ui, "Automatic Clip Planes", view.auto_clip, true) {
             set(app, "autoClip", on);
         }
@@ -210,7 +210,7 @@ fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
 fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
-    section(ui, "view3d-ambient", &tr("Ambient Light"), |ui| {
+    section(ui, "view3d-ambient", tr("Ambient Light"), |ui| {
         if let Some(enabled) = checkbox(ui, "Enabled", view.ambient.enabled, true) {
             set(app, "ambient", json!({"enabled": enabled}));
         }
@@ -220,7 +220,7 @@ fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
     });
 
     for (light, parameter, title) in [(view.lights[0], "light1", "Point Light 1"), (view.lights[1], "light2", "Point Light 2")] {
-        section(ui, parameter, &tr(title), |ui| point_light(app, ui, parameter, &light));
+        section(ui, parameter, tr(title), |ui| point_light(app, ui, parameter, &light));
     }
 }
 
@@ -249,7 +249,7 @@ fn point_light(app: &mut MaterialCraftApp, ui: &mut Ui, parameter: &str, light: 
 fn environment(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
-    section(ui, "view3d-environment", &tr("Environment"), |ui| {
+    section(ui, "view3d-environment", tr("Environment"), |ui| {
         if let Some(on) = checkbox(ui, "Enabled", view.env_enabled, true) {
             set(app, "envEnabled", on);
         }
@@ -269,7 +269,7 @@ fn environment(app: &mut MaterialCraftApp, ui: &mut Ui) {
 fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
-    section(ui, "view3d-renderer", &tr("Renderer"), |ui| {
+    section(ui, "view3d-renderer", tr("Renderer"), |ui| {
         if let Some(samples) = slider(ui, "Samples per pixel side", view.samples as f32, 1.0..=View3d::MAX_SAMPLES as f32, None, 0, true) {
             set(app, "samples", samples as u32);
         }
@@ -287,7 +287,7 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
     });
 
-    section(ui, "view3d-preview", &tr("Preview resolution"), |ui| crate::preview_resolution::show(app, ui));
+    section(ui, "view3d-preview", tr("Preview resolution"), |ui| crate::preview_resolution::show(app, ui));
 }
 
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
@@ -309,13 +309,13 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
             set(app, "technique", technique.id());
         }
     }
-    if view.uses("geometryNormal") {
-        if let Some(on) = checkbox(ui, "Flip normal map Y (DirectX)", view.normal_y_flip, true) {
-            set(app, "normalYFlip", on);
-        }
+    if view.uses("geometryNormal")
+        && let Some(on) = checkbox(ui, "Flip normal map Y (DirectX)", view.normal_y_flip, true)
+    {
+        set(app, "normalYFlip", on);
     }
 
-    section(ui, "view3d-uvs", &tr("UVs"), |ui| {
+    section(ui, "view3d-uvs", tr("UVs"), |ui| {
         if let Some(tiling) = repeats(ui, "Tiling", view.tiling) {
             set(app, "tiling", tiling);
         }
@@ -342,7 +342,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
     });
 
     for name in groups {
-        section(ui, &format!("view3d-material-{name}"), &tr(name), |ui| {
+        section(ui, &format!("view3d-material-{name}"), tr(name), |ui| {
             for parameter in listed.iter().filter(|parameter| parameter.group == name) {
                 let from_graph = parameter.usage.is_some_and(|usage| assigned.contains(&usage));
                 parameter_row(app, ui, &view, parameter, from_graph);

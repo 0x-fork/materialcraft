@@ -18,6 +18,7 @@ pub struct PackageSave {
 }
 
 /// What the Save package dialog edits: the file's name and whether it is a MaterialCraft Project
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq)]
 struct SaveForm {
     name: String,
@@ -35,6 +36,7 @@ impl PackageSave {
         app.ui.windows.package_save = Some(Self { document: app.session.document_id, name: app.session.pkg.name.clone(), archive, copy, before_action: false });
     }
 
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn save(app: &mut MaterialCraftApp) {
         if let Some(path) = app.session.path.clone() {
             Self::download(app, &path, false, false);
@@ -57,6 +59,7 @@ impl PackageSave {
         }
     }
 
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         let Some(request) = &app.ui.windows.package_save else { return };
 
@@ -82,6 +85,7 @@ impl PackageSave {
         }
     }
 
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     fn finish(app: &mut MaterialCraftApp, accept: bool) {
         let Some(request) = app.ui.windows.package_save.take() else { return };
 

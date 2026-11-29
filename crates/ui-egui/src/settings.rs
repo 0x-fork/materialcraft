@@ -106,6 +106,7 @@ mod tests {
     use std::sync::Arc;
 
     /// An eframe `app.ron` whose `"ui"` entry holds `prefs` (RON text) and nothing else.
+    #[allow(clippy::unwrap_used)]
     fn eframe_file(prefs: &str) -> String {
         let ui = format!("(prefs:({prefs}))");
         let map: HashMap<String, String> = [(EFRAME_KEY.to_owned(), ui)].into();
