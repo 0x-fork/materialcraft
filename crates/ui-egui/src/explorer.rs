@@ -193,6 +193,15 @@ mod tests {
     /// Enter, F2 and Delete act on the selected graph once the Explorer's list has focus, through the whole app's key routing.
     #[test]
     fn explorer_keys_act_on_its_selection_while_the_list_has_focus() {
+        // The cook polls with repaints while it works; on a loaded machine a run can end before the cook does.
+        fn settle(harness: &mut egui_kittest::Harness<'_, MaterialCraftApp>) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while harness.state().cooker.busy() && std::time::Instant::now() < deadline {
+                harness.step();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            harness.run();
+        }
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         app.run("file.new", json!({"folder": "", "kind": "material", "name": "Second", "template": "empty"})).unwrap();
         let first = app.session.pkg.graphs[0].name.clone();
@@ -203,15 +212,6 @@ mod tests {
             app
         });
         settle(&mut harness);
-        // The cook polls with repaints while it works; on a loaded machine a run can end before the cook does.
-        let settle = |harness: &mut egui_kittest::Harness<'_, MaterialCraftApp>| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-            while harness.state().cooker.busy() && std::time::Instant::now() < deadline {
-                harness.step();
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            harness.run();
-        };
         let fields = |harness: &egui_kittest::Harness<'_, MaterialCraftApp>| harness.query_all(By::new().role(Role::TextInput)).count();
 
         harness.get(row(&first)).click();
