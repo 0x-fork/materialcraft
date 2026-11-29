@@ -34,7 +34,7 @@ use craft_automation::synthetic::{self, Click, KeyPress, Move, Release, Wheel};
 use craft_automation::{access, dialogs, screenshot};
 use craft_theme::variant::Tone;
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
-use craft_ui::runtime::egui::access::{AccessTree, Declared, NodeKey};
+use craft_ui::runtime::egui::access::{AccessTree, Declared, NodeKey, name};
 use craft_ui::runtime::env::WindowKey;
 use craft_ui::runtime::motion;
 use craft_ui::runtime::windows::WindowHost;
@@ -176,7 +176,7 @@ fn production_target(method: &str, params: &Value, host: &WindowHost) -> Result<
     if index.is_none() && access::resolve(&tree, &access::NodeTarget::Label(label.to_owned()), action).is_ok() {
         return Ok(Value::Object(p));
     }
-    let Some(key) = labelled(&tree, label, action).get(index.unwrap_or(0)).copied() else {
+    let Some(key) = labelled(&tree, label, action, index.is_some()).get(index.unwrap_or(0)).copied() else {
         // No widget has that name at all: the framework's lookup says so in its own words.
         return match index {
             Some(index) => Err(format!("no widget labelled {label:?} at index {index}")),
@@ -194,10 +194,17 @@ fn production_target(method: &str, params: &Value, host: &WindowHost) -> Result<
     Ok(Value::Object(p))
 }
 
-/// The widgets named `label` (ignoring case and surrounding space) in reading order, in the first group that has any:
-/// the shown, enabled ones that take `action`; any shown one; the shown ones it describes; the ones an open modal hides.
-fn labelled(tree: &AccessTree, label: &str, action: Declared) -> Vec<NodeKey> {
-    let label = label.trim().to_lowercase();
+/// The widgets named `label` (ignoring case and surrounding space) in reading order. `counted` (a request with an
+/// `index`): every one the tree has, shown or behind an open modal, as production's tree listed them. Otherwise the
+/// first group that has any: the shown, enabled ones that take `action`; any shown one; the shown ones it describes;
+/// the shown ones that take `action` and whose name holds it (a card whose name joins its description); the ones an
+/// open modal hides.
+fn labelled(tree: &AccessTree, label: &str, action: Declared, counted: bool) -> Vec<NodeKey> {
+    let plain = |text: &str| {
+        let text = text.trim();
+        text.strip_suffix(':').unwrap_or(text).trim().to_lowercase()
+    };
+    let label = plain(label);
     let reported: HashSet<NodeKey> = tree.keys().into_iter().collect();
     let (mut order, mut walked) = (Vec::new(), HashSet::new());
     let mut pending: Vec<NodeKey> = tree.root_key().into_iter().collect();
@@ -207,13 +214,18 @@ fn labelled(tree: &AccessTree, label: &str, action: Declared) -> Vec<NodeKey> {
             pending.extend(tree.children_of(key).into_iter().rev());
         }
     }
-    let is = |text: Option<&str>| text.is_some_and(|text| text.trim().to_lowercase() == label);
-    let named = |key: NodeKey| reported.contains(&key) && is(tree.name_of(key));
-    let groups: [&dyn Fn(NodeKey) -> bool; 4] = [
-        &|key| named(key) && !tree.is_disabled_key(key) && tree.declares_key(key, action),
+    let is = |text: Option<&str>| text.is_some_and(|text| plain(text) == label);
+    if counted {
+        return order.into_iter().filter(|key| is(name(tree, *key))).collect();
+    }
+    let named = |key: NodeKey| reported.contains(&key) && is(name(tree, key));
+    let takes = |key: NodeKey| reported.contains(&key) && !tree.is_disabled_key(key) && tree.declares_key(key, action);
+    let groups: [&dyn Fn(NodeKey) -> bool; 5] = [
+        &|key| named(key) && takes(key),
         &named,
         &|key| reported.contains(&key) && is(tree.description_of(key)),
-        &|key| !reported.contains(&key) && is(tree.name_of(key)),
+        &|key| takes(key) && name(tree, key).is_some_and(|name| plain(name).contains(&label)),
+        &|key| !reported.contains(&key) && is(name(tree, key)),
     ];
     groups.iter().map(|wanted| order.iter().copied().filter(|key| wanted(*key)).collect::<Vec<_>>()).find(|found| !found.is_empty()).unwrap_or_default()
 }
@@ -740,7 +752,8 @@ mod tests {
         harness.run_steps(4);
         let host = WindowHost::of(&harness.ctx);
         let tree = host.access_tree_view(ViewportId::ROOT).expect("a kept tree");
-        let scenes = labelled(&tree, "Scene", Declared::Click);
+        let scenes = labelled(&tree, "Scene", Declared::Click, false);
+        let counted = labelled(&tree, "Scene", Declared::Click, true);
         assert!(scenes.len() > 1, "the 3D view's Scene menu and scene picker share the name");
         let pressed = |params: Value| {
             let read = production_target("ui.click", &params, &host).expect("a target");
@@ -749,8 +762,8 @@ mod tests {
         };
         let bounds = |key: NodeKey| tree.bounds_of(key).expect("bounds");
         assert!(bounds(scenes[0]).contains(pressed(json!({"label": "Scene"}))));
-        assert!(bounds(scenes[1]).contains(pressed(json!({"target": {"label": "Scene", "index": 1}}))));
-        assert!(production_target("ui.click", &json!({"label": "Scene", "index": scenes.len()}), &host).is_err());
+        assert!(bounds(counted[1]).contains(pressed(json!({"target": {"label": "Scene", "index": 1}}))));
+        assert!(production_target("ui.click", &json!({"label": "Scene", "index": counted.len()}), &host).is_err());
     }
 
     #[test]
