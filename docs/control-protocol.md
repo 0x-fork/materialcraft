@@ -82,6 +82,8 @@ processed all of it (or `input cancelled: …` when the window dropped it), so a
 |---|---|
 | `ui.click` | `{x?, y?, button?, count?, hold?, modifiers…}` at a point, or `{id \| label, button?}` on a widget of `ui.inspect`'s `widgets` (its own click, or its context menu for `right`); `button` is `left`, `right` or `middle`; `count: 2` is a double click; `hold` keeps the last press down until `ui.release` |
 | `ui.focus` | `{id \| label}`: move the keyboard focus to that widget |
+
+`ui.click` and `ui.focus` also take the earlier app's target forms: the fields wrapped in `target`, and `index` with a `label`. A label that names several widgets, none that takes the action, or only a description names the `index`th (default the first) in reading order, as the earlier app picked it; a click then presses the pointer at that widget's centre.
 | `ui.move` | `{x, y, rest?, modifiers…}`; `rest` seconds the pointer stays (at most 10) |
 | `ui.wheel` | `{x?, y?, dx?, dy?, unit?, modifiers…}`; `unit` is `points` (the default) or `lines` |
 | `ui.key` | `{key, hold?, modifiers…}` with key names `A`, `Enter`, `Space`, `Delete`, `F5`, … |

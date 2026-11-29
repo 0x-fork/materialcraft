@@ -313,9 +313,7 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
             app.session.dirty = true;
         }
         "ui.home" => app.ui.windows.home = true,
-        "ui.help.shortcuts" => {
-            app.shortcuts.get_or_insert_with(craft_menu::shortcuts::DialogState::new);
-        }
+        "ui.help.shortcuts" => app.ui.windows.shortcuts = true,
         "ui.about" => app.ui.windows.about = true,
         #[cfg(not(target_arch = "wasm32"))]
         "ui.help.checkForUpdates" => crate::updates_ui::check(app),

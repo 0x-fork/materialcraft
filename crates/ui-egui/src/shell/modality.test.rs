@@ -61,7 +61,7 @@ fn every_blocking_source_blocks() {
         ("preferences", |app| app.ui.windows.preferences = true, Blocker::Dialog),
         ("about", |app| app.ui.windows.about = true, Blocker::Dialog),
         ("web save", |app| crate::web_files::PackageSave::request(app, false), Blocker::Dialog),
-        ("the shortcuts list", |app| app.shortcuts = Some(craft_menu::shortcuts::DialogState::new()), Blocker::Dialog),
+        ("the shortcuts list", |app| app.ui.windows.shortcuts = true, Blocker::Dialog),
         ("unsaved prompt", prompt, Blocker::UnsavedPrompt),
         ("queued file dialog", file_dialog, Blocker::FileDialog),
         ("update prompt", |app| crate::updates_ui::open_prompt_for_test(app), Blocker::Update),

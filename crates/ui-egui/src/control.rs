@@ -6,7 +6,8 @@
 //! requests in the logic phase and [`ui_pass`] issues captures and answers input waiters at the
 //! end of each pass. The framework's methods come first (`ui.click`, `ui.focus`, `ui.move`,
 //! `ui.wheel`, `ui.key`, `ui.type`, `ui.release`, `ui.drop`, `ui.dialog.*`, `ui.screenshot`), then
-//! the app's table below, then the control hooks (`crate::control_hooks`).
+//! the app's table below, then the control hooks (`crate::control_hooks`). `ui.click` and `ui.focus` also take the
+//! target forms the earlier app took (`production_target`).
 //!
 //! The app's methods (params as JSON objects):
 //! - `command.run {id, params?}`: run an engine command (programmatic: never opens a dialog).
@@ -24,6 +25,7 @@
 //! - `view.screenshot {view?: "3d"|"2d"}`: PNG of a view, `{base64, mime, width, height}`.
 //! - `ui.resize {width, height}`: the window's inner size in points.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine as _;
@@ -32,6 +34,7 @@ use craft_automation::synthetic::{self, Click, KeyPress, Move, Release, Wheel};
 use craft_automation::{access, dialogs, screenshot};
 use craft_theme::variant::Tone;
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
+use craft_ui::runtime::egui::access::{AccessTree, Declared, NodeKey};
 use craft_ui::runtime::env::WindowKey;
 use craft_ui::runtime::motion;
 use craft_ui::runtime::windows::WindowHost;
@@ -128,6 +131,16 @@ fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, 
         }
         _ => {}
     }
+    let read_as_production;
+    let params = if matches!(method, "ui.click" | "ui.focus") {
+        match production_target(method, params, host) {
+            Ok(read) => read_as_production = read,
+            Err(e) => return Reply::from_result(Err(e)),
+        }
+        &read_as_production
+    } else {
+        params
+    };
     if let Some(queued) = synthetic::input_method(method, params, host, ViewportId::ROOT, &documents) {
         return after_input(queued);
     }
@@ -138,6 +151,71 @@ fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, 
         return Reply::Done(reply);
     }
     crate::control_hooks::handle(app, ctx, method, params).unwrap_or_else(|| Reply::Done(err(format!("unknown method `{method}`"))))
+}
+
+/// `ui.click` and `ui.focus` params as the framework reads them, from the target forms the production app took:
+/// `{label|id, index?}`, also wrapped in `target`. A label the framework's own lookup takes as it is stays a label.
+/// Otherwise the label names the `index`th widget (default the first) in reading order, as production picked it: the
+/// enabled widgets that take the action, else any widget with that name, else with that description, else one an open
+/// modal hides. A click then presses the pointer at its centre, as production's click did; a focus names its id.
+fn production_target(method: &str, params: &Value, host: &WindowHost) -> Result<Value, String> {
+    let Some(mut p) = params.as_object().cloned() else { return Ok(params.clone()) };
+    if let Some(Value::Object(target)) = p.get("target").cloned() {
+        p.remove("target");
+        p.extend(target);
+    }
+    let index = match p.remove("index") {
+        None => None,
+        Some(index) => Some(index.as_u64().ok_or("`index` must be a whole number")? as usize),
+    };
+    let (Some(label), Some(tree)) = (p.get("label").and_then(Value::as_str).map(str::to_owned), host.access_tree_view(ViewportId::ROOT)) else {
+        return Ok(Value::Object(p));
+    };
+    let label = label.as_str();
+    let action = if method == "ui.click" { Declared::Click } else { Declared::Focus };
+    if index.is_none() && access::resolve(&tree, &access::NodeTarget::Label(label.to_owned()), action).is_ok() {
+        return Ok(Value::Object(p));
+    }
+    let Some(key) = labelled(&tree, label, action).get(index.unwrap_or(0)).copied() else {
+        // No widget has that name at all: the framework's lookup says so in its own words.
+        return match index {
+            Some(index) => Err(format!("no widget labelled {label:?} at index {index}")),
+            None => Ok(Value::Object(p)),
+        };
+    };
+    p.remove("label");
+    if method == "ui.focus" {
+        p.insert("id".into(), json!(key.raw().to_string()));
+    } else {
+        let centre = tree.bounds_of(key).ok_or_else(|| format!("the widget labelled {label:?} has no place on the screen"))?.center();
+        p.insert("x".into(), json!(centre.x));
+        p.insert("y".into(), json!(centre.y));
+    }
+    Ok(Value::Object(p))
+}
+
+/// The widgets named `label` (ignoring case and surrounding space) in reading order, in the first group that has any:
+/// the shown, enabled ones that take `action`; any shown one; the shown ones it describes; the ones an open modal hides.
+fn labelled(tree: &AccessTree, label: &str, action: Declared) -> Vec<NodeKey> {
+    let label = label.trim().to_lowercase();
+    let reported: HashSet<NodeKey> = tree.keys().into_iter().collect();
+    let (mut order, mut walked) = (Vec::new(), HashSet::new());
+    let mut pending: Vec<NodeKey> = tree.root_key().into_iter().collect();
+    while let Some(key) = pending.pop() {
+        if walked.insert(key) {
+            order.push(key);
+            pending.extend(tree.children_of(key).into_iter().rev());
+        }
+    }
+    let is = |text: Option<&str>| text.is_some_and(|text| text.trim().to_lowercase() == label);
+    let named = |key: NodeKey| reported.contains(&key) && is(tree.name_of(key));
+    let groups: [&dyn Fn(NodeKey) -> bool; 4] = [
+        &|key| named(key) && !tree.is_disabled_key(key) && tree.declares_key(key, action),
+        &named,
+        &|key| reported.contains(&key) && is(tree.description_of(key)),
+        &|key| !reported.contains(&key) && is(tree.name_of(key)),
+    ];
+    groups.iter().map(|wanted| order.iter().copied().filter(|key| wanted(*key)).collect::<Vec<_>>()).find(|found| !found.is_empty()).unwrap_or_default()
 }
 
 /// The reply to queued input: once the app has processed it, or the error that queued none.
@@ -607,6 +685,23 @@ mod tests {
         assert!(app.ui.windows.export);
     }
 
+    /// The Shortcuts list blocks while it is open and stops blocking as soon as `ui.set` closes it, as production's
+    /// `windows.shortcuts` did.
+    #[test]
+    fn closing_the_shortcuts_list_frees_the_menus() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let open = handle(&mut app, &ctx, "ui.menu.invoke", &json!({"id": "ui.help.shortcuts"}));
+        assert_eq!(open["ok"], json!(true), "{open}");
+        let reply = handle(&mut app, &ctx, "ui.menu.invoke", &json!({"id": "ui.export"}));
+        assert_refused_behind(&reply, crate::shell::modality::Blocker::Dialog, &app, &ctx);
+
+        let close = handle(&mut app, &ctx, "ui.set", &json!({"windows": {"shortcuts": false}}));
+        assert_eq!(close["ok"], json!(true), "{close}");
+        let reply = handle(&mut app, &ctx, "ui.menu.invoke", &json!({"id": "ui.export"}));
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+    }
+
     #[test]
     fn a_menu_item_reports_the_blocker_behind_a_file_dialog_or_an_update_window() {
         let ctx = egui::Context::default();
@@ -631,6 +726,31 @@ mod tests {
         let reply = handle(&mut behind_update, &ctx, "ui.menu.invoke", &json!({"id": "ui.export"}));
         assert_refused_behind(&reply, crate::shell::modality::Blocker::Update, &behind_update, &ctx);
         assert!(!behind_update.ui.windows.export);
+    }
+
+    /// A click target in production's forms names one widget: a label several widgets share is the first in reading
+    /// order, `index` counts on from it, `target` wraps the same fields, and an index past the widgets is refused.
+    #[test]
+    fn production_click_targets_pick_one_widget_in_reading_order() {
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            app()
+        });
+        WindowHost::of(&harness.ctx).keep_access_tree();
+        harness.run_steps(4);
+        let host = WindowHost::of(&harness.ctx);
+        let tree = host.access_tree_view(ViewportId::ROOT).expect("a kept tree");
+        let scenes = labelled(&tree, "Scene", Declared::Click);
+        assert!(scenes.len() > 1, "the 3D view's Scene menu and scene picker share the name");
+        let pressed = |params: Value| {
+            let read = production_target("ui.click", &params, &host).expect("a target");
+            assert!(read.get("label").is_none() && read.get("index").is_none() && read.get("target").is_none(), "{read}");
+            pos2(read["x"].as_f64().expect("x") as f32, read["y"].as_f64().expect("y") as f32)
+        };
+        let bounds = |key: NodeKey| tree.bounds_of(key).expect("bounds");
+        assert!(bounds(scenes[0]).contains(pressed(json!({"label": "Scene"}))));
+        assert!(bounds(scenes[1]).contains(pressed(json!({"target": {"label": "Scene", "index": 1}}))));
+        assert!(production_target("ui.click", &json!({"label": "Scene", "index": scenes.len()}), &host).is_err());
     }
 
     #[test]

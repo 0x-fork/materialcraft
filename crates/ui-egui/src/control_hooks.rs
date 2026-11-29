@@ -226,8 +226,17 @@ fn explorer_row(app: &MaterialCraftApp, target: &ExplorerTarget) -> Result<Value
     if !crate::explorer::exists(app, target) {
         return Err(NO_ITEM.into());
     }
-    let package = app.session.package(target.document()).map_err(|error| error.to_string())?;
-    let name = target.name(package).ok_or(NO_ITEM)?;
+    let name = match target {
+        // The package row shows the file name and the unsaved mark, not the package name.
+        ExplorerTarget::Package { document } => app
+            .session
+            .open_packages()
+            .into_iter()
+            .find(|(open, ..)| open == document)
+            .map(|(_, package, path, modified)| crate::explorer::package_row_name(package, path, modified)),
+        _ => target.name(app.session.package(target.document()).map_err(|error| error.to_string())?),
+    }
+    .ok_or(NO_ITEM)?;
     Ok(json!({"name": name, "within": tr("Explorer")}))
 }
 
@@ -518,5 +527,31 @@ pub(crate) fn after_draw(app: &mut MaterialCraftApp) {
     }
     if !std::mem::take(&mut hooks.library_filter_shown) && hooks.library_filter.take().is_some() {
         hooks.errors.push("ui.library.filter: the Library panel did not draw its filter button".into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{By, Queryable};
+
+    use super::*;
+    use crate::UiState;
+
+    /// The Explorer hooks name a package row as the Explorer draws it: an edited package's row carries the unsaved mark.
+    #[test]
+    fn a_package_row_is_named_as_the_explorer_draws_it() {
+        let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        harness.state_mut().run("folder.create", json!({"name": "Folder"}));
+        harness.run_steps(4);
+        assert!(harness.state().session.modified);
+        let target = ExplorerTarget::Package { document: harness.state().session.document_id };
+        let row = explorer_row(harness.state(), &target).expect("the package row");
+        let name = row["name"].as_str().expect("a name");
+        harness.get(By::new().role(egui::accesskit::Role::TreeItem).label(name));
     }
 }

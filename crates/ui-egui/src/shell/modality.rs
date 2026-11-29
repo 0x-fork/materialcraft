@@ -103,7 +103,7 @@ fn open_blocker(app: &MaterialCraftApp) -> Option<Blocker> {
     }
 
     (app.expose_parameter_dialog.is_some()
-        || app.shortcuts.is_some()
+        || windows.shortcuts
         || windows.new_graph
         || windows.export
         || windows.preferences

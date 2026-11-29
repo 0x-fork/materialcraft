@@ -66,6 +66,12 @@ struct Walk<'a> {
     closed: &'a HashSet<ExplorerTarget>,
 }
 
+/// The name a package's row shows: its file name, else the package name, with `*` while it has unsaved changes.
+pub(crate) fn package_row_name(package: &materialcraft_engine::core::Package, path: Option<&str>, modified: bool) -> String {
+    let name = path.and_then(|path| path.rsplit(['/', '\\']).next()).unwrap_or(&package.name);
+    format!("{name}{}", if modified { "*" } else { "" })
+}
+
 impl ExplorerRows {
     fn new(session: &Session, closed: &HashSet<ExplorerTarget>) -> Self {
         let mut rows = Vec::new();
@@ -82,8 +88,7 @@ impl ExplorerRows {
                 })
                 .collect();
             let package_warning = warnings.iter().filter(|warning| !warning.is_empty()).cloned().collect::<Vec<_>>().join("\n");
-            let name = path.and_then(|path| path.rsplit(['/', '\\']).next()).unwrap_or(&package.name);
-            let name = format!("{name}{}", if modified { "*" } else { "" });
+            let name = package_row_name(package, path, modified);
             let walk = Walk { document, package, folders: package.folder_paths(), warnings, closed };
             let target = ExplorerTarget::Package { document };
             let mut children = Vec::new();

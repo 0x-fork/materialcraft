@@ -18,6 +18,7 @@ pub(crate) use actions::is_package_file;
 pub(crate) use context_menu::{commands as row_commands, target as row_target};
 pub use explorer_state::ExplorerState;
 pub use explorer_target::ExplorerTarget;
+pub(crate) use explorer_tree::package_row_name;
 use serde_json::json;
 
 use crate::MaterialCraftApp;
