@@ -182,14 +182,14 @@ fn loose_end(app: &mut MaterialCraftApp, nodes: &[NodeId], from: PortRef, at: Po
 /// What a wire reported: a double click and a pull insert a reroute dot, a secondary press opens the wire's menu.
 fn wire(app: &mut MaterialCraftApp, event: WireEvent) {
     match event {
-        WireEvent::DoubleClicked { wire, at } | WireEvent::Pulled { wire, at } => {
+        WireEvent::DoubleClicked { wire, at, .. } | WireEvent::Pulled { wire, at, .. } => {
             // `graph.wire.insertDot` selects the dot it adds (`wire_cmds.rs:134`), so the pull's move carries it.
             if let Some(wire) = wire_ref(app, wire) {
                 app.run("graph.wire.insertDot", json!({"to": wire.0.0, "toPort": wire.1, "at": [at.x, at.y]}));
                 app.graph.selected_wires = Selection::default();
             }
         }
-        WireEvent::ContextMenu { wire, at } => {
+        WireEvent::ContextMenu { wire, at, .. } => {
             app.graph.menu_wire = wire_ref(app, wire);
             app.graph.menu_at = to_graph(app, at);
         }
