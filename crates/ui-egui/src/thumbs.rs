@@ -193,7 +193,11 @@ impl Thumbs {
     pub fn library_thumbs(&self, ctx: &egui::Context) -> Thumbnails<LibraryThumb> {
         // The browser has no threads; zero lanes runs one job a frame inline
         let lanes = if cfg!(target_arch = "wasm32") { 0 } else { 1 };
-        Thumbnails::in_context(ctx, "materialcraft-library-thumbs", ThumbnailOptions::new().max_side(80).lanes(lanes))
+        let options = ThumbnailOptions::new().max_side(80).lanes(lanes);
+        // A thread even under a headless app's inline host jobs, which would render every visible tile in one frame.
+        #[cfg(not(target_arch = "wasm32"))]
+        let options = options.jobs(craft_host::default_jobs());
+        Thumbnails::in_context(ctx, "materialcraft-library-thumbs", options)
     }
 
     /// The store of template pictures, kept in the context.
