@@ -26,7 +26,7 @@ use craft_ui::display::{Shade, Text};
 use craft_ui::form::{Field, FieldGroup};
 use craft_ui::layout_components::Row;
 #[cfg(not(target_arch = "wasm32"))]
-use craft_ui::patterns::form_dialogs::PathRow;
+use craft_ui::patterns::form_dialogs::{BrowseLook, PathRow};
 use craft_ui::pickers::{ComboBox, Select};
 use craft_ui::sections::{DialogRole, FooterButton};
 use craft_ui::style::TypeRole;
@@ -224,7 +224,7 @@ fn image_options(app: &MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSetti
     FieldGroup::new(tr("Image options")).show(ui, |ui, _| {
         #[cfg(not(target_arch = "wasm32"))]
         Field::new(tr("Destination")).show(ui, |ui, _| {
-            browse.set(PathRow::new(tr("Destination"), Bind::bound(&mut settings.destination)).show(ui).browse);
+            browse.set(PathRow::new(tr("Destination"), Bind::bound(&mut settings.destination)).browse_look(BrowseLook::Icon).show(ui).browse);
         });
         Field::new(tr("Format")).show(ui, |ui, _| {
             let _ = Select::new(tr("Format"), Bind::bound(&mut settings.format), &formats).sizing(Sizing::FillWidth).show(ui);

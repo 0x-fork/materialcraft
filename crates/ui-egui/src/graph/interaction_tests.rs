@@ -34,6 +34,28 @@ fn output_port_drags_branch_to_two_fresh_processors() {
     assert!(graph.connections.iter().all(|wire| wire.from == ids[0]));
 }
 
+/// Guards the new-graph view: an empty graph opens at the default camera, with the graph origin near the canvas's
+/// top left, and a resize keeps it there (the canvas keeps a view's centre, the graph camera its top left).
+#[test]
+fn a_new_empty_graph_opens_with_its_origin_at_the_top_left() {
+    let mut frames = Frames::new(new_session());
+    frames.app.run("graph.node.add", json!({"def": "uniform", "at": [2000, 2000]}));
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.app.run("package.closeAll", json!({"discard": true}));
+    frames.app.run("file.new", json!({"template": "empty", "name": "New_graph"}));
+    frames.run(Vec::new(), Modifiers::NONE);
+    let node = NodeId(frames.app.run("graph.node.add", json!({"def": "curve", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    // A resize keeps the graph's top left where it is, as in production, not the view's centre.
+    frames.size = vec2(1200.0, 1180.0);
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
+    let canvas = frames.app.graph.view;
+    let card = frames.app.graph.rects.iter().find(|(id, _)| *id == node).map(|(_, rect)| *rect).expect("the node is on screen");
+    assert!(canvas.contains_rect(card), "the node {card:?} lies inside the canvas {canvas:?}");
+    assert!(card.max.x < canvas.center().x && card.max.y < canvas.center().y, "the node {card:?} sits in the top-left quarter of {canvas:?}");
+}
+
 #[test]
 fn placement_and_dragging_snap_by_default_and_can_be_disabled() {
     let mut frames = Frames::new(new_session());

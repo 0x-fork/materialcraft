@@ -113,9 +113,10 @@ fn space_tab_and_double_click_open_the_search_and_enter_adds() {
 #[test]
 fn space_on_the_focused_canvas_keeps_the_selection() {
     let (mut frames, constant) = function_canvas();
-    // The press focuses the canvas and clears the selection; the selection is set after it
+    // The press focuses the canvas and clears the selection; the selection is set after it, in the session, which a
+    // Function Graph document's editor copies its selection from every pass
     frames.click(empty(&frames), Modifiers::NONE);
-    frames.app.function_editor.as_mut().unwrap().selection = vec![constant];
+    frames.app.session.selection = vec![NodeId(u64::from(constant))];
     frames.run(Vec::new(), Modifiers::NONE);
 
     frames.run(vec![press(Key::Space)], Modifiers::NONE);

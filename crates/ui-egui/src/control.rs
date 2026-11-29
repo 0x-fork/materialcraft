@@ -382,6 +382,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 Ok(keys) => keys,
                 Err(e) => return Some(err(e)),
             };
+            let brightness = patch.get_mut("prefs").and_then(Value::as_object_mut).and_then(|prefs| prefs.remove("brightness"));
             let mut cur = serde_json::to_value(&app.ui).unwrap_or(Value::Null);
             if patch.is_object() {
                 merge_json(&mut cur, &patch);
@@ -391,6 +392,9 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 Ok(mut ui) => {
                     ui.graph_camera = ui.graph_camera.sanitized();
                     ui.image_camera = ui.image_camera.sanitized();
+                    if let Some(level) = brightness {
+                        crate::settings::apply_brightness(&mut ui, level);
+                    }
                     app.ui = ui;
                     keys.apply(app);
                     ok(Value::Null)
@@ -650,6 +654,18 @@ mod tests {
         assert!(!app.ui.prefs.thumbnails);
         assert_eq!(app.ui.prefs.ui_scale, 1.5);
         assert_eq!(app.ui.prefs.autosave_minutes, 9);
+    }
+
+    #[test]
+    fn ui_set_takes_the_old_brightness_levels() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let before = app.ui.prefs.appearance.clone();
+        let r = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"brightness": "light"}}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        let (theme, mode) = crate::appearance::brightness_choices()[3].clone();
+        assert_eq!((app.ui.prefs.appearance.theme.as_ref(), app.ui.prefs.appearance.mode.as_ref()), (Some(&theme), Some(&mode)));
+        assert_ne!(app.ui.prefs.appearance, before, "light is not the default level");
     }
 
     #[test]

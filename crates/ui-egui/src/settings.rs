@@ -80,10 +80,19 @@ fn parse_eframe(bytes: &[u8]) -> Result<(UiState, Vec<SectionError>), String> {
 }
 
 /// The one mapping of the removed preferences onto their replacements.
-fn apply_legacy_prefs(ui: &mut UiState, legacy: LegacyPrefs) {
-    if let Some((theme, mode)) = crate::appearance::brightness_choices().get(legacy.brightness.index()).cloned() {
+/// `ui.set {"prefs": {"brightness": ..}}`: the control channel still takes the old level names, as production did.
+pub(crate) fn apply_brightness(ui: &mut UiState, level: serde_json::Value) {
+    apply_level(ui, serde_json::from_value(level).unwrap_or_default());
+}
+
+fn apply_level(ui: &mut UiState, level: Brightness) {
+    if let Some((theme, mode)) = crate::appearance::brightness_choices().get(level.index()).cloned() {
         ui.prefs.appearance = craft_theme::AppChoice::new(Some(theme), Some(mode), ui.prefs.appearance.size);
     }
+}
+
+fn apply_legacy_prefs(ui: &mut UiState, legacy: LegacyPrefs) {
+    apply_level(ui, legacy.brightness);
     ui.shortcut_overrides = crate::node_shortcuts::migrate(&legacy.node_shortcuts, craft_keymap::Platform::current());
 }
 

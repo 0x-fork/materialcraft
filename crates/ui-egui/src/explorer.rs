@@ -1,7 +1,6 @@
 //! The package tree, its graphs, inputs, outputs and resources
 
 use craft_behavior::IconId;
-use craft_theme::ControlSize;
 use craft_ui::{
     buttons::IconButton,
     contract::{Gap, Props as _, Show as _, ShowContainer as _},
@@ -89,14 +88,10 @@ fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
             ("new_file", "ui.newGraph", "New graph...", false),
             ("folder_open", "file.open", "Open package...", false),
             ("save", "file.save", "Save package", true),
-            ("export", "ui.export", "Export outputs...", true),
+            ("open", "ui.export", "Export outputs...", true),
             ("image", "file.importBitmap", "Import bitmap...", true),
         ] {
-            IconButton::command(IconSpec::svg(IconId::new(icon)), command)
-                .tooltip(tr(tip))
-                .size(ControlSize::Sm)
-                .enabled(!needs_package || has_package)
-                .show(ui);
+            IconButton::command(IconSpec::svg(IconId::new(icon)), command).tooltip(tr(tip)).enabled(!needs_package || has_package).show(ui);
         }
     });
 }
@@ -198,6 +193,15 @@ mod tests {
     /// Enter, F2 and Delete act on the selected graph once the Explorer's list has focus, through the whole app's key routing.
     #[test]
     fn explorer_keys_act_on_its_selection_while_the_list_has_focus() {
+        // The cook polls with repaints while it works; on a loaded machine a run can end before the cook does.
+        fn settle(harness: &mut egui_kittest::Harness<'_, MaterialCraftApp>) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while harness.state().cooker.busy() && std::time::Instant::now() < deadline {
+                harness.step();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            harness.run();
+        }
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         app.run("file.new", json!({"folder": "", "kind": "material", "name": "Second", "template": "empty"})).unwrap();
         let first = app.session.pkg.graphs[0].name.clone();
@@ -207,29 +211,29 @@ mod tests {
             MaterialCraftApp::install_runtime(&cc.egui_ctx, None).unwrap();
             app
         });
-        harness.run();
+        settle(&mut harness);
         let fields = |harness: &egui_kittest::Harness<'_, MaterialCraftApp>| harness.query_all(By::new().role(Role::TextInput)).count();
 
         harness.get(row(&first)).click();
-        harness.run();
+        settle(&mut harness);
         harness.key_press(egui::Key::Enter);
-        harness.run();
+        settle(&mut harness);
         assert_eq!(harness.state().session.graph, 0, "Enter opens the selected graph");
 
         let before = fields(&harness);
         harness.key_press(egui::Key::F2);
-        harness.run();
+        settle(&mut harness);
         assert!(fields(&harness) > before, "F2 opens the in-place rename editor");
         harness.key_press(egui::Key::Escape);
-        harness.run();
+        settle(&mut harness);
         assert_eq!(fields(&harness), before, "Escape cancels it");
         assert_eq!(harness.state().session.pkg.graphs[0].name, first);
 
         harness.key_press(egui::Key::Delete);
-        harness.run();
+        settle(&mut harness);
         assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete removes the selected graph");
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
-        harness.run();
+        settle(&mut harness);
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "Ctrl+Z restores it");
 
         // A press away from the Explorer takes the list's focus; the keys then belong to the rest of the app.
@@ -237,28 +241,28 @@ mod tests {
         for pressed in [true, false] {
             harness.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
         }
-        harness.run();
+        settle(&mut harness);
         let before = fields(&harness);
         harness.key_press(egui::Key::F2);
-        harness.run();
+        settle(&mut harness);
         assert_eq!(fields(&harness), before, "F2 away from the Explorer does not rename its row");
         harness.key_press(egui::Key::Delete);
-        harness.run();
+        settle(&mut harness);
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "Delete away from the Explorer keeps its graph");
 
         harness.get(row(&first)).hover();
-        harness.run();
+        settle(&mut harness);
         harness.key_press(egui::Key::Delete);
-        harness.run();
+        settle(&mut harness);
         assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete over the Explorer removes the selection without focus");
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
-        harness.run();
+        settle(&mut harness);
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "Ctrl+Z restores it again");
 
         harness.state_mut().ui.dock.close(crate::docking::Panel::Explorer);
-        harness.run();
+        settle(&mut harness);
         harness.key_press(egui::Key::Delete);
-        harness.run();
+        settle(&mut harness);
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "a closed Explorer deletes nothing");
     }
 }

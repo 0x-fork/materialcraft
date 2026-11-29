@@ -170,7 +170,10 @@ fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
                 params(target, json!({"log2": edited}))
             });
         }
-        let events = Select::new(tr("Output format"), Bind::given(current), &entries).show(ui).events;
+        let events = Field::new(tr("Output format"))
+            .show(ui, |ui, _| Select::new(tr("Output format"), Bind::given(current), &entries).sizing(Sizing::FillWidth).show(ui).events)
+            .inner
+            .unwrap_or_default();
         let _ = edit_commit::send(app, &events, "graph.format", |format| params(target, json!({"format": format})));
         Row::new().show(ui, |ui, _| {
             let shown = super::parameter_control::inheritance_menu(ui, tr("Random seed"), graph.seed_mode, None);

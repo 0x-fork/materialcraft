@@ -81,9 +81,9 @@ impl<'a> FunctionKind<'a> {
         self.node.value.as_ref().filter(|_| !self.dot() && !self.missing() && scale >= MIN_EDIT_ZOOM)
     }
 
-    /// The body between the header and the footer of a card at `rect`.
+    /// The body of a card whose part under the header is `rect`: the card keeps a footer's room with no footer shown.
     fn body(rect: Rect) -> Rect {
-        Rect::from_min_max(pos2(rect.left(), rect.top() + HEADER_HEIGHT), pos2(rect.right(), rect.bottom() - FOOTER_HEIGHT))
+        Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - FOOTER_HEIGHT))
     }
 }
 

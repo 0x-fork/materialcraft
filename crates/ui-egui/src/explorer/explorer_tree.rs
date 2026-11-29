@@ -4,7 +4,7 @@ use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, Sel
 use craft_theme::variant::Tone;
 use craft_ui::{
     contract::{
-        Bind, CollectionEvent, DeleteTarget, DropAt, DropKind, DropPlace, LeadSource, ListDrag, Props as _, SelectMode, ShowCollection as _, ShowContainer as _,
+        Bind, CollectionEvent, DropAt, DropKind, DropPlace, HoverKeys, LeadSource, ListDrag, Props as _, SelectMode, ShowCollection as _, ShowContainer as _,
     },
     list::{List, ListRow},
     menu::Menu,
@@ -268,7 +268,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
             .tree(true)
             .rename(true)
             .deletable(true)
-            .delete_target(DeleteTarget::FocusOrHover)
+            .hover_keys(HoverKeys::ALL)
             .can_rename(|key| match key {
                 ExplorerTarget::Graph { .. } => true,
                 ExplorerTarget::Folder { .. } => !key.is_resources_root(),

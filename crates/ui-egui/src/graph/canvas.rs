@@ -161,7 +161,12 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.ui.frame_all = false;
         app.graph.framed_graph = Some(app.session.graph);
         app.graph.selected_wires = Selection::default();
-        app.graph.request_view(ViewRequest::Place(ViewCommands::FitOnScreen));
+        // An empty graph has nothing to fit: it opens at the default view, with the graph origin near the top left.
+        if app.session.graph().is_ok_and(|graph| graph.nodes.is_empty() && graph.frames.is_empty()) {
+            app.ui.graph_camera = GraphCamera::default();
+        } else {
+            app.graph.request_view(ViewRequest::Place(ViewCommands::FitOnScreen));
+        }
     }
 
     let ctx = ui.ctx().clone();
@@ -175,7 +180,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let selection = canvas_events::given_selection(&app.session.selection, &list.ids);
     let mut wire_selection = app.graph.selected_wires.clone();
     let queued = app.graph.pending_views.clone();
-    let given = app.ui.graph_camera.view(app.graph.camera_rect);
+    // The camera holds the graph point at the canvas's top left, so the view is built in the room the canvas fills this
+    // pass: a resize or a newly placed camera keeps the top left, as the canvas would keep the centre of a stale rect.
+    let given = app.ui.graph_camera.view(ui.available_rect_before_wrap());
     let target = ViewTarget::unbounded(list.extent).fit_ceiling(FIT_CAP * f64::from(pixels_per_point));
     // Fit Layers (F) shows the selected nodes, else the whole graph.
     let picked =

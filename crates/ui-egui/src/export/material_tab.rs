@@ -36,7 +36,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut Expor
         #[cfg(not(target_arch = "wasm32"))]
         Field::new(tr("Destination")).show(ui, |ui, _| {
             let path = if tab == ExportTab::Mcmat { &mut material.archive } else { &mut material.folder };
-            browse.set(craft_ui::patterns::form_dialogs::PathRow::new(tr("Destination"), Bind::bound(path)).show(ui).browse);
+            browse.set(
+                craft_ui::patterns::form_dialogs::PathRow::new(tr("Destination"), Bind::bound(path))
+                    .browse_look(craft_ui::patterns::form_dialogs::BrowseLook::Icon)
+                    .show(ui)
+                    .browse,
+            );
         });
         if tab == ExportTab::MaterialX {
             Field::new(tr("Resolution")).show(ui, |ui, _| {

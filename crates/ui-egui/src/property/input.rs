@@ -5,9 +5,9 @@ use super::parameter::{from_picked, to_picked};
 use craft_behavior::value::EditEvents;
 use craft_color_ui::ui::ColorPopover;
 use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::Text;
-use craft_ui::form::SliderField;
+use craft_ui::form::{Field, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::Stack;
 use craft_ui::pickers::Select;
 use craft_ui::runtime::env::Label;
@@ -62,7 +62,10 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label)
         Value::Enum(selected) => {
             // The options are the input author's words, shown as they are.
             let entries: Vec<Entry<u32>> = exposed.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, option.clone())).collect();
-            Select::new(label.clone(), Bind::given(*selected), &entries).show(ui).events.map(Value::Enum)
+            Field::new(label.clone())
+                .show(ui, |ui, _| Select::new(label.clone(), Bind::given(*selected), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Enum))
+                .inner
+                .unwrap_or_default()
         }
         Value::Color(color) => {
             Text::new(label.clone()).show(ui);
@@ -129,14 +132,22 @@ fn numeric_fields(ui: &mut Ui, exposed: &ExposedParameter, value: &Value) -> Edi
     let names: &[&'static str] = if numbers.len() == 1 { &["Value"] } else { &AXES[..numbers.len()] };
     let mut events = EditEvents::new();
     for (index, (number, name)) in numbers.into_iter().zip(names.iter().copied()).enumerate() {
-        events.extend(number_field(ui, exposed, name, number, integer).map(|typed| crate::value_editor::with_component(value, index, typed)));
+        events.extend(number_field(ui, exposed, name, number, integer, names.len() > 1).map(|typed| crate::value_editor::with_component(value, index, typed)));
     }
     events
 }
 
-/// A number field named `name`, or a slider field when the input's editor is a slider.
-fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, number: f64, integer: bool) -> EditEvents<f64> {
+/// A number field named `name`, or a slider field when the input's editor is a slider. A vector's `component`
+/// slider is one row, as production's: the slider, the field, then the axis letter.
+fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, number: f64, integer: bool, component: bool) -> EditEvents<f64> {
     if exposed.editor() == ParameterEditor::Slider {
+        if component {
+            return Field::new(name)
+                .layout(FieldLayout::After)
+                .show(ui, |ui, _| slider(exposed, name, number).layout(SliderFieldLayout::Inline).short(true).show(ui).edit.events)
+                .inner
+                .unwrap_or_default();
+        }
         return slider(exposed, name, number).show(ui).edit.events;
     }
     let (track, _) = ranges(exposed, number);
