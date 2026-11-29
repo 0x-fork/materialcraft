@@ -55,13 +55,8 @@ impl ExposeParameterDialog {
         };
 
         input.step = Some(input.step());
-        app.expose_parameter_dialog = Some(Self {
-            target: GraphTarget::active(&app.session),
-            node,
-            parameter: parameter.into(),
-            draft: ExposeDraft(input),
-            held: HeldAnswer::new(),
-        });
+        app.expose_parameter_dialog =
+            Some(Self { target: GraphTarget::active(&app.session), node, parameter: parameter.into(), draft: ExposeDraft(input), held: HeldAnswer::new() });
     }
 
     /// Sets the draft's fields; `None` leaves a field as the draft has it.
@@ -128,14 +123,8 @@ fn row(label: &'static str, issue: Option<(&'static str, &'static str)>) -> Fiel
 
 fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedParameter) {
     let issue = validation(input, app);
-    let groups: std::collections::BTreeSet<String> = app
-        .session
-        .graph()
-        .into_iter()
-        .flat_map(|graph| &graph.exposed)
-        .map(|exposed| exposed.group.clone())
-        .filter(|group| !group.is_empty())
-        .collect();
+    let groups: std::collections::BTreeSet<String> =
+        app.session.graph().into_iter().flat_map(|graph| &graph.exposed).map(|exposed| exposed.group.clone()).filter(|group| !group.is_empty()).collect();
     let mut group_entries = vec![Entry::new(String::new(), tr("None"))];
     group_entries.extend(groups.into_iter().map(|group| Entry::new(group.clone(), group)));
     let editor = input.editor();

@@ -15,7 +15,9 @@ pub(crate) use section::{section, section_closed};
 
 use crate::{MaterialCraftApp, graph::editor_target::EditorTarget, i18n::tr};
 use craft_ui::contract::{LabelScheme, Props as _, Show as _, ShowContainer as _};
+use craft_ui::runtime::env::with_env;
 use craft_ui::sections::Panel;
+use craft_ui::text::NumberLook;
 use egui::Ui;
 
 /// The panel title: "<node> - Properties" or "<graph> - Properties"
@@ -75,7 +77,19 @@ fn inspect(app: &mut MaterialCraftApp, ui: &mut Ui, salt: impl egui::AsIdSalt, m
     let _ = Panel::new(title).labels(LabelScheme::Inspector).id_salt(salt).show(ui, |ui, _| body(app, ui));
 }
 
+/// The Properties panel. Its values read as plain end-aligned text beside their sliders, boxed only while edited, as
+/// production's were.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    with_env(
+        ui,
+        |scope| {
+            scope.values.set(NumberLook::Plain);
+        },
+        |ui| shown(app, ui),
+    );
+}
+
+fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if crate::view3d::properties::show(app, ui) {
         return;
     }

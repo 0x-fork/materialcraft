@@ -39,7 +39,7 @@ pub(crate) fn brightness_labels() -> [&'static str; 4] {
 }
 
 /// The root environment each frame: theme and mode from `prefs.appearance`, density from the prefs, repeating shortcuts
-/// and number fields that keep Enter and read as plain values.
+/// and number fields that keep Enter.
 pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     let defaults = app_defaults();
     let choice = &prefs.appearance;
@@ -53,8 +53,6 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     root.shortcuts_repeat = true;
     // Enter in a number field commits it and leaves the window open, as production's windows never closed on Enter.
     root.values.set(craft_ui::text::NumberEnter::Commits);
-    // Values read as plain end-aligned text beside their sliders, boxed only while edited, as production's were.
-    root.values.set(craft_ui::text::NumberLook::Plain);
     root
 }
 
