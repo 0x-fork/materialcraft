@@ -6,11 +6,12 @@ use craft_behavior::IconId;
 use craft_behavior::value::EditEvents;
 use craft_color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRows, StopRules};
 use craft_color_ui::ui::{ColorPopover, PickedColor};
-use craft_imaging::ui::{Curve as CurveShape, CurveEditor};
+use craft_imaging::ui::histogram::ChannelColor;
+use craft_imaging::ui::{Curve as CurveShape, CurveChannel, CurveEditor, PointHandles};
 use craft_theme::Srgba;
 use craft_ui::buttons::Button;
 use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Text;
 use craft_ui::form::{Field, SliderField, SliderFieldLayout};
 use craft_ui::pickers::Select;
@@ -144,8 +145,21 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
         Value::Curve(curve) => {
             let level = CURVE_LEVELS as f32;
             let shape = CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect());
-            let events =
-                CurveEditor::new(label, Bind::given(shape)).fields(false).bars(false).levels(CURVE_LEVELS).max_points(CURVE_MAX_POINTS).show(ui).edit.events;
+            // One value curve: the accent line with round handles, captioned above the plot.
+            let channels = [CurveChannel::new(label, ChannelColor::Accent)];
+            let editor = |ui: &mut Ui| {
+                CurveEditor::new(label, Bind::given(shape.clone()))
+                    .channels(&channels)
+                    .handles(PointHandles::Round)
+                    .fields(false)
+                    .bars(false)
+                    .levels(CURVE_LEVELS)
+                    .max_points(CURVE_MAX_POINTS)
+                    .show(ui)
+                    .edit
+                    .events
+            };
+            let events = if inline { editor(ui) } else { Field::new(label).layout(FieldLayout::Above).show(ui, |ui, _| editor(ui)).inner.unwrap_or_default() };
             // Only the points are sent: the engine derives the handles from them.
             send(app, node, parameter, &events, |shown| {
                 json!(shown.points().unwrap_or_default().iter().map(|[x, y]| [x / level, y / level]).collect::<Vec<_>>())
