@@ -1,5 +1,5 @@
 //! Publish a procedural archive or bake its outputs for MaterialX.
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
 use craft_ui::form::{Field, FieldGroup};
 use craft_ui::pickers::Select;
 use craft_ui::text::NumberField;

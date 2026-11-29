@@ -1,4 +1,4 @@
-use craft_ui::contract::{Show as _, ShowContainer as _};
+use craft_ui::contract::ShowContainer as _;
 use craft_ui::runtime::memory::SaveKey;
 use craft_ui::sections::Section;
 use egui::Ui;

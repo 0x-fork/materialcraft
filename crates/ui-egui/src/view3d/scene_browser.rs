@@ -2,7 +2,7 @@
 //! click on anything else shows it in the Properties panel
 
 use craft_behavior::{DisplayOrder, IconId, ItemSource, Selection};
-use craft_ui::contract::{ActivateOn, Bind, CollectionEvent, Props as _, RowHeight, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
+use craft_ui::contract::{ActivateOn, Bind, CollectionEvent, RowHeight, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::display::Text;
 use craft_ui::layout_components::Stack;
 use craft_ui::list::{List, ListRow};
