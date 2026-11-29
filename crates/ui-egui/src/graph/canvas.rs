@@ -180,9 +180,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let selection = canvas_events::given_selection(&app.session.selection, &list.ids);
     let mut wire_selection = app.graph.selected_wires.clone();
     let queued = app.graph.pending_views.clone();
-    // The canvas's own rect from last pass; before its first pass, the room it fills, so the camera's top-left anchor holds.
-    let area = if app.graph.camera_rect.is_positive() { app.graph.camera_rect } else { ui.available_rect_before_wrap() };
-    let given = app.ui.graph_camera.view(area);
+    let given = app.ui.graph_camera.view(app.graph.camera_rect);
+    // Before the canvas has a rect the view cannot hold the camera's top-left anchor, so the camera stays as it is.
+    let keeps_camera = !app.graph.camera_rect.is_positive() && queued.is_empty();
     let target = ViewTarget::unbounded(list.extent).fit_ceiling(FIT_CAP * f64::from(pixels_per_point));
     // Fit Layers (F) shows the selected nodes, else the whole graph.
     let picked =
@@ -242,7 +242,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     );
 
     let canvas_rect = shown.output.response.rect;
-    app.ui.graph_camera = GraphCamera::from_view(&shown.output.view.unwrap_or(given));
+    if !keeps_camera {
+        app.ui.graph_camera = GraphCamera::from_view(&shown.output.view.unwrap_or(given));
+    }
     app.graph.camera_rect = shown.output.view.map_or(given.rect, |view| view.rect);
     if let Some((response, view)) = shown.inner.flatten() {
         app.graph.pending_views.clear();
