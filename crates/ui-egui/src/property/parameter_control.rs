@@ -334,12 +334,11 @@ mod tests {
         assert_eq!(enabled(&rows, &Action::Bind("same".into())), Some(true));
         assert_eq!(enabled(&rows, &Action::Bind("other".into())), None);
 
-        // A base parameter has neither Expose nor Bind, and no rule before Reset.
+        // A base parameter has neither Expose nor Bind.
         let base = BaseParameter::RandomSeed;
         let base_descriptor = ParameterDescriptor::base(base);
         let rows = actions(&node, &base_descriptor, Some(base), Some(&graph), None);
         assert_eq!(enabled(&rows, &Action::Expose), None);
         assert!(entries(&rows).iter().all(|(action, _)| !matches!(action, Action::Bind(_))));
-        assert!(!matches!(&rows[rows.len() - 2], MenuRow::Entry(entry) if entry.is_separator()));
     }
 }

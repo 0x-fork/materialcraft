@@ -219,6 +219,11 @@ impl DisplayOrder<ExplorerTarget> for ExplorerRows {
     fn open(&self, at: usize) -> bool {
         self.rows[at].open
     }
+
+    /// The row's name, which the rename field opens with and is named by.
+    fn text(&self, at: usize) -> Option<std::borrow::Cow<'_, str>> {
+        Some(self.rows[at].name.as_str().into())
+    }
 }
 
 impl ItemSource<ExplorerTarget> for ExplorerRows {}

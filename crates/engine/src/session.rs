@@ -111,6 +111,8 @@ pub struct Session {
     revision: u64,
     /// Counts installs of the library or of linked sources.
     library_generation: u64,
+    /// The library's entries, beside what they were resolved against: the library and each `sbs://` source, by address.
+    pub(crate) library_entries: Mutex<Option<(Vec<(String, usize)>, Arc<Vec<crate::node_library::LibraryEntry>>)>>,
 }
 
 impl Session {
@@ -191,6 +193,7 @@ impl Session {
             decoded: Arc::new(Mutex::new(crate::decoded_images::DecodedImages::default())),
             revision: 0,
             library_generation: 0,
+            library_entries: Mutex::new(None),
         };
 
         session.refresh_links();

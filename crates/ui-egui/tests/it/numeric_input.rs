@@ -23,7 +23,7 @@ fn harness(render: bool) -> (Harness<'static, MaterialCraftApp>, NodeId) {
     (h, id)
 }
 fn focus_x(h: &mut Harness<'static, MaterialCraftApp>, index: usize) {
-    h.get_all(By::new().role(egui::accesskit::Role::TextInput).label("X")).nth(index).unwrap().click();
+    h.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("X")).nth(index).unwrap().click();
     h.step();
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.step();
@@ -142,7 +142,7 @@ fn invalid_input_is_ignored_and_values_are_clamped() {
 #[test]
 fn integer_input_and_slider_track_both_update_the_node() {
     let (mut h, id) = harness(false);
-    let input = By::new().role(egui::accesskit::Role::TextInput).label("Random seed");
+    let input = By::new().role(egui::accesskit::Role::SpinButton).label("Random seed");
     h.get(input).click();
     h.step();
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);

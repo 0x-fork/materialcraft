@@ -1,5 +1,5 @@
 use crate::MaterialCraftApp;
-use craft_behavior::{EditEvent, IconId};
+use craft_behavior::IconId;
 use craft_ui::{
     bars::{Bar, BarItem, BarItems, BarKind, BreadcrumbBar},
     buttons::{IconButton, ToggleButton},
@@ -93,19 +93,14 @@ fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, function: bool, patte
 fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let Ok(graph) = app.session.graph() else { return };
     let [width, height] = graph.size;
-    let mut new_width = width;
-    let mut new_height = height;
     let entries: Vec<_> = (4..=13u32).map(|level| Entry::new(level, (1u32 << level).to_string())).collect();
     Text::new(crate::i18n::tr("Parent size:")).shade(Shade::Muted).show(ui);
-    let height_out = Select::new(crate::i18n::tr("Parent height"), Bind::bound(&mut new_height), &entries).show(ui);
+    let picked = Select::new(crate::i18n::tr("Parent height"), Bind::given(height), &entries).show(ui).events;
+    let _ = crate::edit_commit::send(app, &picked, "graph.size", |height| json!({"log2": [width, *height]}));
     Row::new().show(ui, |ui, _| {
         Text::new("x").show(ui);
-        let width_out = Select::new(crate::i18n::tr("Parent width"), Bind::bound(&mut new_width), &entries).show(ui);
-        let changed = height_out.events.iter().chain(width_out.events.iter()).any(|event| matches!(event, EditEvent::Set { .. } | EditEvent::Commit { .. }));
-        if changed {
-            app.run("graph.size", json!({"log2": [new_width, new_height]}));
-            app.session.finish_edit();
-        }
+        let picked = Select::new(crate::i18n::tr("Parent width"), Bind::given(width), &entries).show(ui).events;
+        let _ = crate::edit_commit::send(app, &picked, "graph.size", |width| json!({"log2": [*width, height]}));
     });
 }
 

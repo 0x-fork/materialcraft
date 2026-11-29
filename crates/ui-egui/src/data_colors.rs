@@ -78,12 +78,15 @@ mod tests {
             eframe::App::raw_input_hook(&mut app, &ctx, &mut egui::RawInput::default());
 
             let (mut ratio, mut key) = (0.0, 0);
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // No painter takes this pass's font atlas upload
+            ctx.run_ui(egui::RawInput::default(), |ui| {
                 let env = Env::of(ui);
                 let cx = StyleCx::of_env(ui.ctx(), &env);
                 key = cx.tokens.key();
                 ratio = craft_theme::contrast_ratio(cx.token_group::<ViewportInk>().text, surround);
-            });
+            })
+            .textures_delta
+            .clear();
             assert!(ratio >= 3.0, "{pair:?} {mode:?}: lettering contrast {ratio}");
             keys.push(key);
         }
