@@ -12,10 +12,9 @@ use craft_behavior::{Axis, DisplayOrder, IconId, ItemSource, Selection, Selectio
 use craft_theme::variant::Tone;
 use craft_theme::{Rgba, Tokens};
 use craft_ui::buttons::IconButton;
-use craft_ui::choice::Segmented;
 use craft_ui::contract::{
-    ActivateOn, Bind, CollectionEvent, Entry, LeadSource, ListDrag, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits,
-    Sizing, Trigger,
+    ActivateOn, Bind, CollectionEvent, LeadSource, ListDrag, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits, Sizing,
+    Trigger,
 };
 use craft_ui::docking::tree::FrameRules;
 use craft_ui::docking::{SplitArea, SplitFramesCx as _};
@@ -169,9 +168,10 @@ pub(crate) fn entries(app: &mut MaterialCraftApp) -> Arc<Vec<LibraryEntry>> {
     app.session.library_entries()
 }
 
-/// The grid of library tiles, before its entries and events.
+/// The grid of library tiles, before its entries and events: large thumbnails, so a column of tiles stands beside the
+/// tree in a docked panel.
 fn tile_grid<'a>() -> TileGrid<'a, String> {
-    TileGrid::<String>::new(tr("Library entries"))
+    TileGrid::<String>::new(tr("Library entries")).thumb_size(ThumbSize::Large)
 }
 
 /// The room the library's panes need: the tree one control wide, the tiles one tile column.
@@ -221,9 +221,10 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
-/// The search field with the filter, favourite, reload and view buttons.
+/// The search field with the filter, favourite, reload and view buttons, across the panel: the field takes what the
+/// buttons leave.
 fn search_row(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
-    Row::new().show(ui, |ui, _| {
+    Row::new().fill_width().show(ui, |ui, _| {
         let hint = match target.canvas {
             LibraryCanvas::Function => tr("Search functions"),
             LibraryCanvas::Pattern => tr("Search FX-Map nodes"),
@@ -243,10 +244,12 @@ fn search_row(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
         if IconButton::new(IconId::new("refresh")).label(tr("Reload library")).tooltip(tr("Reload library")).show(ui).clicked() {
             app.run("library.reload", serde_json::json!({}));
         }
-        let mut as_list = app.ui.prefs.library_list;
-        let views = [Entry::new(false, tr("Icons")).icon(IconId::new("grid")), Entry::new(true, tr("List")).icon(IconId::new("list"))];
-        let _ = Segmented::new(tr("Library view"), Bind::bound(&mut as_list), &views).show(ui);
-        app.ui.prefs.library_list = as_list;
+        for (as_list, icon, label) in [(false, "grid", tr("Icons")), (true, "list", tr("List"))] {
+            let on = app.ui.prefs.library_list == as_list;
+            if IconButton::new(IconId::new(icon)).label(label).tooltip(label).selected(on).show(ui).clicked() {
+                app.ui.prefs.library_list = as_list;
+            }
+        }
     });
 }
 

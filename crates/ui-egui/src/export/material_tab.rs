@@ -27,11 +27,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut Expor
         .collect();
     let sizes = size_entries();
     let depths: Vec<Entry<TextureDepth>> = TextureDepth::ALL.iter().map(|&depth| Entry::new(depth, tr(depth.label()))).collect();
-    let conventions = [
-        Entry::new(None, tr("Automatic")),
-        Entry::new(Some(false), tr("OpenGL (Y+)")),
-        Entry::new(Some(true), tr("DirectX (Y-)")),
-    ];
+    let conventions = [Entry::new(None, tr("Automatic")), Entry::new(Some(false), tr("OpenGL (Y+)")), Entry::new(Some(true), tr("DirectX (Y-)"))];
     let mut scale = Some(f64::from(material.displacement_scale));
     FieldGroup::new(tr("Export options")).show(ui, |ui, _| {
         Field::new(tr("Root graph")).show(ui, |ui, _| {
@@ -40,7 +36,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut Expor
         #[cfg(not(target_arch = "wasm32"))]
         Field::new(tr("Destination")).show(ui, |ui, _| {
             let path = if tab == ExportTab::Mcmat { &mut material.archive } else { &mut material.folder };
-            browse.set(craft_ui::patterns::form_dialogs::PathRow::new(tr("Destination"), Bind::bound(path)).show(ui).browse);
+            browse.set(
+                craft_ui::patterns::form_dialogs::PathRow::new(tr("Destination"), Bind::bound(path))
+                    .browse_look(craft_ui::patterns::form_dialogs::BrowseLook::Icon)
+                    .show(ui)
+                    .browse,
+            );
         });
         if tab == ExportTab::MaterialX {
             Field::new(tr("Resolution")).show(ui, |ui, _| {

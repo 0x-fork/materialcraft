@@ -7,6 +7,7 @@ mod clipboard_shortcuts;
 mod export_window;
 mod graph_properties;
 mod interface_scale;
+mod library_layout;
 mod menu_bar;
 mod new_graph_dialog;
 mod node_look;
