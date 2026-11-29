@@ -70,6 +70,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
     // A drag pans the image 1:1 and stops with the pointer, as in production: no glide after the release
     navigation.flick_panning = false;
+    // The image pans freely past its edges, a fitted one too, as in production: no clamp to the document
+    navigation.overscroll = true;
     // While the fit holds every pass places the view again, so the image follows the area; a user's move ends it.
     let queued: &[ViewRequest] = if camera.fit { &[ViewRequest::Place(ViewCommands::FitOnScreen)] } else { &[] };
     let sampling = settings.information;
@@ -106,7 +108,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let hosted = hosted.unwrap_or_default();
     // The Hand's pan is the host's report, the wheel, a middle pan and the view commands the canvas's: either ends the fit.
     let moved = output.navigated || hosted.pan.is_some();
-    let next = hosted.view.or(output.view).unwrap_or(given);
+    // The host's view is the pass's own unless its tool moved it, so the canvas's navigation (a middle pan) wins then
+    let next = if output.navigated && hosted.pan.is_none() { output.view.or(hosted.view) } else { hosted.view.or(output.view) }.unwrap_or(given);
     camera = ImageCamera::from_view(&next, camera.fit && !moved);
     app.ui.image_camera = camera;
 

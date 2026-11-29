@@ -42,10 +42,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weigh
 
     let panel = Panel::new(tr("Histogram")).titled().actions([HeaderAction::Close]).fill_weight(weight).show(ui, |ui, _| {
         Row::new().fill().show(ui, |ui, _| {
-            let plot = Plot::new(tr("Histogram plot"), &data).height(PlotHeight::Fill).selection(Bind::given(given)).used(used).show(ui);
-            if let Some(now) = plot.selection.value() {
-                picked = Some(*now);
-            }
+            // The plot takes what the statistics column leaves, as in production: a filling child gets the Row's rest
+            Stack::new().fill().show(ui, |ui, _| {
+                let plot = Plot::new(tr("Histogram plot"), &data).height(PlotHeight::Fill).selection(Bind::given(given)).used(used).show(ui);
+                if let Some(now) = plot.selection.value() {
+                    picked = Some(*now);
+                }
+            });
 
             Stack::new().show(ui, |ui, _| {
                 let channels: &[HistogramChannel] = if shown.image.is_gray() { &[HistogramChannel::Luminance] } else { &HistogramChannel::ALL };
@@ -54,8 +57,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weigh
                 let pick = Select::new(tr("Histogram channel"), Bind::given(at), &entries).show(ui);
                 channel_pick = pick.value().and_then(|at| channels.get(*at).copied());
 
-                statistics(ui, &histogram, selection, bits);
-
+                // The controls come before the read-outs, so they stay in view where the panel's height scrolls the
+                // read-outs (production fit both in its row with smaller text)
                 Row::new().show(ui, |ui, _| {
                     let sizes = [8_u32, 16, 32];
                     let entries: Vec<Entry<u32>> = sizes.iter().map(|each| Entry::new(*each, bits_label(*each))).collect();
@@ -67,6 +70,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weigh
                         .show(ui);
                     sqrt_pick = toggle.value().copied();
                 });
+
+                statistics(ui, &histogram, selection, bits);
             });
         });
     });
