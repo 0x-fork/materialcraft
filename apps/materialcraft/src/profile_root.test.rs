@@ -34,6 +34,17 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn failed_profile_preparation_does_not_start_with_stable() {
+    let tmp = Fixture::new();
+    let root = tmp.path().join("not-a-directory");
+    std::fs::write(&root, b"an ordinary file").unwrap();
+    let argv = craft_nightly::launch_arguments(&root, &[]);
+    let result = crate::launch_profile::prepare_launch(craft_nightly::BuildFlavor::NightlyV1, argv);
+    assert!(matches!(result, Err(ProfileError::NotADirectory(_))));
+    assert_eq!(std::fs::read(&root).unwrap(), b"an ordinary file");
+}
+
+#[test]
 fn materialcraft_profile_spec_preserves_fencing_configuration() {
     let spec = spec();
     assert_eq!(spec.app_id, "materialcraft");
