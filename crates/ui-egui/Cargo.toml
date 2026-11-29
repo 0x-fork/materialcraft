@@ -37,6 +37,8 @@ base64 = "0.22"
 image = { workspace = true }
 craft-zip = { workspace = true }
 
+# The close guard runs in the browser build too (unsaved.rs).
+craft-quit = { workspace = true, features = ["ui"] }
 [build-dependencies]
 craft-i18n = { workspace = true }
 
@@ -47,7 +49,6 @@ sha2 = { workspace = true }
 craft-update = { workspace = true }
 # The Host's file service uses these native panels, pumped on the UI thread each pass.
 craft-dialogs = { workspace = true, features = ["ui"] }
-craft-quit = { workspace = true, features = ["ui"] }
 
 # Browser file I/O (web_files.rs): async pickers and Blob downloads.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

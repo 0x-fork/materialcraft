@@ -270,7 +270,6 @@ fn save_all(app: &mut MaterialCraftApp) {
 }
 
 /// Whether File ▸ Save writes straight to the package's path (a package opened from a URL has none to write to)
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn has_local_path(app: &MaterialCraftApp) -> bool {
     app.session.path.as_ref().is_some_and(|path| !path.contains("://"))
 }
