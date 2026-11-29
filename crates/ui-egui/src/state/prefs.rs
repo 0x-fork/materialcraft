@@ -43,6 +43,8 @@ pub struct Prefs {
     /// The app's own theme, mode and size choice over the app's defaults (`appearance::root_env`). A file without it
     /// loads the fresh-install choice, which follows the defaults; the old `brightness` value is the migration's.
     pub appearance: craft_theme::AppChoice,
+    /// The accent laid over the theme (`appearance::root_env`), under the key production's files used.
+    pub accent: crate::theme::Accent,
 }
 
 impl Prefs {
@@ -75,6 +77,7 @@ impl Default for Prefs {
             view_outputs_on_open: true,
             show_toolbar: true,
             appearance: craft_theme::AppChoice::new(None, None, None),
+            accent: crate::theme::Accent::default(),
         }
     }
 }

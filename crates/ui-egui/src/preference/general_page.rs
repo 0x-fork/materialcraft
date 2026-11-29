@@ -9,6 +9,7 @@ use super::preferences_page::{GENERAL, GENERAL_TITLE};
 use super::{Texts, slider, whole};
 use crate::i18n::tr;
 use crate::state::Prefs;
+use crate::theme::Accent;
 
 const RECENT: &str = "general.recent";
 const UNDO: &str = "general.undo";
@@ -23,6 +24,9 @@ const VERSIONS: &str = "general.autosaveVersions";
 const PREVIEW: &str = "general.previewSize";
 /// The Brightness options' ids: the index of each `appearance::brightness_choices` entry.
 const BRIGHTNESS_IDS: [&str; 4] = ["0", "1", "2", "3"];
+const ACCENT: &str = "general.accent";
+/// The Accent color options' ids, in the order of `Accent::ALL`: the names the settings file stores.
+const ACCENT_IDS: [&str; 8] = ["cyan", "copper", "coral", "blue", "violet", "green", "amber", "pink"];
 
 /// The most undo steps the history slider reaches
 const MAX_UNDO_STEPS: f64 = 10_000.0;
@@ -56,6 +60,8 @@ pub(super) fn page<'a>(prefs: &'a Prefs, texts: &'a Texts) -> PageSpec<'a> {
     let languages = crate::i18n::offered().iter().map(|language| Entry::new(language.code, language.name)).collect();
     let brightness_value = BRIGHTNESS_IDS.get(brightness(&prefs.appearance)).copied().unwrap_or(BRIGHTNESS_IDS[0]);
     let brightness_options = BRIGHTNESS_IDS.iter().zip(crate::appearance::brightness_labels()).map(|(id, label)| Entry::new(*id, tr(label))).collect();
+    let accent_value = Accent::ALL.iter().position(|accent| *accent == prefs.accent).and_then(|at| ACCENT_IDS.get(at)).copied().unwrap_or(ACCENT_IDS[0]);
+    let accent_options = ACCENT_IDS.iter().zip(Accent::ALL).map(|(id, accent)| Entry::new(*id, tr(accent.label()))).collect();
     let preview_value = crate::preview_resolution::SIZES
         .iter()
         .position(|size| *size == prefs.preview_size)
@@ -74,6 +80,7 @@ pub(super) fn page<'a>(prefs: &'a Prefs, texts: &'a Texts) -> PageSpec<'a> {
             Some(tr("Appearance")),
             vec![
                 RowSpec::new(BRIGHTNESS, tr("Brightness"), RowKind::choice(brightness_value, brightness_options)),
+                RowSpec::new(ACCENT, tr("Accent color"), RowKind::choice(accent_value, accent_options)),
                 RowSpec::new(SCALE, tr("Interface scale"), RowKind::Custom),
             ],
         ),
@@ -111,6 +118,11 @@ pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
             if let Some((theme, mode)) = at.and_then(|at| crate::appearance::brightness_choices().get(at).cloned()) {
                 prefs.appearance.theme = Some(theme);
                 prefs.appearance.mode = Some(mode);
+            }
+        }
+        (ACCENT, PrefValue::Choice(id)) => {
+            if let Some(accent) = ACCENT_IDS.iter().position(|known| *known == id).and_then(|at| Accent::ALL.get(at)) {
+                prefs.accent = *accent;
             }
         }
         (INVERT_ZOOM, PrefValue::Bool(on)) => prefs.invert_zoom = on,

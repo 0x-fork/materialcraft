@@ -16,8 +16,10 @@ pub enum Brightness {
     MediumDark,
 }
 
-/// The one colour for what is on, chosen or focused. Cyan, the default, is the app icon's.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Preferences › General › Accent color: the one colour for what is on, chosen or focused. Cyan, the default, is the
+/// app icon's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Accent {
     Copper,
     Coral,
@@ -26,11 +28,37 @@ pub enum Accent {
     Green,
     Amber,
     Pink,
+    /// An unknown value (a newer settings file) loads as this (serde wants it last).
     #[default]
+    #[serde(other)]
     Cyan,
 }
 
 impl Accent {
+    /// The choices in the order the Preferences list shows them.
+    pub const ALL: [Accent; 8] = [Accent::Cyan, Accent::Copper, Accent::Coral, Accent::Blue, Accent::Violet, Accent::Green, Accent::Amber, Accent::Pink];
+
+    /// The English label (translated where it is shown).
+    pub fn label(self) -> &'static str {
+        match self {
+            Accent::Cyan => "Cyan",
+            Accent::Copper => "Copper",
+            Accent::Coral => "Coral",
+            Accent::Blue => "Blue",
+            Accent::Violet => "Violet",
+            Accent::Green => "Green",
+            Accent::Amber => "Amber",
+            Accent::Pink => "Pink",
+        }
+    }
+
+    /// The seeds this accent lays over the theme, its light-panel shade and its dark-panel one; `None` for Cyan, the
+    /// accent the app's theme already carries.
+    pub(crate) fn seeds(self) -> Option<craft_theme::AccentSeeds> {
+        let rgba = |c: Color32| craft_theme::Rgba::rgb(c.r(), c.g(), c.b());
+        (self != Accent::Cyan).then(|| craft_theme::AccentSeeds { light: rgba(self.colors(false).0), dark: rgba(self.colors(true).0) })
+    }
+
     /// (accent, accent_strong) on dark panels and on light ones; the strong one fills buttons
     /// with white lettering. Cyan is MaterialCraft's own; the others are VectorCraft's.
     pub(crate) fn colors(self, dark: bool) -> (Color32, Color32) {

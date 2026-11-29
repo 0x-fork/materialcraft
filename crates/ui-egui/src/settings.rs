@@ -47,7 +47,7 @@ impl Brightness {
     }
 }
 
-/// The `Prefs` fields eframe-era files held that `Prefs` no longer has. The accent is not read: the theme carries it.
+/// The `Prefs` fields eframe-era files held that `Prefs` no longer has.
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct LegacyPrefs {
@@ -123,7 +123,7 @@ mod tests {
     fn ui_state_round_trips_through_the_settings_store_and_the_old_eframe_file_imports_once() {
         let files = Arc::new(MemoryFiles::new());
         let legacy = Path::new("/eframe/app.ron");
-        craft_settings::SettingsFiles::write(&*files, legacy, &eframe_file("brightness:light,accent:orange,nodeShortcuts:{\"blur\":\"Ctrl+Shift+B\"}"))
+        craft_settings::SettingsFiles::write(&*files, legacy, &eframe_file("brightness:light,accent:copper,nodeShortcuts:{\"blur\":\"Ctrl+Shift+B\"}"))
             .unwrap();
 
         let (mut store, report) = open(&files, legacy);
@@ -136,6 +136,7 @@ mod tests {
         );
         assert_eq!(imported.prefs.appearance, expected.prefs.appearance, "the brightness became the appearance");
         assert_eq!(imported.shortcut_overrides, expected.shortcut_overrides, "the node map became overrides");
+        assert_eq!(imported.prefs.accent, crate::theme::Accent::Copper, "the accent carried over");
         assert_ne!(imported.prefs.appearance, UiState::default().prefs.appearance);
 
         // Every kind of field TOML has to hold: an `Option` inside a table, maps, sets, the dock layout.

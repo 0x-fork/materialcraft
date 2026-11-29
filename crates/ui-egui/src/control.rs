@@ -668,6 +668,32 @@ mod tests {
         assert_ne!(app.ui.prefs.appearance, before, "light is not the default level");
     }
 
+    /// `ui.set {"prefs": {"accent": ..}}` takes production's accent names, and the next frame's accent fill follows it;
+    /// an unknown name falls back to Cyan, the theme's own.
+    #[test]
+    fn ui_set_takes_an_accent_and_the_frame_shows_it() {
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_runtime(&ctx, None).expect("runtime");
+        let fill = |app: &mut MaterialCraftApp| {
+            eframe::App::raw_input_hook(app, &ctx, &mut egui::RawInput::default());
+            let mut seen = None;
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                seen = Some(craft_ui::runtime::env::Env::of(ui).tokens.tokens().color(craft_theme::ColorToken::AccentSolid));
+            })
+            .textures_delta
+            .clear();
+            seen.expect("a pass ran")
+        };
+        let mut app = app();
+        let cyan = fill(&mut app);
+        let r = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"accent": "copper"}}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert_eq!(app.ui.prefs.accent, crate::theme::Accent::Copper);
+        assert_ne!(fill(&mut app), cyan, "the copper accent reached the frame");
+        handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"accent": "sepia"}}));
+        assert_eq!(fill(&mut app), cyan, "an unknown accent shows the theme's own");
+    }
+
     #[test]
     fn cache_commands_and_saved_preferences_stay_in_sync() {
         let mut app = app();

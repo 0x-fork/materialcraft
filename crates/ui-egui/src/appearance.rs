@@ -48,7 +48,8 @@ pub(crate) fn brightness_labels() -> [&'static str; 4] {
     [tr("Dark"), tr("Medium dark"), tr("Medium light"), tr("Light")]
 }
 
-/// The root environment each frame: theme and mode from `prefs.appearance`, density from the prefs, repeating shortcuts
+/// The root environment each frame: theme and mode from `prefs.appearance`, density from the prefs, the accent from
+/// `prefs.accent` (`Accent::seeds`), repeating shortcuts
 /// and number fields that keep Enter.
 pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     let defaults = app_defaults();
@@ -58,7 +59,8 @@ pub(crate) fn root_env(prefs: &Prefs) -> RootEnv {
     // The root holds one theme: a light mode takes the light slot; dark and the OS's mode take the dark one, the
     // app's own fallback mode.
     let id = if mode == ModeChoice::Light { pair.light } else { pair.dark };
-    let mut root = RootEnv::new().theme(id).mode(mode).density(choice.size.unwrap_or(defaults.size)).scale(Scale::new(prefs.ui_scale));
+    let mut root =
+        RootEnv::new().theme(id).mode(mode).density(choice.size.unwrap_or(defaults.size)).scale(Scale::new(prefs.ui_scale)).accents(prefs.accent.seeds());
     root.sizes = std::sync::Arc::new(defaults.sizes);
     // App shortcuts repeat while held, as a held zoom key keeps zooming.
     root.shortcuts_repeat = true;
