@@ -37,7 +37,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // The window's state is out of `app` for the call, so its binding and the model's `&mut app` do not overlap
     let mut window = std::mem::take(&mut app.ui.preferences.window);
     window.selected = app.ui.preferences_page.clone();
-    let output = PreferencesWindow::new(Bind::bound(&mut window)).mode(PreferencesMode::Staged).show(ui, &mut PrefsDraft::new(app));
+    let output = PreferencesWindow::new(Bind::bound(&mut window)).mode(PreferencesMode::Staged).embedded().show(ui, &mut PrefsDraft::new(app));
     if window.selected != app.ui.preferences_page {
         app.ui.preferences.capturing = None;
         app.ui.preferences_page = window.selected.clone();
