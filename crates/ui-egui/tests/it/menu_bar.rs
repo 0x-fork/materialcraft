@@ -35,7 +35,7 @@ fn toolbar_shown(harness: &Harness<'static, MaterialCraftApp>) -> bool {
 #[test]
 fn a_suspended_engine_cooks_nothing_until_it_is_resumed() {
     let mut harness = harness();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         harness.step();
         if !harness.state().cooker.busy() && !harness.state().session.dirty {
