@@ -208,11 +208,6 @@ fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
         super::output::copy_render(app, ui.ctx());
         ui.close();
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    if ui.add_enabled(app.view3d.shown.is_some(), egui::Button::new(tr("Save image..."))).clicked() {
-        super::output::save_image(app);
-        ui.close();
-    }
 
     ui.separator();
     command(app, ui, "Reset Position", Some("R"), "view.3d.resetCamera");

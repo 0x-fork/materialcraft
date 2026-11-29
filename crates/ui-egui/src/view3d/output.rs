@@ -12,14 +12,23 @@ pub(super) fn copy_render(app: &mut MaterialCraftApp, context: &egui::Context) {
     app.toast(tr("Render copied to the clipboard"), false);
 }
 
-/// Ask where to save the shown frame as a PNG file
+/// Ask where to save the shown frame: PNG (the default), OpenEXR or TGA, named after the package
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn save_render(app: &mut MaterialCraftApp) {
     let Some(frame) = app.view3d.shown.clone() else { return };
 
-    let name = format!("{}.png", materialcraft_engine::formats::safe_file_name(&super::frame::shown_label(app)));
-    let dialog = craft_dialogs::FileDialog::save().file_name(name).filter("PNG", &["png"]);
+    let dialog = craft_dialogs::FileDialog::save()
+        .file_name(render_file_name(&app.session.pkg.name))
+        .filter("PNG", &["png"])
+        .filter("OpenEXR", &["exr"])
+        .filter("TGA", &["tga"]);
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::SaveRender(Box::new(frame)));
+}
+
+/// The Save Render dialog's default name: the package name, sanitized, with `-3d.png`
+#[cfg(any(not(target_arch = "wasm32"), test))]
+pub(crate) fn render_file_name(package: &str) -> String {
+    format!("{}-3d.png", materialcraft_engine::formats::safe_file_name(package))
 }
 
 /// The browser has no file dialog for a render: the frame goes to the clipboard instead
@@ -60,47 +69,14 @@ pub(super) fn load_state(app: &mut MaterialCraftApp, with_mesh: bool) {
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::LoadViewState { with_mesh });
 }
 
-/// Ask where to save the shown frame as a PNG, EXR or TGA image: the frame's display pixels as a
-/// linear color image (what Save image writes)
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn save_image(app: &mut MaterialCraftApp) {
-    let Some((w, h, px)) = app.view3d.shown.clone() else { return };
-    let name = materialcraft_engine::formats::safe_file_name(&app.session.pkg.name);
-    let dialog =
-        craft_dialogs::FileDialog::save().file_name(format!("{name}-3d.png")).filter("PNG", &["png"]).filter("OpenEXR", &["exr"]).filter("TGA", &["tga"]);
-    crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::SaveImage(Box::new(frame_image(w, h, &px))));
-}
-
-/// The frame's display pixels as a linear color image (what Save image writes).
-#[cfg(any(not(target_arch = "wasm32"), test))]
-pub(crate) fn frame_image(w: u32, h: u32, px: &[u8]) -> materialcraft_engine::image::Image {
-    use materialcraft_engine::image::{Image, Kind, srgb_to_linear};
-    Image::generate(w, h, Kind::Color, |x, y| {
-        let i = (y as usize * w as usize + x as usize) * 4;
-        let channel = |offset: usize| px.get(i + offset).map_or(0, |value| *value);
-        [
-            srgb_to_linear(f32::from(channel(0)) / 255.0),
-            srgb_to_linear(f32::from(channel(1)) / 255.0),
-            srgb_to_linear(f32::from(channel(2)) / 255.0),
-            f32::from(channel(3)) / 255.0,
-        ]
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_saved_frame_is_a_linear_color_image() {
-        let px = [255u8, 0, 0, 255, 0, 128, 0, 128];
-        let image = frame_image(2, 1, &px);
-        assert_eq!((image.width(), image.height()), (2, 1));
-        assert!(!image.is_gray());
-        let red = image.get(0, 0, false);
-        assert!((red[0] - 1.0).abs() < 1e-6 && red[1] == 0.0 && (red[3] - 1.0).abs() < 1e-6, "{red:?}");
-        let green = image.get(1, 0, false);
-        assert!(green[0] == 0.0 && (green[1] - 0.215_86).abs() < 1e-3 && (green[3] - 128.0 / 255.0).abs() < 1e-6, "{green:?}");
-        assert_eq!(frame_image(2, 2, &[]).get(0, 0, false), [0.0, 0.0, 0.0, 0.0], "short input stays safe");
+    fn the_save_render_dialog_defaults_to_the_package_name_as_png() {
+        assert_eq!(render_file_name("clay"), "clay-3d.png");
+        assert_eq!(render_file_name("My/Studio: clay"), "Studio_ clay-3d.png");
+        assert_eq!(render_file_name(""), "resource-3d.png");
     }
 }
