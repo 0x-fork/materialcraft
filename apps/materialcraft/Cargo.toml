@@ -24,6 +24,8 @@ thiserror = { workspace = true }
 rfd = { workspace = true }
 # The Nightly session record is written atomically (src/nightly_session.rs).
 craft-atomic = { workspace = true }
+# Nightly profile isolation, launch protocol, and security fence (src/launch_profile.rs, src/profile_root.rs).
+craft-nightly = { workspace = true }
 
 # The window frame's choice applies before the window exists.
 craft-window = { workspace = true, features = ["ui"] }

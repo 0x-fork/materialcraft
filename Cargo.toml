@@ -120,6 +120,8 @@ craft-window = { git = "https://github.com/storytold/craft-libs", rev = "d701080
 craft-update = { git = "https://github.com/storytold/craft-libs", rev = "d7010805175ba1190d521b2565852bdda39e632c", features = ["ui"] }
 # Atomic persistence, at the suite's current revision
 craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "d7010805175ba1190d521b2565852bdda39e632c" }
+# Nightly profile isolation, launch protocol, and security fence: storytold/craft-libs, MIT OR Apache-2.0
+craft-nightly = { git = "https://github.com/storytold/craft-libs", rev = "8945bdb09b36245a1d442438ce8876377ef430d0" }
 craft-png = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "d7010805175ba1190d521b2565852bdda39e632c" }
 # Parse the optional shared font catalog at build time; the font repository is not a dependency
 craft-fonts-build = { git = "https://github.com/storytold/craft-libs", rev = "d7010805175ba1190d521b2565852bdda39e632c" }
