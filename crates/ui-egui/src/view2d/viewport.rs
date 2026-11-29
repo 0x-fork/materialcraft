@@ -8,7 +8,7 @@ use craft_behavior::kurbo::{Point, Size};
 use craft_behavior::{CancelReason, CanvasView, PixelSize};
 use craft_ui::canvas::{
     AppPaint, Canvas, CanvasTool, Extent, NavigationOptions, PasteboardColor, RasterDisplay, ToolAction, ToolContext, ToolHost, ToolHostResponse, ToolPath,
-    ToolPointer, ViewCommands, ViewRequest, ViewTarget, WheelScheme, tool_pass,
+    ToolPointer, ViewCommands, ViewTarget, WheelScheme, tool_pass,
 };
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Text;
@@ -63,7 +63,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let sampler_mark = settings.sampler.filter(|_| settings.information);
 
     let ppp = ui.ctx().pixels_per_point();
-    let given = camera.view(ui.available_rect_before_wrap()).aspect(f64::from(physical_stretch(app, &shown.image)));
+    // The canvas's own rect from last pass: the room left here also holds the panel row laid out after the canvas
+    let area = app.view2d.area.unwrap_or_else(|| ui.available_rect_before_wrap());
+    let given = camera.view(area).aspect(f64::from(physical_stretch(app, &shown.image)));
     let target = ViewTarget::new(document).fit_ceiling(super::ZOOM_SCHEME.with_hundred(f64::from(ppp)).max_device());
     let mut navigation = NavigationOptions::default();
     navigation.wheel = WheelScheme::Zoom;
@@ -72,39 +74,47 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     navigation.flick_panning = false;
     // The image pans freely past its edges, a fitted one too, as in production: no clamp to the document
     navigation.overscroll = true;
-    // While the fit holds every pass places the view again, so the image follows the area; a user's move ends it.
-    let queued: &[ViewRequest] = if camera.fit { &[ViewRequest::Place(ViewCommands::FitOnScreen)] } else { &[] };
+    // While the fit holds every pass starts from the fitted view, so the image follows the area; a user's move (a
+    // middle pan) moves away from it and ends it. A queued placement would run after that move and undo it.
+    let given = if camera.fit {
+        let mut fitted = given;
+        let scheme = Env::of(ui).view().get::<craft_behavior::ZoomScheme>();
+        ViewCommands::FitOnScreen.apply(&mut fitted, &target, None, ppp, &scheme);
+        fitted
+    } else {
+        given
+    };
     let sampling = settings.information;
     let mut sampler = SamplerTool { size, tiled: settings.tiled, picked: None, hover: None };
     app.view2d.hand.options = navigation;
     let hand = &mut app.view2d.hand;
     let mut hosted: Option<ToolHostResponse> = None;
 
-    let canvas =
-        Canvas::new(tr("2D view")).document(target).queued(queued).navigation(navigation).pasteboard(PasteboardColor::DarkGray).view(Bind::given(given)).show(
-            ui,
-            |ui, body| {
-                // The host runs only in the real run of the body, so a pass's press and drags reach the tool once.
-                if let Some(pass) = tool_pass(&body.env) {
-                    let tool: &mut dyn CanvasTool = if sampling { &mut sampler } else { &mut *hand };
-                    hosted = Some(ToolHost::new().run(ui, &pass, tool));
-                }
-                let mut display = RasterDisplay::new(tr("Image"), &source).picture();
-                if all_channels && settings.checkerboard {
-                    display = display.checkerboard(Checker::new().size(CHECKER_SIDE).colors(DataColor::new(CHECKER_LIGHT), DataColor::new(CHECKER_DARK)));
-                }
-                if settings.tiled {
-                    display = display.extent(Extent::Tiled).uncapped(true);
-                }
-                display.show_at(ui, body.rect);
-                let paint = AppPaint::new(|painter, view: CanvasView| {
-                    paint_overlays(painter, &view, size, settings.tiled, edges.as_deref().map(Vec::as_slice), sampler_mark)
-                });
-                RasterDisplay::painted(Label::Empty, PixelSize::new(size[0], size[1]), paint).id_salt("overlays").show_at(ui, body.rect);
-            },
-        );
+    let canvas = Canvas::new(tr("2D view")).document(target).navigation(navigation).pasteboard(PasteboardColor::DarkGray).view(Bind::given(given)).show(
+        ui,
+        |ui, body| {
+            // The host runs only in the real run of the body, so a pass's press and drags reach the tool once.
+            if let Some(pass) = tool_pass(&body.env) {
+                let tool: &mut dyn CanvasTool = if sampling { &mut sampler } else { &mut *hand };
+                hosted = Some(ToolHost::new().run(ui, &pass, tool));
+            }
+            let mut display = RasterDisplay::new(tr("Image"), &source).picture();
+            if all_channels && settings.checkerboard {
+                display = display.checkerboard(Checker::new().size(CHECKER_SIDE).colors(DataColor::new(CHECKER_LIGHT), DataColor::new(CHECKER_DARK)));
+            }
+            if settings.tiled {
+                display = display.extent(Extent::Tiled).uncapped(true);
+            }
+            display.show_at(ui, body.rect);
+            let paint = AppPaint::new(|painter, view: CanvasView| {
+                paint_overlays(painter, &view, size, settings.tiled, edges.as_deref().map(Vec::as_slice), sampler_mark)
+            });
+            RasterDisplay::painted(Label::Empty, PixelSize::new(size[0], size[1]), paint).id_salt("overlays").show_at(ui, body.rect);
+        },
+    );
 
     let output = canvas.output;
+    app.view2d.area = Some(output.view.map_or(output.response.rect, |view| view.rect));
     let hosted = hosted.unwrap_or_default();
     // The Hand's pan is the host's report, the wheel, a middle pan and the view commands the canvas's: either ends the fit.
     let moved = output.navigated || hosted.pan.is_some();
