@@ -19,7 +19,16 @@ const EFRAME_KEY: &str = "ui";
 /// The old eframe storage file (or the browser's localStorage item, keyed by `path`), read once and never removed.
 /// The desktop file is eframe's RON map of keys to RON text; the browser item is the `"ui"` entry's text itself.
 pub(crate) fn eframe_legacy(path: PathBuf) -> LegacyFile<UiState> {
-    LegacyFile { path, parse: parse_eframe }
+    LegacyFile { paths: vec![path], parse: parse_eframe_slot }
+}
+
+/// The one legacy path's slot: its bytes parse; a missing file or a read error is no import.
+fn parse_eframe_slot(slots: &[craft_settings::migrate::LegacyInput<'_>]) -> Result<(UiState, Vec<SectionError>), String> {
+    match slots.first() {
+        Some(Ok(Some(bytes))) => parse_eframe(bytes),
+        Some(Err(error)) => Err(error.to_string()),
+        Some(Ok(None)) | None => Err("no eframe storage file".to_owned()),
+    }
 }
 
 /// The old brightness levels, as eframe-era files wrote them. An unknown value (a newer file) reads as the default,
