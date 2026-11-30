@@ -58,6 +58,9 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 .open_label(tr("Open package..."))
                 .links(&links)
                 .templates(&cards)
+                // Production's template cards: square pictures at a fixed size, as many to a row as fit.
+                .picture_aspect(1, 1)
+                .card_zoom(1.0)
                 .templates_title(tr("Start from a template"))
                 .recent_title(tr("Recent packages"))
                 .max_recent(recent.len())
