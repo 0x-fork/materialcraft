@@ -36,6 +36,8 @@ pub(crate) struct NodeColors {
     fx_symbol_color: Rgba,
     fx_port_color: Rgba,
     fx_root_color: Rgba,
+    /// The graph grid's major lines, faint over the canvas; the minor lines take a share of their alpha.
+    grid_line: Rgba,
 }
 
 impl NodeColors {
@@ -69,6 +71,7 @@ impl NodeColors {
             fx_symbol_color: Rgba::rgb(35, 35, 35),
             fx_port_color: Rgba::rgb(165, 157, 215),
             fx_root_color: Rgba::rgb(255, 215, 0),
+            grid_line: Rgba([0xff, 0xff, 0xff, 22]),
         }
     }
 
@@ -139,5 +142,9 @@ impl NodeColors {
     /// The colour of an FX-Map port.
     pub(crate) fn fx_port(&self) -> Rgba {
         self.fx_port_color
+    }
+    /// The colour of the graph grid's major lines.
+    pub(crate) fn grid(&self) -> Rgba {
+        self.grid_line
     }
 }

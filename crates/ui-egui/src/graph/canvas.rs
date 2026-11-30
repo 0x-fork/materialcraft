@@ -1,5 +1,6 @@
 use super::annotations::{self, AnnotationLayers};
 use super::canvas_events;
+use super::node_colors::NodeColors;
 use super::node_kind::MaterialKind;
 use super::search::SearchEditor;
 use super::{LibraryDrag, PortHit, WireRef, wire_id};
@@ -16,9 +17,9 @@ use craft_ui::canvas::{Canvas, NavigationOptions, ViewCommands, ViewRequest, Vie
 use craft_ui::canvas_controls::CanvasGrid;
 use craft_ui::contract::{Bind, DropKind, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction};
 use craft_ui::display::Text;
-use craft_ui::graph::{AnnotationRect, Node, NodeGraph, NodeGraphResponse, NodeId as GraphNodeId, NodeKind, PortRef, Wire, wire_controls};
+use craft_ui::graph::{AnnotationRect, Node, NodeGraph, NodeGraphResponse, NodeId as GraphNodeId, NodeKind, NodeTextBounds, PortRef, Wire, wire_controls};
 use craft_ui::runtime::env::{Env, with_env};
-use craft_ui::style::TypeRole;
+use craft_ui::style::{DataColor, StyleCx, TypeRole, rgba_color};
 use egui::{Pos2, Rect, Ui, pos2, vec2};
 use egui_phosphor::regular as icon;
 use materialcraft_engine::core::NodeId;
@@ -69,6 +70,11 @@ const FRAME_TITLE: f32 = 32.0;
 /// The grid's major step in graph units and its minor lines per step (lines every 32 and 256 units).
 const GRID_STEP: f64 = 256.0;
 const GRID_SUBDIVISIONS: u32 = 8;
+
+/// The screen sizes node titles and footers stay between at any zoom, so a zoomed-out graph stays readable.
+fn node_text() -> NodeTextBounds {
+    NodeTextBounds::default().title(7.0, 16.0).footer(5.5, 13.0)
+}
 
 /// One port of a node as the canvas publishes it: id, label, value kind and whether it is an output.
 type PortInfo = (String, String, PortKind, bool);
@@ -211,8 +217,15 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 .view(Bind::given(given))
                 .show(ui, |ui, body| {
                     let space = canvas_space(&body.env)?;
-                    let _ =
-                        CanvasGrid::new(tr("Grid")).spacing(DocVec::new(GRID_STEP, GRID_STEP)).subdivisions(GRID_SUBDIVISIONS).picture().show_at(ui, body.rect);
+                    let ctx = ui.ctx().clone();
+                    let env = Env::of(ui);
+                    let grid_ink = StyleCx::of_env(&ctx, &env).token_group::<NodeColors>().grid();
+                    let _ = CanvasGrid::new(tr("Grid"))
+                        .spacing(DocVec::new(GRID_STEP, GRID_STEP))
+                        .subdivisions(GRID_SUBDIVISIONS)
+                        .color(DataColor::new(rgba_color(grid_ink)))
+                        .picture()
+                        .show_at(ui, body.rect);
                     let mut graph = NodeGraph::new(&list.positions, &kinds, &list.wires)
                         .label(tr("Node graph"))
                         .command_scope(GRAPH_SCOPE)
@@ -224,6 +237,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                         .backdrops(&backdrops)
                         .notes(&notes)
                         .markers(&markers)
+                        .text_bounds(node_text())
                         .annotation_selection(Bind::given(layers.selected()))
                         .takes_drop(DropKind::new(DropPlace::Spot, |_: &GraphDragPayload, _| true))
                         .takes_drop(DropKind::new(DropPlace::Spot, |target: &ExplorerTarget, _| matches!(target, ExplorerTarget::Resource { .. })))
