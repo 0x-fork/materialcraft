@@ -95,7 +95,8 @@ fn every_shortcut_is_a_chord_and_the_catalog_wins_a_shared_chord() {
         let catalog = crate::commands::catalog(platform, &library, 0);
         let map = Keymap::new(catalog.defs().to_vec(), Scopes::new(), platform);
         let mut owners = BTreeMap::new();
-        for (id, text) in shortcut_table() {
+        // Ctrl+Q is the framework's Quit (`window.quit`), which runs from text fields and dialogs too, as main's did
+        for (id, text) in shortcut_table().into_iter().filter(|(id, _)| *id != "ui.quit") {
             let chord = parse_shortcut(text).unwrap_or_else(|| panic!("{id}: {text}"));
             owners.entry(chord.effective(platform)).or_insert((id, chord));
         }
