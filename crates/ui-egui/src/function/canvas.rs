@@ -67,7 +67,7 @@ fn picked(selection: &Selection<NodeId>, ids: &[u32]) -> Vec<u32> {
 pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui) {
     // A copy, so the kinds borrow the graph while the pass's events edit the session.
     let Some(graph) = editor.current(app).cloned() else { return };
-    let shown_key = crate::graph::shown_key(app);
+    let shown_key = crate::graph::shown_key(app, &ui.ctx().clone());
     let snap = app.ui.prefs.snap_to_grid;
     let pixels_per_point = ui.ctx().pixels_per_point();
     let rows = Rows::of(ui);
@@ -156,58 +156,68 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     navigation.wheel = WheelScheme::Zoom;
     navigation.pinch_zooms = true;
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
-    let tab_search = app.ui.prefs.tab_opens_node_search;
+    let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
     let source = keyed(&keys, |key| *key);
     let annotation = layers.selected;
     let start_view = editor.view;
     let wire_selection = &mut editor.selected_wires;
-    let shown = with_env(
-        ui,
-        |scope| {
-            scope.values.set(crate::state::graph_zoom(pixels_per_point));
-        },
-        |ui| {
-            Canvas::new(crate::i18n::tr("Function Graph"))
-                .document(ViewTarget::unbounded(extent).fit_ceiling(1.5 * f64::from(pixels_per_point)))
-                .layer_bounds(&layer_bounds)
-                .queued(&queued)
-                .navigation(navigation)
-                .focus_on_show(shown_key)
-                .view(start_view)
-                .show(ui, |ui, body| {
-                    let space = canvas_space(&body.env)?;
-                    let zoom = space.view.layer_transform();
-                    let scale = zoom.map_or(1.0, |zoom| zoom.scale);
-                    let kinds: Vec<FunctionKind<'_>> =
-                        graph.nodes.iter().map(|node| FunctionKind::new(node, graph.output == Some(node.id), scale, rows)).collect();
-                    let kinds: Vec<&dyn NodeKind<FunctionValueEdit>> = kinds.iter().map(|kind| kind as &dyn NodeKind<FunctionValueEdit>).collect();
-                    let mut nodes = NodeGraph::new(&rects, &kinds, &graph_wires)
-                        .label(crate::i18n::tr("Function nodes"))
-                        .command_scope(crate::commands::GRAPH_SCOPE)
-                        .space(craft_ui::contract::SpaceAction::None)
-                        .keeps_tab(tab_search)
-                        .allow_empty(true)
-                        .selection(Bind::given(given.clone()))
-                        .wire_selection(Bind::bound(&mut *wire_selection))
-                        .port_labels(PortLabels::OnHover)
-                        .backdrops(&backdrops)
-                        .notes(&notes)
-                        .markers(&markers)
-                        .annotation_selection(Bind::given(annotation))
-                        .takes_drop(DropKind::new::<FunctionLibraryDrag>(DropPlace::Spot, |_, _| true))
-                        .takes_drop(DropKind::new::<crate::graph_drag_payload::GraphDragPayload>(DropPlace::Spot, |_, _| true))
-                        .takes_drop(DropKind::new::<crate::graph::LibraryDrag>(DropPlace::Spot, |_, _| true));
-                    if let Some(zoom) = zoom {
-                        nodes = nodes.zoom(zoom);
-                    }
-                    let response = nodes.show_items(ui, &source, &mut |key, _| Node::new(*key, kinds[key.0 as usize]));
-                    // In the picture slot, under the nodes.
-                    let step = f64::from(materialcraft_engine::graph_grid::GRID_SPACING);
-                    let _ = CanvasGrid::new(crate::i18n::tr("Grid")).spacing(DocVec::new(step, step)).picture().show_at(ui, body.rect);
-                    Some((response, space.view))
-                })
-        },
-    );
+    let mut shown = None;
+    // The editor is an instance of the graph scope around its canvas, as the 2D view is of its own: the graph keys
+    // reach the canvas when it has the keyboard, as an opened graph does, and the node graph inside it.
+    let _ = craft_ui::layout_components::Stack::new().fill().command_scope(crate::commands::GRAPH_SCOPE).show(ui, |ui, _| {
+        shown = Some(with_env(
+            ui,
+            |scope| {
+                scope.values.set(crate::state::graph_zoom(pixels_per_point));
+            },
+            |ui| {
+                Canvas::new(crate::i18n::tr("Function Graph"))
+                    .document(ViewTarget::unbounded(extent).fit_ceiling(1.5 * f64::from(pixels_per_point)))
+                    .layer_bounds(&layer_bounds)
+                    .queued(&queued)
+                    .navigation(navigation)
+                    .focus_on_show(shown_key)
+                    .keeps_tab(tab_search)
+                    .view(start_view)
+                    .show(ui, |ui, body| {
+                        let space = canvas_space(&body.env)?;
+                        let zoom = space.view.layer_transform();
+                        let scale = zoom.map_or(1.0, |zoom| zoom.scale);
+                        let kinds: Vec<FunctionKind<'_>> =
+                            graph.nodes.iter().map(|node| FunctionKind::new(node, graph.output == Some(node.id), scale, rows)).collect();
+                        let kinds: Vec<&dyn NodeKind<FunctionValueEdit>> = kinds.iter().map(|kind| kind as &dyn NodeKind<FunctionValueEdit>).collect();
+                        let mut nodes = NodeGraph::new(&rects, &kinds, &graph_wires)
+                            .label(crate::i18n::tr("Function nodes"))
+                            .command_scope(crate::commands::GRAPH_SCOPE)
+                            .space(craft_ui::contract::SpaceAction::None)
+                            .keeps_tab(tab_search)
+                            .allow_empty(true)
+                            .selection(Bind::given(given.clone()))
+                            .wire_selection(Bind::bound(&mut *wire_selection))
+                            .port_labels(PortLabels::OnHover)
+                            .backdrops(&backdrops)
+                            .notes(&notes)
+                            .markers(&markers)
+                            .annotation_selection(Bind::given(annotation))
+                            .takes_drop(DropKind::new::<FunctionLibraryDrag>(DropPlace::Spot, |_, _| true))
+                            .takes_drop(DropKind::new::<crate::graph_drag_payload::GraphDragPayload>(DropPlace::Spot, |_, _| true))
+                            .takes_drop(DropKind::new::<crate::graph::LibraryDrag>(DropPlace::Spot, |_, _| true));
+                        if let Some(zoom) = zoom {
+                            nodes = nodes.zoom(zoom);
+                        }
+                        let response = nodes.show_items(ui, &source, &mut |key, _| Node::new(*key, kinds[key.0 as usize]));
+                        // In the picture slot, under the nodes.
+                        let step = f64::from(materialcraft_engine::graph_grid::GRID_SPACING);
+                        let _ = CanvasGrid::new(crate::i18n::tr("Grid")).spacing(DocVec::new(step, step)).picture().show_at(ui, body.rect);
+                        Some((response, space.view))
+                    })
+            },
+        ));
+    });
+    let Some(shown) = shown else {
+        finish(app, editor);
+        return;
+    };
     editor.view = shown.output.view.unwrap_or(editor.view);
     let Some(Some((response, view))) = shown.inner else {
         finish(app, editor);

@@ -199,61 +199,68 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     navigation.pinch_zooms = true;
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
-    let tab_search = app.ui.prefs.tab_opens_node_search;
-    let shown_key = super::shown_key(app);
+    let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
+    let shown_key = super::shown_key(app, &ui.ctx().clone());
 
-    let shown = with_env(
-        ui,
-        |scope| {
-            scope.values.set(graph_zoom(pixels_per_point));
-        },
-        |ui| {
-            Canvas::new(tr("Graph"))
-                .document(target)
-                .layer_bounds(&layer_bounds)
-                .queued(&queued)
-                .navigation(navigation)
-                .focus_on_show(shown_key)
-                .view(Bind::given(given))
-                .show(ui, |ui, body| {
-                    let space = canvas_space(&body.env)?;
-                    let ctx = ui.ctx().clone();
-                    let env = Env::of(ui);
-                    let grid_ink = StyleCx::of_env(&ctx, &env).token_group::<NodeColors>().grid();
-                    let _ = CanvasGrid::new(tr("Grid"))
-                        .spacing(DocVec::new(GRID_STEP, GRID_STEP))
-                        .subdivisions(GRID_SUBDIVISIONS)
-                        .color(DataColor::new(rgba_color(grid_ink)))
-                        .picture()
-                        .show_at(ui, body.rect);
-                    let mut graph = NodeGraph::new(&list.positions, &kinds, &list.wires)
-                        .label(tr("Node graph"))
-                        .command_scope(GRAPH_SCOPE)
-                        .space(SpaceAction::None)
-                        .keeps_tab(tab_search)
-                        .allow_empty(true)
-                        .selection(Bind::given(selection.clone()))
-                        .wire_selection(Bind::bound(&mut wire_selection))
-                        .backdrops(&backdrops)
-                        .notes(&notes)
-                        .markers(&markers)
-                        .text_bounds(node_text())
-                        .annotation_selection(Bind::given(layers.selected()))
-                        .takes_drop(DropKind::new(DropPlace::Spot, |_: &GraphDragPayload, _| true))
-                        .takes_drop(DropKind::new(DropPlace::Spot, |target: &ExplorerTarget, _| matches!(target, ExplorerTarget::Resource { .. })))
-                        .takes_drop(DropKind::new(DropPlace::Spot, |_: &LibraryDrag, _| true));
-                    if let Some(transform) = space.view.layer_transform() {
-                        graph = graph.zoom(transform);
-                    }
-                    let response: NodeGraphResponse<()> = graph.show_items(ui, &source, &mut |id, _| {
-                        let at = id.0 as usize;
-                        let node = Node::new(*id, kinds[at]);
-                        node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
-                    });
-                    Some((response, space.view))
-                })
-        },
-    );
+    let mut shown = None;
+    // The editor is an instance of the graph scope around its canvas, as the 2D view is of its own: the graph keys
+    // reach the canvas when it has the keyboard, as an opened graph does, and the node graph inside it.
+    let _ = craft_ui::layout_components::Stack::new().fill().command_scope(crate::commands::GRAPH_SCOPE).show(ui, |ui, _| {
+        shown = Some(with_env(
+            ui,
+            |scope| {
+                scope.values.set(graph_zoom(pixels_per_point));
+            },
+            |ui| {
+                Canvas::new(tr("Graph"))
+                    .document(target)
+                    .layer_bounds(&layer_bounds)
+                    .queued(&queued)
+                    .navigation(navigation)
+                    .focus_on_show(shown_key)
+                    .keeps_tab(tab_search)
+                    .view(Bind::given(given))
+                    .show(ui, |ui, body| {
+                        let space = canvas_space(&body.env)?;
+                        let ctx = ui.ctx().clone();
+                        let env = Env::of(ui);
+                        let grid_ink = StyleCx::of_env(&ctx, &env).token_group::<NodeColors>().grid();
+                        let _ = CanvasGrid::new(tr("Grid"))
+                            .spacing(DocVec::new(GRID_STEP, GRID_STEP))
+                            .subdivisions(GRID_SUBDIVISIONS)
+                            .color(DataColor::new(rgba_color(grid_ink)))
+                            .picture()
+                            .show_at(ui, body.rect);
+                        let mut graph = NodeGraph::new(&list.positions, &kinds, &list.wires)
+                            .label(tr("Node graph"))
+                            .command_scope(GRAPH_SCOPE)
+                            .space(SpaceAction::None)
+                            .keeps_tab(tab_search)
+                            .allow_empty(true)
+                            .selection(Bind::given(selection.clone()))
+                            .wire_selection(Bind::bound(&mut wire_selection))
+                            .backdrops(&backdrops)
+                            .notes(&notes)
+                            .markers(&markers)
+                            .text_bounds(node_text())
+                            .annotation_selection(Bind::given(layers.selected()))
+                            .takes_drop(DropKind::new(DropPlace::Spot, |_: &GraphDragPayload, _| true))
+                            .takes_drop(DropKind::new(DropPlace::Spot, |target: &ExplorerTarget, _| matches!(target, ExplorerTarget::Resource { .. })))
+                            .takes_drop(DropKind::new(DropPlace::Spot, |_: &LibraryDrag, _| true));
+                        if let Some(transform) = space.view.layer_transform() {
+                            graph = graph.zoom(transform);
+                        }
+                        let response: NodeGraphResponse<()> = graph.show_items(ui, &source, &mut |id, _| {
+                            let at = id.0 as usize;
+                            let node = Node::new(*id, kinds[at]);
+                            node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
+                        });
+                        Some((response, space.view))
+                    })
+            },
+        ));
+    });
+    let Some(shown) = shown else { return };
 
     let canvas_rect = shown.output.response.rect;
     app.ui.graph_camera = GraphCamera::from_view(&shown.output.view.unwrap_or(given));

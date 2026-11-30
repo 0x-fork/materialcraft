@@ -52,11 +52,25 @@ pub(crate) mod editor_target;
 
 /// What the graph editors show, as the key of each editor canvas's `focus_on_show`: the document, its open graph and
 /// the canvas that owns the selection. An opened or newly active graph takes the keyboard, as in production.
-pub(crate) fn shown_key(app: &crate::MaterialCraftApp) -> u64 {
+pub(crate) fn shown_key(app: &mut crate::MaterialCraftApp, ctx: &egui::Context) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
+    if app.ui.prefs.tab_opens_node_search
+        && pointer_over_canvas(app, ctx)
+        && ctx.memory(|memory| memory.focused().is_none())
+        && !ctx.input(|input| input.pointer.any_down())
+        && !crate::shell::modality::Modality::capture(app, ctx).is_blocked()
+    {
+        app.graph.hover_focus = app.graph.hover_focus.wrapping_add(1);
+    }
     let mut hasher = std::hash::DefaultHasher::new();
-    (app.session.document_id, app.session.graph, &app.graph.annotation_target).hash(&mut hasher);
+    (app.session.document_id, app.session.graph, &app.graph.annotation_target, app.graph.hover_focus).hash(&mut hasher);
     hasher.finish()
+}
+
+/// Whether the pointer rests over the open graph editor's canvas (its rect of the last pass): Tab opens the node
+/// search only there, and elsewhere moves the focus on, as main's canvas did.
+pub(crate) fn pointer_over_canvas(app: &crate::MaterialCraftApp, ctx: &egui::Context) -> bool {
+    ctx.input(|input| input.pointer.hover_pos()).is_some_and(|pointer| app.graph.view.contains(pointer))
 }
 
 pub use navigation::import_bitmap_bytes;

@@ -182,7 +182,10 @@ pub(crate) fn catalog(platform: Platform, library: &NodeLibrary, generation: u64
     let mut defs: Vec<CommandDef> = Vec::new();
 
     for row in CATALOG.iter().filter(|row| row.label != "-") {
-        let mut row_def = def(CommandRef::new(row.id), row.label, &app, row.shortcut).with_kind(kind(row.id));
+        // Ctrl+Q stays the framework's Quit (`window.quit`), which runs from text fields, dialogs and floating panels'
+        // windows and asks the main window to close, as main's runtime quit did; File > Exit is the same close.
+        let chord = if row.id == "ui.quit" { None } else { row.shortcut };
+        let mut row_def = def(CommandRef::new(row.id), row.label, &app, chord).with_kind(kind(row.id));
         if let Some((_, icon)) = ICONS.iter().find(|(id, _)| *id == row.id) {
             row_def = row_def.with_icon(*icon);
         }
@@ -276,7 +279,7 @@ impl Now {
         } else {
             app.session.selection.len()
         };
-        let over_canvas = ctx.input(|input| input.pointer.hover_pos()).is_some_and(|pointer| app.graph.view.contains(pointer));
+        let over_canvas = crate::graph::pointer_over_canvas(app, ctx);
         Now {
             editor: EditorTarget::resolve(app),
             graph: app.session.graph().is_ok(),

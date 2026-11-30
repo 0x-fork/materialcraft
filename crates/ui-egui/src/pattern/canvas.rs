@@ -71,7 +71,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     // A copy, so the kinds borrow the graph while the pass's events edit the session.
     let Some(graph) = editor.current(app).cloned() else { return };
-    let shown_key = crate::graph::shown_key(app);
+    let shown_key = crate::graph::shown_key(app, &ui.ctx().clone());
     let snap = app.ui.prefs.snap_to_grid;
     let pixels_per_point = ui.ctx().pixels_per_point();
 
@@ -150,51 +150,58 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
     let source = keyed(&keys, |key| *key);
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
-    let tab_search = app.ui.prefs.tab_opens_node_search;
+    let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
     let annotation = layers.selected;
     let start_view = editor.view;
     let kind_refs: Vec<&dyn NodeKind<()>> = kinds.iter().map(|kind| kind as &dyn NodeKind<()>).collect();
     let wire_selection = &mut editor.selected_wires;
-    let shown = with_env(
-        ui,
-        |scope| {
-            scope.values.set(crate::state::graph_zoom(pixels_per_point));
-        },
-        |ui| {
-            Canvas::new(tr("FX-Map graph"))
-                .document(ViewTarget::unbounded(extent).fit_ceiling(1.5 * f64::from(pixels_per_point)))
-                .layer_bounds(&layer_bounds)
-                .queued(&queued)
-                .navigation(navigation)
-                .focus_on_show(shown_key)
-                .view(start_view)
-                .show(ui, |ui, body| {
-                    let space = canvas_space(&body.env)?;
-                    let mut nodes = NodeGraph::new(&rects, &kind_refs, &graph_wires)
-                        .label(tr("FX-Map nodes"))
-                        .command_scope(crate::commands::GRAPH_SCOPE)
-                        .space(craft_ui::contract::SpaceAction::None)
-                        .keeps_tab(tab_search)
-                        .allow_empty(true)
-                        .selection(Bind::given(given.clone()))
-                        .wire_selection(Bind::bound(&mut *wire_selection))
-                        .port_labels(PortLabels::OnHover)
-                        .backdrops(&backdrops)
-                        .notes(&notes)
-                        .markers(&markers)
-                        .annotation_selection(Bind::given(annotation))
-                        .takes_drop(DropKind::new::<LibraryDrag>(DropPlace::Spot, |_, _| true));
-                    if let Some(zoom) = space.view.layer_transform() {
-                        nodes = nodes.zoom(zoom);
-                    }
-                    let response = nodes.show_items(ui, &source, &mut |key, _| Node::new(*key, kind_refs[key.0 as usize]));
-                    // In the picture slot, under the nodes.
-                    let step = f64::from(materialcraft_engine::graph_grid::GRID_SPACING);
-                    let _ = CanvasGrid::new(tr("Grid")).spacing(DocVec::new(step, step)).picture().show_at(ui, body.rect);
-                    Some((response, space.view))
-                })
-        },
-    );
+    let mut shown = None;
+    // The editor is an instance of the graph scope around its canvas, as the 2D view is of its own: the graph keys
+    // reach the canvas when it has the keyboard, as an opened graph does, and the node graph inside it.
+    let _ = craft_ui::layout_components::Stack::new().fill().command_scope(crate::commands::GRAPH_SCOPE).show(ui, |ui, _| {
+        shown = Some(with_env(
+            ui,
+            |scope| {
+                scope.values.set(crate::state::graph_zoom(pixels_per_point));
+            },
+            |ui| {
+                Canvas::new(tr("FX-Map graph"))
+                    .document(ViewTarget::unbounded(extent).fit_ceiling(1.5 * f64::from(pixels_per_point)))
+                    .layer_bounds(&layer_bounds)
+                    .queued(&queued)
+                    .navigation(navigation)
+                    .focus_on_show(shown_key)
+                    .keeps_tab(tab_search)
+                    .view(start_view)
+                    .show(ui, |ui, body| {
+                        let space = canvas_space(&body.env)?;
+                        let mut nodes = NodeGraph::new(&rects, &kind_refs, &graph_wires)
+                            .label(tr("FX-Map nodes"))
+                            .command_scope(crate::commands::GRAPH_SCOPE)
+                            .space(craft_ui::contract::SpaceAction::None)
+                            .keeps_tab(tab_search)
+                            .allow_empty(true)
+                            .selection(Bind::given(given.clone()))
+                            .wire_selection(Bind::bound(&mut *wire_selection))
+                            .port_labels(PortLabels::OnHover)
+                            .backdrops(&backdrops)
+                            .notes(&notes)
+                            .markers(&markers)
+                            .annotation_selection(Bind::given(annotation))
+                            .takes_drop(DropKind::new::<LibraryDrag>(DropPlace::Spot, |_, _| true));
+                        if let Some(zoom) = space.view.layer_transform() {
+                            nodes = nodes.zoom(zoom);
+                        }
+                        let response = nodes.show_items(ui, &source, &mut |key, _| Node::new(*key, kind_refs[key.0 as usize]));
+                        // In the picture slot, under the nodes.
+                        let step = f64::from(materialcraft_engine::graph_grid::GRID_SPACING);
+                        let _ = CanvasGrid::new(tr("Grid")).spacing(DocVec::new(step, step)).picture().show_at(ui, body.rect);
+                        Some((response, space.view))
+                    })
+            },
+        ));
+    });
+    let Some(shown) = shown else { return };
     editor.view = shown.output.view.unwrap_or(editor.view);
     let Some(Some((response, view))) = shown.inner else { return };
 

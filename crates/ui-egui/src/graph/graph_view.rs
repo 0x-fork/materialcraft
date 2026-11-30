@@ -6,6 +6,9 @@ use materialcraft_engine::core::NodeId;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct GraphView {
+    /// Bumped while nothing has the keyboard and the pointer rests over the canvas (with Tab opening the search): the
+    /// change of the canvas's shown key makes it take the keyboard, as main's canvas did.
+    pub(crate) hover_focus: u64,
     pub(crate) inspected_node: Option<NodeId>,
     pub(super) thumbnails_cleared: bool,
     pub(crate) search: Option<NodeSearch>,
@@ -104,6 +107,7 @@ impl GraphView {
 impl Default for GraphView {
     fn default() -> Self {
         GraphView {
+            hover_focus: 0,
             inspected_node: None,
             thumbnails_cleared: false,
             search: None,
