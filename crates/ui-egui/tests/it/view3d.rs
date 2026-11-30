@@ -135,6 +135,20 @@ fn the_properties_panel_edits_the_part_the_view_asks_for() {
     assert_eq!(harness.query_all_by_role_and_label(Role::CheckBox, "Enabled").count(), 0);
 }
 
+/// Guards the 3D properties against a render storm (review item 4): a part shown with no input sends no `view.3d`
+/// edit, so its colours and numbers do not drift through their sRGB and float round trips and re-render every pass.
+#[test]
+fn the_properties_panel_leaves_the_view_as_it_is_until_a_control_is_edited() {
+    let mut harness = harness();
+    let before = view(&harness).clone();
+    choose(&mut harness, &["Camera", "Edit properties"]);
+    for part in ["Material", "Lights", "Camera", "Environment", "Renderer"] {
+        show_part(&mut harness, part);
+        harness.run_steps(4);
+        assert_eq!(*view(&harness), before, "showing {part} changed the view");
+    }
+}
+
 #[test]
 fn typed_uv_repeats_can_exceed_the_slider_track_limit() {
     let mut harness = harness();

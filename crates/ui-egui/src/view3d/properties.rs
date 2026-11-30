@@ -3,6 +3,7 @@
 
 use std::ops::RangeInclusive;
 
+use craft_behavior::value::EditEvents;
 use craft_behavior::{IconId, Value as BoundValue};
 use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::Srgba;
@@ -74,20 +75,24 @@ fn header(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject) {
     }
 }
 
-/// Change one `view.3d` setting
-fn set(app: &mut MaterialCraftApp, parameter: &str, value: impl Into<Value>) {
-    app.run("view.3d", json!({parameter: value.into()}));
+/// Sends a control's edits as `view.3d` commands, `params` building each from the edited value. Only what the user
+/// edited is sent: a value shown again (a colour through its sRGB round trip) is no edit and renders nothing.
+fn send<T>(app: &mut MaterialCraftApp, events: &EditEvents<T>, params: impl Fn(&T) -> Value) {
+    let _ = crate::edit_commit::send(app, events, "view.3d", params);
 }
 
-/// A check box; the new state when the user changed it
-fn checkbox(ui: &mut Ui, label: &'static str, on: bool, enabled: bool) -> Option<bool> {
-    let mut shown = on;
-    let _ = Checkbox::new(Bind::bound(&mut shown)).label(tr(label)).enabled(enabled).show(ui);
-    (shown != on).then_some(shown)
+/// Sends a control's edits of the one `view.3d` setting `parameter`
+fn set<T: serde::Serialize>(app: &mut MaterialCraftApp, parameter: &str, events: &EditEvents<T>) {
+    send(app, events, |value| json!({parameter: value}));
 }
 
-/// A slider over `track` with its number; typing may reach `typed`. Rows of whole numbers have `decimals` 0.
-/// The new value when the user changed it
+/// A check box and its edits
+fn checkbox(ui: &mut Ui, label: &'static str, on: bool, enabled: bool) -> EditEvents<bool> {
+    Checkbox::new(Bind::given(on)).label(tr(label)).enabled(enabled).show(ui).events
+}
+
+/// A slider over `track` with its number, and its edits; typing may reach `typed`. Rows of whole numbers have
+/// `decimals` 0.
 fn slider(
     ui: &mut Ui,
     label: &'static str,
@@ -96,114 +101,92 @@ fn slider(
     typed: Option<RangeInclusive<f32>>,
     decimals: usize,
     enabled: bool,
-) -> Option<f32> {
-    let mut shown = f64::from(value);
-    let mut field =
-        SliderField::new(tr(label), Bind::bound(&mut shown), f64::from(*track.start())..=f64::from(*track.end())).typed_decimals(decimals).enabled(enabled);
+) -> EditEvents<f32> {
+    let mut field = SliderField::new(tr(label), Bind::given(f64::from(value)), f64::from(*track.start())..=f64::from(*track.end()))
+        .typed_decimals(decimals)
+        .enabled(enabled);
     if decimals == 0 {
         field = field.step(1.0);
     }
     if let Some(typed) = typed {
         field = field.typed_range(f64::from(*typed.start())..=f64::from(*typed.end()));
     }
-    let _ = field.show(ui);
-    let new = if decimals == 0 { shown.round() as f32 } else { shown as f32 };
-    (new != value).then_some(new)
+    field.show(ui).edit.events.map(move |shown| if decimals == 0 { shown.round() as f32 } else { shown as f32 })
 }
 
 /// A repeat count: the track stops at `TILING_SLIDER_LIMIT` (or the value when higher) and typing reaches the engine's limit
-fn repeats(ui: &mut Ui, label: &'static str, value: f32) -> Option<f32> {
+fn repeats(ui: &mut Ui, label: &'static str, value: f32) -> EditEvents<f32> {
     slider(ui, label, value, *View3d::REPEATS.start()..=TILING_SLIDER_LIMIT.max(value), Some(View3d::REPEATS), 2, true)
 }
 
-/// A colour well for a linear colour; the new linear colour when the user changed it
-fn color_row(ui: &mut Ui, label: &'static str, color: [f32; 3], enabled: bool) -> Option<[f32; 3]> {
+/// A colour well for a linear colour, and its edits as linear colours
+fn color_row(ui: &mut Ui, label: &'static str, color: [f32; 3], enabled: bool) -> EditEvents<[f32; 3]> {
     let [r, g, b] = color.map(linear_to_srgb);
-    let mut picked = PickedColor::rgb(Srgba::rgb(r, g, b));
-    Field::new(tr(label)).enabled(enabled).show(ui, |ui, _| {
-        let _ = ColorPopover::new(tr(label), Bind::bound(&mut picked)).show(ui);
-    });
-    let new = picked.color.to_rgb_array();
-    (new != [r, g, b]).then(|| new.map(srgb_to_linear))
+    Field::new(tr(label))
+        .enabled(enabled)
+        .show(ui, |ui, _| ColorPopover::new(tr(label), Bind::given(PickedColor::rgb(Srgba::rgb(r, g, b)))).show(ui).events)
+        .inner
+        .unwrap_or_default()
+        .map(|picked| picked.color.to_rgb_array().map(srgb_to_linear))
 }
 
-/// A labelled number field dragged `speed` per point; the new number when the user changed it
-fn number_row(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusive<f32>, speed: f32, enabled: bool) -> Option<f32> {
-    let mut shown = value;
-    Field::new(tr(label)).enabled(enabled).show(ui, |ui, _| {
-        let _ = NumberField::named(tr(label), Bind::bound(&mut shown))
-            .enabled(enabled)
-            .range(f64::from(*range.start())..=f64::from(*range.end()))
-            .scrub_step(f64::from(speed))
-            .commit_decimals(3)
-            .show(ui);
-    });
-    (shown != value).then_some(shown)
+/// A labelled number field dragged `speed` per point, and its edits
+fn number_row(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusive<f32>, speed: f32, enabled: bool) -> EditEvents<f32> {
+    Field::new(tr(label))
+        .enabled(enabled)
+        .show(ui, |ui, _| {
+            NumberField::named(tr(label), Bind::given(value))
+                .enabled(enabled)
+                .range(f64::from(*range.start())..=f64::from(*range.end()))
+                .scrub_step(f64::from(speed))
+                .commit_decimals(3)
+                .show(ui)
+                .edit
+                .events
+        })
+        .inner
+        .unwrap_or_default()
 }
 
-/// A drop-down over `entries`; the new pick when the user changed it. `placeholder` shows while the value is no entry
-fn choice<T: BoundValue>(ui: &mut Ui, label: &'static str, current: &T, entries: Vec<Entry<T>>, placeholder: Option<String>, enabled: bool) -> Option<T> {
-    let mut shown = current.clone();
-    let mut select = Select::new(tr(label), Bind::bound(&mut shown), &entries).enabled(enabled);
+/// A drop-down over `entries`, and its picks. `placeholder` shows while the value is no entry
+fn choice<T: BoundValue>(ui: &mut Ui, label: &'static str, current: &T, entries: Vec<Entry<T>>, placeholder: Option<String>, enabled: bool) -> EditEvents<T> {
+    let mut select = Select::new(tr(label), Bind::given(current.clone()), &entries).enabled(enabled);
     if let Some(placeholder) = placeholder {
         select = select.placeholder(placeholder);
     }
-    let _ = select.show(ui);
-    (shown != *current).then_some(shown)
+    select.show(ui).events
 }
 
 fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
     section(ui, "view3d-camera", tr("Camera"), |ui| {
-        if let Some(value) = slider(ui, "Focal Length (mm)", view.focal_length, View3d::FOCAL_LENGTH, None, 2, true) {
-            set(app, "focalLength", value);
-        }
+        set(app, "focalLength", &slider(ui, "Focal Length (mm)", view.focal_length, View3d::FOCAL_LENGTH, None, 2, true));
         let projections = Projection::ALL.iter().map(|&projection| Entry::new(projection, tr(projection.label()))).collect();
-        if let Some(projection) = choice(ui, "Projection", &view.projection, projections, None, true) {
-            set(app, "projection", projection.id());
-        }
+        set(app, "projection", &choice(ui, "Projection", &view.projection, projections, None, true).map(|projection| projection.id()));
         let backgrounds = Background::ALL.iter().map(|&background| Entry::new(background, tr(background.label()))).collect();
-        if let Some(background) = choice(ui, "Background Type", &view.background, backgrounds, None, true) {
-            set(app, "background", background.id());
-        }
-        if let Some(color) = color_row(ui, "Background Color", view.background_color, view.background == Background::Color) {
-            set(app, "backgroundColor", json!(color));
-        }
+        set(app, "background", &choice(ui, "Background Type", &view.background, backgrounds, None, true).map(|background| background.id()));
+        set(app, "backgroundColor", &color_row(ui, "Background Color", view.background_color, view.background == Background::Color));
     });
 
     section(ui, "view3d-resolution", tr("Render resolution"), |ui| {
-        if let Some(on) = checkbox(ui, "Override Render Resolution", view.override_resolution, true) {
-            set(app, "overrideResolution", on);
-        }
-        if let Some(on) = checkbox(ui, "Use viewport resolution", view.viewport_resolution, view.override_resolution) {
-            set(app, "viewportResolution", on);
-        }
+        set(app, "overrideResolution", &checkbox(ui, "Override Render Resolution", view.override_resolution, true));
+        set(app, "viewportResolution", &checkbox(ui, "Use viewport resolution", view.viewport_resolution, view.override_resolution));
         let sides = (View3d::MIN_RENDER_SIDE as f32)..=(View3d::MAX_RENDER_SIDE as f32);
         let editable = view.override_resolution && !view.viewport_resolution;
         let [width, height] = view.render_resolution;
-        if let Some(width) = number_row(ui, "Render width", width as f32, sides.clone(), 4.0, editable) {
-            set(app, "renderResolution", json!([width.round() as u32, height]));
-        }
-        if let Some(height) = number_row(ui, "Render height", height as f32, sides, 4.0, editable) {
-            set(app, "renderResolution", json!([width, height.round() as u32]));
-        }
+        let widths = number_row(ui, "Render width", width as f32, sides.clone(), 4.0, editable);
+        send(app, &widths, |width| json!({"renderResolution": [width.round() as u32, height]}));
+        let heights = number_row(ui, "Render height", height as f32, sides, 4.0, editable);
+        send(app, &heights, |height| json!({"renderResolution": [width, height.round() as u32]}));
         let scales = View3d::RENDER_SCALES.iter().map(|&scale| Entry::new(scale, trf("{scale} %", &[("scale", &scale)]))).collect();
-        if let Some(scale) = choice(ui, "Render resolution scale", &view.render_scale, scales, None, view.override_resolution) {
-            set(app, "renderScale", scale);
-        }
+        set(app, "renderScale", &choice(ui, "Render resolution scale", &view.render_scale, scales, None, view.override_resolution));
     });
 
     section(ui, "view3d-clip", tr("Clip planes"), |ui| {
-        if let Some(on) = checkbox(ui, "Automatic Clip Planes", view.auto_clip, true) {
-            set(app, "autoClip", on);
-        }
-        if let Some(near) = number_row(ui, "Near Clip Plane", view.near_clip, View3d::CLIP, 0.5, !view.auto_clip) {
-            set(app, "nearClip", near);
-        }
-        if let Some(far) = number_row(ui, "Far Clip Plane", view.far_clip, View3d::CLIP, 5.0, !view.auto_clip) {
-            set(app, "farClip", far);
-        }
+        set(app, "autoClip", &checkbox(ui, "Automatic Clip Planes", view.auto_clip, true));
+        set(app, "nearClip", &number_row(ui, "Near Clip Plane", view.near_clip, View3d::CLIP, 0.5, !view.auto_clip));
+        set(app, "farClip", &number_row(ui, "Far Clip Plane", view.far_clip, View3d::CLIP, 5.0, !view.auto_clip));
     });
 }
 
@@ -211,12 +194,8 @@ fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
     section(ui, "view3d-ambient", tr("Ambient Light"), |ui| {
-        if let Some(enabled) = checkbox(ui, "Enabled", view.ambient.enabled, true) {
-            set(app, "ambient", json!({"enabled": enabled}));
-        }
-        if let Some(color) = color_row(ui, "Color", view.ambient.color, true) {
-            set(app, "ambient", json!({"color": color}));
-        }
+        send(app, &checkbox(ui, "Enabled", view.ambient.enabled, true), |enabled| json!({"ambient": {"enabled": enabled}}));
+        send(app, &color_row(ui, "Color", view.ambient.color, true), |color| json!({"ambient": {"color": color}}));
     });
 
     for (light, parameter, title) in [(view.lights[0], "light1", "Point Light 1"), (view.lights[1], "light2", "Point Light 2")] {
@@ -226,12 +205,8 @@ fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
 /// The controls of one point light; `parameter` is its name in `view.3d`
 fn point_light(app: &mut MaterialCraftApp, ui: &mut Ui, parameter: &str, light: &PointLight) {
-    if let Some(enabled) = checkbox(ui, "Enabled", light.enabled, true) {
-        set(app, parameter, json!({"enabled": enabled}));
-    }
-    if let Some(color) = color_row(ui, "Color", light.color, true) {
-        set(app, parameter, json!({"color": color}));
-    }
+    send(app, &checkbox(ui, "Enabled", light.enabled, true), |enabled| json!({parameter: {"enabled": enabled}}));
+    send(app, &color_row(ui, "Color", light.color, true), |color| json!({parameter: {"color": color}}));
 
     let numbers = [
         ("Intensity", "intensity", light.intensity, 0.0..=PointLight::MAX_INTENSITY, 2),
@@ -240,9 +215,7 @@ fn point_light(app: &mut MaterialCraftApp, ui: &mut Ui, parameter: &str, light: 
         ("Distance", "distance", light.distance, PointLight::DISTANCE, 2),
     ];
     for (label, field, value, range, decimals) in numbers {
-        if let Some(value) = slider(ui, label, value, range, None, decimals, true) {
-            set(app, parameter, json!({field: value}));
-        }
+        send(app, &slider(ui, label, value, range, None, decimals, true), |value| json!({parameter: {field: value}}));
     }
 }
 
@@ -250,19 +223,11 @@ fn environment(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
     section(ui, "view3d-environment", tr("Environment"), |ui| {
-        if let Some(on) = checkbox(ui, "Enabled", view.env_enabled, true) {
-            set(app, "envEnabled", on);
-        }
-        if let Some(value) = slider(ui, "Exposure", view.exposure, View3d::EXPOSURE, None, 2, true) {
-            set(app, "exposure", value);
-        }
-        if let Some(value) = slider(ui, "Rotation Angle", view.env_rotation, 0.0..=360.0, None, 0, true) {
-            set(app, "envRotation", value);
-        }
+        set(app, "envEnabled", &checkbox(ui, "Enabled", view.env_enabled, true));
+        set(app, "exposure", &slider(ui, "Exposure", view.exposure, View3d::EXPOSURE, None, 2, true));
+        set(app, "envRotation", &slider(ui, "Rotation Angle", view.env_rotation, 0.0..=360.0, None, 0, true));
         let images = ENVIRONMENTS.iter().map(|(id, label)| Entry::new((*id).to_string(), tr(label))).collect();
-        if let Some(id) = choice(ui, "Environment image", &view.environment, images, Some(view.environment.clone()), true) {
-            set(app, "environment", id);
-        }
+        set(app, "environment", &choice(ui, "Environment image", &view.environment, images, Some(view.environment.clone()), true));
     });
 }
 
@@ -270,21 +235,13 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
     section(ui, "view3d-renderer", tr("Renderer"), |ui| {
-        if let Some(samples) = slider(ui, "Samples per pixel side", view.samples as f32, 1.0..=View3d::MAX_SAMPLES as f32, None, 0, true) {
-            set(app, "samples", samples as u32);
-        }
-        if let Some(rays) = slider(ui, "Ambient occlusion rays", view.ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true) {
-            set(app, "ambientOcclusion", rays as u32);
-        }
-        if let Some(on) = checkbox(ui, "Shadows", view.shadows, true) {
-            set(app, "shadows", on);
-        }
-        if let Some(on) = checkbox(ui, "Transparency (alpha)", view.transparency, true) {
-            set(app, "transparency", on);
-        }
-        if let Some(on) = checkbox(ui, "Raise the mesh by the height output", view.displacement, true) {
-            set(app, "displacement", on);
-        }
+        let samples = slider(ui, "Samples per pixel side", view.samples as f32, 1.0..=View3d::MAX_SAMPLES as f32, None, 0, true);
+        set(app, "samples", &samples.map(|samples| samples as u32));
+        let rays = slider(ui, "Ambient occlusion rays", view.ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true);
+        set(app, "ambientOcclusion", &rays.map(|rays| rays as u32));
+        set(app, "shadows", &checkbox(ui, "Shadows", view.shadows, true));
+        set(app, "transparency", &checkbox(ui, "Transparency (alpha)", view.transparency, true));
+        set(app, "displacement", &checkbox(ui, "Raise the mesh by the height output", view.displacement, true));
     });
 
     section(ui, "view3d-preview", tr("Preview resolution"), |ui| crate::preview_resolution::show(app, ui));
@@ -294,41 +251,25 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
     let shaders = Shader::ALL.iter().map(|&shader| Entry::new(shader, tr(shader.label()))).collect();
-    if let Some(shader) = choice(ui, "Shader", &view.shader, shaders, None, true) {
-        set(app, "shader", shader.id());
-    }
+    set(app, "shader", &choice(ui, "Shader", &view.shader, shaders, None, true).map(|shader| shader.id()));
     if view.shader == Shader::MeshInfo {
         let shown = MeshInfo::ALL.iter().map(|&shown| Entry::new(shown, tr(shown.label()))).collect();
-        if let Some(shown) = choice(ui, "Shown on the mesh", &view.mesh_info, shown, None, true) {
-            set(app, "meshInfo", shown.id());
-        }
+        set(app, "meshInfo", &choice(ui, "Shown on the mesh", &view.mesh_info, shown, None, true).map(|shown| shown.id()));
     }
     if view.shader.shows_height() {
         let techniques = HeightTechnique::ALL.iter().map(|&technique| Entry::new(technique, tr(technique.label()))).collect();
-        if let Some(technique) = choice(ui, "Height technique", &view.technique, techniques, None, true) {
-            set(app, "technique", technique.id());
-        }
+        set(app, "technique", &choice(ui, "Height technique", &view.technique, techniques, None, true).map(|technique| technique.id()));
     }
-    if view.uses("geometryNormal")
-        && let Some(on) = checkbox(ui, "Flip normal map Y (DirectX)", view.normal_y_flip, true)
-    {
-        set(app, "normalYFlip", on);
+    if view.uses("geometryNormal") {
+        set(app, "normalYFlip", &checkbox(ui, "Flip normal map Y (DirectX)", view.normal_y_flip, true));
     }
 
     section(ui, "view3d-uvs", tr("UVs"), |ui| {
-        if let Some(tiling) = repeats(ui, "Tiling", view.tiling) {
-            set(app, "tiling", tiling);
-        }
-        if let Some(on) = checkbox(ui, "Enable physical size from graph", view.physical_size, true) {
-            set(app, "physicalSize", on);
-        }
+        set(app, "tiling", &repeats(ui, "Tiling", view.tiling));
+        set(app, "physicalSize", &checkbox(ui, "Enable physical size from graph", view.physical_size, true));
         let [across, down] = view.uv_scale;
-        if let Some(across_now) = repeats(ui, "UV scale U", across) {
-            set(app, "uvScale", json!([across_now, down]));
-        }
-        if let Some(down_now) = repeats(ui, "UV scale V", down) {
-            set(app, "uvScale", json!([across, down_now]));
-        }
+        send(app, &repeats(ui, "UV scale U", across), |across_now| json!({"uvScale": [across_now, down]}));
+        send(app, &repeats(ui, "UV scale V", down), |down_now| json!({"uvScale": [across, down_now]}));
     });
 
     // The assigned outputs, by usage: a parameter with one shows where its image comes from
@@ -348,15 +289,9 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 parameter_row(app, ui, &view, parameter, from_graph);
             }
             if name == "Height" {
-                if let Some(value) = slider(ui, "Height scale", view.height_scale, View3d::HEIGHT_SCALE, None, 3, true) {
-                    set(app, "heightScale", value);
-                }
-                if let Some(value) = slider(ui, "Height level", view.height_level, 0.0..=1.0, None, 2, true) {
-                    set(app, "heightLevel", value);
-                }
-                if let Some(value) = slider(ui, "Tessellation", view.tessellation, View3d::TESSELLATION, None, 0, true) {
-                    set(app, "tessellation", value);
-                }
+                set(app, "heightScale", &slider(ui, "Height scale", view.height_scale, View3d::HEIGHT_SCALE, None, 3, true));
+                set(app, "heightLevel", &slider(ui, "Height level", view.height_level, 0.0..=1.0, None, 2, true));
+                set(app, "tessellation", &slider(ui, "Tessellation", view.tessellation, View3d::TESSELLATION, None, 0, true));
             }
         });
     }
@@ -382,11 +317,11 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, paramet
     let value = view.value(parameter.id).unwrap_or_else(|| parameter.kind.default());
     let name = trf("Use {group} {label}", &[("group", &tr(parameter.group)), ("label", &tr(parameter.label))]);
 
-    let mut switched = enabled;
-    let mut changed = None;
+    let mut switched = EditEvents::default();
+    let mut changed = EditEvents::default();
     Row::new().show(ui, |ui, _| {
         Field::new(name.clone()).side(SideLabel::new().kind(LabelKind::Hidden)).show(ui, |ui, _| {
-            let _ = Checkbox::new(Bind::bound(&mut switched)).tooltip(tr("Use this parameter; off reads as if the material had none")).show(ui);
+            switched = Checkbox::new(Bind::given(enabled)).tooltip(tr("Use this parameter; off reads as if the material had none")).show(ui).events;
         });
         Stack::new().show(ui, |ui, _| {
             if !parameter.rendered {
@@ -402,16 +337,12 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, paramet
             }
         });
     });
-    if switched != enabled {
-        app.run("view.3d", json!({"channels": {parameter.id: switched}}));
-    }
-    if let Some(changed) = changed {
-        app.run("view.3d", json!({"material": {parameter.id: changed}}));
-    }
+    send(app, &switched, |on| json!({"channels": {parameter.id: on}}));
+    send(app, &changed, |value| json!({"material": {parameter.id: value}}));
 }
 
-/// The control of a material parameter. Returns its new value when it was changed
-fn parameter_control(ui: &mut Ui, parameter: &MaterialParameter, value: MaterialValue, enabled: bool) -> Option<MaterialValue> {
+/// The control of a material parameter, and its edits
+fn parameter_control(ui: &mut Ui, parameter: &MaterialParameter, value: MaterialValue, enabled: bool) -> EditEvents<MaterialValue> {
     match (parameter.kind, value) {
         (ParameterKind::Slider { min, max, .. }, MaterialValue::Number(number)) => {
             slider(ui, parameter.label, number, min..=max, None, 2, enabled).map(MaterialValue::Number)
@@ -421,6 +352,6 @@ fn parameter_control(ui: &mut Ui, parameter: &MaterialParameter, value: Material
         }
         (ParameterKind::Color { .. }, MaterialValue::Color(color)) => color_row(ui, parameter.label, color, enabled).map(MaterialValue::Color),
         (ParameterKind::Toggle { .. }, MaterialValue::Toggle(on)) => checkbox(ui, parameter.label, on, enabled).map(MaterialValue::Toggle),
-        _ => None,
+        _ => EditEvents::default(),
     }
 }
