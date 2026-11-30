@@ -196,6 +196,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let layer_bounds = || Some(if picked.is_positive() { doc_rect(picked) } else { list.extent });
     let mut navigation = NavigationOptions::default();
     navigation.wheel = WheelScheme::Zoom;
+    // An Alt drag pans as a middle drag does, as in production's graph views.
+    navigation.alt_drag_pans = true;
     navigation.pinch_zooms = true;
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
