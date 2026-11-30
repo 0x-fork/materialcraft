@@ -849,3 +849,73 @@ fn navigation_pins_can_be_selected_dragged_and_deleted() {
         assert!(frames.app.session.graph().unwrap().pins.is_empty());
     }
 }
+
+/// Guards where the graph's context menu opens (review pj2): the zoomed nodes draw on a sublayer of the graph's own
+/// layer, and a right click over a node or the empty canvas hangs the menu at the pointer, not under the graph.
+#[test]
+fn a_right_click_on_the_graph_opens_its_menu_at_the_pointer() {
+    let mut frames = Frames::new(new_session());
+    let node = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
+    let escape = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    for at in [frames.center(node), frames.center(node) + vec2(220.0, -20.0)] {
+        assert!(frames.app.graph.view.contains(at), "{at:?} lies on the graph");
+        frames.time += 1.0;
+        frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
+        for pressed in [true, false] {
+            frames.run(vec![Event::PointerButton { pos: at, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }], Modifiers::NONE);
+        }
+        frames.run(Vec::new(), Modifiers::NONE);
+        let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Add Comment");
+        let view = frames.app.graph.view;
+        assert!(row.top() < view.bottom(), "the menu row {row:?} hangs inside the graph {view:?}, not under it");
+        assert!((row.left() - at.x).abs() < 32.0 || (row.right() - at.x).abs() < 32.0, "the menu row {row:?} starts at the pointer {at:?}");
+        frames.run(vec![escape.clone()], Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+}
+
+/// Guards production's graph navigation (prod `graph_camera.rs`): a middle drag, over empty canvas or over a node, and
+/// an Alt drag pan the view without moving a node, and the wheel zooms about the pointer.
+#[test]
+fn middle_and_alt_drags_pan_and_the_wheel_zooms_at_the_pointer() {
+    let mut frames = Frames::new(new_session());
+    let node = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
+    let empty = frames.app.graph.view.left_bottom() + vec2(80.0, -80.0);
+    let gestures = [
+        (empty, PointerButton::Middle, Modifiers::NONE),
+        (frames.center(node), PointerButton::Middle, Modifiers::NONE),
+        (empty, PointerButton::Primary, Modifiers::ALT),
+    ];
+    for (from, button, modifiers) in gestures {
+        let (pos, before) = (frames.app.session.graph().unwrap().node(node).unwrap().pos, frames.center(node));
+        let to = from + vec2(90.0, -40.0);
+        frames.run(vec![Event::PointerMoved(from)], modifiers);
+        frames.run(vec![Event::PointerButton { pos: from, button, pressed: true, modifiers }], modifiers);
+        for step in 1..=6 {
+            frames.run(vec![Event::PointerMoved(from.lerp(to, step as f32 / 6.0))], modifiers);
+        }
+        frames.run(vec![Event::PointerButton { pos: to, button, pressed: false, modifiers }], modifiers);
+        frames.run(Vec::new(), Modifiers::NONE);
+        let moved = frames.center(node) - before;
+        assert!((moved - (to - from)).length() < 1.0, "{button:?} {modifiers:?} from {from:?} panned the node on screen by {moved:?}");
+        assert_eq!(frames.app.session.graph().unwrap().node(node).unwrap().pos, pos, "{button:?} {modifiers:?} moved the node");
+    }
+
+    let at = frames.center(node) + vec2(40.0, 30.0);
+    let (zoom, before) = (frames.app.ui.graph_camera.zoom, frames.center(node));
+    frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
+    frames.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 2.0), modifiers: Modifiers::NONE }], Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
+    assert!(frames.app.ui.graph_camera.zoom > zoom, "the wheel zooms in");
+    let (was, now) = (before - at, frames.center(node) - at);
+    assert!(
+        now.length() > was.length() && (now.normalized() - was.normalized()).length() < 0.01,
+        "the zoom holds the point under the pointer: {was:?} -> {now:?}"
+    );
+}
