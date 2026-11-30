@@ -887,10 +887,7 @@ fn middle_drags_pan_and_the_wheel_zooms_at_the_pointer() {
     frames.run(Vec::new(), Modifiers::NONE);
     frames.run(Vec::new(), Modifiers::NONE);
     let empty = frames.app.graph.view.left_bottom() + vec2(80.0, -80.0);
-    let gestures = [
-        (empty, PointerButton::Middle, Modifiers::NONE),
-        (frames.center(node), PointerButton::Middle, Modifiers::NONE),
-    ];
+    let gestures = [(empty, PointerButton::Middle, Modifiers::NONE), (frames.center(node), PointerButton::Middle, Modifiers::NONE)];
     for (from, button, modifiers) in gestures {
         let (pos, before) = (frames.app.session.graph().unwrap().node(node).unwrap().pos, frames.center(node));
         let to = from + vec2(90.0, -40.0);
