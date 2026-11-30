@@ -11,9 +11,9 @@ use craft_imaging::ui::{Curve as CurveShape, CurveChannel, CurveEditor, PointHan
 use craft_theme::Srgba;
 use craft_ui::buttons::Button;
 use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::Text;
-use craft_ui::form::{Field, SliderField, SliderFieldLayout};
+use craft_ui::form::{Field, SliderField};
 use craft_ui::pickers::Select;
 use craft_ui::text::TextField;
 use egui::Ui;
@@ -64,21 +64,18 @@ pub(super) fn from_picked(picked: &PickedColor) -> [f32; 3] {
     [srgb_to_linear(picked.color.r), srgb_to_linear(picked.color.g), srgb_to_linear(picked.color.b)]
 }
 
-/// `body`'s control named by `label`: in the row's own `Field` it is the control itself (`inline`), alone it gets a
-/// `Field` of its own.
-fn labelled<T>(ui: &mut Ui, inline: bool, label: &'static str, body: impl Fn(&mut Ui) -> EditEvents<T>) -> EditEvents<T> {
-    if inline { body(ui) } else { Field::new(label).show(ui, |ui, _| body(ui)).inner.unwrap_or_default() }
+/// `body`'s control in a `Field` labelled `label`, the control filling the value column.
+fn labelled<T>(ui: &mut Ui, label: &'static str, body: impl Fn(&mut Ui) -> EditEvents<T>) -> EditEvents<T> {
+    Field::new(label).show(ui, |ui, _| body(ui)).inner.unwrap_or_default()
 }
 
-/// A slider field over `range` showing `decimals` places, in the row's layout.
-fn slider<'a>(label: &str, value: f64, range: std::ops::RangeInclusive<f64>, decimals: usize, inline: bool) -> SliderField<'a> {
-    let field = SliderField::new(label.to_owned(), Bind::given(value), range).step(10f64.powi(-(decimals as i32))).typed_decimals(decimals);
-    if inline { field.layout(SliderFieldLayout::Inline) } else { field }
+/// A slider field over `range` showing `decimals` places: its caption and number over the track, as production's.
+fn slider<'a>(label: &str, value: f64, range: std::ops::RangeInclusive<f64>, decimals: usize) -> SliderField<'a> {
+    SliderField::new(label.to_owned(), Bind::given(value), range).step(10f64.powi(-(decimals as i32))).typed_decimals(decimals)
 }
 
-/// The literal editor inside a parameter control. `inline` is true when the row's `Field` names the control, false
-/// when the control carries its own caption.
-pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parameter: &ParameterDefinition, current: Value, inline: bool) {
+/// The literal editor of a parameter, with its own caption, as the parameter's row shows it.
+pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parameter: &ParameterDefinition, current: Value) {
     let label = tr(parameter.label);
     match current {
         Value::Float(value) => {
@@ -86,22 +83,20 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             let per_unit = if parameter.angle { 360.0 } else { 1.0 };
             let range = if parameter.angle { -360.0..=360.0 } else { f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value)) };
             let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
-            let events = slider(label, f64::from(value) * per_unit, range, decimals, inline).show(ui).edit.events;
+            let events = slider(label, f64::from(value) * per_unit, range, decimals).show(ui).edit.events;
             send(app, node, parameter, &events, |shown| json!((shown / per_unit) as f32));
         }
         Value::Int(integer) => {
             let range = f64::from(parameter.min).min(f64::from(integer))..=f64::from(parameter.max).max(f64::from(integer));
-            let events = slider(label, f64::from(integer), range, 0, inline).show(ui).edit.events;
+            let events = slider(label, f64::from(integer), range, 0).show(ui).edit.events;
             // Every event is sent, `Begin` included, so each gesture closes the previous undo step; an unchanged value is a no-op command.
             send(app, node, parameter, &events, |shown| json!(shown.round() as i32));
         }
         Value::Float2(value) => {
-            if !inline {
-                Text::new(label).show(ui);
-            }
+            Text::new(label).show(ui);
             for (index, axis) in ["X", "Y"].into_iter().enumerate() {
                 let range = f64::from(parameter.min.min(value[index]))..=f64::from(parameter.max.max(value[index]));
-                let events = slider(axis, f64::from(value[index]), range, 3, false).show(ui).edit.events;
+                let events = slider(axis, f64::from(value[index]), range, 3).show(ui).edit.events;
                 send(app, node, parameter, &events, |shown| {
                     let mut components = value;
                     components[index] = *shown as f32;
@@ -110,12 +105,10 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             }
         }
         Value::Int2(value) => {
-            if !inline {
-                Text::new(label).show(ui);
-            }
+            Text::new(label).show(ui);
             for (index, axis) in ["X", "Y"].into_iter().enumerate() {
                 let range = f64::from(parameter.min)..=f64::from(parameter.max);
-                let events = slider(axis, f64::from(value[index]), range, 0, false).show(ui).edit.events;
+                let events = slider(axis, f64::from(value[index]), range, 0).show(ui).edit.events;
                 send(app, node, parameter, &events, |shown| {
                     let mut components = value;
                     components[index] = shown.round() as i32;
@@ -128,14 +121,12 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             send(app, node, parameter, &events, |shown| json!(shown));
         }
         Value::Float3(_) | Value::Float4(_) | Value::Int3(_) | Value::Int4(_) => {
-            if !inline {
-                Text::new(label).show(ui);
-            }
+            Text::new(label).show(ui);
             let events = crate::value_editor::show(ui, &current);
             send(app, node, parameter, &events, |shown| serde_json::to_value(shown).unwrap_or_default());
         }
         Value::Color(color) => {
-            let events = labelled(ui, inline, label, |ui| ColorPopover::new(label, Bind::given(to_picked(color))).show(ui).events);
+            let events = labelled(ui, label, |ui| ColorPopover::new(label, Bind::given(to_picked(color))).show(ui).events);
             // The picker edits colour only; the parameter keeps its alpha.
             send(app, node, parameter, &events, |picked| {
                 let [r, g, b] = from_picked(picked);
@@ -144,20 +135,23 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
         }
         Value::Enum(selected) => {
             let entries: Vec<Entry<u32>> = parameter.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, tr(option))).collect();
-            let events = labelled(ui, inline, label, |ui| Select::new(label, Bind::given(selected), &entries).placeholder("?").show(ui).events);
+            let events =
+                labelled(ui, label, |ui| Select::new(label, Bind::given(selected), &entries).placeholder("?").sizing(Sizing::FillWidth).show(ui).events);
             send(app, node, parameter, &events, |shown| json!(shown));
         }
         Value::Text(text) if parameter.resource => {
             let entries: Vec<Entry<String>> =
                 app.session.pkg.resources.iter().map(|resource| Entry::new(resource.name.clone(), resource.name.clone())).collect();
-            let events = labelled(ui, inline, label, |ui| Select::new(label, Bind::given(text.clone()), &entries).placeholder(tr("(checker)")).show(ui).events);
+            let events = labelled(ui, label, |ui| {
+                Select::new(label, Bind::given(text.clone()), &entries).placeholder(tr("(checker)")).sizing(Sizing::FillWidth).show(ui).events
+            });
             send(app, node, parameter, &events, |shown| json!(shown));
             if Button::new(tr("Import bitmap...")).icon(IconId::new("image")).show(ui).clicked() {
                 crate::menus::invoke(app, ui.ctx(), "file.importBitmap");
             }
         }
         Value::Text(text) => {
-            let events = labelled(ui, inline, label, |ui| TextField::new(label, Bind::given(text.clone())).show(ui).events);
+            let events = labelled(ui, label, |ui| TextField::new(label, Bind::given(text.clone())).show(ui).events);
             send(app, node, parameter, &events, |shown| json!(shown));
         }
         Value::Curve(curve) => {
@@ -177,7 +171,7 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
                     .edit
                     .events
             };
-            let events = if inline { editor(ui) } else { Field::new(label).layout(FieldLayout::Above).show(ui, |ui, _| editor(ui)).inner.unwrap_or_default() };
+            let events = Field::new(label).layout(FieldLayout::Above).show(ui, |ui, _| editor(ui)).inner.unwrap_or_default();
             send(app, node, parameter, &events, |shown| {
                 serde_json::to_value(Value::Curve(with_saved_handles(&curve, shown.points().unwrap_or_default(), level))).unwrap_or_default()
             });
@@ -193,13 +187,20 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
                     })
                     .collect(),
             );
-            let events = GradientEditor::new(label, Bind::given(stops))
-                .rules(StopRules::new(StopRows::Combined))
-                .midpoints(false)
-                .opacity_midpoints(false)
-                .show(ui)
-                .edit
-                .events;
+            // Captioned above the bar, as production's.
+            let events = Field::new(label)
+                .layout(FieldLayout::Above)
+                .show(ui, |ui, _| {
+                    GradientEditor::new(label, Bind::given(stops.clone()))
+                        .rules(StopRules::new(StopRows::Combined))
+                        .midpoints(false)
+                        .opacity_midpoints(false)
+                        .show(ui)
+                        .edit
+                        .events
+                })
+                .inner
+                .unwrap_or_default();
             send(app, node, parameter, &events, |shown| {
                 let keys = shown
                     .color
@@ -217,9 +218,7 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             Text::new(format!("{}: {} nodes", label, graph.nodes.len())).show(ui);
         }
         Value::Function(function) => {
-            if !inline {
-                Text::new(label).show(ui);
-            }
+            Text::new(label).show(ui);
             super::function_card::show(app, ui, node, parameter.id, &function);
         }
     }

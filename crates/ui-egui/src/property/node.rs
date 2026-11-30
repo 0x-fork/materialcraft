@@ -8,7 +8,7 @@ use craft_ui::choice::{Checkbox, Swatch, SwatchShape};
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::{Shade, Text};
 use craft_ui::form::SliderField;
-use craft_ui::layout_components::Row;
+use craft_ui::layout_components::{Row, Stack};
 use craft_ui::notices::Notice;
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::Env;
@@ -81,9 +81,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
                 && descriptor.supports_function
             {
-                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui| param_row(app, ui, node.id, parameter, current.clone(), true));
+                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui| param_row(app, ui, node.id, parameter, current.clone()));
             } else {
-                param_row(app, ui, node.id, parameter, current, false);
+                param_row(app, ui, node.id, parameter, current);
             }
         }
     });
@@ -126,7 +126,8 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
                     max: descriptor.max,
                     options: descriptor.options,
                 };
-                let _ = Row::new().enabled(editable).show(ui, |ui, _| {
+                // A stack, so the control fills the panel's width as production's does; a row would give it its content's.
+                let _ = Stack::new().fill_width().enabled(editable).show(ui, |ui, _| {
                     input_editor(app, ui, &input, &value, |app, events| {
                         let _ =
                             edit_commit::send(app, events, "graph.node.base", |value| json!({"id": node.id, "param": parameter.identifier(), "value": value}));
@@ -239,6 +240,46 @@ mod tests {
 
         assert!(shown.iter().any(|value| value == "Stretch"), "the Pixel ratio select shows its default: {shown:?}");
         assert!(!shown.iter().any(|value| value == "Square"), "no select shows another parameter's value: {shown:?}");
+    }
+
+    /// Guards production's row layout: a parameter row's caption shows once (its row names it without a label of its
+    /// own), every vector slider starts at the panel's edge whatever its caption's width, and a base enum's select
+    /// fills the panel's width.
+    #[test]
+    fn parameter_rows_show_one_caption_and_line_up() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        for (id, label) in [("gap", "Gap"), ("middle", "Middle size")] {
+            let input = json!({"id": id, "label": label, "default": {"t": "float2", "v": [0.5, 0.5]}, "editor": "slider"});
+            app.run("graph.exposed.add", input).unwrap();
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let width = 420.0;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(width, 1400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    base_params(app, ui, &node);
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+
+        for label in ["Gap", "Middle size", "Output format"] {
+            let shown = harness.get_all(By::new().label(label)).filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Label).count();
+            assert_eq!(shown, 1, "{label} shows one caption");
+        }
+        let starts: Vec<f32> = harness.get_all(By::new().role(egui::accesskit::Role::Slider).label("X")).map(|slider| slider.rect().left()).collect();
+        assert!(starts.len() >= 2 && starts.iter().all(|start| (start - starts[0]).abs() < 0.5), "the vector sliders start in one column: {starts:?}");
+        let select = harness.get_all(By::new().role(egui::accesskit::Role::ComboBox)).map(|select| select.rect().width()).fold(0.0, f32::max);
+        assert!(select > width / 2.0, "a base enum's select fills the panel: {select}");
     }
 
     #[test]

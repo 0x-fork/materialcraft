@@ -4,7 +4,7 @@
 use crate::{MaterialCraftApp, i18n::tr, i18n::trf};
 use craft_behavior::IconId;
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Trigger};
 use craft_ui::display::{Icon, Text};
 use craft_ui::form::Field;
 use craft_ui::layout_components::Row;
@@ -119,10 +119,11 @@ fn actions(
     rows
 }
 
-/// One parameter's row: a `Field` labelled by the parameter, whose body is `literal`'s control (the label in the
-/// accent tone while the parameter is driven, nothing for an undriven base parameter) and whose end holds the
-/// actions menu, "Edit function" while driven and, for a base parameter, the inheritance menu. Returns whether the
-/// parameter is driven.
+/// One parameter's row, as production's: a `Field` named by the parameter whose label is hidden, since its body shows
+/// the one caption: `literal`'s control with its own caption, or the label alone (in the accent tone while the
+/// parameter is driven) for a driven or a base parameter, whose control follows the row. The end holds the actions
+/// menu, "Edit function" while driven and, for a base parameter, the inheritance menu. Returns whether the parameter
+/// is driven.
 ///
 /// `literal` runs in every pass of the body, measuring runs included, so the row is measured with its control.
 pub(super) fn row(
@@ -161,6 +162,7 @@ pub(super) fn row(
     let actions_name = format!("{}: {}", tr("Parameter actions"), descriptor.label);
     ui.push_id((node.id, base.is_some(), &descriptor.id), |ui| {
         Field::new(label.clone())
+            .side(SideLabel::new().kind(LabelKind::Hidden))
             .trailing(|ui, _| {
                 if let Some(parameter) = base {
                     let held = inheritance_request.then_some(&mut inheritance_menu_open);
@@ -185,7 +187,9 @@ pub(super) fn row(
             .show(ui, |ui, _| {
                 if driven {
                     Text::new(label.clone()).tone(craft_theme::variant::Tone::Accent).show(ui);
-                } else if base.is_none() {
+                } else if base.is_some() {
+                    Text::new(label.clone()).show(ui);
+                } else {
                     literal(app, ui);
                 }
             });

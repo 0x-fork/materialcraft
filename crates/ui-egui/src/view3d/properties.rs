@@ -9,7 +9,7 @@ use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::Srgba;
 use craft_ui::buttons::{Button, IconButton};
 use craft_ui::choice::{Checkbox, Segmented, SegmentedLayout};
-use craft_ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel};
+use craft_ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
 use craft_ui::display::{Icon, Shade, Text};
 use craft_ui::form::{Field, SliderField};
 use craft_ui::layout_components::{Row, Stack};
@@ -319,11 +319,12 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, paramet
 
     let mut switched = EditEvents::default();
     let mut changed = EditEvents::default();
+    // Production's row: the check box at the start, the control filling the rest.
     Row::new().show(ui, |ui, _| {
-        Field::new(name.clone()).side(SideLabel::new().kind(LabelKind::Hidden)).show(ui, |ui, _| {
+        Field::new(name.clone()).side(SideLabel::new().kind(LabelKind::Hidden)).sizing(Sizing::Content).show(ui, |ui, _| {
             switched = Checkbox::new(Bind::given(enabled)).tooltip(tr("Use this parameter; off reads as if the material had none")).show(ui).events;
         });
-        Stack::new().show(ui, |ui, _| {
+        Stack::new().fill_width().show(ui, |ui, _| {
             if !parameter.rendered {
                 let _ = Text::new(tr("Stored with the state; this renderer does not show it")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
             }

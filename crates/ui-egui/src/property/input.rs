@@ -29,7 +29,7 @@ pub(super) fn input_editor(
     send: impl FnOnce(&mut crate::MaterialCraftApp, &EditEvents<Value>),
 ) {
     let label = Label::from(if exposed.label.is_empty() { exposed.id.clone() } else { exposed.label.clone() });
-    let stack = Stack::new().id_salt(exposed.id.as_str());
+    let stack = Stack::new().id_salt(exposed.id.as_str()).fill_width();
     let stack = if exposed.description.is_empty() { stack } else { stack.tooltip(exposed.description.clone()) };
     let events = stack.show(ui, |ui, _| edit(ui, exposed, current, &label)).inner.unwrap_or_default();
     if !events.is_empty() {
