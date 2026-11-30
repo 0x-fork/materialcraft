@@ -1,6 +1,7 @@
 //! One integration-test executable avoids linking the same dependencies for every feature.
 //! Keep snapshot.rs standalone; language_switching.rs needs process isolation for global locale state.
-//! resize.rs isolates its bounded render wait from unrelated tests sharing the global Rayon pool.
+//! resize.rs and normal_maps.rs isolate their bounded render waits from unrelated tests sharing
+//! the global Rayon pool.
 
 mod canvas_focus;
 mod clipboard_shortcuts;
@@ -11,7 +12,6 @@ mod interface_scale;
 mod menu_bar;
 mod new_graph_dialog;
 mod node_look;
-mod normal_maps;
 mod numeric_input;
 mod preferences_window;
 mod preview_resolution;
