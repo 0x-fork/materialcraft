@@ -213,7 +213,7 @@ mod tests {
     use super::*;
     use egui_kittest::{
         Harness,
-        kittest::{By, Queryable},
+        kittest::{By, NodeT as _, Queryable},
     };
     use materialcraft_engine::core::NodeId;
 

@@ -910,7 +910,16 @@ fn middle_and_alt_drags_pan_and_the_wheel_zooms_at_the_pointer() {
     let at = frames.center(node) + vec2(40.0, 30.0);
     let (zoom, before) = (frames.app.ui.graph_camera.zoom, frames.center(node));
     frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
-    frames.run(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 2.0), modifiers: Modifiers::NONE }], Modifiers::NONE);
+    frames.run(
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, 2.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        }],
+        Modifiers::NONE,
+    );
     frames.run(Vec::new(), Modifiers::NONE);
     assert!(frames.app.ui.graph_camera.zoom > zoom, "the wheel zooms in");
     let (was, now) = (before - at, frames.center(node) - at);
