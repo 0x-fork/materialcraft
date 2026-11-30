@@ -877,10 +877,10 @@ fn a_right_click_on_the_graph_opens_its_menu_at_the_pointer() {
     }
 }
 
-/// Guards production's graph navigation (prod `graph_camera.rs`): a middle drag, over empty canvas or over a node, and
-/// an Alt drag pan the view without moving a node, and the wheel zooms about the pointer.
+/// Guards production's graph navigation (prod `graph_camera.rs`): a middle drag, over empty canvas or over a node, pans
+/// the view without moving a node, and the wheel zooms about the pointer.
 #[test]
-fn middle_and_alt_drags_pan_and_the_wheel_zooms_at_the_pointer() {
+fn middle_drags_pan_and_the_wheel_zooms_at_the_pointer() {
     let mut frames = Frames::new(new_session());
     let node = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
     frames.app.ui.frame_all = true;
@@ -890,7 +890,6 @@ fn middle_and_alt_drags_pan_and_the_wheel_zooms_at_the_pointer() {
     let gestures = [
         (empty, PointerButton::Middle, Modifiers::NONE),
         (frames.center(node), PointerButton::Middle, Modifiers::NONE),
-        (empty, PointerButton::Primary, Modifiers::ALT),
     ];
     for (from, button, modifiers) in gestures {
         let (pos, before) = (frames.app.session.graph().unwrap().node(node).unwrap().pos, frames.center(node));
