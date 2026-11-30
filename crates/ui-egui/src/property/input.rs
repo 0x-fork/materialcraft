@@ -7,7 +7,7 @@ use craft_color_ui::ui::ColorPopover;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::Text;
-use craft_ui::form::{Field, SliderField, SliderFieldLayout};
+use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::Stack;
 use craft_ui::pickers::Select;
 use craft_ui::runtime::env::Label;
@@ -101,7 +101,8 @@ fn ranges(exposed: &ExposedParameter, value: f64) -> (RangeInclusive<f64>, Optio
 // No `typed_decimals`: it stops typed values snapping to the step, and the step is the grid typed values land on.
 fn slider<'a>(exposed: &ExposedParameter, name: &str, value: f64) -> SliderField<'a> {
     let (track, typed) = ranges(exposed, value);
-    let field = SliderField::new(name.to_owned(), Bind::given(value), track).step(f64::from(exposed.step()));
+    // The field shows the step's decimals, zeros included ("1.0" for a step of 0.1), as 0.4.1's sliders did.
+    let field = SliderField::new(name.to_owned(), Bind::given(value), track).step(f64::from(exposed.step())).field_decimals(FieldDecimals::Step);
     match typed {
         Some(typed) => field.typed_range(typed),
         None => field,

@@ -162,9 +162,13 @@ fn quick_nodes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
         let label: &'static str = materialcraft_engine::nodes::find(def).map_or(def, |definition| definition.label);
         (def, label, Some(icon))
     });
-    let function = crate::function::library::QUICK.iter().flat_map(|group| group.iter().copied()).map(|(operation, _): (&'static str, &'static str)| {
+    let function = crate::function::library::QUICK.iter().flat_map(|group| group.iter().copied()).map(|(operation, face)| {
         let label: &'static str = materialcraft_engine::nodes::function::definition(operation).map_or(operation, |definition| definition.label);
-        (operation, label, None)
+        let icon = match face {
+            crate::function::library::QuickFace::Icon(icon) => Some(icon),
+            crate::function::library::QuickFace::Text(_) => None,
+        };
+        (operation, label, icon)
     });
     let mut seen = BTreeSet::new();
     atomic.chain(function).filter(|(def, _, _)| seen.insert(*def)).collect()
@@ -471,6 +475,11 @@ pub(crate) fn menu_bar(app: &MaterialCraftApp, modality: Modality, bar: &mut Tra
     let rows: Vec<craft_menu::Row> = CATALOG.iter().map(crate::menu_item::Row::to_craft).collect();
     let tops: Vec<&str> = TOP.iter().map(|top| tr(top)).collect();
     let mut wanted = craft_menu::from_items(&tops, &rows);
+    // File > Exit runs the framework's Quit, which holds Ctrl+Q, so the row shows the chord as 0.4.1's did; the
+    // control channel's `ui.quit` closes the window the same way.
+    for menu in &mut wanted.menus {
+        quit_row(&mut menu.children);
+    }
     #[cfg(not(target_arch = "wasm32"))]
     recent(app, modality, &mut wanted);
     #[cfg(target_arch = "wasm32")]
@@ -478,6 +487,17 @@ pub(crate) fn menu_bar(app: &MaterialCraftApp, modality: Modality, bar: &mut Tra
 
     if **bar != wanted {
         bar.edit(|held| *held = wanted);
+    }
+}
+
+/// Points the `ui.quit` row among `nodes` at the framework's Quit command.
+fn quit_row(nodes: &mut [Node]) {
+    for node in nodes {
+        match node {
+            Node::Item(item) if item.command.id == "ui.quit" => item.command = craft_ui::runtime::commands::QuitCommand::Quit.into(),
+            Node::Submenu { children, .. } => quit_row(children),
+            _ => {}
+        }
     }
 }
 

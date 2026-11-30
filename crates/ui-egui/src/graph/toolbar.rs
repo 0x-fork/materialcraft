@@ -2,7 +2,7 @@ use crate::MaterialCraftApp;
 use craft_behavior::IconId;
 use craft_theme::ControlSize;
 use craft_ui::{
-    bars::{Bar, BarItem, BarItems, BarKind, BreadcrumbBar},
+    bars::{Bar, BarItem, BarItems, BarKind, BreadcrumbBar, ItemDisplay},
     buttons::{IconButton, ToggleButton},
     contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _},
     display::{Shade, Text},
@@ -48,7 +48,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         let groups = if function { function_items(app) } else { atomic_items() };
         Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Sm).show(ui, |ui, _| {
             let items = groups.iter().enumerate().flat_map(|(section, group)| {
-                group.iter().map(move |def| BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16))
+                group.iter().map(move |(def, text)| {
+                    let item = BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16);
+                    match text {
+                        Some(text) => item.display(ItemDisplay::Text).painted(*text),
+                        None => item,
+                    }
+                })
             });
             BarItems::new(items.collect()).show(ui);
         });
@@ -108,16 +114,20 @@ fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     });
 }
 
-fn atomic_items() -> Vec<Vec<&'static str>> {
-    ATOMIC_QUICK.iter().map(|group| group.iter().map(|(def, _)| *def).collect()).collect()
+/// A quick node's toolbar item: its node, and the short text its button paints where it shows no icon.
+type QuickItem = (&'static str, Option<&'static str>);
+
+fn atomic_items() -> Vec<Vec<QuickItem>> {
+    ATOMIC_QUICK.iter().map(|group| group.iter().map(|(def, _)| (*def, None)).collect()).collect()
 }
 
-fn function_items(app: &MaterialCraftApp) -> Vec<Vec<&'static str>> {
+fn function_items(app: &MaterialCraftApp) -> Vec<Vec<QuickItem>> {
+    use crate::function::library::QuickFace;
     let available = crate::function::library::available_operations(app);
-    crate::function::library::QUICK
-        .iter()
-        .map(|group| group.iter().filter_map(|(operation, _)| available.contains(operation).then_some(*operation)).collect())
-        .collect()
+    let item = |(operation, face): &(&'static str, QuickFace)| {
+        available.contains(operation).then_some((*operation, if let QuickFace::Text(text) = face { Some(*text) } else { None }))
+    };
+    crate::function::library::QUICK.iter().map(|group| group.iter().filter_map(item).collect()).collect()
 }
 
 fn annotation_frame(app: &MaterialCraftApp, selection: &[u64]) -> serde_json::Value {

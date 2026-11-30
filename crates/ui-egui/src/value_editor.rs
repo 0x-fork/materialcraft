@@ -135,6 +135,14 @@ fn numbers(ui: &mut Ui, value: &Value, stacked: bool) -> EditEvents<Value> {
 /// numbers, steps by 1 and scrubs a tenth per point.
 fn number_field(ui: &mut Ui, caption: &'static str, number: f64, integer: bool) -> EditEvents<Option<f64>> {
     let field = NumberField::new(caption, Bind::given(Some(number)));
-    let field = if integer { field.scrub_step(0.1).fixed_decimals(0).commit_decimals(0) } else { field.step(0.01).max_decimals(3) };
+    // At least two decimals and at most three ("0.00", "0.125"), as 0.4.1's fields showed.
+    let two = ((number * 100.0).round() - number * 100.0).abs() < 1e-9;
+    let field = if integer {
+        field.scrub_step(0.1).fixed_decimals(0).commit_decimals(0)
+    } else if two {
+        field.step(0.01).fixed_decimals(2)
+    } else {
+        field.step(0.01).max_decimals(3)
+    };
     field.show(ui).edit.events
 }

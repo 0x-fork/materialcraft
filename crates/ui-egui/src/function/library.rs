@@ -11,25 +11,32 @@ pub(crate) fn add(app: &mut MaterialCraftApp, entry: &FunctionLibraryDrag) {
     }
 }
 
-/// The common function nodes on the canvas toolbar, in groups: (operation, what the button shows).
-/// Icons where one fits, short text where the node is a value or an operator
-pub(crate) const QUICK: &[&[(&str, &str)]] = &[
-    &[("const_float1", "F1"), ("const_float2", "F2"), ("const_float3", "F3"), ("const_float4", "F4"), ("const_int1", "I1"), ("const_bool", "B")],
-    &[("get_float1", "$1"), ("get_float2", "$2"), ("get_float3", "$3"), ("get_float4", "$4")],
-    &[("vector2", "V2"), ("vector3", "V3"), ("vector4", "V4"), ("swizzle1", egui_phosphor::regular::SHUFFLE)],
-    &[("add", "+"), ("sub", "\u{2212}"), ("mul", "\u{d7}"), ("div", "\u{f7}"), ("mulscalar", "k\u{d7}"), ("dot", "\u{b7}")],
+/// What a quick function node's toolbar button shows: short text (a value's "F1", an operator's "+") or an icon.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum QuickFace {
+    Text(&'static str),
+    Icon(&'static str),
+}
+
+use QuickFace::{Icon, Text};
+
+/// The common function nodes on the canvas toolbar, in groups: (operation, what the button shows), as 0.4.1's: icons
+/// where one fits, short text where the node is a value or an operator.
+pub(crate) const QUICK: &[&[(&str, QuickFace)]] = &[
     &[
-        ("lerp", egui_phosphor::regular::SLIDERS_HORIZONTAL),
-        ("min", egui_phosphor::regular::ARROW_LINE_DOWN),
-        ("max", egui_phosphor::regular::ARROW_LINE_UP),
-        ("abs", "|x|"),
+        ("const_float1", Text("F1")),
+        ("const_float2", Text("F2")),
+        ("const_float3", Text("F3")),
+        ("const_float4", Text("F4")),
+        ("const_int1", Text("I1")),
+        ("const_bool", Text("B")),
     ],
-    &[("ifelse", egui_phosphor::regular::GIT_BRANCH), ("sequence", egui_phosphor::regular::LIST_NUMBERS)],
-    &[
-        ("samplecol", egui_phosphor::regular::EYEDROPPER_SAMPLE),
-        ("samplelum", egui_phosphor::regular::EYEDROPPER),
-        ("passthrough", egui_phosphor::regular::DOT_OUTLINE),
-    ],
+    &[("get_float1", Text("$1")), ("get_float2", Text("$2")), ("get_float3", Text("$3")), ("get_float4", Text("$4"))],
+    &[("vector2", Text("V2")), ("vector3", Text("V3")), ("vector4", Text("V4")), ("swizzle1", Icon("shuffle"))],
+    &[("add", Text("+")), ("sub", Text("\u{2212}")), ("mul", Text("\u{d7}")), ("div", Text("\u{f7}")), ("mulscalar", Text("k\u{d7}")), ("dot", Text("\u{b7}"))],
+    &[("lerp", Icon("adjustments")), ("min", Icon("arrow_down")), ("max", Icon("arrow_up")), ("abs", Text("|x|"))],
+    &[("ifelse", Icon("split")), ("sequence", Icon("list_numbered"))],
+    &[("samplecol", Icon("eyedropper")), ("samplelum", Icon("sampler")), ("passthrough", Icon("dot-outline"))],
 ];
 
 /// Add `operation` right of the one selected node, wired from it when the new node has an input;

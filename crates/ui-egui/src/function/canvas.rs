@@ -208,7 +208,11 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                         let response = nodes.show_items(ui, &source, &mut |key, _| Node::new(*key, kinds[key.0 as usize]));
                         // In the picture slot, under the nodes.
                         let step = f64::from(materialcraft_engine::graph_grid::GRID_SPACING);
-                        let _ = CanvasGrid::new(crate::i18n::tr("Grid")).spacing(DocVec::new(step, step)).picture().show_at(ui, body.rect);
+                        let _ = CanvasGrid::new(crate::i18n::tr("Grid"))
+                            .spacing(DocVec::new(step, step))
+                            .color(crate::graph::canvas::grid_ink(ui))
+                            .picture()
+                            .show_at(ui, body.rect);
                         Some((response, space.view))
                     })
             },

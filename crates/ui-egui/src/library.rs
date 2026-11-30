@@ -25,7 +25,7 @@ use craft_ui::primitives::{ContentPainterCx, IconSpec, Priority, TextureState, T
 use craft_ui::runtime::env::Env;
 use craft_ui::style::{DataColor, StyleCx, TokenGroup, rgba_color};
 use craft_ui::text::TextField;
-use craft_ui::tile_grid::{BadgeKind, BadgeSlot, Tile, TileBadge, TileGrid, TileMark, TileStatus};
+use craft_ui::tile_grid::{BadgeKind, BadgeSlot, Tile, TileBadge, TileGrid, TileStatus};
 use egui::{Rect, Response, Ui, vec2};
 use materialcraft_engine::node_library::CATEGORIES;
 use materialcraft_engine::{LibraryCanvas, LibraryEntry, LibraryItem};
@@ -171,7 +171,7 @@ pub(crate) fn entries(app: &mut MaterialCraftApp) -> Arc<Vec<LibraryEntry>> {
 /// The grid of library tiles, before its entries and events: large thumbnails (the app's own `size.thumb.lg`), so a
 /// column of tiles stands beside the tree in a docked panel.
 fn tile_grid<'a>() -> TileGrid<'a, String> {
-    TileGrid::<String>::new(tr("Library entries")).thumb_size(ThumbSize::Large)
+    TileGrid::<String>::new(tr("Library entries")).thumb_size(ThumbSize::Large).name_lines(2)
 }
 
 /// The room the library's panes need: the tree one control wide, the tiles one tile column.
@@ -657,8 +657,9 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 if !target.takes(entry) {
                     tile = tile.dimmed();
                 }
+                // A favourite's star sits in the picture's top end corner, as in 0.4.1
                 if favorites.contains(&entry.id) {
-                    tile = tile.mark(TileMark::new(IconId::new("star"), tr("Favorite")));
+                    tile = tile.badge(TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("star")), Tone::Neutral, Some(tr("Favorite").into())));
                 }
                 if entry.missing.is_some() {
                     tile = tile.badge(TileBadge::new(

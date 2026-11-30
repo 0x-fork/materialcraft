@@ -222,13 +222,10 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     .view(Bind::given(given))
                     .show(ui, |ui, body| {
                         let space = canvas_space(&body.env)?;
-                        let ctx = ui.ctx().clone();
-                        let env = Env::of(ui);
-                        let grid_ink = StyleCx::of_env(&ctx, &env).token_group::<NodeColors>().grid();
                         let _ = CanvasGrid::new(tr("Grid"))
                             .spacing(DocVec::new(GRID_STEP, GRID_STEP))
                             .subdivisions(GRID_SUBDIVISIONS)
-                            .color(DataColor::new(rgba_color(grid_ink)))
+                            .color(grid_ink(ui))
                             .picture()
                             .show_at(ui, body.rect);
                         let mut graph = NodeGraph::new(&list.positions, &kinds, &list.wires)
@@ -326,4 +323,10 @@ fn footer(app: &MaterialCraftApp, ui: &mut Ui, rect: Rect) {
         let text = format!("{} {placeholders} {}", icon::WARNING, tr("missing node(s), see the Console"));
         Text::new(text).role(TypeRole::Caption).tone(Tone::Warn).show(&mut corner);
     }
+}
+
+/// The graph editors' grid ink: the node colours' faint grid, so every editor's canvas grid reads as 0.4.1's.
+pub(crate) fn grid_ink(ui: &Ui) -> DataColor {
+    let env = Env::of(ui);
+    DataColor::new(rgba_color(StyleCx::of_env(ui.ctx(), &env).token_group::<NodeColors>().grid()))
 }
