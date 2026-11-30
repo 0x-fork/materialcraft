@@ -168,8 +168,18 @@ fn a_file_dropped_behind_a_prompt_does_not_reach_the_package() {
     assert_eq!(harness.state().session.graph().unwrap().nodes.len(), nodes, "the drop behind the prompt is refused");
 
     harness.state_mut().unsaved = None;
-    harness.run_steps(2);
-    assert_eq!(harness.state().session.graph().unwrap().nodes.len(), nodes, "the refused drop stays refused once the prompt is answered");
+    // Which pass a late node arrives in, and what it is: this fails on the Windows runner only.
+    let mut seen = Vec::new();
+    for pass in 0..2 {
+        harness.step();
+        let graph = harness.state().session.graph().unwrap();
+        seen.push((pass, graph.nodes.iter().map(|node| node.def.clone()).collect::<Vec<_>>()));
+    }
+    assert_eq!(
+        harness.state().session.graph().unwrap().nodes.len(),
+        nodes,
+        "the refused drop stays refused once the prompt is answered; nodes by pass: {seen:?}"
+    );
     drop(&mut harness);
     assert_eq!(harness.state().session.graph().unwrap().nodes.len(), nodes + 1, "the drop works once the prompt is answered");
 }

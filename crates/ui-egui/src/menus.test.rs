@@ -205,9 +205,11 @@ fn a_shortcut_needs_exactly_its_modifiers() {
 
     // Escape cancels a cook only while one runs
     let mut harness = harness_of(sample_app());
+    // The board is filled in during the pass, before a cook that ends in it reports idle: wait for a pass that starts idle
     let idle = (0..600).any(|_| {
+        let was_idle = !harness.state().cooker.busy();
         harness.step();
-        !harness.state().cooker.busy()
+        was_idle && !harness.state().cooker.busy()
     });
     assert!(idle, "the opening cook ends");
     assert!(!board_enabled(&harness, "ui.cook.cancel"), "with no cook, Escape is left to the focused component");
