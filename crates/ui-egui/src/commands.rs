@@ -262,10 +262,13 @@ struct Now {
     graph: bool,
     selected: usize,
     available: Vec<&'static str>,
+    /// Whether the pointer is over the open graph editor's canvas: Tab opens the node search only there, and walks
+    /// the focus on elsewhere, as main's canvas did.
+    over_canvas: bool,
 }
 
 impl Now {
-    fn of(app: &MaterialCraftApp) -> Now {
+    fn of(app: &MaterialCraftApp, ctx: &egui::Context) -> Now {
         let selected = if let Some(editor) = &app.function_editor {
             editor.selection.len()
         } else if crate::pattern::active(app) {
@@ -273,7 +276,14 @@ impl Now {
         } else {
             app.session.selection.len()
         };
-        Now { editor: EditorTarget::resolve(app), graph: app.session.graph().is_ok(), selected, available: crate::function::library::available_operations(app) }
+        let over_canvas = ctx.input(|input| input.pointer.hover_pos()).is_some_and(|pointer| app.graph.view.contains(pointer));
+        Now {
+            editor: EditorTarget::resolve(app),
+            graph: app.session.graph().is_ok(),
+            selected,
+            available: crate::function::library::available_operations(app),
+            over_canvas,
+        }
     }
 }
 
@@ -299,7 +309,9 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
 
     let param = |name: &str| command.params.get(name).and_then(Value::as_str);
     match id {
-        "ui.graph.nodeSearch" if param("via").is_some() => app.ui.prefs.tab_opens_node_search && menus::enabled_with(app, id, &command.params),
+        "ui.graph.nodeSearch" if param("via").is_some() => {
+            now.over_canvas && app.ui.prefs.tab_opens_node_search && menus::enabled_with(app, id, &command.params)
+        }
         "graph.align" if param("mode").is_some() => now.selected > 1,
         "ui.graph.quickAdd" => {
             let Some(node) = param("def") else { return false };
@@ -355,7 +367,7 @@ fn checked(app: &MaterialCraftApp, id: &str) -> Option<bool> {
 /// its revision moves only on a change and the rows of a row no longer selected go then.
 pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tracked<CommandStates>) {
     let modality = Modality::capture(app, ctx);
-    let now = Now::of(app);
+    let now = Now::of(app, ctx);
     let explorer = app.ui.explorer.selected.as_ref().map_or_else(Vec::new, crate::explorer::row_commands);
     let wanted: Vec<(CommandRef, CommandState)> = app
         .catalog
@@ -409,7 +421,12 @@ pub(crate) fn run_fired(app: &mut MaterialCraftApp, ctx: &egui::Context, fired: 
 /// Runs one command by reference, unless a dialog or prompt blocks it: a node key adds its entry at the pointer, a
 /// view command goes to its view, and every other id to the app's UI actions or the engine command of that id.
 pub(crate) fn run(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &CommandRef) {
-    let id = command.id.as_str();
+    // The framework's own Select All (its edit library's Cmd+A, fired where a focused canvas lists no edits) is the
+    // app's edit.selectAll; its other edit ids are the app's already.
+    let id = match command.id.as_str() {
+        "edit.select_all" => "edit.selectAll",
+        id => id,
+    };
     if !Modality::capture(app, ctx).allows(id) {
         return;
     }

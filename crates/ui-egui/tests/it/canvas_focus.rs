@@ -154,3 +154,42 @@ fn ctrl_q_quits_from_a_text_field() {
     let held = materialcraft_ui_egui::unsaved::held(harness.state()).map(|held| format!("{held:?}"));
     assert_eq!(held.as_deref(), Some("Quit"), "Ctrl+Q in a text field asks to quit");
 }
+
+/// With nothing focused, the canvas under the pointer takes the keyboard; Tab there opens the node search, and
+/// closing it gives the keyboard back (main's trial).
+#[test]
+fn tab_with_the_pointer_over_the_canvas_opens_the_search() {
+    let mut harness = harness(materialcraft_engine::new_session());
+    let pos = harness.state().graph.view.center();
+    harness.hover_at(pos);
+    harness.run_steps(2);
+    if let Some(id) = focused(&harness) {
+        harness.ctx.memory_mut(|memory| memory.surrender_focus(id));
+    }
+    harness.run_steps(2);
+    assert!(graph_focused(&harness), "with nothing focused, the canvas under the pointer takes the keyboard");
+    press(&mut harness, egui::Modifiers::NONE, Key::Tab);
+    assert!(search_open(&harness), "Tab opens the search");
+    press(&mut harness, egui::Modifiers::NONE, Key::Escape);
+    assert!(!search_open(&harness));
+    assert!(graph_focused(&harness), "closing it gives the keyboard back");
+}
+
+/// A letter typed in the canvas's context menu filters it, and Enter adds the node it picks (main's trial).
+#[test]
+fn enter_in_the_canvas_menu_adds_the_node_its_letter_filters() {
+    let mut harness = harness(materialcraft_engine::new_session());
+    let pos = harness.state().graph.view.center();
+    harness.hover_at(pos);
+    harness.run_steps(2);
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+    }
+    harness.run_steps(3);
+    harness.get_by_label("Add node").hover();
+    harness.run_steps(3);
+    press(&mut harness, egui::Modifiers::NONE, Key::L);
+    press(&mut harness, egui::Modifiers::NONE, Key::Enter);
+    assert_eq!(harness.state().session.graph().unwrap().nodes.len(), 1, "Enter added the node");
+    assert!(harness.query_by_label("Add node").is_none(), "and the menu closes");
+}
