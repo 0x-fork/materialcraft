@@ -112,12 +112,11 @@ fn escape_releases_the_keyboard_from_the_stops_after_the_canvas() {
 #[test]
 fn a_press_in_the_canvas_takes_the_keyboard_from_a_toolbar_button() {
     let mut harness = harness(materialcraft_engine::new_session());
-    let new_graph = harness
+    harness
         .query_all(By::new().role(Role::Button))
         .find(|button| button.accesskit_node().label().is_some_and(|label| label.starts_with("New graph")))
-        .map(|button| button.id());
-    let Some(new_graph) = new_graph else { panic!("the main toolbar has a New graph button") };
-    harness.get_by_id(new_graph).focus();
+        .expect("the main toolbar has a New graph button")
+        .focus();
     harness.run_steps(2);
     assert!(!graph_focused(&harness), "precondition: the button has the keyboard");
     let pos = harness.state().graph.view.center();
@@ -157,9 +156,7 @@ fn ctrl_q_quits_from_a_text_field() {
     // An edit, so the quit asks about the unsaved package rather than closing the test's window at once.
     harness.state_mut().run("graph.node.add", serde_json::json!({"def": "uniform", "at": [0, 0]})).expect("a node is added");
     harness.run_steps(3);
-    let field = harness.query_all(By::new().role(Role::TextInput)).next().map(|field| field.id());
-    let Some(field) = field else { panic!("a text field shows") };
-    harness.get_by_id(field).focus();
+    harness.query_all(By::new().role(Role::TextInput)).next().expect("a text field shows").focus();
     harness.run_steps(2);
     press(&mut harness, egui::Modifiers::COMMAND, Key::Q);
     harness.run_steps(3);
