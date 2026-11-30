@@ -10,19 +10,10 @@ use materialcraft_ui_egui::{MaterialCraftApp, UiState, menus};
 fn harness(session: materialcraft_engine::Session) -> Harness<'static, MaterialCraftApp> {
     let mut app = MaterialCraftApp::headless(session, UiState::default());
     app.ui.windows.home = false;
-    let mut harness = Harness::builder()
-        .with_size(vec2(1600.0, 960.0))
-        .with_pixels_per_point(1.0)
-        .with_context_setup(|ctx| {
-            MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
-        })
-        .build_ui_state(
-            |ui, app: &mut MaterialCraftApp| {
-                app.step(&ui.ctx().clone());
-                app.draw(ui);
-            },
-            app,
-        );
+    let mut harness = Harness::builder().with_size(vec2(1600.0, 960.0)).with_pixels_per_point(1.0).build_eframe(|cc| {
+        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        app
+    });
     harness.run_steps(8);
     harness
 }
