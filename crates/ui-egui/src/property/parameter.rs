@@ -126,7 +126,7 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             send(app, node, parameter, &events, |shown| serde_json::to_value(shown).unwrap_or_default());
         }
         Value::Color(color) => {
-            let events = labelled(ui, label, |ui| ColorPopover::new(label, Bind::given(to_picked(color))).show(ui).events);
+            let events = labelled(ui, label, |ui| ColorPopover::new(label, Bind::given(to_picked(color))).wide().show(ui).events);
             // The picker edits colour only; the parameter keeps its alpha.
             send(app, node, parameter, &events, |picked| {
                 let [r, g, b] = from_picked(picked);

@@ -47,7 +47,7 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label)
         && let Some(value) = current.as_vec4().filter(|_| matches!(current, Value::Float3(_) | Value::Float4(_)))
     {
         Text::new(label.clone()).show(ui);
-        let events = ColorPopover::new(label.clone(), Bind::given(to_picked([value[0], value[1], value[2], 1.0]))).show(ui).events;
+        let events = ColorPopover::new(label.clone(), Bind::given(to_picked([value[0], value[1], value[2], 1.0]))).wide().show(ui).events;
         let four = matches!(current, Value::Float4(_));
         return events.map(|picked| {
             let [r, g, b] = from_picked(&picked);
@@ -70,7 +70,7 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label)
         Value::Color(color) => {
             Text::new(label.clone()).show(ui);
             let color = *color;
-            let events = ColorPopover::new(label.clone(), Bind::given(to_picked(color))).show(ui).events;
+            let events = ColorPopover::new(label.clone(), Bind::given(to_picked(color))).wide().show(ui).events;
             events.map(|picked| {
                 let [r, g, b] = from_picked(&picked);
                 Value::Color([r, g, b, color[3]])
