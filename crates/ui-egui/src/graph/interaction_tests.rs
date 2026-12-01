@@ -924,3 +924,34 @@ fn middle_drags_pan_and_the_wheel_zooms_at_the_pointer() {
         "the zoom holds the point under the pointer: {was:?} -> {now:?}"
     );
 }
+
+/// The wheel zooms the graph out past the fitted view, down to the scheme's floor, as 0.4.1's camera did (0.1); a
+/// mouse wheel that reports points (a smooth-scrolling mouse) zooms as a notched one does.
+#[test]
+fn the_wheel_zooms_out_past_the_fit() {
+    let mut frames = Frames::new(materialcraft_engine::sample_session());
+    frames.app.ui.frame_all = true;
+    for _ in 0..4 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let at = frames.app.graph.view.left_bottom() + vec2(80.0, -80.0);
+    frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
+    let wheel = |unit, dy| Event::MouseWheel {
+        unit,
+        delta: vec2(0.0, dy),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: egui::MouseWheelSource::Wheel,
+    };
+    let fitted = frames.app.ui.graph_camera.zoom;
+    let mut zooms = vec![fitted];
+    for event in [wheel(egui::MouseWheelUnit::Line, -3.0), wheel(egui::MouseWheelUnit::Point, -120.0)] {
+        frames.run(vec![event], Modifiers::NONE);
+        for _ in 0..10 {
+            frames.time += 1.0 / 30.0;
+            frames.run(Vec::new(), Modifiers::NONE);
+        }
+        zooms.push(frames.app.ui.graph_camera.zoom);
+    }
+    assert!(zooms[1] < zooms[0] && zooms[2] < zooms[1], "each wheel turn zooms out past the fit: {zooms:?}");
+}
