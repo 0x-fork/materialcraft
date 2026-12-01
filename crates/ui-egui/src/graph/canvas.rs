@@ -63,6 +63,8 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
 /// The fit cap in points per graph unit: Fit on Screen never magnifies a small graph past it.
 const FIT_CAP: f64 = 1.5;
+/// The graph units fitting leaves around the nodes.
+const FIT_PAD: f64 = 40.0;
 
 /// How far above a frame its title reaches, in graph units: the fit keeps the title in view.
 const FRAME_TITLE: f32 = 32.0;
@@ -189,7 +191,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // The camera holds the graph point at the canvas's top left, so the view is built in the room the canvas fills this
     // pass: a resize or a newly placed camera keeps the top left, as the canvas would keep the centre of a stale rect.
     let given = app.ui.graph_camera.view(ui.available_rect_before_wrap());
-    let target = ViewTarget::unbounded(list.extent).fit_ceiling(FIT_CAP * f64::from(pixels_per_point));
+    // Fitting frames the nodes with 40 graph units around them and no screen margin, as 0.4.1's camera fit did
+    let framed = if list.extent.area() > 0.0 { list.extent.inflate(FIT_PAD, FIT_PAD) } else { list.extent };
+    let target = ViewTarget::unbounded(framed).fit_ceiling(FIT_CAP * f64::from(pixels_per_point)).fit_margin(0.0);
     // Fit Layers (F) shows the selected nodes, else the whole graph.
     let picked =
         list.ids.iter().zip(&list.positions).filter(|(id, _)| app.session.selection.contains(*id)).fold(Rect::NOTHING, |all, (_, rect)| all.union(*rect));
