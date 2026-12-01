@@ -888,4 +888,105 @@ mod tests {
         let r = handle(&mut app, &ctx, "session.inspect", &json!({}));
         assert_eq!(r["ok"], json!(true), "{r}");
     }
+
+    /// The whole app with a control channel attached, as `--control` attaches one, and the sender a client writes to.
+    fn channel_harness() -> (egui_kittest::Harness<'static, MaterialCraftApp>, std::sync::mpsc::Sender<craft_automation::ControlRequest>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut app = app();
+        app.control = Some(craft_automation::ControlChannel::new(rx));
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        WindowHost::of(&harness.ctx).keep_access_tree();
+        harness.run_steps(4);
+        (harness, tx)
+    }
+
+    /// Sends one request through the channel and steps frames until its reply arrives.
+    fn request(
+        harness: &mut egui_kittest::Harness<'static, MaterialCraftApp>,
+        tx: &std::sync::mpsc::Sender<craft_automation::ControlRequest>,
+        method: &str,
+        params: Value,
+    ) -> Value {
+        let (request, reply) = craft_automation::ControlRequest::new(method, params);
+        tx.send(request).expect("the channel is open");
+        for _ in 0..30 {
+            harness.step();
+            if let Ok(value) = reply.try_recv() {
+                return value;
+            }
+        }
+        panic!("no reply to {method}");
+    }
+
+    fn refused(reply: &Value, says: &str) {
+        assert_eq!(reply["ok"], json!(false), "{reply}");
+        assert!(reply["error"].as_str().is_some_and(|error| error.contains(says)), "expected `{says}`: {reply}");
+    }
+
+    /// Requests sent over the channel run in the logic phase and are answered: the app's table, the framework's input
+    /// methods once their input ran, and the hooks; bad params are refused with a reason.
+    #[test]
+    fn the_channel_answers_every_kind_of_request() {
+        let (mut h, tx) = channel_harness();
+        assert_eq!(request(&mut h, &tx, "ping", json!({}))["result"], json!("pong"));
+        refused(&request(&mut h, &tx, "no.such.method", json!({})), "unknown method `no.such.method`");
+
+        refused(&request(&mut h, &tx, "ui.screenshot", json!({"path": "capture.png"})), NO_WRITE_ROOT);
+        refused(&request(&mut h, &tx, "ui.screenshot", json!({"region": "everything"})), "");
+
+        refused(&request(&mut h, &tx, "ui.input", json!({})), "`events` (an array)");
+        refused(&request(&mut h, &tx, "ui.input", json!({"events": [{"type": "move"}]})), "`pos` [x, y]");
+        refused(&request(&mut h, &tx, "ui.input", json!({"events": [{"type": "move", "pos": [1, 1]}, {"type": "teleport"}]})), "");
+        let events = json!({"events": [
+            {"type": "move", "pos": [700, 450]},
+            {"type": "down", "pos": [700, 450], "button": "right", "modifiers": ["ctrl", "Shift", "option", "hyper"]},
+            {"type": "up", "pos": [700, 450], "button": "right"},
+            {"type": "key", "key": "Escape"},
+        ]});
+        assert_eq!(request(&mut h, &tx, "ui.input", events)["ok"], json!(true));
+
+        assert_eq!(request(&mut h, &tx, "ui.move", json!({"x": 10, "y": 10}))["ok"], json!(true));
+        refused(&request(&mut h, &tx, "ui.click", json!({"label": "Scene", "index": "first"})), "`index` must be a whole number");
+        refused(&request(&mut h, &tx, "ui.click", json!({"target": {"label": "Scene", "index": 9999}})), "at index 9999");
+        refused(&request(&mut h, &tx, "ui.click", json!({"label": "No widget has this name"})), "");
+        assert_eq!(request(&mut h, &tx, "ui.focus", json!({"label": "Scene", "index": 0}))["ok"], json!(true));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+
+        refused(&request(&mut h, &tx, "ui.toast", json!({})), "`text`");
+        assert_eq!(request(&mut h, &tx, "ui.toast", json!({"text": "From the channel"}))["ok"], json!(true));
+        let shown = request(&mut h, &tx, "ui.inspect", json!({"query": "From the channel"}));
+        assert!(shown["result"]["count"].as_u64().is_some_and(|count| count > 0), "the toast is on screen: {shown}");
+        refused(&request(&mut h, &tx, "ui.inspect", json!({"limit": "many"})), "");
+
+        refused(&request(&mut h, &tx, "ui.resize", json!({"width": 800})), "`width` and `height`");
+        assert_eq!(request(&mut h, &tx, "ui.resize", json!({"width": 1200, "height": 800}))["ok"], json!(true));
+        refused(&request(&mut h, &tx, "command.run", json!({})), "`id` is required");
+        refused(&request(&mut h, &tx, "command.run", json!({"id": "no.such.command"})), "");
+        refused(&request(&mut h, &tx, "ui.menu.invoke", json!({})), "`id` is required");
+        refused(&request(&mut h, &tx, "ui.menu.invoke", json!({"id": "no.such.item"})), "is not implemented");
+        refused(&request(&mut h, &tx, "ui.set", json!({"prefs": {"uiScale": "huge"}})), "invalid UI state");
+        refused(&request(&mut h, &tx, "ui.set", json!({"cookHold": 1})), "`cookHold`");
+        assert!(h.state().control.is_some(), "the channel stays attached");
+    }
+
+    /// `view.screenshot` encodes what a view last showed, and refuses a view that has drawn nothing.
+    #[test]
+    fn view_screenshot_encodes_the_shown_pixels() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        refused(&handle(&mut app, &ctx, "view.screenshot", &json!({"view": "2d"})), "has not drawn anything");
+        refused(&handle(&mut app, &ctx, "command.run", &json!({"id": "view.2d.copyImage"})), "has not drawn anything");
+        app.view3d.shown = Some((2, 1, std::sync::Arc::new(vec![255, 0, 0, 255, 0, 255, 0, 255])));
+        let reply = handle(&mut app, &ctx, "view.screenshot", &json!({}));
+        assert_eq!(reply["result"]["mime"], json!("image/png"), "{reply}");
+        assert_eq!((reply["result"]["width"].as_u64(), reply["result"]["height"].as_u64()), (Some(2), Some(1)));
+        let png = base64::engine::general_purpose::STANDARD.decode(reply["result"]["base64"].as_str().expect("base64")).expect("decodes");
+        assert!(png.starts_with(b"\x89PNG"));
+        let save = handle(&mut app, &ctx, "command.run", &json!({"id": "view.3d.saveRender"}));
+        assert_eq!(save["ok"], json!(false), "saving needs a path: {save}");
+    }
 }

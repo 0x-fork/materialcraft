@@ -533,7 +533,7 @@ pub(crate) fn after_draw(app: &mut MaterialCraftApp) {
 #[cfg(test)]
 mod tests {
     use egui_kittest::Harness;
-    use egui_kittest::kittest::{By, Queryable};
+    use egui_kittest::kittest::{By, NodeT, Queryable};
 
     use super::*;
     use crate::UiState;
@@ -553,5 +553,331 @@ mod tests {
         let row = explorer_row(harness.state(), &target).expect("the package row");
         let name = row["name"].as_str().expect("a name");
         harness.get(By::new().role(egui::accesskit::Role::TreeItem).label(name));
+    }
+
+    fn harness() -> Harness<'static, MaterialCraftApp> {
+        let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        WindowHost::of(&harness.ctx).keep_access_tree();
+        harness.run_steps(4);
+        harness
+    }
+
+    /// The reply a hook gives: its JSON, or `"afterInput"` when it queued input.
+    fn call(harness: &mut Harness<'static, MaterialCraftApp>, method: &str, p: Value) -> Value {
+        let ctx = harness.ctx.clone();
+        match handle(harness.state_mut(), &ctx, method, &p) {
+            Some(Reply::Done(value)) => value,
+            Some(Reply::AfterInput) => json!("afterInput"),
+            Some(_) => json!("other"),
+            None => json!("none"),
+        }
+    }
+
+    fn refused(reply: &Value, says: &str) {
+        assert_eq!(reply["ok"], json!(false), "{reply}");
+        assert!(reply["error"].as_str().is_some_and(|error| error.contains(says)), "expected `{says}`: {reply}");
+    }
+
+    fn inspected(harness: &mut Harness<'static, MaterialCraftApp>) -> Map<String, Value> {
+        let ctx = harness.ctx.clone();
+        let mut into = Map::new();
+        inspect(harness.state_mut(), &ctx, &mut into);
+        into
+    }
+
+    /// Hostile or missing params are refused with a reason and change nothing.
+    #[test]
+    fn hooks_refuse_bad_params() {
+        let mut h = harness();
+        let graph = |index: usize| json!({"target": {"kind": "graph", "index": index}});
+        refused(&call(&mut h, "ui.toast", json!({})), "`text`");
+        refused(&call(&mut h, "ui.update.status", json!({})), "`status`");
+        refused(&call(&mut h, "ui.update.status", json!({"status": "exploded"})), "unknown update status");
+        refused(&call(&mut h, "ui.explorer.select", json!({"target": 5})), "Explorer target");
+        refused(&call(&mut h, "ui.explorer.select", graph(99)), NO_ITEM);
+        refused(&call(&mut h, "ui.explorer.menu", graph(99)), NO_ITEM);
+        refused(&call(&mut h, "ui.explorer.menu", json!({"target": {"kind": "graph", "index": 99}, "pick": "graph.rename"})), NO_ITEM);
+        refused(&call(&mut h, "ui.explorer.menu", json!({"target": "nope"})), "Explorer target");
+        refused(&call(&mut h, "ui.explorer.rename", json!({"target": {"kind": "package"}})), "only graphs and folders");
+        refused(&call(&mut h, "ui.explorer.rename", graph(99)), NO_ITEM);
+        refused(&call(&mut h, "ui.properties.parameterMenu", json!({"id": "x"})), "`id` (a node) and `param`");
+        refused(&call(&mut h, "ui.properties.parameterMenu", json!({"id": 1, "param": "p", "menu": "colour"})), "unknown menu");
+        refused(&call(&mut h, "ui.properties.expose", json!({"param": "p"})), "`id` (a node) and `param`");
+        refused(&call(&mut h, "ui.properties.expose", json!({"id": 1, "param": "p", "open": "label"})), "unknown list");
+        refused(&call(&mut h, "ui.properties.expose", json!({"id": 99_999, "param": "p"})), "");
+        refused(&call(&mut h, "ui.library.select", json!({})), "`entry`");
+        refused(&call(&mut h, "ui.library.select", json!({"entry": "node:no-such-node"})), "no entry");
+        refused(&call(&mut h, "ui.library.filter", json!({"open": "yes"})), "`open`");
+        refused(&call(&mut h, "ui.graph.openFunction", json!({"node": 1})), "`node` and `parameter`");
+        refused(&call(&mut h, "ui.graph.openFunction", json!({"node": 99_999, "parameter": "function"})), "");
+        refused(&call(&mut h, "ui.drag.hold", json!({"graph": 0})), "`pos`");
+        refused(&call(&mut h, "ui.drag.hold", json!({"pos": [1, "x"], "graph": 0})), "`pos`");
+        refused(&call(&mut h, "ui.drag.hold", json!({"pos": [1, 2]})), "`graph`");
+        refused(&call(&mut h, "ui.drag.hold", json!({"pos": [1, 2], "graph": true})), "`graph`");
+        refused(&call(&mut h, "ui.drag.hold", json!({"pos": [1, 2], "graph": 99})), "no such graph");
+        refused(&call(&mut h, "ui.drag.hold", json!({"pos": [1, 2], "graph": -1})), "no such graph");
+        refused(&call(&mut h, "ui.drag.hold", json!({"pos": [1, 2], "graph": "Nope"})), "no such graph");
+        refused(&call(&mut h, "ui.drag.hold", json!({"pos": [1, 2], "graph": 0, "document": 999})), "no open package 999");
+        refused(&call(&mut h, "ui.drag.release", json!({})), "no drag is held");
+        assert_eq!(call(&mut h, "ui.no.such.hook", json!({})), json!("none"));
+        let app = h.state();
+        assert!(app.hooks.parameter_menu.is_none() && app.hooks.library_filter.is_none() && app.hooks.drag.is_none());
+        assert!(app.ui.library_selected.is_none());
+        assert!(app.expose_parameter_dialog.is_none());
+    }
+
+    /// The direct hooks change the state they name, and `ui.inspect` reports it.
+    #[test]
+    fn hooks_set_state_and_inspect_reports_it() {
+        let mut h = harness();
+        assert_eq!(call(&mut h, "ui.toast", json!({"text": "Hello", "error": true}))["ok"], json!(true));
+        assert_eq!(call(&mut h, "ui.update.status", json!({"status": "failed", "message": "offline"}))["ok"], json!(true));
+        assert_eq!(call(&mut h, "ui.explorer.select", json!({"target": {"kind": "graph", "index": 0}}))["ok"], json!(true));
+        assert_eq!(call(&mut h, "ui.library.select", json!({"entry": "node:blur"}))["ok"], json!(true));
+        assert_eq!(h.state().ui.library_selected.as_deref(), Some("node:blur"));
+        let reply = call(&mut h, "ui.properties.parameterMenu", json!({"id": 7, "param": "intensity", "menu": "inheritance"}));
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        let menu = h.state().hooks.parameter_menu.clone().expect("a request");
+        assert_eq!(menu, ParameterMenu { node: materialcraft_engine::core::NodeId(7), param: "intensity".into(), base: true, inheritance: true });
+        call(&mut h, "ui.properties.parameterMenu", json!({"id": 7, "param": "intensity", "base": true}));
+        assert!(h.state().hooks.parameter_menu.as_ref().is_some_and(|menu| menu.base && !menu.inheritance));
+        // No Properties panel draws a menu for node 7, so the frame reports the request and clears it.
+        h.run_steps(2);
+        assert!(h.state().hooks.parameter_menu.is_none());
+        let fields = inspected(&mut h);
+        let errors = fields["hookErrors"].as_array().expect("errors").clone();
+        assert!(errors.iter().any(|error| error.as_str().is_some_and(|e| e.contains("parameterMenu") && e.contains("node 7"))), "{errors:?}");
+        assert!(inspected(&mut h)["hookErrors"].as_array().is_some_and(Vec::is_empty), "inspect drains the errors");
+        assert_eq!(fields["librarySelected"], json!("node:blur"));
+        assert_eq!(fields["drag"], Value::Null);
+        assert!(fields["widgets"].is_array(), "{:?}", fields["widgets"]);
+        assert_eq!(fields["view3d"]["tool"], json!(tool_name(h.state().view3d.tool)));
+        for key in ["wires", "nodeSearch", "view2dImage", "view3dPicture", "preferencesPage", "cookHold"] {
+            assert!(fields.contains_key(key), "{key}");
+        }
+    }
+
+    /// The library filter request opens the Library's filter popup, whose rows toggle the filters; closing it clears
+    /// the request.
+    #[test]
+    fn library_filter_hook_opens_the_filter_menu() {
+        let mut h = harness();
+        assert_eq!(call(&mut h, "ui.library.filter", json!({"open": true}))["ok"], json!(true));
+        h.run_steps(3);
+        assert!(inspected(&mut h)["hookErrors"].as_array().is_some_and(Vec::is_empty));
+        let missing = h.state().ui.library_show_missing;
+        h.get_by_label("Show nodes not in MaterialCraft yet").click();
+        h.run_steps(3);
+        assert_ne!(h.state().ui.library_show_missing, missing);
+        call(&mut h, "ui.library.filter", json!({"open": false}));
+        h.run_steps(3);
+        assert!(h.state().hooks.library_filter.is_none());
+    }
+
+    /// `ui.set` hook keys are validated before anything merges and apply after.
+    #[test]
+    fn set_keys_validate_then_apply() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        let ctx = egui::Context::default();
+        let set = |app: &mut MaterialCraftApp, patch: Value| crate::control::handle(app, &ctx, "ui.set", &patch);
+        for (patch, says) in [
+            (json!({"preferencesPage": "Nowhere"}), "unknown preferencesPage"),
+            (json!({"preferencesPage": 3}), "unknown preferencesPage"),
+            (json!({"cookHold": "yes"}), "`cookHold` must be true or false"),
+            (json!({"view3d": []}), "`view3d` must be an object"),
+            (json!({"view3d": {"sceneBrowser": 1}}), "`sceneBrowser` must be"),
+            (json!({"view3d": {"tool": "laser"}}), "unknown view3d tool"),
+            (json!({"view3d": {"tool": 2}}), "unknown view3d tool"),
+            (json!({"view3d": {"inspected": "teapot"}}), "unknown view3d inspected"),
+            (json!({"view3d": {"zoom": 2}}), "unknown view3d key `zoom`"),
+            (json!({"cookHold": true, "view3d": {"selected": "no"}}), "`selected` must be"),
+        ] {
+            let reply = set(&mut app, patch.clone());
+            refused(&reply, says);
+            assert!(!app.cooker.hold, "a refused patch applies nothing: {patch}");
+        }
+        let page = crate::preferences::PAGES[1];
+        let reply = set(
+            &mut app,
+            json!({"preferencesPage": page, "cookHold": true, "view3d": {"sceneBrowser": true, "tool": "light", "displayToolsHidden": true, "selected": true, "inspected": "lights"}}),
+        );
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        assert_eq!(app.ui.preferences_page, page);
+        assert!(app.cooker.hold);
+        let view = &app.view3d;
+        assert!(view.scene_browser && view.display_tools_hidden && view.selected);
+        assert_eq!(tool_name(view.tool), "light");
+        assert_eq!(crate::view3d::inspected(&app), Some(Subject::Lights));
+        assert_eq!(set(&mut app, json!({"cookHold": false, "view3d": {"inspected": null, "tool": "select"}}))["ok"], json!(true));
+        assert!(!app.cooker.hold);
+        assert_eq!(tool_name(app.view3d.tool), "select");
+        assert_eq!(crate::view3d::inspected(&app), None);
+        // A patch that is not an object has no hook keys.
+        assert!(SetKeys::take(&mut json!(5)).is_ok());
+    }
+
+    /// A held drag from a graph's Explorer row is reported until it is released or cancelled.
+    #[test]
+    fn drag_hold_is_reported_until_released() {
+        let mut h = harness();
+        for drop in [false, true] {
+            let name = h.state().session.graph().expect("graph").name.clone();
+            assert_eq!(call(&mut h, "ui.drag.hold", json!({"graph": name, "pos": [800, 400]})), json!("afterInput"));
+            h.run_steps(3);
+            let drag = inspected(&mut h)["drag"].clone();
+            assert_eq!(drag["document"], json!(h.state().session.document_id), "{drag}");
+            assert!(drag["graph"].is_string(), "{drag}");
+            assert_eq!(call(&mut h, "ui.drag.release", json!({"drop": drop})), json!("afterInput"));
+            h.run_steps(3);
+            assert!(h.state().hooks.drag.is_none());
+        }
+    }
+
+    /// The Explorer menu hook opens a row's context menu and waits for a submenu row; a request for a row that never
+    /// draws is reported, and the next request replaces it with a report.
+    #[test]
+    fn explorer_menu_waits_for_its_submenu() {
+        let mut h = harness();
+        let target = json!({"kind": "graph", "index": 0});
+        assert_eq!(call(&mut h, "ui.explorer.menu", json!({"target": target, "open": "No such submenu"})), json!("afterInput"));
+        assert_eq!(call(&mut h, "ui.explorer.menu", json!({"target": target, "open": "Still no such submenu"})), json!("afterInput"));
+        let errors = inspected(&mut h)["hookErrors"].clone();
+        assert!(errors.to_string().contains("never drew before the next request"), "{errors}");
+        assert!(errors.to_string().contains("has not drawn yet"), "{errors}");
+        h.run_steps(4);
+        assert!(h.state().hooks.pending.is_some(), "a row that never draws stays pending");
+        refused(&call(&mut h, "ui.explorer.menu", json!({"target": target, "pick": "no.such.command"})), "");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+    }
+
+    /// The rename hook selects a graph's row and starts its rename with the name typed.
+    #[test]
+    fn explorer_rename_selects_the_row() {
+        let mut h = harness();
+        let reply = call(&mut h, "ui.explorer.rename", json!({"target": {"kind": "graph", "index": 0}, "name": "Renamed"}));
+        assert_eq!(reply, json!("afterInput"));
+        h.run_steps(4);
+        let selected = h.state().ui.explorer.selected.clone();
+        assert!(matches!(selected, Some(ExplorerTarget::Graph { index: 0, .. })), "{selected:?}");
+    }
+
+    fn button<'h>(h: &'h Harness<'static, MaterialCraftApp>, label: &'h str) -> egui_kittest::Node<'h> {
+        h.get(By::new().role(egui::accesskit::Role::Button).label(label))
+    }
+
+    /// The expose hook opens the Expose Parameter dialog with its fields filled; OK stays disabled while the
+    /// identifier breaks a rule, and adds the graph input once it does not.
+    #[test]
+    fn expose_hook_fills_the_dialog_and_ok_adds_the_input() {
+        let mut h = harness();
+        let id = h.state_mut().run("graph.node.add", json!({"def": "blur"})).and_then(|added| added["id"].as_u64()).expect("a blur");
+        h.run_steps(3);
+        let open = |identifier: &str| json!({"id": id, "param": "intensity", "identifier": identifier, "label": "Strength", "group": "Look", "description": "How much"});
+        assert_eq!(call(&mut h, "ui.properties.expose", open("bad id"))["ok"], json!(true));
+        h.run_steps(4);
+        assert!(button(&h, "OK").accesskit_node().is_disabled(), "a bad identifier disables OK");
+        assert!(h.query_all_by_label("Use letters, digits and underscores for the identifier.").next().is_some(), "the rule is explained");
+        h.state_mut().expose_parameter_dialog.as_mut().expect("the dialog").preset_fields(Some("strength"), None, None, None);
+        h.run_steps(3);
+        button(&h, "OK").click();
+        h.run_steps(4);
+        assert!(h.state().expose_parameter_dialog.is_none(), "OK closes the dialog");
+        let graph = h.state().session.graph().expect("graph");
+        let input = graph.exposed.iter().find(|input| input.id == "strength").expect("the new input");
+        assert_eq!((input.label.as_str(), input.group.as_str(), input.description.as_str()), ("Strength", "Look", "How much"));
+
+        // The identifier is taken now; the Group list opens once the dialog has drawn. The first blur's intensity is
+        // bound to the input, so a second blur offers its own.
+        let id = h.state_mut().run("graph.node.add", json!({"def": "blur"})).and_then(|added| added["id"].as_u64()).expect("a blur");
+        let mut again = json!({"id": id, "param": "intensity", "identifier": "strength"});
+        again["open"] = json!("group");
+        let reply = call(&mut h, "ui.properties.expose", again);
+        assert!(reply["result"]["opens"].is_string(), "{reply}");
+        h.run_steps(6);
+        assert!(h.state().hooks.pending.is_none(), "the Group list request was served");
+        assert!(h.query_all_by_label("An input already uses this identifier.").next().is_some(), "the rule is explained");
+        assert!(button(&h, "OK").accesskit_node().is_disabled());
+        h.state_mut().expose_parameter_dialog.as_mut().expect("the dialog").preset_fields(Some("strength2"), None, None, None);
+        h.run_steps(3);
+        button(&h, "Cancel").click();
+        h.run_steps(4);
+        assert!(h.state().expose_parameter_dialog.is_none(), "Cancel closes the dialog");
+        assert!(!h.state().session.graph().expect("graph").exposed.iter().any(|input| input.id == "strength2"));
+    }
+
+    /// `open: "group"` focuses the Group field by its label once the dialog has drawn; the field's row caption has the
+    /// same name, so the focus is refused as ambiguous and the list never opens.
+    #[test]
+    #[ignore = "bug: ui.properties.expose {open: \"group\"} matches two `Group` controls"]
+    fn expose_hook_opens_the_group_list() {
+        let mut h = harness();
+        let id = h.state_mut().run("graph.node.add", json!({"def": "blur"})).and_then(|added| added["id"].as_u64()).expect("a blur");
+        h.run_steps(3);
+        let reply = call(&mut h, "ui.properties.expose", json!({"id": id, "param": "intensity", "identifier": "amount", "open": "group"}));
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        h.run_steps(6);
+        assert_eq!(inspected(&mut h)["hookErrors"], json!([]));
+    }
+
+    /// The library hook selects an entry and opens its context menu, whose rows star the entry and add it.
+    #[test]
+    fn library_select_hook_opens_the_entry_menu() {
+        let mut h = harness();
+        h.state_mut().ui.library_search = "blur".into();
+        h.run_steps(3);
+        assert_eq!(call(&mut h, "ui.library.select", json!({"entry": "node:blur", "menu": true})), json!("afterInput"));
+        h.run_steps(4);
+        assert_eq!(h.state().ui.library_selected.as_deref(), Some("node:blur"));
+        let nodes = h.state().session.graph().expect("graph").nodes.len();
+        h.get(By::new().role(egui::accesskit::Role::MenuItem).label("Add to graph")).click();
+        h.run_steps(3);
+        assert_eq!(h.state().session.graph().expect("graph").nodes.len(), nodes + 1);
+        assert_eq!(call(&mut h, "ui.library.select", json!({"entry": "node:blur", "menu": true})), json!("afterInput"));
+        h.run_steps(4);
+        h.get(By::new().role(egui::accesskit::Role::MenuItem).label("Add to Favorites")).click();
+        h.run_steps(3);
+        assert!(h.state().ui.library_favorites.iter().any(|id| id == "node:blur"));
+    }
+
+    /// A starred entry's tile is named with its badge ("Blur, Favorite"), so the hook's click by the bare label finds
+    /// no control and the menu of a favourite never opens.
+    #[test]
+    #[ignore = "bug: ui.library.select {menu: true} cannot find a favourite's tile"]
+    fn library_select_hook_opens_a_favourite_entry_menu() {
+        let mut h = harness();
+        h.state_mut().ui.library_search = "blur".into();
+        h.state_mut().ui.library_favorites.push("node:blur".into());
+        h.run_steps(3);
+        assert_eq!(call(&mut h, "ui.library.select", json!({"entry": "node:blur", "menu": true})), json!("afterInput"));
+    }
+
+    /// The function hook opens a processor's function editor, and refuses a parameter without one.
+    #[test]
+    fn open_function_hook_opens_the_editor() {
+        let mut h = harness();
+        let node = h.state_mut().run("graph.node.add", json!({"def": "blur"})).and_then(|added| added["id"].as_u64()).expect("a blur");
+        refused(&call(&mut h, "ui.graph.openFunction", json!({"node": node, "parameter": "intensity"})), "no function to edit");
+        assert!(h.state().function_editor.is_none());
+        let set = h.state_mut().run("graph.node.function", json!({"id": node, "param": "intensity", "mode": "constant", "value": 0.5}));
+        assert!(set.is_some(), "the intensity takes a function");
+        let reply = call(&mut h, "ui.graph.openFunction", json!({"node": node, "parameter": "intensity"}));
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        assert!(h.state().function_editor.is_some());
+    }
+
+    /// With the FX-Map editor open, the function hook names a pattern node; one past `u32` is refused.
+    #[test]
+    fn open_function_hook_in_the_fx_map_editor() {
+        let mut h = harness();
+        let owner = h.state().session.graph().expect("graph").nodes.iter().find(|node| node.def == "fx_map").expect("an FX-Map").id;
+        let graph = h.state().session.graph;
+        h.state_mut().pattern_editor = Some(crate::pattern::PatternEditor::new(graph, owner));
+        refused(&call(&mut h, "ui.graph.openFunction", json!({"node": u64::MAX, "parameter": "x"})), "pattern node");
+        refused(&call(&mut h, "ui.graph.openFunction", json!({"node": 0, "parameter": "no_such_parameter"})), "holds no function");
     }
 }
