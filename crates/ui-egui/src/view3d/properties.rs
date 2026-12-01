@@ -62,11 +62,10 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
 fn header(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject) {
     let entries: Vec<Entry<Subject>> = SUBJECTS.iter().map(|&part| Entry::new(part, tr(part.label()))).collect();
     let mut picked = subject;
-    let mut back = false;
-    Row::new().show(ui, |ui, _| {
-        let _ = Segmented::new(tr("3D view part"), Bind::bound(&mut picked), &entries).layout(SegmentedLayout::Wrap).show(ui);
-        back = IconButton::new(IconId::new("close")).label(tr("Back to the selection's properties")).show(ui).clicked();
-    });
+    // The switcher stands in the page's column, where it wraps to the panel's width (in a row it keeps one line and
+    // widens every row below); the back button follows it
+    let _ = Segmented::new(tr("3D view part"), Bind::bound(&mut picked), &entries).layout(SegmentedLayout::Wrap).show(ui);
+    let back = IconButton::new(IconId::new("close")).label(tr("Back to the selection's properties")).show(ui).clicked();
     if picked != subject {
         super::inspect(app, picked);
     }
@@ -150,11 +149,17 @@ fn number_row(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusiv
 
 /// A drop-down over `entries`, and its picks. `placeholder` shows while the value is no entry
 fn choice<T: BoundValue>(ui: &mut Ui, label: &'static str, current: &T, entries: Vec<Entry<T>>, placeholder: Option<String>, enabled: bool) -> EditEvents<T> {
-    let mut select = Select::new(tr(label), Bind::given(current.clone()), &entries).enabled(enabled);
-    if let Some(placeholder) = placeholder {
-        select = select.placeholder(placeholder);
-    }
-    select.show(ui).events
+    Field::new(tr(label))
+        .enabled(enabled)
+        .show(ui, |ui, _| {
+            let mut select = Select::new(tr(label), Bind::given(current.clone()), &entries).enabled(enabled).sizing(Sizing::FillWidth);
+            if let Some(placeholder) = placeholder.clone() {
+                select = select.placeholder(placeholder);
+            }
+            select.show(ui).events
+        })
+        .inner
+        .unwrap_or_default()
 }
 
 fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
@@ -354,5 +359,38 @@ fn parameter_control(ui: &mut Ui, parameter: &MaterialParameter, value: Material
         (ParameterKind::Color { .. }, MaterialValue::Color(color)) => color_row(ui, parameter.label, color, enabled).map(MaterialValue::Color),
         (ParameterKind::Toggle { .. }, MaterialValue::Toggle(on)) => checkbox(ui, parameter.label, on, enabled).map(MaterialValue::Toggle),
         _ => EditEvents::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::Subject;
+    use crate::{MaterialCraftApp, UiState};
+
+    /// The 3D view's Camera page lays out inside the window: its part switcher, values and dropdown labels all show.
+    #[test]
+    fn the_camera_page_fits_its_panel_and_labels_its_dropdowns() {
+        let size = egui::vec2(1440.0, 900.0);
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        crate::view3d::inspect(&mut app, Subject::Camera);
+        let mut harness = Harness::builder().with_size(size).build_eframe(|cc| {
+            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        harness.run_steps(6);
+        for label in ["Renderer", "Focal Length (mm)", "Near Clip Plane", "Far Clip Plane", "Render width"] {
+            for node in harness.query_all_by_label(label) {
+                assert!(node.rect().max.x <= size.x, "{label} ends inside the window: {:?}", node.rect());
+            }
+        }
+        // A dropdown's caption is painted beside it, so the box starts well inside the panel: a bare box fills the row
+        let left = harness.query_all_by_label("Focal Length (mm)").map(|node| node.rect().min.x).fold(f32::INFINITY, f32::min);
+        for label in ["Projection", "Background Type"] {
+            let dropdown = harness.get_by_label(label).rect();
+            assert!(dropdown.min.x > left + 40.0, "{label} has its caption beside it: {dropdown:?} from {left}");
+        }
     }
 }
