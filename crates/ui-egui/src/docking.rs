@@ -317,7 +317,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let config = DockConfig::default()
         .new_dock_zones(false)
         .title_bar_docks(false)
-        .tab_look(PanelTabLook::PillCaption)
+        // Mixed-case titles, as 0.4.1 set them; the caption face set them in capitals and clipped the long ones
+        .tab_look(PanelTabLook::Pill)
         .column_cards(ColumnCards::All)
         // Screen captures through the control channel need floating panels inside the main window.
         .native_windows(app.control.is_none());

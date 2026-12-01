@@ -155,7 +155,7 @@ pub(crate) const ATOMIC_QUICK: &[&[(&str, &str)]] = &[
         ("emboss", "mountains"),
         ("fx_map", "layout_grid"),
         ("gradient_dynamic", "swap_vertical"),
-        ("gradient_map", "gradient"),
+        ("gradient_map", "adjustment_gradient_map"),
         ("grayscale_conversion", "contrast"),
         ("hsl", "swatch_book"),
         ("levels", "adjustments"),
