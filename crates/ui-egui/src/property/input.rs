@@ -97,12 +97,19 @@ fn ranges(exposed: &ExposedParameter, value: f64) -> (RangeInclusive<f64>, Optio
     (low.min(value)..=high.max(value), Some(f64::MIN..=f64::MAX))
 }
 
+/// The input's step as the decimal it was written as: an `f32` step widened as is reads 0.1 as 0.100000001490116, and
+/// the field would show nine decimals for it.
+fn step_of(exposed: &ExposedParameter) -> f64 {
+    let step = exposed.step();
+    step.to_string().parse().unwrap_or(f64::from(step))
+}
+
 /// A slider field named `name` for one number of `exposed`, moving and snapping typed values by its step.
 // No `typed_decimals`: it stops typed values snapping to the step, and the step is the grid typed values land on.
 fn slider<'a>(exposed: &ExposedParameter, name: &str, value: f64) -> SliderField<'a> {
     let (track, typed) = ranges(exposed, value);
     // The field shows the step's decimals, zeros included ("1.0" for a step of 0.1), as 0.4.1's sliders did.
-    let field = SliderField::new(name.to_owned(), Bind::given(value), track).step(f64::from(exposed.step())).field_decimals(FieldDecimals::Step);
+    let field = SliderField::new(name.to_owned(), Bind::given(value), track).step(step_of(exposed)).field_decimals(FieldDecimals::Step);
     match typed {
         Some(typed) => field.typed_range(typed),
         None => field,
@@ -153,7 +160,7 @@ fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, num
     }
     let (track, _) = ranges(exposed, number);
     let field = NumberField::new(name, Bind::given(Some(number)));
-    let field = if integer { field.scrub_step(f64::from(exposed.step())).fixed_decimals(0).commit_decimals(0) } else { field.step(f64::from(exposed.step())) };
+    let field = if integer { field.scrub_step(step_of(exposed)).fixed_decimals(0).commit_decimals(0) } else { field.step(step_of(exposed)) };
     // The range holds typed values only when the input clamps.
     let field = if exposed.clamp { field.range(track) } else { field };
     field.show(ui).edit.events.map(|typed| typed.unwrap_or(number))
@@ -216,5 +223,33 @@ mod tests {
 
             assert_eq!(harness.state().value, Value::Float(expected), "clamp={clamp}");
         }
+    }
+
+    #[test]
+    fn a_tenth_step_shows_one_decimal_in_a_vector_slider() {
+        let input: ExposedParameter = serde_json::from_value(json!({
+            "id": "size", "label": "Pixel size", "default": {"t": "float2", "v": [1.0, 1.0]},
+            "min": 0.0, "max": 2.0, "step": 0.1, "editor": "slider"
+        }))
+        .unwrap();
+        let state = State { app: MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), value: Value::Float2([1.0, 1.0]) };
+        let mut harness = Harness::builder()
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    let State { app, value } = state;
+                    let shown = value.clone();
+                    input_editor(app, ui, &input, &shown, |_, _| {});
+                },
+                state,
+            );
+        harness.run();
+        let shown: Vec<String> = harness
+            .get_all(By::new().label("X"))
+            .filter_map(|node| node.accesskit_node().value().map(|value| value.to_string()))
+            .collect();
+        assert!(shown.iter().any(|value| value == "1.0"), "the X field shows 1.0 for a step of 0.1: {shown:?}");
     }
 }
