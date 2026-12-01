@@ -78,12 +78,19 @@ pub(crate) fn ui_fonts() -> UiFonts<'static> {
     UiFonts::new(&I18nScripts).ui_language(i18n::current().code)
 }
 
-/// The interface font stack: [`ui_fonts`] with the Phosphor icon faces right after the proportional family's first
-/// face, ahead of the system fonts, so a system face with private-use glyphs never draws the app's icons.
+/// The interface font stack: [`ui_fonts`] with the Phosphor icon faces right after the first face of each family the
+/// type roles draw with (the proportional one and the semibold ones, which titles and headings use), ahead of the
+/// system fonts, so a system face with private-use glyphs never draws the app's icons. A family the stack doesn't
+/// have is left out: given only icon faces, its text would draw nothing.
 pub(crate) fn ui_font_stack() -> Stack {
     let mut stack = ui_fonts().stack();
+    let families = [FontRef::proportional(), FontRef::named(craft_ui::fonts::SEMIBOLD), FontRef::named(craft_ui::fonts::TAB_TITLE)];
+    let families: Vec<FontRef> = families.into_iter().filter(|family| !stack.chain(family).is_empty()).collect();
     for (name, data) in crate::theme::icon_faces() {
-        stack.insert(&FontRef::proportional(), 1, &name, std::sync::Arc::unwrap_or_clone(data));
+        let data = std::sync::Arc::unwrap_or_clone(data);
+        for family in &families {
+            stack.insert(family, 1, &name, data.clone());
+        }
     }
     stack
 }
