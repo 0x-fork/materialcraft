@@ -31,7 +31,7 @@ fn harness_sized(app: MaterialCraftApp, width: f32) -> Harness<'static, Material
         .with_size(vec2(width, 640.0))
         .with_step_dt(1.0 / 60.0)
         .with_context_setup(|ctx| {
-            MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
         })
         .build_ui_state(|ui, app: &mut MaterialCraftApp| view2d::show(app, ui), app);
     harness.run();

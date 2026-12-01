@@ -84,7 +84,7 @@ mod tests {
         app.ui.windows.home = false;
         block(&mut app);
         let mut harness = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app
         });
         harness.run_steps(3);

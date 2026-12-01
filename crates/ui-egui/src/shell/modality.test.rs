@@ -148,7 +148,7 @@ fn a_file_dropped_behind_a_prompt_does_not_reach_the_package() {
     use materialcraft_engine::image::{Image, Kind};
 
     let mut harness = egui_kittest::Harness::builder().build_eframe(|cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app()
     });
     harness.step();
@@ -168,7 +168,7 @@ fn a_file_dropped_behind_a_prompt_does_not_reach_the_package() {
     assert_eq!(harness.state().session.graph().unwrap().nodes.len(), nodes, "the drop behind the prompt is refused");
 
     harness.state_mut().unsaved = None;
-    // Which pass a late node arrives in, and what it is: this fails on the Windows runner only.
+    // The next passes must not replay the earlier refused drop after the prompt closes.
     let mut seen = Vec::new();
     for pass in 0..2 {
         harness.step();

@@ -543,7 +543,7 @@ mod tests {
     fn a_package_row_is_named_as_the_explorer_draws_it() {
         let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app
         });
         harness.state_mut().run("folder.create", json!({"name": "Folder"}));
@@ -558,7 +558,7 @@ mod tests {
     fn harness() -> Harness<'static, MaterialCraftApp> {
         let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app
         });
         WindowHost::of(&harness.ctx).keep_access_tree();

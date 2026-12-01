@@ -11,7 +11,7 @@ fn harness(session: materialcraft_engine::Session) -> Harness<'static, MaterialC
     let mut app = MaterialCraftApp::headless(session, UiState::default());
     app.ui.windows.home = false;
     let mut harness = Harness::builder().with_size(vec2(1600.0, 960.0)).with_pixels_per_point(1.0).build_eframe(|cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
     harness.run_steps(8);

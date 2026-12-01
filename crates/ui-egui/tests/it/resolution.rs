@@ -38,7 +38,7 @@ fn choose_4k(h: &mut Harness<'static, MaterialCraftApp>) {
 fn selecting_4k_cooks_and_displays_4k_material_maps() {
     let mut h = Harness::builder()
         .with_context_setup(|ctx| {
-            MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
         })
         .with_size(vec2(1200.0, 800.0))
         .build_ui_state(
@@ -60,7 +60,7 @@ fn selecting_4k_cooks_and_displays_4k_material_maps() {
 fn four_k_preview_refreshes_texture_after_size_change() {
     let mut h = Harness::builder()
         .with_context_setup(|ctx| {
-            MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
         })
         .with_size(vec2(1200.0, 800.0))
         .build_ui_state(

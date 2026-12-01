@@ -55,7 +55,7 @@ fn display_toggle_updates_the_session_and_rerenders_the_normal_map() {
     // Exercise real rendered pixels without a viewport-sized CPU render competing with other UI tests.
     app.run("view.3d", json!({"overrideResolution": true, "viewportResolution": false, "renderResolution": [64, 64]})).unwrap();
     let mut h = Harness::builder().with_size(vec2(1400.0, 860.0)).build_eframe(|cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
     settle(&mut h, 0);

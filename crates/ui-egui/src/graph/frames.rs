@@ -22,7 +22,7 @@ impl Frames {
         ctx.enable_accesskit();
         let app = MaterialCraftApp::headless(session, crate::UiState::default());
         let mut f = Frames { ctx, app, time: 0.0, canvas_text: Vec::new(), access: None, size: vec2(1600.0, 960.0) };
-        MaterialCraftApp::install_runtime(&f.ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&f.ctx, None).expect("runtime");
         f.logic();
         for _ in 0..3 {
             f.run(Vec::new(), egui::Modifiers::NONE);

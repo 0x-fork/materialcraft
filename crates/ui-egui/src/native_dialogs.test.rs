@@ -248,7 +248,7 @@ fn answer_prompt_with_save(app: MaterialCraftApp) -> Shell {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(700.0, 350.0))
         .with_context_setup(|ctx| {
-            MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
         })
         .build_ui_state(|ui, app: &mut MaterialCraftApp| crate::unsaved::show(app, ui), app);
     harness.run();
@@ -275,7 +275,7 @@ fn the_prompts_save_with_a_path_saves_and_runs_the_action_at_once() {
 fn the_app_shows_a_requested_dialog_and_applies_its_answer() {
     let (app, files) = scripted();
     let mut harness = egui_kittest::Harness::builder().build_eframe(move |cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
     harness.step();

@@ -745,7 +745,7 @@ mod tests {
     #[test]
     fn production_click_targets_pick_one_widget_in_reading_order() {
         let mut harness = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app()
         });
         WindowHost::of(&harness.ctx).keep_access_tree();
@@ -806,7 +806,7 @@ mod tests {
     #[test]
     fn ui_set_takes_an_accent_and_the_frame_shows_it() {
         let ctx = egui::Context::default();
-        MaterialCraftApp::install_runtime(&ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
         let fill = |app: &mut MaterialCraftApp| {
             eframe::App::raw_input_hook(app, &ctx, &mut egui::RawInput::default());
             let mut seen = None;
@@ -895,7 +895,7 @@ mod tests {
         let mut app = app();
         app.control = Some(craft_automation::ControlChannel::new(rx));
         let mut harness = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app
         });
         WindowHost::of(&harness.ctx).keep_access_tree();

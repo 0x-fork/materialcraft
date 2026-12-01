@@ -9,7 +9,7 @@ fn prompt(app: MaterialCraftApp) -> egui_kittest::Harness<'static, MaterialCraft
     let mut harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(700.0, 350.0))
         .with_context_setup(|ctx| {
-            MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
         })
         .build_ui_state(|ui, app: &mut MaterialCraftApp| crate::unsaved::show(app, ui), app);
     harness.run();

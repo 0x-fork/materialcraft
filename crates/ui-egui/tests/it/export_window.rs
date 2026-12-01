@@ -11,7 +11,7 @@ fn harness() -> Harness<'static, MaterialCraftApp> {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     app.ui.dock.close(materialcraft_ui_egui::docking::Panel::Library);
     let mut harness = Harness::builder().with_size(vec2(1600.0, 960.0)).with_pixels_per_point(1.0).build_eframe(|cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
     harness.run_steps(6);

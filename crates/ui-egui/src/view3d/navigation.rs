@@ -120,9 +120,10 @@ impl CanvasTool for ViewTool<'_> {
 
     fn paint(&self, _draw: &Draw<'_>, _cx: &ToolContext<'_>) {}
 
-    fn wheel(&mut self, wheel: &craft_behavior::Wheel, _pointer: Pos2, _cx: &mut ToolContext<'_>) -> bool {
+    fn wheel(&mut self, wheel: &craft_behavior::Wheel, _pointer: Pos2, cx: &mut ToolContext<'_>) -> bool {
         let notches =
             if wheel.lines.y != 0.0 { wheel.lines.y } else { wheel.scroll.y / self.ctx.options(|options| options.input_options.line_scroll_speed).max(1.0) };
+        let notches = if cx.invert_wheel_zoom { -notches } else { notches };
         zoom(&mut self.app.session.view3d, -notches * WHEEL_ZOOM);
         self.wheeled = true;
         true

@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(app.ui.dock.raise, Some(Panel::Properties));
 
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
-            crate::MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            crate::MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app
         });
         harness.run_steps(2);

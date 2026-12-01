@@ -17,7 +17,7 @@ fn sample_app() -> MaterialCraftApp {
 /// The whole window around `app`, with the runtime installed, as the eframe driver runs it (sh.A31).
 fn harness_of(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
     let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
     harness.run_steps(4);

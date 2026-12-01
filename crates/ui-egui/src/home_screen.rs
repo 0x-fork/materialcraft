@@ -140,7 +140,7 @@ mod tests {
         app.ui.recent = recent.iter().map(|path| (*path).to_owned()).collect();
         app.ui.windows.home = true;
         let mut harness = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app
         });
         harness.run_steps(6);

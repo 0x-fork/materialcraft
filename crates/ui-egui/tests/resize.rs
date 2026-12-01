@@ -15,7 +15,7 @@ fn harness(w: f32, h: f32) -> Harness<'static, MaterialCraftApp> {
     app.session.view3d.viewport_resolution = true;
     app.session.view3d.render_scale = 25;
     Harness::builder().with_size(vec2(w, h)).with_pixels_per_point(1.0).build_eframe(|cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     })
 }

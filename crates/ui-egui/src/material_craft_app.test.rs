@@ -49,7 +49,7 @@ mod lib_tests {
         app.run("graph.function.set", json!({"target": target, "function": FunctionGraph::constant(Value::Float(0.5))})).unwrap();
         let context = egui::Context::default();
         // `invoke` asks the modality, which reads the window's dialog host.
-        MaterialCraftApp::install_runtime(&context, None).unwrap();
+        MaterialCraftApp::install_headless_runtime(&context, None).unwrap();
 
         crate::menus::invoke(&mut app, &context, "edit.selectAll");
         crate::menus::invoke(&mut app, &context, "edit.copy");
@@ -89,7 +89,7 @@ mod title_bar_tests {
     fn labels(frame: Decision) -> Vec<String> {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         let ctx = egui::Context::default();
-        MaterialCraftApp::install_runtime(&ctx, Some(frame.clone())).unwrap();
+        MaterialCraftApp::install_headless_runtime(&ctx, Some(frame.clone())).unwrap();
         app.frame = Some(frame);
         ctx.enable_accesskit();
         let mut labels = Vec::new();

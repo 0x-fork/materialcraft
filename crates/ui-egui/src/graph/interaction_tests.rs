@@ -12,6 +12,8 @@ fn drag(frames: &mut Frames, from: Pos2, to: Pos2) {
         frames.run(vec![Event::PointerMoved(from.lerp(to, step as f32 / 8.0))], Modifiers::NONE);
     }
     frames.run(vec![Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    // The first frame resolves the target; the next delivers, then the source and canvas publish the committed graph.
+    frames.run(Vec::new(), Modifiers::NONE);
     frames.run(Vec::new(), Modifiers::NONE);
 }
 
@@ -768,6 +770,7 @@ fn wires_pulled_from_an_unconnected_input_connect_on_an_output() {
 
     frames.run(vec![Event::PointerMoved(output.pos)], Modifiers::NONE);
     frames.run(vec![Event::PointerButton { pos: output.pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
 
     assert_eq!(wires(&frames), [(source, output.port.clone(), target, inputs[0].port.clone())]);
 
@@ -812,6 +815,7 @@ fn review_library_drop_respects_grid_preference() {
         let before = frames.app.session.graph().unwrap().nodes.len();
 
         frames.run(vec![Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
 
         let graph = frames.app.session.graph().unwrap();
         assert_eq!(graph.nodes.len(), before + 1);

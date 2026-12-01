@@ -18,7 +18,7 @@ mod home_modality_tests {
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1200.0, 800.0))
             .with_context_setup(|ctx| {
-                MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
             })
             .build_ui_state(|ui, app: &mut MaterialCraftApp| crate::windows::show(app, ui), app);
         harness.run();

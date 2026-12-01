@@ -256,7 +256,7 @@ mod panel {
     fn harness() -> Harness<'static, MaterialCraftApp> {
         let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
         let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app
         });
         harness.run_steps(4);

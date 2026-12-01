@@ -34,14 +34,14 @@ fn clicking_a_node_shows_it_in_the_2d_view() {
     f.click(at, egui::Modifiers::NONE);
     assert_eq!(f.app.session.view2d.node, Some(noise));
     assert_eq!(f.shown(), Some(noise));
-    // Ctrl+click adds a node to the selection and shows it too
+    // The platform command modifier adds a node to the selection and shows it too
     let at = f.center(checker);
-    f.click(at, egui::Modifiers::CTRL);
+    f.click(at, egui::Modifiers::COMMAND);
     assert_eq!(f.app.session.selection, vec![noise, checker]);
     assert_eq!(f.shown(), Some(checker));
     f.app.session.selection = vec![noise, checker];
     f.app.run("view.2d", json!({"node": checker.0}));
-    f.click(f.center(noise), egui::Modifiers::CTRL);
+    f.click(f.center(noise), egui::Modifiers::COMMAND);
     assert_eq!(f.app.session.selection, vec![checker]);
     assert_eq!(f.shown(), Some(checker));
 

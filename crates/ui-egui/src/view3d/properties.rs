@@ -377,7 +377,7 @@ mod tests {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         crate::view3d::inspect(&mut app, Subject::Camera);
         let mut harness = Harness::builder().with_size(size).build_eframe(|cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app
         });
         harness.run_steps(6);

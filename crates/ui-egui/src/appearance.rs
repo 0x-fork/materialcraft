@@ -111,7 +111,7 @@ mod light_tests {
     fn the_explorer_turns_light_with_the_light_level() {
         let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         let mut harness = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).wgpu().build_eframe(|cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app
         });
         harness.run_steps(4);

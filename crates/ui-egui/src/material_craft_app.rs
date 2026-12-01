@@ -128,9 +128,27 @@ impl MaterialCraftApp {
     /// Installs the framework runtime on `ctx`: the app's root environment, fonts and window frame. Returns the
     /// installed font stack.
     pub fn install_runtime(ctx: &egui::Context, frame: Option<craft_window::policy::Decision>) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
+        Self::install_runtime_with_system(ctx, frame, Arc::new(craft_window::system::SystemWindows))
+    }
+
+    /// Installs the same app runtime for an offscreen context, without polling the desktop pointer or physical
+    /// buttons. Synthetic pointer events are the sole input; otherwise a platform reporting its physical button
+    /// as up can make the lost-release recovery end a simulated drag before its next move.
+    pub fn install_headless_runtime(
+        ctx: &egui::Context,
+        frame: Option<craft_window::policy::Decision>,
+    ) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
+        Self::install_runtime_with_system(ctx, frame, Arc::new(craft_window::system::NoWindows))
+    }
+
+    fn install_runtime_with_system(
+        ctx: &egui::Context,
+        frame: Option<craft_window::policy::Decision>,
+        system: Arc<dyn craft_window::system::WindowSystem>,
+    ) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
         let shell = craft_host::target::ShellInfo::default().backend(craft_host::target::Backend::from_env());
         // Runtime defaults are the production wheel modifiers and eframe clipboard; repeats are set in root_env.
-        let mut spec = craft_ui::InstallSpec::new(shell, Arc::new(craft_window::system::SystemWindows)).app_id(crate::os_window::app_id());
+        let mut spec = craft_ui::InstallSpec::new(shell, system).app_id(crate::os_window::app_id());
         if let Some(decision) = frame {
             spec = spec.frame(decision);
         }
@@ -189,7 +207,7 @@ impl MaterialCraftApp {
     }
 
     /// An app without eframe (offscreen snapshots and tests): no runtime and no `Context`; jobs run inline and the
-    /// settings live in memory. A test installs the runtime on its own context with [`Self::install_runtime`].
+    /// settings live in memory. A test installs the runtime on its own context with [`Self::install_headless_runtime`].
     pub fn headless(session: Session, mut ui: UiState) -> MaterialCraftApp {
         ui.windows = crate::state::Windows::default();
         ui.frame_all = true;

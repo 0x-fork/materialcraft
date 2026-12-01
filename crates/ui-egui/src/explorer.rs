@@ -176,7 +176,7 @@ mod tests {
         let open = app.session.graph().unwrap().name.clone();
         assert_ne!(first, open, "the new graph is the open one");
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).unwrap();
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
             app
         });
         harness.run();
@@ -209,7 +209,7 @@ mod tests {
         let count = app.session.pkg.graphs.len();
         assert_ne!(app.session.graph, 0, "the new graph is the open one");
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).unwrap();
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
             app
         });
         settle(&mut harness);

@@ -15,7 +15,7 @@ fn harness() -> Harness<'static, MaterialCraftApp> {
     app.run("graph.select", json!({"ids": [source, levels]})).unwrap();
 
     let mut harness = Harness::builder().with_size(vec2(1600.0, 960.0)).build_eframe(|cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
     harness.run_steps(8);

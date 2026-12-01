@@ -226,7 +226,7 @@ mod tests {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(260.0, 900.0))
             .with_context_setup(|ctx| {
-                MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
             })
             .build_ui_state(
                 move |ui, app: &mut MaterialCraftApp| {
@@ -260,7 +260,7 @@ mod tests {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(width, 1400.0))
             .with_context_setup(|ctx| {
-                MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
             })
             .build_ui_state(
                 move |ui, app: &mut MaterialCraftApp| {
@@ -294,7 +294,7 @@ mod tests {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(420.0, 200.0))
             .with_context_setup(|ctx| {
-                MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
             })
             .build_ui_state(
                 move |ui, app: &mut MaterialCraftApp| {

@@ -194,7 +194,7 @@ mod tests {
             let mut harness = Harness::builder()
                 .with_step_dt(1.0 / 60.0)
                 .with_context_setup(|ctx| {
-                    MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+                    MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
                 })
                 .build_ui_state(
                     |ui, state: &mut State| {
@@ -235,7 +235,7 @@ mod tests {
         let state = State { app: MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), value: Value::Float2([1.0, 1.0]) };
         let mut harness = Harness::builder()
             .with_context_setup(|ctx| {
-                MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
             })
             .build_ui_state(
                 |ui, state: &mut State| {

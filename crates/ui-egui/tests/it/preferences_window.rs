@@ -19,7 +19,7 @@ fn window_harness(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
         .with_size(vec2(1600.0, 960.0))
         .with_pixels_per_point(1.0)
         .with_context_setup(|ctx| {
-            MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
         })
         .build_ui_state(
             |ui, app: &mut MaterialCraftApp| {
@@ -36,7 +36,7 @@ fn window_harness(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
 /// The whole app, for a test whose keys run app commands.
 fn app_harness(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
     let mut harness = Harness::builder().with_size(vec2(1600.0, 960.0)).with_pixels_per_point(1.0).build_eframe(|cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
     harness.run_steps(6);

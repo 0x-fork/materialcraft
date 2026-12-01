@@ -13,7 +13,7 @@ fn harness(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
         .with_pixels_per_point(1.0)
         .with_step_dt(0.05)
         .with_context_setup(|ctx| {
-            MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
         })
         .build_ui_state(
             |ui, app: &mut MaterialCraftApp| {

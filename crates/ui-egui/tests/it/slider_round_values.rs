@@ -25,7 +25,7 @@ fn harness(ppp: f32, definition: &str) -> (Harness<'static, MaterialCraftApp>, N
         .with_pixels_per_point(ppp)
         .with_step_dt(1.0 / 60.0)
         .with_context_setup(|ctx: &egui::Context| {
-            MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
         })
         .build_ui_state(
             |ui, app: &mut MaterialCraftApp| {

@@ -12,7 +12,7 @@ fn harness() -> Harness<'static, MaterialCraftApp> {
     let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     let mut harness = Harness::builder()
         .with_context_setup(|ctx| {
-            MaterialCraftApp::install_runtime(ctx, None).expect("runtime");
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
         })
         .with_size(vec2(900.0, 900.0))
         .build_ui_state(
@@ -32,7 +32,7 @@ fn harness() -> Harness<'static, MaterialCraftApp> {
 fn app_harness(size: Vec2) -> Harness<'static, MaterialCraftApp> {
     let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     let mut harness = Harness::builder().with_size(size).build_eframe(|cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
     harness.run_steps(6);
@@ -262,4 +262,18 @@ fn clicks_select_the_mesh_and_keys_act_on_the_focused_picture() {
     harness.run_steps(30);
     let moved = view(&harness).distance / distance;
     assert!(moved > 1.0 && (moved - 0.025f32.exp()).abs() < 0.002, "scrolling down moves away by 2.5%: {moved}");
+
+    // The same wheel motion now zooms towards the mesh, without changing a pan's direction.
+    harness.state_mut().ui.prefs.invert_zoom = true;
+    harness.run_steps(2);
+    let before = view(&harness).distance;
+    harness.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: vec2(0.0, -1.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run_steps(30);
+    assert!(view(&harness).distance < before, "Invert Wheel Zoom makes the same notch zoom in");
 }

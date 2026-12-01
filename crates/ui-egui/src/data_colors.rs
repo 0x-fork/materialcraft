@@ -68,7 +68,7 @@ mod tests {
 
         // The runtime carries the root env the hook builds from the prefs; without it every pass reads the default theme.
         let ctx = egui::Context::default();
-        crate::MaterialCraftApp::install_runtime(&ctx, None).expect("runtime");
+        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
 
         let mut keys = Vec::new();
         for (pair, mode) in crate::appearance::brightness_choices() {

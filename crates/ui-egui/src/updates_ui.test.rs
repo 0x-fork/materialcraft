@@ -117,7 +117,7 @@ fn frame(app: &mut MaterialCraftApp, ctx: &egui::Context) {
 fn the_menu_command_starts_a_check_on_the_next_frame() {
     let (mut app, checks, _) = app_with_source();
     let ctx = egui::Context::default();
-    MaterialCraftApp::install_runtime(&ctx, None).expect("runtime");
+    MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
     frame(&mut app, &ctx);
     menus::invoke(&mut app, &ctx, COMMAND);
     assert!(app.updates_rt.check_requested);
@@ -151,7 +151,7 @@ fn the_check_at_start_runs_only_when_turned_on() {
 fn result_window_shows_every_status_but_idle() {
     let (mut app, _, _) = app_with_source();
     let ctx = egui::Context::default();
-    MaterialCraftApp::install_runtime(&ctx, None).expect("runtime");
+    MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
     for source_status in ["upToDate", "failed"] {
         app.updates_rt.updater = Some(
             Updater::new(&crate::UPDATE_APP, "0.1.0")
@@ -173,7 +173,7 @@ fn an_offered_release_opens_the_prompt_over_the_window() {
     offer(app.updates_rt.updater.as_mut().unwrap());
 
     let ctx = egui::Context::default();
-    MaterialCraftApp::install_runtime(&ctx, None).expect("runtime");
+    MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
     let host = craft_ui::shell::WindowDialogs::of(&ctx, &craft_ui::runtime::env::WindowKey::main());
     // The prompt waits in the window's startup queue, so the whole window draws.
     for _ in 0..3 {
@@ -186,7 +186,7 @@ fn an_offered_release_opens_the_prompt_over_the_window() {
 /// The whole window around `app`, with the runtime installed, as the eframe driver runs it.
 fn window(app: MaterialCraftApp) -> egui_kittest::Harness<'static, MaterialCraftApp> {
     let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
-        MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
     harness.run_steps(4);
