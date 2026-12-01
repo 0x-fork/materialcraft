@@ -4,6 +4,7 @@
 use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::Field;
 use craft_ui::layout_components::Row;
+use craft_ui::runtime::env::{Word, WordRows, WordsOverride, with_env};
 use craft_ui::patterns::form_dialogs::{CardCx, CardSource, DetailsCx, DocumentCard, DocumentSettings, DocumentTabs, NewDocumentDialog, PresetCategory};
 use craft_ui::pickers::Select;
 use craft_ui::runtime::env::Label;
@@ -70,14 +71,22 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut tab = category_id(app.ui.new_graph_category).to_owned();
     let mut open = app.ui.windows.new_graph;
 
-    let output = NewDocumentDialog::over(Bind::bound(&mut graph))
-        .title(title)
-        .tabs(DocumentTabs::Presets)
-        .categories(categories)
-        .tab(Bind::bound(&mut tab))
-        .opened(Bind::bound(&mut open))
-        .thumbnails(&templates, &source, |id| ThumbKey::Template(id.to_owned()))
-        .show(ui);
+    // The foot's dismiss button reads Cancel, as 0.4.1's did; the framework's dialog names it Close
+    let cancel = WordRows::new().row(Word::keyed("newDocument.close", "Close"), tr("Cancel"));
+    let output = with_env(
+        ui,
+        |overrides| overrides.words = Some(WordsOverride::Overlay(cancel)),
+        |ui| {
+            NewDocumentDialog::over(Bind::bound(&mut graph))
+                .title(title)
+                .tabs(DocumentTabs::Presets)
+                .categories(categories)
+                .tab(Bind::bound(&mut tab))
+                .opened(Bind::bound(&mut open))
+                .thumbnails(&templates, &source, |id| ThumbKey::Template(id.to_owned()))
+                .show(ui)
+        },
+    );
 
     app.ui.windows.new_graph = open;
     if let Some(&(kind, _)) = CATEGORIES.iter().find(|(kind, _)| category_id(*kind) == tab) {
@@ -210,6 +219,11 @@ impl DocumentSettings for NewGraph {
     fn preset_card(card: &TemplateCard, cx: &CardCx<'_, Self>) -> DocumentCard<Self> {
         let settings = NewGraph { kind: card.kind, template: card.id.to_owned(), ..cx.values.clone() };
         DocumentCard::new(tr(card.label), tr(card.kind_label()), settings, CardSource::preset(None)).picture(card.id).tooltip(tr(card.description))
+    }
+
+    /// The template card the dialog opens on: the kind and template the graph would be made from
+    fn shows_card(&self, card: &Self) -> bool {
+        self.kind == card.kind && self.template == card.template
     }
 
     /// `DocumentTabs::Presets` shows no Recent tab
