@@ -147,9 +147,14 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, mut editor: SearchEd
     let result = Popover::new("Node search", Bind::bound(&mut open)).at_point(at).initial_focus(Initial::FirstField).show(ui, |ui, _| {
         TextField::search("Search nodes...", Bind::bound(&mut text)).drives(egui::Id::unique("materialcraft-node-search-list")).show(ui);
         let rows = candidates(app, function, &text);
+        let list_id = egui::Id::unique("materialcraft-node-search-list");
+        // The row Enter adds reads as picked while the field keeps the keyboard, as 0.4.1's search showed it
+        let lead = craft_ui::contract::lead_position(ui.ctx(), list_id).unwrap_or(0).min(rows.len().saturating_sub(1));
+        let shown = if rows.is_empty() { craft_behavior::Selection::default() } else { craft_behavior::Selection::single(lead) };
         let list = List::new("Search results")
-            .id(egui::Id::unique("materialcraft-node-search-list"))
+            .id(list_id)
             .select(craft_ui::contract::SelectMode::Single)
+            .selection(Bind::given(shown))
             .activate(ActivateOn::Click)
             .lead_on_open(LeadOnOpen::First)
             .empty("No matching node")

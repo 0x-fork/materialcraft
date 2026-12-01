@@ -173,6 +173,18 @@ fn tab_with_the_pointer_over_the_canvas_opens_the_search() {
     let before = who(&harness);
     press(&mut harness, egui::Modifiers::NONE, Key::Tab);
     assert!(search_open(&harness), "Tab opens the search (focused before {before:?}, after {:?})", who(&harness));
+    // The row Enter would add reads as picked while the field keeps the keyboard, as 0.4.1 showed it
+    harness.event(egui::Event::Text("blur".into()));
+    harness.run_steps(3);
+    let picked: Vec<String> = harness
+        .query_all(By::new().role(Role::ListItem))
+        .filter(|row| row.accesskit_node().is_selected() == Some(true))
+        .map(|row| row.accesskit_node().label().unwrap_or_default())
+        .collect();
+    assert_eq!(picked.len(), 1, "one result reads as picked: {picked:?}");
+    assert!(picked[0].starts_with("Blur"), "the first match: {picked:?}");
+    // The first Escape clears the typed text, the second closes the search
+    press(&mut harness, egui::Modifiers::NONE, Key::Escape);
     press(&mut harness, egui::Modifiers::NONE, Key::Escape);
     assert!(!search_open(&harness));
     assert!(graph_focused(&harness), "closing it gives the keyboard back");
