@@ -91,3 +91,31 @@ pub(crate) fn ui_font_stack() -> Stack {
 #[cfg(test)]
 #[path = "appearance.test.rs"]
 mod tests;
+
+#[cfg(test)]
+mod light_tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use crate::{MaterialCraftApp, UiState};
+
+    /// Switched to the light level while running, the Explorer's empty area paints light, not the dark it had.
+    #[test]
+    fn the_explorer_turns_light_with_the_light_level() {
+        let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        let mut harness = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).wgpu().build_eframe(|cc| {
+            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        harness.run_steps(4);
+        crate::settings::apply_brightness(&mut harness.state_mut().ui, serde_json::json!("light"));
+        harness.run_steps(6);
+        let list = harness.get_by_label("Explorer").rect();
+        let image = harness.render().expect("a rendered frame");
+        let scale = image.width() as f32 / 1440.0;
+        let (x, y) = (((list.center().x) * scale) as u32, ((list.max.y - 6.0) * scale) as u32);
+        let [r, g, b, _] = image.get_pixel(x, y).0;
+        let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+        assert!(luma > 150.0, "the Explorer's empty area is light: rgb({r}, {g}, {b}) at {x},{y} in {list:?}");
+    }
+}
