@@ -3,8 +3,13 @@
 
 use craft_host::PickRequest;
 use craft_ui::bars::{BarItem, BarItems, ItemDisplay};
-use craft_ui::contract::{Bind, Show as _, ShowCollection as _, WordSetCx as _};
-use craft_ui::list::{EventLevel, EventList, EventListLayout, EventLog, EventLogState, EventWords, ListRow, LogEvent};
+use craft_ui::contract::{Bind, Show as _};
+use craft_ui::contract::{Pad, Scroll, ShowContainer as _};
+use craft_ui::display::Text;
+use craft_ui::layout_components::Stack;
+use craft_ui::list::EventLevel;
+use craft_theme::variant::Tone;
+use craft_ui::style::TypeRole;
 use craft_ui::patterns::form_dialogs::{AboutDialog, AboutInfo, AboutLink, Credits};
 use craft_ui::patterns::panels::{HistoryEvent, HistoryKey, HistoryPanel, HistoryRow};
 use egui::Ui;
@@ -97,12 +102,17 @@ pub fn console(app: &mut MaterialCraftApp, ui: &mut Ui) {
         lines.push((EventLevel::Warning, text));
     }
 
-    // The console shows no age, so the events carry no time
-    let events: Vec<LogEvent> = lines.into_iter().enumerate().map(|(at, (level, text))| LogEvent::new(at as u64, level, "", text, 0)).collect();
-    let log = EventLog::new(&events, &EventLogState::default()).oldest_first();
-    let _ = EventList::new(tr("Console")).layout(EventListLayout::Console).show_items(ui, &log, &mut |_, icx| {
-        let Some(event) = log.event(icx.at) else { return ListRow::spacer() };
-        event.console_row(&icx.words::<EventWords>(), icx.format())
+    // Each line wraps whole and reads in its level's colour, as 0.4.1's console set it
+    let _ = Stack::new().fill().scroll(Scroll::vertical()).pad(Pad::Tight).show(ui, |ui, _| {
+        for (level, text) in &lines {
+            let line = Text::new(text.clone()).role(TypeRole::Mono);
+            let line = match level {
+                EventLevel::Warning => line.tone(Tone::Warn),
+                EventLevel::Error => line.tone(Tone::Bad),
+                _ => line,
+            };
+            line.show(ui);
+        }
     });
 }
 
