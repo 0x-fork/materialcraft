@@ -335,6 +335,11 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(panel) = raise {
         area = area.raise(panel);
     }
+    // Every body is hosted egui code (`host_body`), and the dock fills behind a hosted body with egui's panel fill. egui's
+    // visuals are not the theme's, so the fill takes the theme's panel surface; otherwise it is egui's own dark grey in
+    // every theme, under lists and pages that paint no background of their own.
+    let panel = craft_ui::runtime::env::Env::of(ui).tokens.tokens().color(craft_theme::ColorToken::SurfacePanel);
+    ui.visuals_mut().panel_fill = craft_ui::style::rgba_color(panel);
     let output = area.show(ui);
     app.ui.dock.specs = specs;
     if let Some(error) = &output.error {
