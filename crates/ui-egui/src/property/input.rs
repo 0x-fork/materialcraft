@@ -246,10 +246,8 @@ mod tests {
                 state,
             );
         harness.run();
-        let shown: Vec<String> = harness
-            .get_all(By::new().label("X"))
-            .filter_map(|node| node.accesskit_node().value().map(|value| value.to_string()))
-            .collect();
+        let shown: Vec<String> =
+            harness.get_all(By::new().label("X")).filter_map(|node| node.accesskit_node().value().map(|value| value.to_string())).collect();
         assert!(shown.iter().any(|value| value == "1.0"), "the X field shows 1.0 for a step of 0.1: {shown:?}");
     }
 }
