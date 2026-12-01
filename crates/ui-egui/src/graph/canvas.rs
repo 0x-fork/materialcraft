@@ -219,6 +219,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     .navigation(navigation)
                     .focus_on_show(shown_key)
                     .keeps_tab(tab_search)
+                    .ground(crate::graph::canvas::ground(ui))
                     .view(Bind::given(given))
                     .show(ui, |ui, body| {
                         let space = canvas_space(&body.env)?;
@@ -329,4 +330,10 @@ fn footer(app: &MaterialCraftApp, ui: &mut Ui, rect: Rect) {
 pub(crate) fn grid_ink(ui: &Ui) -> DataColor {
     let env = Env::of(ui);
     DataColor::new(rgba_color(StyleCx::of_env(ui.ctx(), &env).token_group::<NodeColors>().grid()))
+}
+
+/// The graph editors' ground: the node colours' neutral grey, so every editor's canvas lies on 0.4.1's.
+pub(crate) fn ground(ui: &Ui) -> DataColor {
+    let env = Env::of(ui);
+    DataColor::new(rgba_color(StyleCx::of_env(ui.ctx(), &env).token_group::<NodeColors>().ground()))
 }

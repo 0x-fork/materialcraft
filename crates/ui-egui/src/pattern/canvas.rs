@@ -172,6 +172,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                     .navigation(navigation)
                     .focus_on_show(shown_key)
                     .keeps_tab(tab_search)
+                    .ground(crate::graph::canvas::ground(ui))
                     .view(start_view)
                     .show(ui, |ui, body| {
                         let space = canvas_space(&body.env)?;

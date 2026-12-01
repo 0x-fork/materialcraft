@@ -38,6 +38,8 @@ pub(crate) struct NodeColors {
     fx_root_color: Rgba,
     /// The graph grid's major lines, faint over the canvas; the minor lines take a share of their alpha.
     grid_line: Rgba,
+    /// The graph editors' ground: one neutral grey under the grid whatever the theme, as 0.4.1's canvas.
+    ground_color: Rgba,
 }
 
 impl NodeColors {
@@ -72,6 +74,7 @@ impl NodeColors {
             fx_port_color: Rgba::rgb(165, 157, 215),
             fx_root_color: Rgba::rgb(255, 215, 0),
             grid_line: Rgba([0xff, 0xff, 0xff, 22]),
+            ground_color: Rgba::rgb(0x2b, 0x2d, 0x31),
         }
     }
 
@@ -146,5 +149,9 @@ impl NodeColors {
     /// The colour of the graph grid's major lines.
     pub(crate) fn grid(&self) -> Rgba {
         self.grid_line
+    }
+    /// The colour the graph editors' canvas lies on.
+    pub(crate) fn ground(&self) -> Rgba {
+        self.ground_color
     }
 }
