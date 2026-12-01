@@ -46,7 +46,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         .id_salt("home")
         .modeless()
         .resizable(true)
-        .overlay(|overlay| overlay.body_scroll(false).size(egui::vec2(1000.0, 620.0)))
+        .overlay(|overlay| overlay.body_scroll(false).size(egui::vec2(1018.0, 670.0)))
         .opened(Bind::bound(&mut open))
         .show(ui, |ui, _| {
             // Production shows the list newest first and saves neither choice.
@@ -126,4 +126,36 @@ fn begin_with(app: &mut MaterialCraftApp, card: &TemplateCard) {
 #[cfg(not(target_arch = "wasm32"))]
 fn file_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map_or_else(|| path.to_owned(), |name| name.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use crate::{MaterialCraftApp, UiState};
+
+    fn home(recent: &[&str]) -> Harness<'static, MaterialCraftApp> {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        app.ui.recent = recent.iter().map(|path| (*path).to_owned()).collect();
+        app.ui.windows.home = true;
+        let mut harness = Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        harness.run_steps(6);
+        harness
+    }
+
+    /// Home lists each recent package by its file name, inside the window, with Show at startup below.
+    #[test]
+    fn recent_packages_and_show_at_startup_are_in_view() {
+        let harness = home(&["/tmp/a.sbs", "/projects/Materials/brick wall variations final.sbs"]);
+        let window = harness.query_all_by_label("Home").map(|node| node.rect()).max_by(|a, b| a.area().total_cmp(&b.area())).expect("the Home window");
+        for name in ["a.sbs", "brick wall variations final.sbs", "Show at startup"] {
+            let found = harness.query_all_by_label_contains(name).next().unwrap_or_else(|| panic!("{name} is listed"));
+            let rect = found.rect();
+            assert!(rect.height() > 1.0 && window.contains_rect(rect), "{name} shows inside the window: {rect:?}");
+        }
+    }
 }
