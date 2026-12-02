@@ -10,7 +10,8 @@ use std::sync::Arc;
 use egui::{FontData, FontFamily};
 
 /// egui's default fonts (Hack, Ubuntu Light and egui's icons, in egui's family order). The web build takes them from
-/// craft-ui's deflated copies instead of egui's `default_fonts` feature, which would embed a second, raw copy.
+/// craft-ui's deflated copies instead of egui's `default_fonts` feature, which would embed a second, raw copy, and
+/// keeps Ubuntu-Light first in the proportional family so Latin text matches the desktop build.
 pub(crate) fn egui_default_definitions() -> egui::FontDefinitions {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -18,7 +19,14 @@ pub(crate) fn egui_default_definitions() -> egui::FontDefinitions {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        craft_ui::fonts::deflated_default_definitions()
+        let mut fonts = craft_ui::fonts::deflated_default_definitions();
+        // craft-ui puts Inter-Regular first; egui's defaults put Ubuntu-Light first. Keep the
+        // previous browser order so Latin layout stays the same as desktop and as before this PR.
+        if let Some(proportional) = fonts.families.get_mut(&FontFamily::Proportional) {
+            proportional.retain(|name| name != "Ubuntu-Light");
+            proportional.insert(0, "Ubuntu-Light".to_owned());
+        }
+        fonts
     }
 }
 

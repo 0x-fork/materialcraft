@@ -13,7 +13,7 @@ materialcraft-engine = { workspace = true }
 materialcraft-render = { workspace = true }
 # egui's default fonts: on desktop from egui; the web build uses craft-ui's deflated copies (`fonts::egui_default_definitions`).
 eframe = { workspace = true, features = ["wgpu", "persistence"] }
-egui = { workspace = true, default-features = false }
+egui = { workspace = true }
 craft-ui = { workspace = true }
 craft-behavior = { workspace = true }
 craft-host = { workspace = true }
