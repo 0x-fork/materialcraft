@@ -30,7 +30,7 @@ pub(crate) enum Then {
         document: u64,
     },
     SaveImage(Box<Image>),
-    /// The 3D view's frame to write as a PNG file: width, height and RGBA pixels
+    /// The 3D view's frame to write as a PNG, OpenEXR or TGA file: width, height and RGBA pixels
     SaveRender(Box<(u32, u32, std::sync::Arc<Vec<u8>>)>),
     /// The mesh the 3D view shows, to write as an OBJ file
     ExportGeometry(std::sync::Arc<materialcraft_engine::geom::Mesh>),
