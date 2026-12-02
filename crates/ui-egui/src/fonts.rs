@@ -9,6 +9,19 @@ use std::sync::Arc;
 
 use egui::{FontData, FontFamily};
 
+/// egui's default fonts (Hack, Ubuntu Light and egui's icons, in egui's family order). The web build takes them from
+/// craft-ui's deflated copies instead of egui's `default_fonts` feature, which would embed a second, raw copy.
+pub(crate) fn egui_default_definitions() -> egui::FontDefinitions {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        egui::FontDefinitions::default()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        craft_ui::fonts::deflated_default_definitions()
+    }
+}
+
 /// Candidate system font files: (path, face index in a collection).
 #[cfg(not(target_arch = "wasm32"))]
 fn system_files() -> Vec<(std::path::PathBuf, u32)> {
