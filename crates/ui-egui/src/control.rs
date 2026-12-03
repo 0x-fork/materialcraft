@@ -215,8 +215,12 @@ fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: 
         }
         // A package the window already has open from the read folder is brought forward, not opened twice
         "package.open" => {
-            if let (Some(folder), Some(path)) = (scope.read_folder(), params.get("path").and_then(Value::as_str)) {
-                let full = folder.join(path).display().to_string();
+            // Only a path the workspace accepts (relative, inside the read folder) may name an open package; any other goes
+            // to the confined open below, which refuses it
+            if let (Some(folder), Some(path)) = (scope.read_folder(), params.get("path").and_then(Value::as_str))
+                && let Ok(relative) = materialcraft_automation::workspace::relative_path(path)
+            {
+                let full = folder.join(relative).display().to_string();
                 if let Some((document, ..)) = app.session.open_packages().into_iter().find(|entry| entry.2 == Some(full.as_str())) {
                     app.session.activate_document(document).map_err(|e| e.to_string())?;
                     return Ok(materialcraft_engine::inspect::session(&app.session, None));

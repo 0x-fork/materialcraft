@@ -322,7 +322,9 @@ fn file_error(op: &str, path: &str, e: std::io::Error) -> AutomationError {
 
 /// Route file access through the workspace boundary
 pub fn authorize_command(id: &str, params: &Value) -> Result<(), AutomationError> {
-    let has_path = ["path", "dir"].iter().any(|k| params.get(k).is_some_and(|v| !v.is_null()));
+    let has_path = ["path", "dir"].iter().any(|k| params.get(k).is_some_and(|v| !v.is_null()))
+        // The 2D view's background image is a file the window reads when it draws
+        || (id == "view.2d" && params.get("background").is_some_and(|v| !v.is_null()));
     let ok = match id {
         "material.cook" => !has_path && params.get("inputs").is_none_or(|v| v.is_null() || v.as_object().is_some_and(|o| o.is_empty())),
         "file.new" | "file.newPackage" | "file.newAtomicSample" => !has_path,
@@ -522,6 +524,8 @@ mod tests {
             assert!(authorize_command(id, &json!({"dir": "/etc"})).is_err(), "{id}");
         }
         assert!(authorize_command("file.new", &json!({"template": "atomics"})).is_ok());
+        assert!(authorize_command("view.2d", &json!({"background": "/etc/x.png"})).is_err(), "the 2D view reads its background image");
+        assert!(authorize_command("view.2d", &json!({"background": null, "tiling": true})).is_ok(), "clearing it reads nothing");
         assert!(authorize_command("graph.node.add", &json!({"def": "blur", "path": null})).is_ok());
     }
 

@@ -104,6 +104,7 @@ pub fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let choice = if open { choice } else { Some(PreferenceAction::Cancel) };
     match choice {
         Some(PreferenceAction::Apply) => {
+            // A failed agent-settings save keeps its edits on the AI Agents page; the other pages apply as before
             apply_agent_settings(app);
             app.ui.preferences.applied = Some(app.ui.prefs.clone());
         }
@@ -113,10 +114,9 @@ pub fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
             }
             close(app);
         }
-        Some(PreferenceAction::Ok) => {
-            apply_agent_settings(app);
-            close(app);
-        }
+        // A save that failed keeps the window open with the person's edits, to try again
+        Some(PreferenceAction::Ok) if apply_agent_settings(app) => close(app),
+        Some(PreferenceAction::Ok) => {}
         None => {}
     }
     app.apply_prefs();
@@ -179,20 +179,30 @@ fn agents_page(app: &mut MaterialCraftApp, ui: &mut Ui) {
 #[cfg(target_arch = "wasm32")]
 fn agents_page(_: &mut MaterialCraftApp, _: &mut Ui) {}
 
-/// Apply or OK: the agent settings saved where `materialcraft-cli mcp` reads them and applied to the agent link. Only
-/// the person changes them: while an agent drives the window (its clicks reached this button) they are refused, and a
-/// save that fails keeps the settings in use; both say why.
+/// Apply or OK: the agent settings saved where `materialcraft-cli mcp` reads them and applied to the agent link; false
+/// when a save failed. Only the person changes them: while an agent drives the window (its clicks reached this button)
+/// the edit is refused and dropped. A save that fails keeps the settings in use and the person's edits, to try again;
+/// both say why.
 #[cfg(not(target_arch = "wasm32"))]
-fn apply_agent_settings(app: &mut MaterialCraftApp) {
+fn apply_agent_settings(app: &mut MaterialCraftApp) -> bool {
     let driven = app.agent_driven();
-    let Some(agents) = app.agents.as_mut() else { return };
-    let Some(next) = agents.edited() else { return };
-    let result = if driven { Err(tr("an AI agent can't change where agents may open and save files").to_string()) } else { agents.set(next) };
-    if let Err(error) = result {
+    let Some(agents) = app.agents.as_mut() else { return true };
+    let Some(next) = agents.edited() else { return true };
+    if driven {
         agents.discard_draft();
-        app.toast(format!("{}: {error}", tr("The AI agent settings were not saved")), true);
+        app.toast(format!("{}: {}", tr("The AI agent settings were not saved"), tr("an AI agent can't change where agents may open and save files")), true);
+        return true;
+    }
+    match agents.set(next) {
+        Ok(()) => true,
+        Err(error) => {
+            app.toast(format!("{}: {error}", tr("The AI agent settings were not saved")), true);
+            false
+        }
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-fn apply_agent_settings(_: &mut MaterialCraftApp) {}
+fn apply_agent_settings(_: &mut MaterialCraftApp) -> bool {
+    true
+}

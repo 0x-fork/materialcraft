@@ -423,8 +423,8 @@ refuse a change while an agent drives the window. In the window:
   the same rules through the frame that runs its last event (File › Save by Ctrl+S, Open Recent, the
   Export window's Export). A file dialog an agent's click opens is the person's: what they pick is
   used. Nothing is written in the settings folder, even when a save folder holds it.
-- `command_batch` and `view_render` run without a window; in the window use `command_run`,
-  `view_screenshot` and `ui_screenshot`. Screenshots are downscaled to 2048 px a side, so a reply
+- `command_batch` runs its steps one by one in the window, stopping at the first error. `view_render`
+  runs without a window; in the window use `view_screenshot` and `ui_screenshot`. Screenshots are downscaled to 2048 px a side, so a reply
   stays within the agent server's 8 MiB.
 
 The MCP client entry is the launcher's job: it adds one `ArtCraft` entry to Claude Desktop, Claude

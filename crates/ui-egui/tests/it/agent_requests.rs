@@ -93,3 +93,21 @@ fn an_agents_shortcuts_and_clicks_dont_save_outside_its_folders() {
     materialcraft_ui_egui::menus::invoke(&mut app, &ctx, "file.save");
     assert!(own.is_file(), "the person's own File > Save stopped working");
 }
+
+/// A package the person has open outside the agent folders isn't brought forward for an agent that
+/// names its host path: only paths inside the read folder reuse an open package.
+#[test]
+fn an_agent_cant_reach_an_open_package_outside_its_folders() {
+    let (folder, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let scope = scope(folder.path());
+    let ctx = egui::Context::default();
+    let mut app = app();
+    let private = outside.path().join("private.sbs");
+    assert_eq!(handle(&mut app, &ctx, "command.run", &json!({"id": "file.saveAs", "params": {"path": path_text(&private)}}))["ok"], true);
+    assert_eq!(handle(&mut app, &ctx, "command.run", &json!({"id": "file.newPackage"}))["ok"], true);
+    let active = app.session.document_id;
+
+    let r = handle_agent(&mut app, &ctx, "package.open", &json!({"path": path_text(&private)}), &scope);
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(app.session.document_id, active, "the person's package outside the agent folders came forward");
+}
