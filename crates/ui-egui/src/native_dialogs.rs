@@ -135,6 +135,13 @@ pub(crate) fn save_before_action(app: &mut MaterialCraftApp) {
 
 /// Apply the answers that arrived since the last frame. Call once per frame
 pub(crate) fn poll(app: &mut MaterialCraftApp) {
+    // A file dialog's answer is the person's pick, even when an agent's click opened the dialog
+    let agent_input = std::mem::take(&mut app.agent_input);
+    poll_answers(app);
+    app.agent_input = agent_input;
+}
+
+fn poll_answers(app: &mut MaterialCraftApp) {
     for (then, answer) in app.dialogs.take_answers() {
         match answer {
             Answer::Paths(paths) => match paths.into_iter().next() {

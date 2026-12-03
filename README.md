@@ -160,16 +160,16 @@ starts from a PBR template or one of the sample materials.
 
 ### Use it from Claude Code and other agents
 
-Register the MCP server with Claude Code, giving it the folders it may read and write:
+Turn on **ArtCraft Launcher ▸ Settings ▸ AI agents**: the launcher adds one entry to Claude
+Desktop, Claude Code, Cursor and LM Studio, and agents then work in the open MaterialCraft window,
+with files in `Documents/ArtCraft/Agents/MaterialCraft` (**Edit ▸ Preferences ▸ AI Agents** sets
+other folders and what happens while MaterialCraft is closed).
+
+Without the launcher, register a headless MCP server with Claude Code, giving it the folders it may
+read and write:
 
 ```sh
-claude mcp add materialcraft -- /path/to/materialcraft-cli mcp --read-root /work/materials --write-root /work/materials
-```
-
-To drive the running app instead, start it with `--control 7878` and bridge to it:
-
-```sh
-claude mcp add materialcraft-app -- /path/to/materialcraft-cli mcp --bridge 7878
+claude mcp add materialcraft -- /path/to/materialcraft-cli mcp --headless --read-root /work/materials --write-root /work/materials
 ```
 
 The details are in [`docs/control-protocol.md`](docs/control-protocol.md).

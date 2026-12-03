@@ -51,6 +51,12 @@ pub fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         app.ui.preferences.applied = Some(app.ui.prefs.clone());
     }
 
+    // The AI Agents page: on the desktop, with the suite's `AI-MCP` flag (MaterialCraft had no agent settings
+    // before the ArtCraft Launcher's switch, so without the flag there is nothing to set)
+    if app.ui.preferences.page == PreferencesPage::Agents && !agents_page_shown(app) {
+        app.ui.preferences.page = PreferencesPage::General;
+    }
+
     let size = crate::windows::dialog_size(ctx, WINDOW_SIZE);
     let mut open = true;
     let mut choice = None;
@@ -74,6 +80,7 @@ pub fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
                 PreferencesPage::View3d => view3d_page::show(app, ui),
                 PreferencesPage::Library => rebuild_previews = library_page::show(app, ui),
                 PreferencesPage::Shortcuts => shortcuts_page::show(app, ui),
+                PreferencesPage::Agents => agents_page(app, ui),
             }
         });
 
@@ -96,20 +103,30 @@ pub fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     // Closing the window is Cancel
     let choice = if open { choice } else { Some(PreferenceAction::Cancel) };
     match choice {
-        Some(PreferenceAction::Apply) => app.ui.preferences.applied = Some(app.ui.prefs.clone()),
+        Some(PreferenceAction::Apply) => {
+            // A failed agent-settings save keeps its edits on the AI Agents page; the other pages apply as before
+            apply_agent_settings(app);
+            app.ui.preferences.applied = Some(app.ui.prefs.clone());
+        }
         Some(PreferenceAction::Cancel) => {
             if let Some(applied) = app.ui.preferences.applied.take() {
                 app.ui.prefs = applied;
             }
             close(app);
         }
-        Some(PreferenceAction::Ok) => close(app),
+        // A save that failed keeps the window open with the person's edits, to try again
+        Some(PreferenceAction::Ok) if apply_agent_settings(app) => close(app),
+        Some(PreferenceAction::Ok) => {}
         None => {}
     }
     app.apply_prefs();
 }
 
 fn close(app: &mut MaterialCraftApp) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(agents) = app.agents.as_mut() {
+        agents.discard_draft();
+    }
     app.ui.windows.preferences = false;
     app.ui.preferences.applied = None;
     app.ui.preferences.capturing = None;
@@ -120,7 +137,7 @@ fn page_list(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let tokens = Tokens::get(ui.ctx());
     ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.row);
 
-    for page in PreferencesPage::ALL {
+    for page in PreferencesPage::ALL.into_iter().chain(agents_page_shown(app).then_some(PreferencesPage::Agents)) {
         let chosen = app.ui.preferences.page == page;
         let label = RichText::new(tr(page.label()).to_uppercase()).size(14.0).color(if chosen { tokens.text_strong } else { tokens.text });
         let button = egui::Button::selectable(chosen, label).frame_when_inactive(false);
@@ -137,4 +154,55 @@ fn page_list(app: &mut MaterialCraftApp, ui: &mut Ui) {
             app.ui.preferences.capturing = None;
         }
     }
+}
+
+/// Whether Preferences shows the AI Agents page: on the desktop with the suite's `AI-MCP` flag
+#[cfg(not(target_arch = "wasm32"))]
+fn agents_page_shown(app: &MaterialCraftApp) -> bool {
+    app.agents.as_ref().is_some_and(crate::agents::Agents::mcp_flag)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn agents_page_shown(_: &MaterialCraftApp) -> bool {
+    false
+}
+
+/// The AI Agents page: the shared page over the agent settings (the launcher's switch, the control port, the agent
+/// folders and what happens while MaterialCraft is closed)
+#[cfg(not(target_arch = "wasm32"))]
+fn agents_page(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    if let Some(agents) = app.agents.as_mut() {
+        agents.page(ui);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn agents_page(_: &mut MaterialCraftApp, _: &mut Ui) {}
+
+/// Apply or OK: the agent settings saved where `materialcraft-cli mcp` reads them and applied to the agent link; false
+/// when they were not saved. Only the person changes them: while an agent drives the window (its clicks may have
+/// reached this button) nothing is saved. Either way the settings in use stay, the edits stay on the page and the
+/// window stays open, so the person can press it again; a toast says why.
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_agent_settings(app: &mut MaterialCraftApp) -> bool {
+    let driven = app.agent_driven();
+    let Some(agents) = app.agents.as_mut() else { return true };
+    let Some(next) = agents.edited() else { return true };
+    if driven {
+        let why = tr("an AI agent is using the window; press the button again once it has finished");
+        app.toast(format!("{}: {why}", tr("The AI agent settings were not saved")), true);
+        return false;
+    }
+    match agents.set(next) {
+        Ok(()) => true,
+        Err(error) => {
+            app.toast(format!("{}: {error}", tr("The AI agent settings were not saved")), true);
+            false
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn apply_agent_settings(_: &mut MaterialCraftApp) -> bool {
+    true
 }

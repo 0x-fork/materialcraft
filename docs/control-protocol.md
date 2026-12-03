@@ -1,12 +1,14 @@
 # Control protocol and MCP
 
-> **Last reviewed:** 2026-11-02 · **Last updated:** 2026-11-03 · **Change:** minor (`material_export` MCP tool) · **Target:** the professional node-based material workflow
+> **Last reviewed:** 2026-11-02 · **Last updated:** 2026-12-03 · **Change:** minor (agents in the open window through the ArtCraft Launcher's switch, `agent_folders`) · **Target:** the professional node-based material workflow
 
 Agents drive MaterialCraft three ways, all dispatching the same engine commands:
 
-1. **MCP** (`materialcraft-cli mcp`): headless (an in-process session, files only below
-   `--read-root` / `--write-root`, also spelled `--automation-read-root` /
-   `--automation-write-root` as in the other crafting apps; `serve` takes them too) or bridged to the running app (`--bridge <port>`).
+1. **MCP** (`materialcraft-cli mcp`): the open window while the ArtCraft Launcher's AI agents
+   switch names MaterialCraft ([Agents in the open window](#agents-in-the-open-window)), or headless
+   (an in-process session, files only below `--read-root` / `--write-root`, also spelled
+   `--automation-read-root` / `--automation-write-root` as in the other crafting apps; `serve` takes
+   them too). Bridging to an app started with `--control` (`--bridge <port>`) is deprecated.
 2. **JSON lines** (`materialcraft-cli serve`): the same methods on stdio, or on `127.0.0.1:<port>`
    behind a token.
 3. **The app's control channel** (`materialcraft --control <port>`): one JSON request per line,
@@ -392,14 +394,71 @@ The named profiles choose their own file names and formats. Use `--format` and `
 | `library.functions` | `{filter?}`: list reusable SBS functions with package URI, full graph path, typed ports and missing status |
 | `library.function.add` | `{graph, package? (default: sbs://functions.sbs), function?: FunctionGraphTarget, at?, snapToGrid?}`: insert a reference into the active Function or processor canvas |
 
+## Agents in the open window
+
+With the suite's `AI-MCP` flag, the ArtCraft Launcher's *Settings › AI agents* switch decides
+whether agents may use the open window; MaterialCraft has no agents switch of its own. While it
+names MaterialCraft, the window serves its control channel on loopback (`127.0.0.1`, Edit ›
+Preferences › AI Agents › *Control Port*, 0 picks a free port) and publishes where in its settings
+folder (`agent-connection.json`, beside `app.ron`: the port, its process id and the token file
+`agent-control.token`, owner-only). Plain `materialcraft-cli mcp` reads that file before every tool
+call, checks that the process is still running, and signs in with the challenge handshake: the
+window first proves it holds the token, and the token itself never crosses the wire. Requests are
+at most 1 MiB. When the switch turns off, the server stops and the file goes, without a restart; a
+file a crashed run left behind is removed at the next start. A Nightly profile and a run with
+`MATERIALCRAFT_NO_PREFS` take no agents; with `--control` the launch options manage the control
+channel for the whole run.
+
+Agents open and save files only in the agent folders of Edit › Preferences › AI Agents (*Folder
+agents can open from*, *Folder agents can save to*), or `Documents/ArtCraft/Agents/MaterialCraft`
+for an empty one; `agent_folders` names them. Only the person changes these settings: Apply and OK
+save nothing while an agent drives the window (the edits stay on the page for the person to save). In the window:
+
+- The path tools (`package_open`, `package_save`, `bitmap_import`, `outputs_export`,
+  `material_export`) take forward-slash paths relative to those folders, as without a window.
+  `package_save` without a path saves the package's own file only when it is in the save folder.
+- The window itself refuses host paths in `command_run` (the same rules as headless), File › Save,
+  Save all and Send to TextureCraft through `ui_menu_invoke`, and `ui.set` of `recent`, `export` and
+  `exportDraft` (they name files). The clicks and shortcuts an agent's `ui_input` makes are held to
+  the same rules through the frame that runs its last event (File › Save by Ctrl+S, Open Recent, the
+  Export window's Export). A file dialog an agent's click opens is the person's: what they pick is
+  used. Nothing is written in the settings folder, even when a save folder holds it.
+- `command_batch` runs its steps one by one in the window, stopping at the first error. `view_render`
+  runs without a window; in the window use `view_screenshot` and `ui_screenshot`. Screenshots are downscaled to 2048 px a side, so a reply
+  stays within the agent server's 8 MiB.
+
+The MCP client entry is the launcher's job: it adds one `ArtCraft` entry to Claude Desktop, Claude
+Code, Cursor and LM Studio for every Craft app. MaterialCraft writes no client configuration.
+
 ## MCP tools
+
+`materialcraft-cli mcp` speaks MCP on stdin/stdout (stdout carries only protocol messages):
+
+- **Open window** (plain `mcp` with the suite's `AI-MCP` flag): while ArtCraft Launcher ›
+  Settings › AI agents › *Let AI agents use Craft apps* names MaterialCraft, each tool call goes to
+  the open window, which `mcp` finds by itself before every call: no port or token in the MCP
+  client's configuration. While the switch doesn't let agents in, the session works without a
+  window (headless, below). While agents may use MaterialCraft but it is closed, Edit › Preferences ›
+  AI Agents › *When MaterialCraft is closed* decides (`--when-closed launch|headless|error` overrides
+  it): open MaterialCraft and wait for it, work without a window in the agent folders, or answer
+  with an error asking to open it. A session that went without a window stays so until the MCP
+  client restarts it, so the package doesn't move under the agent. `--read-root` / `--write-root`,
+  when given, replace the agent folders.
+- **Headless** (`--headless`, or no `AI-MCP` flag): an in-process session on the atomic sample, with
+  files only below the roots (none without them).
+- **Bridge** (deprecated, goes away in the next release; it says so on stderr): `--bridge <port>`
+  forwards to a running `materialcraft --control <port>`. It takes neither `--headless` nor
+  `--when-closed`.
 
 `session_inspect`, `command_list`, `command_run`, `command_batch`, `library_list`, `graph_new`,
 `node_add`, `node_connect`, `node_param`, `package_open`, `package_save`, `bitmap_import`,
-`outputs_export`, `material_export`, `view_render` (headless) and, bridged to the app, `view_screenshot`,
-`ui_screenshot`, `ui_inspect`, `ui_menu_invoke`, `ui_input`. Bridged to the app, `package_save`
-without a path runs File > Save through `ui.menu.invoke`, so it returns that call's error when a
-dialog or prompt blocks it. `package_open` opens `.mcmat` files
+`outputs_export`, `material_export`, `view_render` (headless), `agent_folders` and, in the open
+window (or bridged to the app), `view_screenshot`, `ui_screenshot`, `ui_inspect` (with `agents`:
+`port`, `launchFlags`, `problem`, `mcpFlag`, `allowed`), `ui_menu_invoke`, `ui_input`.
+`agent_folders` answers where the session opens and saves files: `{read_folder, write_folder,
+confined}`, each folder a path or `null`. Bridged to the app, `package_save` without a path runs
+File > Save through `ui.menu.invoke`, so it returns that call's error when a dialog or prompt
+blocks it. `package_open` opens `.mcmat` files
 too. `material_export` accepts `{path, graph?}` and publishes below the write root. Use
 `outputs_export` to bake variations with `profile`, `size`, `preset`, `values` and `inputs`.
 Image paths are relative to the read root and the destination is relative to the write root.
