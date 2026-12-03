@@ -19,6 +19,9 @@ pub struct FunctionEditor {
     pub(crate) inspected_node: Option<u32>,
     pub target: FunctionTarget,
     pub(super) menu_at: Pos2,
+    /// Whether the canvas menu is open, and the node it was opened on (`None` for the empty canvas).
+    pub(super) menu_open: bool,
+    pub(super) menu_node: Option<u32>,
     pub(super) open_reference: Option<u32>,
     /// The live view of the canvas
     pub(crate) view: CanvasView,
@@ -45,6 +48,13 @@ pub(super) fn wires(graph: &FunctionGraph) -> impl Iterator<Item = FunctionWire>
 }
 
 impl FunctionEditor {
+    /// Opens the canvas menu at `at`, a point of the graph, for `node` or the empty canvas.
+    pub(super) fn open_menu(&mut self, at: Pos2, node: Option<u32>) {
+        self.menu_at = at;
+        self.menu_node = node;
+        self.menu_open = true;
+    }
+
     /// The selected wires, as references, in the order they were picked; a wire no longer in the graph is left out.
     pub(crate) fn selected_wire_refs(&self, app: &MaterialCraftApp) -> Vec<WireRef> {
         let Some(graph) = self.current(app) else { return Vec::new() };
@@ -69,6 +79,8 @@ impl FunctionEditor {
             selected_wires: Selection::default(),
             inspected_node: None,
             menu_at: Pos2::ZERO,
+            menu_open: false,
+            menu_node: None,
             open_reference: None,
             view: CanvasView::new(egui::Rect::NOTHING, craft_behavior::kurbo::Point::ZERO, 1.0),
             queued: vec![ViewRequest::Place(ViewCommands::FitOnScreen)],

@@ -275,8 +275,8 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                 editor.menu_at = to_graph(&view, *at);
                 search::open(app, EditorTarget::Function, editor.menu_at, None);
             }
-            CollectionEvent::EmptyContextMenu { at, .. } => editor.menu_at = to_graph(&view, *at),
-            CollectionEvent::ContextMenu(request) => editor.menu_at = to_graph(&view, request.at),
+            CollectionEvent::EmptyContextMenu { at, .. } => editor.open_menu(to_graph(&view, *at), None),
+            CollectionEvent::ContextMenu(request) => editor.open_menu(to_graph(&view, request.at), ids.get(request.key.0 as usize).copied()),
             _ => {}
         }
     }
@@ -300,7 +300,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                 editor.selection.clear();
                 editor.selected_wires = Selection::default();
             }
-            AnnotationEvent::ContextMenu { at, .. } => editor.menu_at = to_graph(&view, *at),
+            AnnotationEvent::ContextMenu { at, .. } => editor.open_menu(to_graph(&view, *at), None),
             _ => {}
         }
     }
@@ -309,7 +309,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let annotation_rects = annotations::screen_rects(&response.annotation_rects);
     app.graph.publish(response.collection.response.rect, screen_rects, ports, wires, annotation_rects);
     search::show(app, ui, SearchEditor::Function(editor));
-    super::context_menu::show(app, editor, ui, &response, &ids);
+    super::context_menu::show(app, editor, ui, &response);
     finish(app, editor);
 }
 
