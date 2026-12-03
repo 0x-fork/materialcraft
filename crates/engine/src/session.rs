@@ -133,6 +133,12 @@ impl Session {
         self.revision
     }
 
+    /// The package as last saved or opened: the open one while unmodified, else the newest unmodified state the undo
+    /// history recorded; `None` once the history's limit dropped it.
+    pub fn saved_package(&self) -> Option<&Package> {
+        if self.modified { self.history.unmodified() } else { Some(&self.pkg) }
+    }
+
     /// Records that the library or the linked sources the entries resolve against were replaced.
     pub(crate) fn library_installed(&mut self) {
         self.library_generation = self.library_generation.wrapping_add(1);

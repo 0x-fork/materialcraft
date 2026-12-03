@@ -1,4 +1,5 @@
 use crate::snapshot::Snapshot;
+use materialcraft_core::Package;
 
 /// Snapshot stacks and gesture boundaries shared by active and inactive documents
 #[derive(Default)]
@@ -36,6 +37,12 @@ impl DocumentHistory {
 
     pub(crate) fn can_redo(&self) -> bool {
         !self.redo.is_empty()
+    }
+
+    /// The package of the newest recorded state that was unmodified: a save point the redo stack holds (an undo past a
+    /// save), else the one the undo stack holds (the state the first edit after an open or a save started from).
+    pub(crate) fn unmodified(&self) -> Option<&Package> {
+        self.redo.iter().rev().chain(self.undo.iter().rev()).find(|snapshot| !snapshot.modified).map(|snapshot| &snapshot.pkg)
     }
 
     pub(crate) fn labels(&self) -> Vec<String> {
