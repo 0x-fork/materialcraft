@@ -213,6 +213,15 @@ fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: 
                 .ok_or("the package's own file is outside the folder agents can save to: give `path`, relative to the write folder (agent_folders)")?;
             params["path"] = json!(inside);
         }
+        // As File > Save As does: a file another open package uses is not written over
+        "package.save" => {
+            if let (Some(folder), Some(path)) = (scope.write_folder(), params.get("path").and_then(Value::as_str))
+                && let Ok(relative) = materialcraft_automation::workspace::relative_path(&materialcraft_engine::file_cmds::package_path(path))
+                && another_package_uses(app, &folder.join(relative))
+            {
+                return Err("another open package already uses this file: save to another name".into());
+            }
+        }
         // A package the window already has open from the read folder is brought forward, not opened twice
         "package.open" => {
             // Only a path the workspace accepts (relative, inside the read folder) may name an open package; any other goes
@@ -259,6 +268,16 @@ fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: 
         app.session.dirty = true;
     }
     Ok(result)
+}
+
+/// Whether an open package other than the active one has its file at `destination`.
+#[cfg(not(target_arch = "wasm32"))]
+fn another_package_uses(app: &MaterialCraftApp, destination: &std::path::Path) -> bool {
+    let same = |path: &str| {
+        let path = std::path::Path::new(path);
+        path == destination || std::fs::canonicalize(path).is_ok_and(|a| std::fs::canonicalize(destination).is_ok_and(|b| a == b))
+    };
+    app.session.open_packages().into_iter().any(|entry| entry.0 != app.session.document_id && entry.2.is_some_and(same))
 }
 
 /// `path` relative to `folder` with forward slashes, when it lies below it.

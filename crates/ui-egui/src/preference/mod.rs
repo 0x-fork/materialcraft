@@ -180,18 +180,18 @@ fn agents_page(app: &mut MaterialCraftApp, ui: &mut Ui) {
 fn agents_page(_: &mut MaterialCraftApp, _: &mut Ui) {}
 
 /// Apply or OK: the agent settings saved where `materialcraft-cli mcp` reads them and applied to the agent link; false
-/// when a save failed. Only the person changes them: while an agent drives the window (its clicks reached this button)
-/// the edit is refused and dropped. A save that fails keeps the settings in use and the person's edits, to try again;
-/// both say why.
+/// when they were not saved. Only the person changes them: while an agent drives the window (its clicks may have
+/// reached this button) nothing is saved. Either way the settings in use stay, the edits stay on the page and the
+/// window stays open, so the person can press it again; a toast says why.
 #[cfg(not(target_arch = "wasm32"))]
 fn apply_agent_settings(app: &mut MaterialCraftApp) -> bool {
     let driven = app.agent_driven();
     let Some(agents) = app.agents.as_mut() else { return true };
     let Some(next) = agents.edited() else { return true };
     if driven {
-        agents.discard_draft();
-        app.toast(format!("{}: {}", tr("The AI agent settings were not saved"), tr("an AI agent can't change where agents may open and save files")), true);
-        return true;
+        let why = tr("an AI agent is using the window; press the button again once it has finished");
+        app.toast(format!("{}: {why}", tr("The AI agent settings were not saved")), true);
+        return false;
     }
     match agents.set(next) {
         Ok(()) => true,

@@ -412,7 +412,7 @@ channel for the whole run.
 Agents open and save files only in the agent folders of Edit › Preferences › AI Agents (*Folder
 agents can open from*, *Folder agents can save to*), or `Documents/ArtCraft/Agents/MaterialCraft`
 for an empty one; `agent_folders` names them. Only the person changes these settings: Apply and OK
-refuse a change while an agent drives the window. In the window:
+save nothing while an agent drives the window (the edits stay on the page for the person to save). In the window:
 
 - The path tools (`package_open`, `package_save`, `bitmap_import`, `outputs_export`,
   `material_export`) take forward-slash paths relative to those folders, as without a window.

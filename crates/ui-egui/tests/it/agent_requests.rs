@@ -111,3 +111,22 @@ fn an_agent_cant_reach_an_open_package_outside_its_folders() {
     assert_eq!(r["ok"], false, "{r}");
     assert_eq!(app.session.document_id, active, "the person's package outside the agent folders came forward");
 }
+
+/// An agent saving the active package doesn't write over the file of another open package, as
+/// File > Save As refuses it too; a new name is fine.
+#[test]
+fn an_agent_doesnt_save_over_another_open_package() {
+    let folder = tempfile::tempdir().unwrap();
+    let scope = scope(folder.path());
+    let ctx = egui::Context::default();
+    let mut app = app();
+    assert_eq!(handle_agent(&mut app, &ctx, "package.save", &json!({"path": "a.sbs"}), &scope)["ok"], true);
+    let first = app.session.document_id;
+    assert_eq!(handle(&mut app, &ctx, "command.run", &json!({"id": "file.newPackage"}))["ok"], true);
+    assert_ne!(app.session.document_id, first);
+
+    let r = handle_agent(&mut app, &ctx, "package.save", &json!({"path": "a"}), &scope);
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap_or_default().contains("another open package"), "{r}");
+    assert_eq!(handle_agent(&mut app, &ctx, "package.save", &json!({"path": "b.sbs"}), &scope)["ok"], true);
+}
