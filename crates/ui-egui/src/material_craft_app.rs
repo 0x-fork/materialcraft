@@ -667,13 +667,36 @@ impl MaterialCraftApp {
     }
 }
 
-/// The title bar: the menus at its start; the window buttons where the app draws the frame. Its Close asks the root
-/// window to close, so the unsaved-changes check runs as for the OS close button.
+/// The app icon the title bar's mark shows (the window and update dialogs use the same file).
+const ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.materialcraft.png");
+
+/// The icon's pixels; one transparent pixel if it can't be decoded, which a test rules out.
+fn icon_image() -> egui::ColorImage {
+    match image::load_from_memory(ICON_PNG) {
+        Ok(icon) => {
+            let icon = icon.to_rgba8();
+            egui::ColorImage::from_rgba_unmultiplied([icon.width() as usize, icon.height() as usize], icon.as_raw())
+        }
+        Err(_) => egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT),
+    }
+}
+
+/// The title bar, as the suite's other apps draw it: the app icon and the menus at its start, the app's name in the
+/// middle, the window buttons at the end where the app draws the frame. Under the system's frame the OS shows the
+/// icon and the title, so the bar shows the menus alone. Its Close asks the root window to close, so the
+/// unsaved-changes check runs as for the OS close button.
 fn title_bar(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+    use craft_ui::contract::Show as _;
     let menu = &app.menu;
-    let output = craft_ui::shell::TitleBar::new().show_fitted(
+    let native = matches!(craft_ui::runtime::windows::WindowHost::of(ui.ctx()).frame(), craft_ui::shell::Frame::Native);
+    let name = crate::os_window::name_for(crate::os_window::identity());
+    let output = craft_ui::shell::TitleBar::new().show_titled(
         ui,
+        craft_ui::shell::Title::new(name),
         |ui, _| {
+            if !native {
+                let _ = craft_ui::display::Picture::new(name, 0, &icon_image).show(ui);
+            }
             craft_menu::MenuBarUi::new(menu).show(ui);
         },
         |_, _| {},

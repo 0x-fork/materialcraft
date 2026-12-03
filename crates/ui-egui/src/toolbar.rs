@@ -4,7 +4,6 @@ use craft_theme::variant::Tone;
 use craft_ui::bars::{Bar, BarItem, BarItems, BarKind, StatusMessage};
 use craft_ui::contract::{BodyCx, Show as _, ShowContainer as _};
 use craft_ui::display::{Shade, Spinner, Text};
-use craft_ui::style::TypeRole;
 use egui::Ui;
 
 use crate::MaterialCraftApp;
@@ -13,19 +12,16 @@ use crate::i18n::tr;
 /// The toolbar's commands in their groups: each group is one strip, and the bar's gap parts the strips.
 const GROUPS: [&[&str]; 3] = [&["ui.newGraph", "file.open", "file.save"], &["edit.undo", "edit.redo"], &["ui.export"]];
 
-/// The body of the shell's options bar slot: the file, history and export commands, with the product name at the end.
+/// The body of the shell's options bar slot: the file, history and export commands (the title bar carries the app's
+/// name and icon).
 /// Each button's icon, tooltip and enabled state come from its command, so a dialog that blocks a command disables
 /// its button.
 pub fn main_toolbar(_app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
-    Bar::new(tr("Main toolbar"), BarKind::Tool)
-        .trailing(|ui, _| {
-            Text::new("MaterialCraft").role(TypeRole::BodyStrong).tone(Tone::Accent).show(ui);
-        })
-        .show(ui, |ui, _| {
-            for group in GROUPS {
-                BarItems::new(group.iter().map(|&command| BarItem::new(command)).collect()).show(ui);
-            }
-        });
+    Bar::new(tr("Main toolbar"), BarKind::Tool).show(ui, |ui, _| {
+        for group in GROUPS {
+            BarItems::new(group.iter().map(|&command| BarItem::new(command)).collect()).show(ui);
+        }
+    });
 }
 
 /// The body of the shell's status slot: the engine state or the last status message, and the engine readout at the
