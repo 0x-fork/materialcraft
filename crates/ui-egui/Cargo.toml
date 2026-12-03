@@ -11,7 +11,8 @@ workspace = true
 [dependencies]
 materialcraft-engine = { workspace = true }
 materialcraft-render = { workspace = true }
-eframe = { workspace = true, features = ["default_fonts", "wgpu", "persistence"] }
+# egui's default fonts: on desktop from egui; the web build uses craft-ui's deflated copies (`fonts::egui_default_definitions`).
+eframe = { workspace = true, features = ["wgpu", "persistence"] }
 egui = { workspace = true }
 craft-ui = { workspace = true }
 craft-behavior = { workspace = true }
@@ -29,6 +30,8 @@ image = { workspace = true }
 craft-zip = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { workspace = true, features = ["default_fonts"] }
+egui = { workspace = true, features = ["default_fonts"] }
 craft-atomic = { workspace = true }
 craft-png = { workspace = true }
 sha2 = { workspace = true }
