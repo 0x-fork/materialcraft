@@ -1,3 +1,4 @@
+use super::caption::marked;
 use super::{input::input_editor, parameter::param_row, section};
 use crate::{MaterialCraftApp, edit_commit, i18n::tr};
 use craft_behavior::IconId;
@@ -47,7 +48,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     {
         let _ = Notice::new(Tone::Bad, entry.to_string()).show(ui);
     }
-    section(ui, "base", tr("Base parameters"), |ui| base_params(app, ui, node));
+    let saved = super::caption::saved_node(app, node.id).cloned();
+    let base_unsaved = |parameter: BaseParameter| saved.as_ref().is_some_and(|saved| parameter.value(&saved.base) != parameter.value(&node.base));
+    let title = marked(tr("Base parameters"), BaseParameter::ALL.into_iter().any(base_unsaved));
+    section(ui, "base", &title, |ui| base_params(app, ui, node));
     crate::value_input_editor::show(app, ui, node);
     if node.def == "input_value"
         && let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default")
@@ -57,8 +61,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             crate::value_input_editor::default_value(app, ui, node);
         });
     }
+    // A parameter has unsaved changes while its value differs from the one the saved package holds.
+    let unsaved = |id: &str| saved.as_ref().is_some_and(|saved| saved.params.get(id) != node.params.get(id));
     if node.def == "graph_instance" {
-        section(ui, "instance", tr("Instance parameters"), |ui| instance_params(app, ui, node));
+        let any = saved.as_ref().is_some_and(|saved| saved.params != node.params);
+        section(ui, "instance", &marked(tr("Instance parameters"), any), |ui| instance_params(app, ui, node));
         return;
     }
 
@@ -68,7 +75,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         return;
     }
 
-    section(ui, "specific", tr("Specific parameters"), |ui| {
+    let any = definition.params.iter().any(|parameter| unsaved(parameter.id));
+    section(ui, "specific", &marked(tr("Specific parameters"), any), |ui| {
         if node.def == "levels" {
             crate::levels_editor::show(app, ui, node);
         }
@@ -78,12 +86,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             }
 
             let current = node.params.get(parameter.id).cloned().unwrap_or_else(|| parameter.default.clone());
+            let changed = unsaved(parameter.id);
             if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
                 && descriptor.supports_function
             {
-                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui| param_row(app, ui, node.id, parameter, current.clone()));
+                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui| param_row(app, ui, node.id, parameter, current.clone(), changed));
             } else {
-                param_row(app, ui, node.id, parameter, current);
+                param_row(app, ui, node.id, parameter, current, changed);
             }
         }
     });
@@ -128,7 +137,7 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
                 };
                 // A stack, so the control fills the panel's width as production's does; a row would give it its content's.
                 let _ = Stack::new().fill_width().enabled(editable).show(ui, |ui, _| {
-                    input_editor(app, ui, &input, &value, |app, events| {
+                    input_editor(app, ui, &input, &value, false, |app, events| {
                         let _ =
                             edit_commit::send(app, events, "graph.node.base", |value| json!({"id": node.id, "param": parameter.identifier(), "value": value}));
                     });
@@ -190,11 +199,13 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         let _ = Text::new(tr("This graph exposes no inputs")).shade(Shade::Muted).show(ui);
     }
 
+    let saved = super::caption::saved_node(app, node.id).map(|saved| saved.params.clone());
     for entry in exposed {
+        let unsaved = saved.as_ref().is_some_and(|saved| saved.get(&entry.id) != node.params.get(&entry.id));
         let descriptor = ParameterDescriptor::for_node(&app.session.pkg, node, &entry.id);
         let current = node.params.get(&entry.id).unwrap_or_else(|| descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default)).clone();
         let literal = |app: &mut MaterialCraftApp, ui: &mut Ui| {
-            input_editor(app, ui, &entry, &current, |app, events| {
+            input_editor(app, ui, &entry, &current, unsaved, |app, events| {
                 let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
             });
         };
@@ -315,5 +326,58 @@ mod tests {
         harness.run();
 
         assert!((shown(&harness).unwrap() - 0.5).abs() < 1e-3);
+    }
+
+    /// The node properties of a fresh Blur in a harness.
+    fn blur_harness() -> Harness<'static, MaterialCraftApp> {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let id = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
+        app.session.modified = false;
+        Harness::builder()
+            .with_size(egui::vec2(320.0, 1200.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(id).unwrap().clone();
+                    show(app, ui, &node);
+                },
+                app,
+            )
+    }
+
+    /// Guards the review's parameter layout (#347): a parameter's caption sits above its control, and a slider's track
+    /// lies left of its number on the same line.
+    #[test]
+    fn a_parameter_caption_sits_above_its_slider_and_the_track_left_of_its_number() {
+        let mut harness = blur_harness();
+        harness.run();
+        let caption =
+            harness.get_all(By::new().label("Intensity")).find(|node| node.accesskit_node().role() == egui::accesskit::Role::Label).expect("caption").rect();
+        let track = harness.get_all(By::new().role(egui::accesskit::Role::Slider).label("Intensity")).next().expect("slider").rect();
+        let number = harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Intensity")).next().expect("number").rect();
+        assert!(caption.bottom() <= track.top() + 0.5, "the caption {caption:?} sits above the slider {track:?}");
+        assert!(track.right() <= number.left() + 0.5, "the track {track:?} lies left of the number {number:?}");
+        assert!((track.center().y - number.center().y).abs() < 4.0, "the track and the number share a line: {track:?} {number:?}");
+    }
+
+    /// Guards the review's unsaved marks (#347): an edited parameter's caption and its section title end with " *"
+    /// until the package is saved.
+    #[test]
+    fn an_edited_parameter_shows_the_unsaved_mark_until_a_save() {
+        let mut harness = blur_harness();
+        harness.run();
+        let shows = |harness: &Harness<'_, MaterialCraftApp>, label: &str| harness.query_all(By::new().label(label)).next().is_some();
+        assert!(!shows(&harness, "Intensity *"), "a saved value carries no mark");
+        let id =
+            harness.state().session.selection.first().copied().or_else(|| harness.state().session.graph().unwrap().nodes.last().map(|node| node.id)).unwrap();
+        harness.state_mut().run("graph.node.param", json!({"id": id.0, "param": "intensity", "value": 3.0})).unwrap();
+        harness.run();
+        assert!(shows(&harness, "Intensity *"), "the edited parameter is marked");
+        assert!(shows(&harness, "Specific parameters *") || shows(&harness, "SPECIFIC PARAMETERS *"), "and so is its section");
+        harness.state_mut().session.modified = false;
+        harness.run();
+        assert!(!shows(&harness, "Intensity *"), "a save clears the mark");
     }
 }

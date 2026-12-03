@@ -95,12 +95,23 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
     }
 
     let snapshot = Snapshot::of(graph);
+    let name = graph.name.clone();
     base_parameters(app, ui, target, &snapshot);
     if target != GraphTarget::active(&app.session) {
         return;
     }
 
-    section(ui, "graph-inputs", tr("Input parameters"), |ui| {
+    // An input has unsaved changes while its value differs from the one the saved package's graph holds.
+    let saved: Vec<(String, Value)> = app
+        .session
+        .saved_package()
+        .and_then(|saved| saved.graphs.get(app.session.graph))
+        .filter(|saved| saved.name == name)
+        .map(|saved| Snapshot::of(saved).exposed.into_iter().map(|(exposed, value)| (exposed.id, value)).collect())
+        .unwrap_or_default();
+    let unsaved = |exposed: &ExposedParameter, current: &Value| saved.iter().any(|(id, value)| *id == exposed.id && value != current);
+    let any = snapshot.exposed.iter().any(|(exposed, current)| unsaved(exposed, current));
+    section(ui, "graph-inputs", &super::caption::marked(tr("Input parameters"), any), |ui| {
         if snapshot.exposed.is_empty() {
             let _ = Text::new(tr("Right-click a node parameter > Expose as graph input")).shade(Shade::Muted).show(ui);
         } else {
@@ -116,7 +127,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
                 if IconButton::new(IconId::new("close")).label(tr("Delete input")).show(ui).clicked() {
                     app.run("graph.exposed.delete", params(target, json!({"id": exposed.id})));
                 }
-                input_editor(app, ui, exposed, current, |app, events| {
+                input_editor(app, ui, exposed, current, unsaved(exposed, current), |app, events| {
                     let _ = edit_commit::send(app, events, "graph.exposed.set", |value| {
                         params(target, json!({"id": exposed.id, "value": serde_json::to_value(value).unwrap_or(JsonValue::Null)}))
                     });

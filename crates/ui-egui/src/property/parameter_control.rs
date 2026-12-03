@@ -159,6 +159,11 @@ pub(super) fn row(
     let mut inheritance_picked = None;
     let mut menu_closed = false;
     let label = tr(&descriptor.label).to_owned();
+    // The caption this row draws (a base or driven parameter's) is italic with " *" while the value is unsaved.
+    let unsaved = super::caption::saved_node(app, node.id).is_some_and(|saved| match base {
+        Some(parameter) => parameter.value(&saved.base) != parameter.value(&node.base),
+        None => saved.params.get(&descriptor.id) != node.params.get(&descriptor.id),
+    });
     let actions_name = format!("{}: {}", tr("Parameter actions"), descriptor.label);
     ui.push_id((node.id, base.is_some(), &descriptor.id), |ui| {
         Field::new(label.clone())
@@ -186,9 +191,10 @@ pub(super) fn row(
             })
             .show(ui, |ui, _| {
                 if driven {
-                    Text::new(label.clone()).tone(craft_theme::variant::Tone::Accent).show(ui);
+                    let text = Text::new(super::caption::marked(&label, unsaved)).tone(craft_theme::variant::Tone::Accent);
+                    let _ = if unsaved { text.italic() } else { text }.show(ui);
                 } else if base.is_some() {
-                    Text::new(label.clone()).show(ui);
+                    super::caption::caption(ui, &label, unsaved);
                 } else {
                     literal(app, ui);
                 }

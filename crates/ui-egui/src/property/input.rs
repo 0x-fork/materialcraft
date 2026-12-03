@@ -6,7 +6,6 @@ use craft_behavior::value::EditEvents;
 use craft_color_ui::ui::ColorPopover;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
-use craft_ui::display::Text;
 use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::Stack;
 use craft_ui::pickers::Select;
@@ -19,19 +18,30 @@ use std::ops::RangeInclusive;
 /// The captions of a vector's components, in index order.
 const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
 
-/// One control per exposed input value; its edits, as whole values, go to `send` once when there are any. The
-/// description is the tooltip of the whole editor.
+/// One control per exposed input value under its caption, italic with a trailing " *" while `unsaved`; its edits, as
+/// whole values, go to `send` once when there are any. The description is the tooltip of the whole editor.
 pub(super) fn input_editor(
     app: &mut crate::MaterialCraftApp,
     ui: &mut Ui,
     exposed: &ExposedParameter,
     current: &Value,
+    unsaved: bool,
     send: impl FnOnce(&mut crate::MaterialCraftApp, &EditEvents<Value>),
 ) {
     let label = Label::from(if exposed.label.is_empty() { exposed.id.clone() } else { exposed.label.clone() });
     let stack = Stack::new().id_salt(exposed.id.as_str()).fill_width();
     let stack = if exposed.description.is_empty() { stack } else { stack.tooltip(exposed.description.clone()) };
-    let events = stack.show(ui, |ui, _| edit(ui, exposed, current, &label)).inner.unwrap_or_default();
+    let events = stack
+        .show(ui, |ui, _| {
+            // A check box names itself beside its box; every other control has the caption over it. The check box's label
+            // is its accessible name too, so it carries no unsaved mark.
+            if !matches!(current, Value::Bool(_)) {
+                super::caption::caption(ui, label.as_str(), unsaved);
+            }
+            edit(ui, exposed, current, &label)
+        })
+        .inner
+        .unwrap_or_default();
     if !events.is_empty() {
         send(app, &events);
     }
@@ -39,14 +49,12 @@ pub(super) fn input_editor(
 
 fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label) -> EditEvents<Value> {
     if exposed.editor() == ParameterEditor::Input {
-        Text::new(label.clone()).show(ui);
         return numeric_fields(ui, exposed, current);
     }
 
     if exposed.editor() == ParameterEditor::Color
         && let Some(value) = current.as_vec4().filter(|_| matches!(current, Value::Float3(_) | Value::Float4(_)))
     {
-        Text::new(label.clone()).show(ui);
         let events = ColorPopover::new(label.clone(), Bind::given(to_picked([value[0], value[1], value[2], 1.0]))).wide().show(ui).events;
         let four = matches!(current, Value::Float4(_));
         return events.map(|picked| {
@@ -56,19 +64,22 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label)
     }
 
     match current {
-        Value::Float(value) => slider(exposed, label.as_str(), f64::from(*value)).show(ui).edit.events.map(|shown| Value::Float(shown as f32)),
-        Value::Int(value) => slider(exposed, label.as_str(), f64::from(*value)).show(ui).edit.events.map(|shown| Value::Int(shown.round() as i32)),
+        Value::Float(value) => {
+            slider(exposed, label.as_str(), f64::from(*value)).layout(SliderFieldLayout::Inline).show(ui).edit.events.map(|shown| Value::Float(shown as f32))
+        }
+        Value::Int(value) => slider(exposed, label.as_str(), f64::from(*value))
+            .layout(SliderFieldLayout::Inline)
+            .show(ui)
+            .edit
+            .events
+            .map(|shown| Value::Int(shown.round() as i32)),
         Value::Bool(value) => Checkbox::new(Bind::given(*value)).label(label.clone()).show(ui).events.map(Value::Bool),
         Value::Enum(selected) => {
             // The options are the input author's words, shown as they are.
             let entries: Vec<Entry<u32>> = exposed.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, option.clone())).collect();
-            Field::new(label.clone())
-                .show(ui, |ui, _| Select::new(label.clone(), Bind::given(*selected), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Enum))
-                .inner
-                .unwrap_or_default()
+            Select::new(label.clone(), Bind::given(*selected), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Enum)
         }
         Value::Color(color) => {
-            Text::new(label.clone()).show(ui);
             let color = *color;
             let events = ColorPopover::new(label.clone(), Bind::given(to_picked(color))).wide().show(ui).events;
             events.map(|picked| {
@@ -76,10 +87,7 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label)
                 Value::Color([r, g, b, color[3]])
             })
         }
-        other => {
-            Text::new(label.clone()).show(ui);
-            numeric_fields(ui, exposed, other)
-        }
+        other => numeric_fields(ui, exposed, other),
     }
 }
 
@@ -156,7 +164,7 @@ fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, num
                 .inner
                 .unwrap_or_default();
         }
-        return slider(exposed, name, number).show(ui).edit.events;
+        return slider(exposed, name, number).layout(SliderFieldLayout::Inline).show(ui).edit.events;
     }
     let (track, _) = ranges(exposed, number);
     let field = NumberField::new(name, Bind::given(Some(number)));
@@ -200,7 +208,7 @@ mod tests {
                     |ui, state: &mut State| {
                         let State { app, value } = state;
                         let shown = value.clone();
-                        input_editor(app, ui, &input, &shown, |_, events| {
+                        input_editor(app, ui, &input, &shown, false, |_, events| {
                             for event in events.iter() {
                                 event.apply(value);
                             }
@@ -241,7 +249,7 @@ mod tests {
                 |ui, state: &mut State| {
                     let State { app, value } = state;
                     let shown = value.clone();
-                    input_editor(app, ui, &input, &shown, |_, _| {});
+                    input_editor(app, ui, &input, &shown, false, |_, _| {});
                 },
                 state,
             );

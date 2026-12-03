@@ -1,3 +1,4 @@
+mod caption;
 mod expose_parameter_dialog;
 mod folder;
 mod function_card;
