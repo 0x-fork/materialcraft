@@ -10,8 +10,8 @@ use materialcraft_engine::core::{PatternNode, PatternNodeKind};
 use crate::graph::node_colors::NodeColors;
 use crate::i18n::tr;
 
-/// The side of an FX-Map card, in graph units.
-const NODE_SIZE: f32 = 96.0;
+/// The side of an FX-Map card, in graph units: the square every graph's cards share.
+const NODE_SIZE: f32 = crate::graph::NODE_W;
 /// The side of a Dot, centred on its stored position.
 const DOT_SIZE: f32 = 20.0;
 /// The height of a card's header band.
@@ -51,7 +51,7 @@ impl FxMapKind {
         }
     }
 
-    /// The 96 x 96 card or the 20 x 20 Dot at `pos`.
+    /// The `NODE_SIZE` square card or the 20 x 20 Dot at `pos`.
     pub(crate) fn rect(&self, pos: [f32; 2]) -> Rect {
         let [x, y] = materialcraft_engine::graph_grid::snap_position(pos, false);
         if self.kind == PatternNodeKind::Dot {

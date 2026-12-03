@@ -9,6 +9,8 @@ pub(super) struct Frames {
     pub(super) app: MaterialCraftApp,
     pub(super) time: f64,
     pub(super) canvas_text: Vec<String>,
+    /// Each text painted over the canvas last frame, with its rect on screen.
+    pub(super) canvas_runs: Vec<(String, Rect)>,
     pub(super) access: Option<AccessTree>,
     /// The window's size in points.
     pub(super) size: egui::Vec2,
@@ -21,7 +23,7 @@ impl Frames {
         // The passes' access trees are read by `rect_of`; a context makes none unless asked
         ctx.enable_accesskit();
         let app = MaterialCraftApp::headless(session, crate::UiState::default());
-        let mut f = Frames { ctx, app, time: 0.0, canvas_text: Vec::new(), access: None, size: vec2(1600.0, 960.0) };
+        let mut f = Frames { ctx, app, time: 0.0, canvas_text: Vec::new(), canvas_runs: Vec::new(), access: None, size: vec2(1600.0, 960.0) };
         MaterialCraftApp::install_headless_runtime(&f.ctx, None).expect("runtime");
         f.logic();
         for _ in 0..3 {
@@ -55,6 +57,13 @@ impl Frames {
             .map(|shape| shape.shape.clone())
             .collect();
         self.canvas_text = craft_ui::testing::text::painted(&canvas_shapes);
+        self.canvas_runs = canvas_shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => Some((text.galley.text().to_owned(), Rect::from_min_size(text.pos, text.galley.size()))),
+                _ => None,
+            })
+            .collect();
         // These interaction tests inspect shapes without uploading textures
         output.textures_delta.clear();
     }

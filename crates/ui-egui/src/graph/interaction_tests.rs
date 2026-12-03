@@ -383,8 +383,8 @@ fn function_dots_wire_move_and_save_with_regular_card_geometry() {
     assert!((dot_bounds.width() / zoom - 14.0).abs() < 0.01);
     assert!((card.width() / zoom - 100.0).abs() < 0.01);
 
-    // An operator shows its symbol in a body that only fits its two inputs
-    assert!((card.height() / zoom - 76.0).abs() < 0.01);
+    // An operator's card is the square every graph's cards share
+    assert!((card.height() / zoom - 100.0).abs() < 0.01);
     assert!(!frames.canvas_text.iter().any(|text| text.contains("Reroute")));
 
     let dot_ports: Vec<_> = frames.app.graph.ports.iter().filter(|port| port.node.0 == u64::from(dot)).collect();

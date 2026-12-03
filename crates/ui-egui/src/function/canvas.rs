@@ -3,8 +3,7 @@
 
 use super::function_editor::{FunctionWire, wires};
 use super::library::FunctionLibraryDrag;
-use super::node_face::Rows;
-use super::node_kind::{FunctionKind, FunctionValueEdit};
+use super::node_kind::FunctionKind;
 use super::{FunctionEditor, FunctionTarget};
 use crate::MaterialCraftApp;
 use crate::graph::annotations;
@@ -15,7 +14,7 @@ use crate::graph::{NODE_W, PortHit, WireRef, wire_id};
 use craft_behavior::canvas::CanvasView;
 use craft_behavior::kurbo::{Point, Rect as DocRect, Vec2 as DocVec};
 use craft_behavior::value::EditEvent;
-use craft_behavior::{Mixed, Selection, SelectionModel as _, keyed};
+use craft_behavior::{Selection, SelectionModel as _, keyed};
 use craft_ui::canvas::{Canvas, NavigationOptions, ViewTarget, WheelScheme, canvas_space};
 use craft_ui::canvas_controls::CanvasGrid;
 use craft_ui::contract::{Bind, CollectionEvent, DropAt, DropKind, DropPayload, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
@@ -70,7 +69,6 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let shown_key = crate::graph::shown_key(app, &ui.ctx().clone());
     let snap = app.ui.prefs.snap_to_grid;
     let pixels_per_point = ui.ctx().pixels_per_point();
-    let rows = Rows::of(ui);
 
     // `NodeId(i)` is `ids[i]`: one vector names the nodes for the rects, the kinds, the selection and the menu.
     let ids: Vec<u32> = graph.nodes.iter().map(|node| node.id).collect();
@@ -110,7 +108,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
             {
                 pos = materialcraft_engine::graph_grid::translate(pos, by.into(), snap);
             }
-            let rect = FunctionKind::rect(node, pos, rows);
+            let rect = FunctionKind::rect(node, pos);
             match &carried {
                 Some((nodes, by)) if nodes.contains(&node.id) => rect.translate(*by),
                 _ => rect,
@@ -183,10 +181,8 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                     .show(ui, |ui, body| {
                         let space = canvas_space(&body.env)?;
                         let zoom = space.view.layer_transform();
-                        let scale = zoom.map_or(1.0, |zoom| zoom.scale);
-                        let kinds: Vec<FunctionKind<'_>> =
-                            graph.nodes.iter().map(|node| FunctionKind::new(node, graph.output == Some(node.id), scale, rows)).collect();
-                        let kinds: Vec<&dyn NodeKind<FunctionValueEdit>> = kinds.iter().map(|kind| kind as &dyn NodeKind<FunctionValueEdit>).collect();
+                        let kinds: Vec<FunctionKind<'_>> = graph.nodes.iter().map(|node| FunctionKind::new(node, graph.output == Some(node.id))).collect();
+                        let kinds: Vec<&dyn NodeKind<()>> = kinds.iter().map(|kind| kind as &dyn NodeKind<()>).collect();
                         let mut nodes = NodeGraph::new(&rects, &kinds, &graph_wires)
                             .label(crate::i18n::tr("Function nodes"))
                             .command_scope(crate::commands::GRAPH_SCOPE)
@@ -195,7 +191,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                             .allow_empty(true)
                             .selection(Bind::given(given.clone()))
                             .wire_selection(Bind::bound(&mut *wire_selection))
-                            .port_labels(PortLabels::OnHover)
+                            .port_labels(PortLabels::Outside)
                             .backdrops(&backdrops)
                             .notes(&notes)
                             .markers(&markers)
@@ -265,7 +261,6 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                         search::open(app, EditorTarget::Function, *at, Some(wire));
                     }
                 }
-                NodeEvent::Edit(FunctionValueEdit { id, edit }) => value_edit(app, editor, *id, edit),
                 _ => {
                     let _ = key;
                 }
@@ -305,7 +300,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
         }
     }
 
-    let (screen_rects, ports, wires) = publish_geometry(&graph.nodes, &ids, &rects, &live, &view, rows);
+    let (screen_rects, ports, wires) = publish_geometry(&graph.nodes, &ids, &rects, &live, &view);
     let annotation_rects = annotations::screen_rects(&response.annotation_rects);
     app.graph.publish(response.collection.response.rect, screen_rects, ports, wires, annotation_rects);
     search::show(app, ui, SearchEditor::Function(editor));
@@ -327,18 +322,6 @@ fn moved(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, edit: &EditEve
         EditEvent::Cancel { .. } => app.graph.node_move = None,
         _ => {}
     }
-}
-
-/// An inline value edit: each update merges into the running step, the commit closes it, a cancel restores the value
-/// from before the gesture.
-fn value_edit(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, id: u32, edit: &EditEvent<materialcraft_engine::core::Value>) {
-    let (value, merge) = match edit {
-        EditEvent::Update { value, .. } => (value.clone(), true),
-        EditEvent::Commit { after, .. } | EditEvent::Set { after, .. } => (after.clone(), false),
-        EditEvent::Cancel { before: Some(Mixed::Same(before)), .. } => (before.clone(), true),
-        _ => return,
-    };
-    editor.edit(app, FunctionEdit::Value { id, value }, merge);
 }
 
 /// Takes `wire` off its input.
@@ -377,15 +360,8 @@ fn dropped(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, payload: &Dr
 type Hits = (Vec<(GraphNodeId, Rect)>, Vec<PortHit>, Vec<(WireRef, [Pos2; 4])>);
 
 /// Stores what the pass drew, in screen points, for `ui.inspect` and scripted input.
-fn publish_geometry(
-    nodes: &[materialcraft_engine::core::FunctionNode],
-    ids: &[u32],
-    rects: &[Rect],
-    live: &[FunctionWire],
-    view: &CanvasView,
-    rows: Rows,
-) -> Hits {
-    let kinds: Vec<FunctionKind<'_>> = nodes.iter().map(|node| FunctionKind::new(node, false, 1.0, rows)).collect();
+fn publish_geometry(nodes: &[materialcraft_engine::core::FunctionNode], ids: &[u32], rects: &[Rect], live: &[FunctionWire], view: &CanvasView) -> Hits {
+    let kinds: Vec<FunctionKind<'_>> = nodes.iter().map(|node| FunctionKind::new(node, false)).collect();
     let port_at = |at: usize, port: usize| rects.get(at).zip(kinds.get(at)).map(|(rect, kind)| rect.min + kind.port_offset(port, rect.size()));
     let screen_rects =
         ids.iter().zip(rects).map(|(id, rect)| (graph_id(*id), Rect::from_min_max(to_screen(view, rect.min), to_screen(view, rect.max)))).collect();

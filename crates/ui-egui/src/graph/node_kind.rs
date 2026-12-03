@@ -14,15 +14,21 @@ use crate::{
     thumbs::{NodeFace, NodeThumb},
 };
 
-/// The width of a node card.
+/// The side of a node card: every card of every graph type is this square.
 pub(crate) const NODE_W: f32 = 100.0;
 pub(crate) const HEADER_HEIGHT: f32 = 18.0;
+/// The height of the resolution caption under a card.
 pub(crate) const FOOTER_HEIGHT: f32 = 14.0;
 pub(crate) const PORT_GAP: f32 = 18.0;
-const PORT_PADDING: f32 = 8.0;
 pub(crate) const DOT_DIAMETER: f32 = 14.0;
-pub(crate) const BARE_BODY_HEIGHT: f32 = 26.0;
-pub(crate) const CARD_BODY_HEIGHT: f32 = 100.0;
+
+/// Where port `index` of `count` on one edge of a square card of `side` sits, from the card's top: centred below the
+/// header band, `PORT_GAP` apart, closer when that many do not fit.
+pub(crate) fn port_y(index: usize, count: usize, side: f32) -> f32 {
+    let room = side - HEADER_HEIGHT;
+    let gap = PORT_GAP.min(room / count.max(1) as f32);
+    HEADER_HEIGHT + (room - count as f32 * gap) * 0.5 + gap * 0.5 + index as f32 * gap
+}
 
 /// A material graph node rendered by the framework graph.
 pub(crate) struct MaterialKind {
@@ -30,7 +36,6 @@ pub(crate) struct MaterialKind {
     def: String,
     ins: Vec<Port>,
     outs: Vec<Port>,
-    body_height: f32,
     footer: Option<String>,
     tooltip: Option<String>,
     texture: Option<(egui::TextureId, egui::Rect)>,
@@ -56,11 +61,7 @@ impl NodeKind<()> for MaterialKind {
     fn port_offset(&self, port: usize, size: egui::Vec2) -> egui::Vec2 {
         let input = port < self.ins.len();
         let (count, index) = if input { (self.ins.len(), port) } else { (self.outs.len(), port - self.ins.len()) };
-        let y = if self.dot {
-            size.y * 0.5
-        } else {
-            HEADER_HEIGHT + (size.y - HEADER_HEIGHT - FOOTER_HEIGHT - count as f32 * PORT_GAP) * 0.5 + PORT_GAP * 0.5 + index as f32 * PORT_GAP
-        };
+        let y = if self.dot { size.y * 0.5 } else { port_y(index, count, size.y) };
         egui::vec2(if input { 0.0 } else { size.x }, y)
     }
     fn port_tone(&self, port: usize, cx: &StyleCx<'_>) -> Option<DataColor> {
@@ -71,14 +72,18 @@ impl NodeKind<()> for MaterialKind {
         if self.dot {
             return None;
         }
-        let mut header = NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(cx.token_group::<NodeColors>().header(&self.def))), 18.0);
+        let mut header = NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(cx.token_group::<NodeColors>().header(&self.def))), HEADER_HEIGHT);
+        // Over a picture the band lies on its top and clears under the pointer, so the whole picture shows.
+        if self.texture.is_some() {
+            header = header.overlay();
+        }
         if self.def == "output" {
             header = header.icon(IconSpec::svg(IconId::new("sign-out")));
         }
         Some(header)
     }
     fn footer(&self) -> Option<NodeFooter<'_>> {
-        self.footer.as_deref().map(|text| NodeFooter::new(text, 14.0))
+        self.footer.as_deref().map(|text| NodeFooter::new(text, FOOTER_HEIGHT).below())
     }
     fn shape(&self) -> NodeShape {
         if self.dot { NodeShape::Dot } else { NodeShape::Card }
@@ -113,9 +118,7 @@ impl MaterialKind {
         let preview = app.ui.prefs.thumbnails && super::node_style::shows_preview(&outs) && !app.graph.thumbnails_cleared;
         let result = app.session.cooked.nodes.get(&node.id);
         let image = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::as_image);
-        let body_height = if preview { CARD_BODY_HEIGHT } else { BARE_BODY_HEIGHT }.max(ins.len().max(outs.len()) as f32 * PORT_GAP + PORT_PADDING);
-        let body_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(NODE_W, body_height));
-        let thumbnail_side = body_rect.width().min(body_rect.height());
+        let thumbnail_side = NODE_W;
         let texture = image
             .filter(|_| preview)
             .map(|image| {
@@ -147,25 +150,16 @@ impl MaterialKind {
             .or_else(|| result.is_none().then(|| "hourglass".to_string()));
         let title = super::node_style::node_label(node);
         let tooltip = tooltip(app, node.id);
-        Self { title, def: node.def.clone(), ins, outs, body_height, footer, tooltip, texture, value, status, dot: node.def == "dot", disabled: node.disabled }
+        Self { title, def: node.def.clone(), ins, outs, footer, tooltip, texture, value, status, dot: node.def == "dot", disabled: node.disabled }
     }
 
-    /// The node card's document rectangle, with its top-left corner at `pos`.
+    /// The node card's document rectangle, a `NODE_W` square with its top-left corner at `pos`; a Dot centred on it.
     pub(crate) fn rect(&self, pos: [f32; 2]) -> egui::Rect {
+        let position = egui::pos2(pos[0], pos[1]);
         if self.dot {
-            return Self::bounds(pos, self.ins.len(), self.outs.len(), false, true);
-        }
-        egui::Rect::from_min_size(egui::pos2(pos[0], pos[1]), egui::vec2(NODE_W, HEADER_HEIGHT + self.body_height + FOOTER_HEIGHT))
-    }
-
-    fn bounds(position: [f32; 2], inputs: usize, outputs: usize, preview: bool, dot: bool) -> egui::Rect {
-        let position = egui::pos2(position[0], position[1]);
-        if dot {
             return egui::Rect::from_center_size(position, egui::vec2(DOT_DIAMETER, DOT_DIAMETER));
         }
-        let body = if preview { CARD_BODY_HEIGHT } else { BARE_BODY_HEIGHT };
-        let body = body.max(inputs.max(outputs) as f32 * PORT_GAP + PORT_PADDING);
-        egui::Rect::from_min_size(position, egui::vec2(NODE_W, HEADER_HEIGHT + body + FOOTER_HEIGHT))
+        egui::Rect::from_min_size(position, egui::vec2(NODE_W, NODE_W))
     }
 }
 
@@ -192,5 +186,7 @@ pub(crate) fn tooltip(app: &MaterialCraftApp, node: materialcraft_engine::core::
             crate::i18n::tr("Change Preview size while editing in Edit > Preferences. Exports use each node's configured output size.")
         ));
     }
-    materialcraft_engine::nodes::find(&node.def).map(|definition| crate::i18n::tr(definition.description).to_string()).filter(|text| !text.is_empty())
+    // The hint names the node over its description.
+    let description = materialcraft_engine::nodes::find(&node.def).map(|definition| crate::i18n::tr(definition.description).to_string());
+    description.filter(|text| !text.is_empty()).map(|text| format!("{}\n{text}", super::node_style::node_label(node)))
 }

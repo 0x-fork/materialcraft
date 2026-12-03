@@ -17,7 +17,9 @@ use craft_ui::canvas::{Canvas, NavigationOptions, ViewCommands, ViewRequest, Vie
 use craft_ui::canvas_controls::CanvasGrid;
 use craft_ui::contract::{Bind, DropKind, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction};
 use craft_ui::display::Text;
-use craft_ui::graph::{AnnotationRect, Node, NodeGraph, NodeGraphResponse, NodeId as GraphNodeId, NodeKind, NodeTextBounds, PortRef, Wire, wire_controls};
+use craft_ui::graph::{
+    AnnotationRect, Node, NodeGraph, NodeGraphResponse, NodeId as GraphNodeId, NodeKind, NodeTextBounds, PortLabels, PortRef, Wire, wire_controls,
+};
 use craft_ui::runtime::env::{Env, with_env};
 use craft_ui::style::{DataColor, StyleCx, TypeRole, rgba_color};
 use egui::{Pos2, Rect, Ui, pos2, vec2};
@@ -241,6 +243,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             .allow_empty(true)
                             .selection(Bind::given(selection.clone()))
                             .wire_selection(Bind::bound(&mut wire_selection))
+                            .port_labels(PortLabels::Outside)
                             .backdrops(&backdrops)
                             .notes(&notes)
                             .markers(&markers)

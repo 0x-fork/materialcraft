@@ -184,7 +184,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                             .allow_empty(true)
                             .selection(Bind::given(given.clone()))
                             .wire_selection(Bind::bound(&mut *wire_selection))
-                            .port_labels(PortLabels::OnHover)
+                            .port_labels(PortLabels::Outside)
                             .backdrops(&backdrops)
                             .notes(&notes)
                             .markers(&markers)

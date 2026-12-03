@@ -1,61 +1,43 @@
 //! The Function graph's node kind: the card the framework node graph draws for a Function node.
 
-use craft_behavior::EditEvents;
-use craft_behavior::value::EditEvent;
-use craft_ui::contract::{MeasureCx, PaintUi};
-use craft_ui::graph::{Node, NodeHeader, NodeKind, NodeShape, PortDirection};
+use craft_ui::graph::{NodeHeader, NodeKind, NodeShape, PortDirection};
 use craft_ui::primitives::{Draw, HAlign, PaintShape, TextRun};
 use craft_ui::style::{DataColor, StyleCx, TypeRole, rgba_color};
 use egui::{CornerRadius, Rect, Vec2, pos2, vec2};
-use materialcraft_engine::core::{FunctionNode, Value};
+use materialcraft_engine::core::FunctionNode;
 use materialcraft_engine::nodes::function as functions;
 
-use super::node_face::{self, MIN_EDIT_ZOOM, PADDING, Rows, SYMBOL_HEIGHT};
+use super::node_face::{self, PADDING};
 use super::port_label::port_label;
 use crate::graph::node_colors::NodeColors;
-use crate::graph::{FOOTER_HEIGHT, HEADER_HEIGHT, NODE_W};
+use crate::graph::{HEADER_HEIGHT, NODE_W, port_y};
 
-/// The spacing of the card's inputs, in graph units.
-const PORT_GAP: f32 = 18.0;
 /// The side of a Dot, centred on its position.
 const DOT_SIDE: f32 = 14.0;
 
-/// A Function node as the framework node graph draws it, with the inline value control above the edit zoom.
+/// A Function node as the framework node graph draws it: a square card that shows its value or its operation's
+/// symbol. Values are edited in the Properties panel, not on the node.
 pub(crate) struct FunctionKind<'a> {
     node: &'a FunctionNode,
     inputs: Vec<&'a str>,
     /// The node is the graph's output node: its body takes the output colour.
     output: bool,
-    /// The canvas zoom in points per graph unit; the body paint has no env to read it from.
-    scale: f32,
-    /// The value fields' height and gap, which size the card.
-    rows: Rows,
-}
-
-/// The edit event of a Function node's inline value control.
-pub(crate) struct FunctionValueEdit {
-    /// The Function node.
-    pub id: u32,
-    /// What the control reported, as the node's whole new value.
-    pub edit: EditEvent<Value>,
 }
 
 impl<'a> FunctionKind<'a> {
-    /// The kind of `node`; `output` when it is its graph's output node, `scale` the canvas zoom of this pass, `rows`
-    /// its value fields' metrics.
-    pub(super) fn new(node: &'a FunctionNode, output: bool, scale: f32, rows: Rows) -> Self {
-        FunctionKind { node, inputs: functions::input_identifiers(node).collect(), output, scale, rows }
+    /// The kind of `node`; `output` when it is its graph's output node.
+    pub(super) fn new(node: &'a FunctionNode, output: bool) -> Self {
+        FunctionKind { node, inputs: functions::input_identifiers(node).collect(), output }
     }
 
-    /// The card of `node` at `pos`, in graph units: the body fits the value rows or the symbol and the inputs, a Dot is
-    /// a small circle centred on `pos`. The same at every zoom, so the canvas frames it before the pass.
-    pub(super) fn rect(node: &FunctionNode, pos: [f32; 2], rows: Rows) -> Rect {
+    /// The card of `node` at `pos`, in graph units: the `NODE_W` square every graph's cards share, or a small circle
+    /// centred on `pos` for a Dot.
+    pub(super) fn rect(node: &FunctionNode, pos: [f32; 2]) -> Rect {
         let pos = pos2(pos[0], pos[1]);
         if is_dot(node) {
             return Rect::from_center_size(pos, Vec2::splat(DOT_SIDE));
         }
-        let ports = functions::input_identifiers(node).count().max(1) as f32 * PORT_GAP + 8.0;
-        Rect::from_min_size(pos, vec2(NODE_W, HEADER_HEIGHT + node_face::height(node, rows).max(ports) + FOOTER_HEIGHT))
+        Rect::from_min_size(pos, Vec2::splat(NODE_W))
     }
 
     fn dot(&self) -> bool {
@@ -75,16 +57,6 @@ impl<'a> FunctionKind<'a> {
     fn missing(&self) -> bool {
         self.node.missing.is_some() || (self.node.instance.is_some() && !matches!(self.node.source, Some(Ok(_))))
     }
-
-    /// The value fields show at `scale` and up; below it the value is drawn as text, as the fields are too small to use.
-    fn fields_at(&self, scale: f32) -> Option<&'a Value> {
-        self.node.value.as_ref().filter(|_| !self.dot() && !self.missing() && scale >= MIN_EDIT_ZOOM)
-    }
-
-    /// The body of a card whose part under the header is `rect`: the card keeps a footer's room with no footer shown.
-    fn body(rect: Rect) -> Rect {
-        Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - FOOTER_HEIGHT))
-    }
 }
 
 /// A passthrough node is drawn as a Dot.
@@ -92,12 +64,7 @@ fn is_dot(node: &FunctionNode) -> bool {
     node.op == "passthrough"
 }
 
-/// The last event of a pass, which carries the latest value of the running gesture.
-fn last<T, U>(events: EditEvents<T>, f: impl Fn(T) -> Option<U>) -> Option<EditEvent<U>> {
-    events.into_iter().filter_map(|event| event.filter_map(&f)).last()
-}
-
-impl NodeKind<FunctionValueEdit> for FunctionKind<'_> {
+impl NodeKind<()> for FunctionKind<'_> {
     fn title(&self) -> &str {
         functions::node_label(self.node)
     }
@@ -118,9 +85,7 @@ impl NodeKind<FunctionValueEdit> for FunctionKind<'_> {
             return vec2(x, node_size.y / 2.0);
         }
         let (index, count) = if output { (0, 1) } else { (port, self.inputs.len()) };
-        let body = node_size.y - HEADER_HEIGHT - FOOTER_HEIGHT;
-        let first = HEADER_HEIGHT + (body - count as f32 * PORT_GAP) * 0.5 + PORT_GAP * 0.5;
-        vec2(x, first + index as f32 * PORT_GAP)
+        vec2(x, port_y(index, count, node_size.y))
     }
 
     fn port_direction(&self, port: usize) -> PortDirection {
@@ -132,26 +97,12 @@ impl NodeKind<FunctionValueEdit> for FunctionKind<'_> {
         false
     }
 
-    fn measure_controls(&self, cx: &MeasureCx<'_, Node<'_, FunctionValueEdit>>) -> Vec2 {
-        match self.fields_at(cx.env.view_scale()) {
-            Some(_) => vec2(0.0, node_face::height(self.node, self.rows)),
-            None if self.dot() => Vec2::ZERO,
-            None => vec2(0.0, SYMBOL_HEIGHT),
-        }
-    }
-
-    fn controls(&self, ui: &mut PaintUi<'_>, rect: Rect) -> Option<FunctionValueEdit> {
-        let value = self.fields_at(self.scale)?;
-        let edit = last(crate::value_editor::show_stacked(ui, rect.shrink(PADDING), value), Some)?;
-        Some(FunctionValueEdit { id: self.node.id, edit })
-    }
-
     fn paint_body(&self, draw: &Draw<'_>, rect: Rect, cx: &StyleCx<'_>) {
         if self.dot() {
             return;
         }
         let colors = cx.token_group::<NodeColors>();
-        let body = Self::body(rect);
+        let body = rect;
         let mut ink = None;
         if self.output {
             let tone = DataColor::new(rgba_color(colors.function_output()));
@@ -161,7 +112,7 @@ impl NodeKind<FunctionValueEdit> for FunctionKind<'_> {
         let shown: Option<String> = if self.missing() {
             Some(crate::i18n::tr("MISSING").to_owned())
         } else if let Some(value) = &self.node.value {
-            self.fields_at(self.scale).is_none().then(|| crate::graph::value_text::value_text(value))
+            Some(crate::graph::value_text::value_text(value))
         } else if self.node.instance.is_some() {
             Some("ƒ".to_owned())
         } else {

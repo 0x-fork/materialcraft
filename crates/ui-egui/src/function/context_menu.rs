@@ -1,5 +1,4 @@
 use super::FunctionEditor;
-use super::node_kind::FunctionValueEdit;
 use crate::{
     MaterialCraftApp,
     graph::{add_node_menu, edit_menu, wire_actions},
@@ -12,7 +11,7 @@ use serde_json::json;
 
 /// The canvas menu, held open from the right click that opened it (`FunctionEditor::open_menu`) until a row runs or
 /// it is dismissed: the node's rows, or the empty canvas's.
-pub(super) fn show(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui, graph: &craft_ui::graph::NodeGraphResponse<FunctionValueEdit>) {
+pub(super) fn show(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui, graph: &craft_ui::graph::NodeGraphResponse<()>) {
     if !editor.menu_open {
         return;
     }

@@ -4,11 +4,11 @@
 
 use craft_behavior::value::EditEvents;
 use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, FieldLayout, GlyphLabel, LabelKind, PaintUi, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
-use craft_ui::form::{Field, FieldGroup};
+use craft_ui::contract::{Bind, FieldLayout, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
+use craft_ui::form::Field;
 use craft_ui::layout_components::Row;
 use craft_ui::text::{NumberField, TextField};
-use egui::{Rect, Ui};
+use egui::Ui;
 use materialcraft_engine::core::Value;
 
 use crate::i18n::tr;
@@ -22,22 +22,7 @@ static CHANNELS: [&str; 4] = ["Red", "Green", "Blue", "Alpha"];
 
 /// Edit a function value in one row of captioned fields, wrapped to the available width
 pub(crate) fn show(ui: &mut Ui, value: &Value) -> EditEvents<Value> {
-    Row::new().fill_width().wrap(true).show(ui, |ui, _| fields(ui, value, false)).inner.unwrap_or_default()
-}
-
-/// Edit a function value with one full-width field per component at `rect`, as a node face shows it
-pub(crate) fn show_stacked(ui: &mut PaintUi<'_>, rect: Rect, value: &Value) -> EditEvents<Value> {
-    ui.container("value", rect, FieldGroup::new(tr("Value")), |ui, _| fields(ui, value, true)).inner.unwrap_or_default()
-}
-
-/// How many fields `show_stacked` lays out for `value`
-pub(crate) fn rows(value: &Value) -> usize {
-    match value {
-        Value::Float2(_) | Value::Int2(_) => 2,
-        Value::Float3(_) | Value::Int3(_) => 3,
-        Value::Float4(_) | Value::Int4(_) | Value::Color(_) => 4,
-        _ => 1,
-    }
+    Row::new().fill_width().wrap(true).show(ui, |ui, _| fields(ui, value)).inner.unwrap_or_default()
 }
 
 /// The numeric components of a value, in index order.
@@ -81,17 +66,10 @@ pub(crate) fn with_component(value: &Value, index: usize, number: f64) -> Value 
     value
 }
 
-fn fields(ui: &mut Ui, value: &Value, stacked: bool) -> EditEvents<Value> {
+fn fields(ui: &mut Ui, value: &Value) -> EditEvents<Value> {
     match value {
         Value::Bool(on) => {
-            let shown = if !stacked {
-                LabelKind::Hidden
-            } else if *on {
-                LabelKind::Short(tr("True").into())
-            } else {
-                LabelKind::Short(tr("False").into())
-            };
-            let side = SideLabel::new().layout(FieldLayout::After).kind(shown);
+            let side = SideLabel::new().layout(FieldLayout::After).kind(LabelKind::Hidden);
             Field::new(tr("Value"))
                 .side(side)
                 .show(ui, |ui, _| Checkbox::new(Bind::given(*on)).label(tr("Value")).show(ui).events.map(Value::Bool))
@@ -99,12 +77,12 @@ fn fields(ui: &mut Ui, value: &Value, stacked: bool) -> EditEvents<Value> {
                 .unwrap_or_default()
         }
         Value::Text(text) => TextField::new(tr("Value"), Bind::given(text.clone())).sizing(Sizing::FillWidth).show(ui).events.map(Value::Text),
-        _ => numbers(ui, value, stacked),
+        _ => numbers(ui, value),
     }
 }
 
 /// One number field per component, each edit carrying the whole value.
-fn numbers(ui: &mut Ui, value: &Value, stacked: bool) -> EditEvents<Value> {
+fn numbers(ui: &mut Ui, value: &Value) -> EditEvents<Value> {
     let mut shown = value.clone();
     let Some((components, captions)) = parts(&mut shown) else { return EditEvents::new() };
     let (numbers, integer): (Vec<f64>, bool) = match components {
@@ -114,18 +92,7 @@ fn numbers(ui: &mut Ui, value: &Value, stacked: bool) -> EditEvents<Value> {
     let mut events = EditEvents::new();
     for (index, (number, caption)) in numbers.into_iter().zip(captions).enumerate() {
         let caption = tr(caption);
-        let edits = if stacked {
-            // The component's first letter sits inside the field's box; the single value field shows no caption.
-            let kind = if captions.len() == 1 {
-                LabelKind::Hidden
-            } else {
-                LabelKind::Glyph(GlyphLabel::caption(caption.chars().next().map(String::from).unwrap_or_default()))
-            };
-            let side = SideLabel::new().layout(FieldLayout::Inside).kind(kind);
-            Field::new(caption).side(side).show(ui, |ui, _| number_field(ui, caption, number, integer)).inner.unwrap_or_default()
-        } else {
-            number_field(ui, caption, number, integer)
-        };
+        let edits = number_field(ui, caption, number, integer);
         events.extend(edits.map(|typed| with_component(value, index, typed.unwrap_or(number))));
     }
     events
