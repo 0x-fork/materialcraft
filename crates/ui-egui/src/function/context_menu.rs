@@ -10,24 +10,22 @@ use egui::Ui;
 use materialcraft_engine::SelectionTarget;
 use serde_json::json;
 
-pub(super) fn show(
-    app: &mut MaterialCraftApp,
-    editor: &mut FunctionEditor,
-    ui: &mut Ui,
-    graph: &craft_ui::graph::NodeGraphResponse<FunctionValueEdit>,
-    ids: &[u32],
-) {
-    let rows = graph
-        .collection
-        .menu
-        .as_ref()
-        .and_then(|request| ids.get(request.key.0 as usize).map(|id| node_actions(app, editor, *id)))
-        .unwrap_or_else(|| background_actions(app, editor));
-    if let Some(request) = graph.collection.menu.as_ref() {
-        let _ = craft_ui::menu::Menu::context(tr("Function graph"), &graph.collection.response)
-            .anchor(craft_ui::contract::overlay::Anchor::Point(request.at))
-            .show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
+/// The canvas menu, held open from the right click that opened it (`FunctionEditor::open_menu`) until a row runs or
+/// it is dismissed: the node's rows, or the empty canvas's.
+pub(super) fn show(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: &mut Ui, graph: &craft_ui::graph::NodeGraphResponse<FunctionValueEdit>) {
+    if !editor.menu_open {
+        return;
     }
+    let rows = match editor.menu_node {
+        Some(id) => node_actions(app, editor, id),
+        None => background_actions(app, editor),
+    };
+    let anchor = editor.view.to_screen(craft_behavior::kurbo::Point::new(f64::from(editor.menu_at.x), f64::from(editor.menu_at.y)));
+    let opener = &graph.collection.response;
+    let menu = craft_ui::menu::Menu::context(tr("Function graph"), opener)
+        .opened_by(opener, craft_ui::contract::Trigger::Manual)
+        .anchor(craft_ui::contract::overlay::Anchor::Point(anchor));
+    let _ = menu.open(craft_ui::contract::Bind::bound(&mut editor.menu_open)).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
 }
 
 /// The Add Comment and Add Frame rows at the menu's point.
@@ -68,8 +66,6 @@ fn background_actions(app: &MaterialCraftApp, editor: &FunctionEditor) -> Vec<cr
     rows.push(edit_menu::row("ui.function.add", "Add Dot node", json!({"operation":"passthrough", "at":[at.x, at.y], "snap":app.ui.prefs.snap_to_grid})));
     rows.push(edit_menu::row("file.save", "Save package", json!({})));
     rows.extend(edit_menu::selection_rows(editor.selection_parameters("edit.selectAll")));
-    rows.push(edit_menu::row("ui.graph.previousPin", "Previous pin", json!({})));
-    rows.push(edit_menu::row("ui.graph.nextPin", "Next pin", json!({})));
     if let Some(row) = wire_actions::swap_row(app, Some(SelectionTarget::Function(target))) {
         rows.push(row);
     }
