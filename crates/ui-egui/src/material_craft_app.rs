@@ -10,6 +10,19 @@ pub struct MaterialCraftApp {
     pub session: Session,
     pub ui: UiState,
     pub control: Option<std::sync::mpsc::Receiver<ControlRequest>>,
+    /// Agents in the open window through the ArtCraft Launcher's switch (set by the host)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub agents: Option<crate::agents::Agents>,
+    /// An agent's request is running ([`crate::control`]); what it starts may not reach files
+    /// outside the agent folders ([`Self::agent_driven`])
+    pub(crate) agent_request: bool,
+    /// Input an agent queued (`ui.input`) is still being fed, or was fed last frame: the shortcuts
+    /// and clicks it makes may not reach files outside the agent folders either
+    pub(crate) agent_input: bool,
+    /// The session the window holds while an agent's file tool runs on its own one
+    /// ([`crate::control::handle_agent`]), kept for the next such request
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) agent_spare: Option<Session>,
     pub toasts: Vec<Toast>,
     /// Background cooking of the open graph
     pub cooker: cook::Cooker,
@@ -31,8 +44,9 @@ pub struct MaterialCraftApp {
     pub(crate) graph_parents: Vec<graph::graph_parent::GraphParent>,
     /// Synthetic input from the control channel, fed to egui on the next frames
     pub input_queue: VecDeque<control::Scripted>,
-    /// Replies waiting for the next window capture (`ui.screenshot`)
-    pub pending_screenshots: Vec<std::sync::mpsc::Sender<Value>>,
+    /// Replies waiting for the next window capture (`ui.screenshot`), each with whether it goes to
+    /// an agent (downscaled to what the agent link's server sends)
+    pub pending_screenshots: Vec<(std::sync::mpsc::Sender<Value>, bool)>,
     pub fps: f32,
     /// Smoothed CPU time spent building the UI per frame (ms)
     pub ui_ms: f32,
@@ -67,6 +81,10 @@ pub struct MaterialCraftApp {
     pub framework_dialogs: craft_ui::dialog::DialogHost,
     /// Who MaterialCraft is to the framework's dialogs
     pub(crate) framework_host: std::sync::Arc<craft_host::Host>,
+    /// The native file panels behind the framework host's file service (Browse on the AI Agents
+    /// page), shown once per pass; `None` without a window
+    #[cfg(not(target_arch = "wasm32"))]
+    framework_files: Option<craft_dialogs::service::FilePanels>,
     /// What Copy or Cut put on the clipboard this frame, for the system clipboard
     pub(crate) system_clipboard: Option<String>,
     /// Fallback fonts for Arabic
@@ -98,6 +116,11 @@ impl MaterialCraftApp {
         {
             app.dialogs = crate::native_dialogs::attached(&cc.egui_ctx);
             app.thumbs.enable_persistence(app.ui.prefs.library_cache);
+            // The framework's file picks (Browse on the AI Agents page) go to native panels shown by `ui`
+            let ctx = cc.egui_ctx.clone();
+            let (files, panels) = craft_dialogs::service::FileService::new(craft_dialogs::Wake::new(move || ctx.request_repaint()));
+            app.framework_host = std::sync::Arc::new(crate::framework::host().with_files(std::sync::Arc::new(files)));
+            app.framework_files = Some(panels);
         }
 
         app
@@ -112,6 +135,12 @@ impl MaterialCraftApp {
             session,
             ui,
             control: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            agents: None,
+            agent_request: false,
+            agent_input: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            agent_spare: None,
             toasts: Vec::new(),
             cooker: cook::Cooker::default(),
             thumbs: thumbs::Thumbs::default(),
@@ -153,6 +182,8 @@ impl MaterialCraftApp {
             docks: docking::LiveDock::default(),
             framework_dialogs: craft_ui::dialog::DialogHost::new(),
             framework_host: crate::framework::host(),
+            #[cfg(not(target_arch = "wasm32"))]
+            framework_files: None,
             system_clipboard: None,
             fonts: fonts::UiFonts::default(),
             fonts_ready: false,
@@ -229,8 +260,23 @@ impl MaterialCraftApp {
         (result, output)
     }
 
+    /// Whether an agent drives the window now: its request runs, or input it queued is being fed
+    pub fn agent_driven(&self) -> bool {
+        self.agent_request || self.agent_input
+    }
+
     /// Run an engine command, reporting errors as toasts. Returns the result on success
     pub fn run(&mut self, id: &str, mut params: Value) -> Option<Value> {
+        // What an agent's clicks and shortcuts start may not read or write files outside the agent
+        // folders (File > Save to the package's own file, Open Recent, Send to TextureCraft): the same
+        // rule as for its command_run
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.agent_driven()
+            && let Err(error) = materialcraft_automation::workspace::authorize_command(id, &params)
+        {
+            self.toast(format!("{} ({id}): {error}", crate::i18n::tr("An AI agent can't do this")), true);
+            return None;
+        }
         if id.starts_with("graph.annotation.")
             || id.starts_with("graph.frame.")
             || id.starts_with("graph.comment.")
@@ -489,6 +535,10 @@ impl eframe::App for MaterialCraftApp {
         self.draw(ui);
         #[cfg(not(target_arch = "wasm32"))]
         self.dialogs.show_pending(Some(&*frame));
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(files) = &mut self.framework_files {
+            files.pump(Some(&*frame));
+        }
         #[cfg(target_arch = "wasm32")]
         let _ = frame;
     }

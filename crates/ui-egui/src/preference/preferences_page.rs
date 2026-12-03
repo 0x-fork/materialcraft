@@ -8,9 +8,12 @@ pub enum PreferencesPage {
     View3d,
     Library,
     Shortcuts,
+    /// AI agents in the open window: shown on the desktop with the suite's `AI-MCP` flag
+    Agents,
 }
 
 impl PreferencesPage {
+    /// The pages every build shows; [`PreferencesPage::Agents`] follows them where it is shown
     pub const ALL: [PreferencesPage; 6] = [
         PreferencesPage::General,
         PreferencesPage::Projects,
@@ -29,6 +32,7 @@ impl PreferencesPage {
             PreferencesPage::View3d => "3D View",
             PreferencesPage::Library => "Library",
             PreferencesPage::Shortcuts => "Shortcuts",
+            PreferencesPage::Agents => "AI Agents",
         }
     }
 }
