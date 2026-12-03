@@ -215,7 +215,7 @@ are in [`AGENTS.md`](AGENTS.md). Every bundled asset is listed with its licence 
 | Build | File | Notes |
 |---|---|---|
 | App, universal (Apple silicon + Intel) | `materialcraft-<ver>-macos-universal.dmg` | Signed and notarized |
-| Command-line tool, universal | `materialcraft-cli-<ver>-macos-universal.zip` | Signed and notarized |
+| Command-line tool, universal | `materialcraft-cli-<ver>-macos-universal.zip` | Signed and notarized; the app also carries it as `MaterialCraft.app/Contents/MacOS/materialcraft-cli` |
 
 ### Linux
 
