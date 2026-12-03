@@ -9,9 +9,9 @@ use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::Srgba;
 use craft_ui::buttons::{Button, IconButton};
 use craft_ui::choice::{Checkbox, Segmented, SegmentedLayout};
-use craft_ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
+use craft_ui::contract::{Bind, Entry, FieldLayout, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
 use craft_ui::display::{Icon, Shade, Text};
-use craft_ui::form::{Field, SliderField};
+use craft_ui::form::{Field, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::patterns::panels::Inspector;
 use craft_ui::pickers::Select;
@@ -101,16 +101,27 @@ fn slider(
     decimals: usize,
     enabled: bool,
 ) -> EditEvents<f32> {
-    let mut field = SliderField::new(tr(label), Bind::given(f64::from(value)), f64::from(*track.start())..=f64::from(*track.end()))
-        .typed_decimals(decimals)
-        .enabled(enabled);
-    if decimals == 0 {
-        field = field.step(1.0);
-    }
-    if let Some(typed) = typed {
-        field = field.typed_range(f64::from(*typed.start())..=f64::from(*typed.end()));
-    }
-    field.show(ui).edit.events.map(move |shown| if decimals == 0 { shown.round() as f32 } else { shown as f32 })
+    let field = || {
+        let mut field = SliderField::new(tr(label), Bind::given(f64::from(value)), f64::from(*track.start())..=f64::from(*track.end()))
+            .typed_decimals(decimals)
+            .enabled(enabled)
+            .layout(SliderFieldLayout::Inline);
+        if decimals == 0 {
+            field = field.step(1.0);
+        }
+        if let Some(typed) = typed.clone() {
+            field = field.typed_range(f64::from(*typed.start())..=f64::from(*typed.end()));
+        }
+        field
+    };
+    // The caption over the line, the track and then the number on it.
+    Field::new(tr(label))
+        .layout(FieldLayout::Above)
+        .enabled(enabled)
+        .show(ui, |ui, _| field().show(ui).edit.events)
+        .inner
+        .unwrap_or_default()
+        .map(move |shown| if decimals == 0 { shown.round() as f32 } else { shown as f32 })
 }
 
 /// A repeat count: the track stops at `TILING_SLIDER_LIMIT` (or the value when higher) and typing reaches the engine's limit
@@ -122,6 +133,7 @@ fn repeats(ui: &mut Ui, label: &'static str, value: f32) -> EditEvents<f32> {
 fn color_row(ui: &mut Ui, label: &'static str, color: [f32; 3], enabled: bool) -> EditEvents<[f32; 3]> {
     let [r, g, b] = color.map(linear_to_srgb);
     Field::new(tr(label))
+        .layout(FieldLayout::Above)
         .enabled(enabled)
         .show(ui, |ui, _| ColorPopover::new(tr(label), Bind::given(PickedColor::rgb(Srgba::rgb(r, g, b)))).show(ui).events)
         .inner
@@ -132,6 +144,7 @@ fn color_row(ui: &mut Ui, label: &'static str, color: [f32; 3], enabled: bool) -
 /// A labelled number field dragged `speed` per point, and its edits
 fn number_row(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusive<f32>, speed: f32, enabled: bool) -> EditEvents<f32> {
     Field::new(tr(label))
+        .layout(FieldLayout::Above)
         .enabled(enabled)
         .show(ui, |ui, _| {
             NumberField::named(tr(label), Bind::given(value))
@@ -150,6 +163,7 @@ fn number_row(ui: &mut Ui, label: &'static str, value: f32, range: RangeInclusiv
 /// A drop-down over `entries`, and its picks. `placeholder` shows while the value is no entry
 fn choice<T: BoundValue>(ui: &mut Ui, label: &'static str, current: &T, entries: Vec<Entry<T>>, placeholder: Option<String>, enabled: bool) -> EditEvents<T> {
     Field::new(tr(label))
+        .layout(FieldLayout::Above)
         .enabled(enabled)
         .show(ui, |ui, _| {
             let mut select = Select::new(tr(label), Bind::given(current.clone()), &entries).enabled(enabled).sizing(Sizing::FillWidth);
@@ -370,7 +384,8 @@ mod tests {
     use super::Subject;
     use crate::{MaterialCraftApp, UiState};
 
-    /// The 3D view's Camera page lays out inside the window: its part switcher, values and dropdown labels all show.
+    /// The 3D view's Camera page lays out inside the window: its part switcher, values and dropdown labels all show, each
+    /// caption above its control.
     #[test]
     fn the_camera_page_fits_its_panel_and_labels_its_dropdowns() {
         let size = egui::vec2(1440.0, 900.0);
@@ -386,11 +401,12 @@ mod tests {
                 assert!(node.rect().max.x <= size.x, "{label} ends inside the window: {:?}", node.rect());
             }
         }
-        // A dropdown's caption is painted beside it, so the box starts well inside the panel: a bare box fills the row
+        // A dropdown's caption is painted above it (review on #347), so the box starts at the panel's edge with the
+        // sliders, not past a caption beside it.
         let left = harness.query_all_by_label("Focal Length (mm)").map(|node| node.rect().min.x).fold(f32::INFINITY, f32::min);
         for label in ["Projection", "Background Type"] {
             let dropdown = harness.get_by_label(label).rect();
-            assert!(dropdown.min.x > left + 40.0, "{label} has its caption beside it: {dropdown:?} from {left}");
+            assert!((dropdown.min.x - left).abs() < 2.0, "{label} starts at the panel's edge under its caption: {dropdown:?} from {left}");
         }
     }
 }
