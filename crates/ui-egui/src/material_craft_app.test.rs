@@ -157,7 +157,10 @@ mod title_bar_tests {
         assert!((names[0].center().x - 800.0).abs() < 40.0 && names[0].top() < file.bottom(), "the name {:?} is centred in the bar", names[0]);
 
         let native = nodes(decision(TitleBarPref::System));
-        assert!(!native.iter().any(|(role, label, _)| matches!(role, Role::Image | Role::Label) && label == "MaterialCraft"), "the OS shows the icon and the name: {native:?}");
+        assert!(
+            !native.iter().any(|(role, label, _)| matches!(role, Role::Image | Role::Label) && label == "MaterialCraft"),
+            "the OS shows the icon and the name: {native:?}"
+        );
     }
 
     #[test]

@@ -52,11 +52,11 @@ impl Accent {
         }
     }
 
-    /// The seeds this accent lays over the theme, its light-panel shade and its dark-panel one; `None` for Cyan, the
-    /// accent the app's theme already carries.
+    /// The seeds this accent lays over the theme, its light-panel shade and its dark-panel one. Cyan, the app's own
+    /// teal, is laid over the suite theme as the others are.
     pub(crate) fn seeds(self) -> Option<craft_theme::AccentSeeds> {
         let rgba = |c: Color32| craft_theme::Rgba::rgb(c.r(), c.g(), c.b());
-        (self != Accent::Cyan).then(|| craft_theme::AccentSeeds { light: rgba(self.colors(false).0), dark: rgba(self.colors(true).0) })
+        Some(craft_theme::AccentSeeds { light: rgba(self.colors(false).0), dark: rgba(self.colors(true).0) })
     }
 
     /// (accent, accent_strong) on dark panels and on light ones; the strong one fills buttons

@@ -8,27 +8,28 @@ use std::sync::{Arc, LazyLock};
 use crate::i18n::{self, tr};
 use crate::state::Prefs;
 
-/// VectorCraft Modern: the darker and the lighter end of the old brightness levels.
-const MODERN: &str = "craft.vectorcraft-modern";
-/// VectorCraft Modern Medium: the two middle levels and the app's default.
-const MEDIUM: &str = "craft.vectorcraft-modern-medium";
+/// The suite's themes as PhotoCraft offers them: Pro for the darkest and the lightest brightness level, ArtCraft (the
+/// suite default, PhotoCraft's default dark) for medium dark and the app's default, Pro Light Gray for medium light.
+const PRO: &str = "craft.pro";
+const ARTCRAFT: &str = "craft.artcraft";
+const PRO_LIGHT_GRAY: &str = "craft.pro-light-gray";
 
 /// A built-in theme's id; an id that fails the form check reads as the suite default rather than panicking.
 fn theme(id: &str) -> ThemeId {
     ThemeId::parse(id).unwrap_or_else(|_| ThemeId::suite_default())
 }
 
-/// MaterialCraft's own metrics: 0.4.1's library tile pictures (68) in every density, and its bar, header, menu-row,
-/// dialog-button and heading sizes over the compact set. Built once, so the root keeps one identity for the token cache.
+/// MaterialCraft's own metrics: 0.4.1's library tile pictures (68) in every density; the bars, headers, menu rows
+/// and dialogs keep the suite's sizes, as in PhotoCraft. Built once, so the root keeps one identity for the token cache.
 fn app_sizes() -> &'static Arc<AppSizes> {
     static SIZES: LazyLock<Arc<AppSizes>> = LazyLock::new(|| Arc::new(AppSizes::parse_or_default(include_bytes!("sizes.json"))));
     &SIZES
 }
 
-/// What MaterialCraft shows where the suite has chosen nothing: the Modern Medium theme in both slots, dark, compact.
+/// What MaterialCraft shows where the suite has chosen nothing: the ArtCraft theme in both slots, dark, compact.
 pub(crate) fn app_defaults() -> AppDefaults {
     AppDefaults {
-        theme: ThemePair::same(theme(MEDIUM)),
+        theme: ThemePair::same(theme(ARTCRAFT)),
         mode: ModeChoice::Dark,
         size: Size::Compact,
         sizes: AppSizes::clone(app_sizes()),
@@ -40,10 +41,10 @@ pub(crate) fn app_defaults() -> AppDefaults {
 /// Medium dark, Medium light, Light.
 pub(crate) fn brightness_choices() -> [(ThemePair, ModeChoice); 4] {
     [
-        (ThemePair::same(theme(MODERN)), ModeChoice::Dark),
-        (ThemePair::same(theme(MEDIUM)), ModeChoice::Dark),
-        (ThemePair::same(theme(MEDIUM)), ModeChoice::Light),
-        (ThemePair::same(theme(MODERN)), ModeChoice::Light),
+        (ThemePair::same(theme(PRO)), ModeChoice::Dark),
+        (ThemePair::same(theme(ARTCRAFT)), ModeChoice::Dark),
+        (ThemePair::same(theme(PRO_LIGHT_GRAY)), ModeChoice::Light),
+        (ThemePair::same(theme(PRO)), ModeChoice::Light),
     ]
 }
 
@@ -124,5 +125,28 @@ mod light_tests {
         let [r, g, b, _] = image.get_pixel(x, y).0;
         let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
         assert!(luma > 150.0, "the Explorer's empty area is light: rgb({r}, {g}, {b}) at {x},{y} in {list:?}");
+    }
+}
+
+/// Guards the suite look (review on #347): MaterialCraft takes the suite's default theme and bar, header and menu
+/// sizes as PhotoCraft does, and lays its own teal over it, which the suite theme does not carry.
+#[cfg(test)]
+mod suite_look_tests {
+    use super::*;
+
+    #[test]
+    fn the_app_takes_the_suite_theme_and_sizes_with_its_teal_accent() {
+        let defaults = app_defaults();
+        assert_eq!(defaults.theme, ThemePair::same(ThemeId::suite_default()), "the suite's default theme, PhotoCraft's dark");
+        let sizes: serde_json::Value = serde_json::from_slice(include_bytes!("sizes.json")).expect("sizes.json parses");
+        let overridden: Vec<&String> = sizes
+            .as_object()
+            .into_iter()
+            .flat_map(|densities| densities.values())
+            .flat_map(|keys| keys.as_object().into_iter().flat_map(|keys| keys.keys()))
+            .collect();
+        assert_eq!(overridden, ["size.thumb.lg"], "only the library tiles' size departs from the suite's");
+        let teal = crate::theme::Accent::Cyan.seeds().expect("Cyan lays its teal over the suite theme");
+        assert_eq!(teal.dark, craft_theme::Rgba::rgb(0x4c, 0xc6, 0xde));
     }
 }

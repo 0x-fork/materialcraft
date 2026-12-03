@@ -1,18 +1,5 @@
 {
   "all": {
     "size.thumb.lg": 68.0
-  },
-  "compact": {
-    "size.bar.title": 24.0,
-    "size.bar.status": 22.0,
-    "size.bar.options": 30.0,
-    "size.panel_header": 30.0,
-    "size.row.menu": 29.0,
-    "size.dialog.button": 110.0,
-    "size.dialog.button_height": 28.0,
-    "space.gap.stack": 5.0,
-    "typography.heading.size": 14.0,
-    "size.icon.glyph_sm": 12.0,
-    "size.icon.glyph_md": 14.0
   }
 }
