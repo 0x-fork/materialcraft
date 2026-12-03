@@ -959,3 +959,100 @@ fn the_wheel_zooms_out_past_the_fit() {
     }
     assert!(zooms[1] < zooms[0] && zooms[2] < zooms[1], "each wheel turn zooms out past the fit: {zooms:?}");
 }
+
+/// A context row named `name` in the last frame, if a menu shows one.
+fn has_menu_row(frames: &Frames, name: &str) -> bool {
+    frames.access.as_ref().is_some_and(|tree| {
+        tree.keys()
+            .into_iter()
+            .any(|key| tree.role_of(key) == Some(craft_ui::runtime::access::Role::Node(egui::accesskit::Role::MenuItem)) && tree.name_of(key) == Some(name))
+    })
+}
+
+fn right_click(frames: &mut Frames, at: Pos2) {
+    frames.time += 1.0;
+    frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
+    for pressed in [true, false] {
+        frames.run(vec![Event::PointerButton { pos: at, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    }
+    frames.run(Vec::new(), Modifiers::NONE);
+}
+
+/// Guards box selection (review on #347): a drag from empty canvas selects the nodes its box touches and the links it
+/// crosses, without the box having to hold a whole node or a whole link.
+#[test]
+fn a_drag_from_empty_canvas_selects_the_nodes_and_links_its_box_touches() {
+    let mut frames = Frames::new(new_session());
+    let a = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    let b = NodeId(frames.app.run("graph.node.add", json!({"def": "blur", "at": [512, 256]})).unwrap()["id"].as_u64().unwrap());
+    frames.app.run("graph.connect", json!({"from": a.0, "to": b.0})).unwrap();
+    frames.app.run("graph.select", json!({"ids": []}));
+    frames.app.ui.frame_all = true;
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let rect = frames.app.graph.rects.iter().find(|(id, _)| *id == a).unwrap().1;
+    frames.time += 1.0;
+    drag(&mut frames, rect.left_top() - vec2(24.0, 24.0), rect.center());
+    assert_eq!(frames.app.session.selection, vec![a], "the box over part of a node selects it");
+
+    let curve = frames.app.graph.wires.first().unwrap().1;
+    let middle = Frames::wire_midpoint(&curve);
+    assert!(!frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(30.0).contains(middle)), "the link's middle lies on empty canvas");
+    frames.time += 1.0;
+    // The link runs down to the right, so the box starts beside it and sweeps across it: a press on the link pulls it.
+    let (from, to) = (middle + vec2(24.0, -48.0), middle + vec2(-24.0, 48.0));
+    assert!(!frames.app.graph.rects.iter().any(|(_, rect)| rect.contains(from)), "the box starts on empty canvas");
+    drag(&mut frames, from, to);
+    assert_eq!(frames.app.graph.selected_wire_refs().len(), 1, "the box across a link selects it");
+}
+
+/// Guards the context menu in every graph type (review on #347): a right click on the empty canvas and on a node opens
+/// the menu in function graphs, processor graphs and FX-Maps, as it does in a material graph.
+#[test]
+fn a_right_click_opens_the_menu_in_every_graph_type() {
+    for definition in ["fx_map", "pixel_processor", "value_processor"] {
+        let mut frames = Frames::new(new_session());
+        let node = NodeId(frames.app.run("graph.node.add", json!({"def": definition})).unwrap()["id"].as_u64().unwrap());
+        frames.app.run("graph.select", json!({"ids": [node.0]}));
+        frames.run(Vec::new(), Modifiers::NONE);
+        let control = Modifiers::COMMAND;
+        for pressed in [true, false] {
+            frames.run(vec![Event::Key { key: egui::Key::E, physical_key: Some(egui::Key::E), pressed, repeat: false, modifiers: control }], control);
+        }
+        for _ in 0..3 {
+            frames.run(Vec::new(), Modifiers::NONE);
+        }
+        let view = frames.app.graph.view;
+        let empty = [view.left_top() + vec2(60.0, 60.0), view.center(), view.right_bottom() - vec2(60.0, 60.0)]
+            .into_iter()
+            .find(|at| !frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(16.0).contains(*at)))
+            .unwrap();
+        right_click(&mut frames, empty);
+        assert!(has_menu_row(&frames, "Add Comment"), "{definition}: a right click on the empty canvas opens the menu");
+        let escape = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frames.run(vec![escape], Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+        if let Some((_, rect)) = frames.app.graph.rects.first().copied() {
+            right_click(&mut frames, rect.center());
+            assert!(has_menu_row(&frames, "Add Comment"), "{definition}: a right click on a node opens the menu");
+        }
+    }
+}
+
+/// Guards the graph context menu's rows (review on #347): no Cut row, the pin rows right after Select all, and the Add
+/// node rows carrying the atomic nodes' icons.
+#[test]
+fn the_graph_menu_has_no_cut_and_lists_the_pins_after_select_all() {
+    let mut frames = Frames::new(new_session());
+    frames.run(Vec::new(), Modifiers::NONE);
+    let at = frames.app.graph.view.center();
+    right_click(&mut frames, at);
+    assert!(!has_menu_row(&frames, "Cut selection"), "the context menu has no Cut row");
+    let top = |name: &str| frames.rect_of(egui::accesskit::Role::MenuItem, name).top();
+    assert!(top("Select all") < top("Previous pin"), "Previous pin follows Select all");
+    assert!(top("Previous pin") < top("Next pin") && top("Next pin") < top("Copy selection"), "the pins sit between Select all and Copy");
+
+    let blur = craft_menu::Item::new(craft_keymap::CommandRef::with_params("graph.node.add", json!({"def": "blur"})), "Blur".to_owned());
+    assert_eq!(super::context_menu::atomic_icon(&blur), Some(craft_behavior::IconId::new("droplet")));
+}
