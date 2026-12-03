@@ -274,9 +274,21 @@ pub fn card<R>(ui: &mut egui::Ui, t: &Tokens, margin: egui::Margin, padding: egu
         .inner
 }
 
-/// The app's fonts: egui's defaults and the Phosphor icon font.
+/// The app's fonts: egui's defaults (craft-ui's deflated copies in the browser build) and the Phosphor icon font.
 pub fn font_definitions() -> egui::FontDefinitions {
+    #[cfg(not(target_arch = "wasm32"))]
     let mut fonts = egui::FontDefinitions::default();
+    // The web build takes egui's faces from craft-ui's deflated copies (the wasm is under a download budget), with
+    // Ubuntu-Light first in the proportional family as egui's defaults and the desktop build have it.
+    #[cfg(target_arch = "wasm32")]
+    let mut fonts = {
+        let mut fonts = craft_ui::fonts::deflated_default_definitions();
+        if let Some(proportional) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            proportional.retain(|name| name != "Ubuntu-Light");
+            proportional.insert(0, "Ubuntu-Light".to_owned());
+        }
+        fonts
+    };
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     fonts
 }
