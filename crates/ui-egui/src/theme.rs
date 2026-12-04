@@ -285,16 +285,26 @@ pub fn card<R>(ui: &mut egui::Ui, t: &Tokens, margin: egui::Margin, padding: egu
         .inner
 }
 
-/// The app's fonts: egui's defaults and the Phosphor icon font (`fonts::UiFonts` adds CJK).
+/// The app's fonts: egui's defaults (craft-ui's deflated copies in the browser build) and the Phosphor icon font.
 pub fn font_definitions() -> egui::FontDefinitions {
-    let mut fonts = egui::FontDefinitions::default();
+    let mut fonts = crate::fonts::egui_default_definitions();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     fonts
 }
 
+/// Gives the context `fonts` through the framework runtime, which keeps its layout memory in step with them. The
+/// framework's chrome (the dock, the update dialogs) also draws in the signature and semibold families; both take the
+/// proportional faces, as MaterialCraft has no bold face. A family left out draws missing-glyph boxes.
+pub fn load_fonts(ctx: &egui::Context, mut fonts: egui::FontDefinitions) {
+    let proportional = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    fonts.families.insert(craft_ui::fonts::FontRef::signature().family(), proportional.clone());
+    fonts.families.insert(FontFamily::Name(craft_ui::fonts::SEMIBOLD.into()), proportional);
+    craft_ui::fonts::load(ctx, fonts);
+}
+
 /// Install the fonts (once, at startup; the app applies the style from its settings).
 pub fn install(ctx: &egui::Context) {
-    ctx.set_fonts(font_definitions());
+    load_fonts(ctx, font_definitions());
 }
 
 /// Apply brightness `b` and `accent`: store the tokens for [`Tokens::get`] and style egui with
@@ -334,8 +344,18 @@ pub fn apply(ctx: &egui::Context, b: Brightness, accent: Accent) {
         v.selection.stroke = Stroke::new(1.0, t.accent);
         v.hyperlink_color = t.accent;
         let w = &mut v.widgets;
-        craft_ui::theme::WidgetPalette { noninteractive: t.panel, inactive: t.button, hovered: t.row_hover, active: t.tool_active, open: t.row_hover }
-            .apply_to(w, t.cr(), Stroke::new(1.0, t.text));
+        for (widget, fill) in [
+            (&mut w.noninteractive, t.panel),
+            (&mut w.inactive, t.button),
+            (&mut w.hovered, t.row_hover),
+            (&mut w.active, t.tool_active),
+            (&mut w.open, t.row_hover),
+        ] {
+            widget.bg_fill = fill;
+            widget.weak_bg_fill = fill;
+            widget.corner_radius = t.cr();
+            widget.fg_stroke = Stroke::new(1.0, t.text);
+        }
         // Hovered and pressed lettering, and `RichText::strong` (captions), in the strong colour.
         w.hovered.fg_stroke.color = t.text_strong;
         w.active.fg_stroke.color = t.text_strong;

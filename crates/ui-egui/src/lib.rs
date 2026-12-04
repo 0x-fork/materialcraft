@@ -1,16 +1,21 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod agents;
 mod annotation;
 pub mod control;
 pub mod cook;
+pub mod data_root;
 pub mod docking;
 pub mod explorer;
 pub mod export;
 pub mod fonts;
+pub mod framework;
 pub mod function;
 pub mod graph;
 mod graph_drag_payload;
+use materialcraft_engine::graph_pixels;
 mod help_links;
 mod history;
 mod home_screen;
@@ -22,10 +27,12 @@ mod menu_item;
 pub mod menus;
 mod new_graph_dialog;
 mod node_shortcuts;
+pub mod os_window;
 mod preview_resolution;
 #[path = "property/mod.rs"]
 pub mod properties;
 mod shell;
+mod shortcut_dispatch;
 pub mod state;
 pub mod theme;
 pub mod thumbs;

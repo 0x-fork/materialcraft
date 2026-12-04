@@ -4,6 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use materialcraft_automation::agents::{self, WhenAppClosed};
 use materialcraft_automation::security::{client_token, server_token};
 use materialcraft_automation::{AuthorizedWorkspace, BridgeClient, Filesystem, Headless, MaterialCraftMcp, RenderOptions, rpc};
 use serde_json::{Value, json};
@@ -43,10 +44,16 @@ USAGE:
       Render the material on a 3D scene (rounded_cube, cube, sphere, cylinder, plane, torus,
       material_ball), or one node's output (--view 2d), to PNG. No GPU needed. The height output
       raises the surface; --hq is a beauty render with a finer mesh, ambient occlusion and a key light.
-  materialcraft-cli mcp [--bridge <port>] [--token <token>] [--read-root <dir>] [--write-root <dir>]
-      MCP server on stdio: headless (file access only below the roots), or bridged to
-      `materialcraft --control <port>`. --automation-read-root / --automation-write-root are
-      the same as --read-root / --write-root (mcp and serve).
+  materialcraft-cli mcp [--headless] [--when-closed launch|headless|error] [--read-root <dir>] [--write-root <dir>]
+      MCP server on stdio. While ArtCraft Launcher > Settings > AI agents lets agents use MaterialCraft
+      (the suite's AI-MCP flag), each tool call goes to the open window, found by itself: no port or
+      token to configure. Its files are opened and saved only in the agent folders of Edit > Preferences
+      > AI Agents (Documents/ArtCraft/Agents/MaterialCraft by default; the roots, when given, replace
+      them). While MaterialCraft is closed, that page's choice (or --when-closed) decides: open it, work
+      without a window, or report an error. Otherwise, and with --headless, a session without a window,
+      with file access only below the roots. --automation-read-root / --automation-write-root are the
+      same as --read-root / --write-root (mcp and serve). `--bridge <port> [--token <token>]` (drive
+      `materialcraft --control <port>`) is deprecated and goes away in the next release.
   materialcraft-cli serve [--port <port>] [--read-root <dir>] [--write-root <dir>]
       JSON lines ({\"id\",\"method\",\"params\"}) on stdio, or on 127.0.0.1:<port> with a token.
 
@@ -88,7 +95,7 @@ const SUBCOMMANDS: &[(&str, &[&str], &[&str])] = &[
         &["--size", "--view", "--scene", "--node", "--yaw", "--pitch", "--graph", "--graph-path", "--set", "--tiling", "--displacement"],
         &["--full", "--hq"],
     ),
-    ("mcp", &["--bridge", "--token", "--read-root", "--write-root", "--automation-read-root", "--automation-write-root"], &[]),
+    ("mcp", &["--bridge", "--token", "--when-closed", "--read-root", "--write-root", "--automation-read-root", "--automation-write-root"], &["--headless"]),
     ("serve", &["--port", "--read-root", "--write-root", "--automation-read-root", "--automation-write-root"], &[]),
 ];
 
@@ -218,8 +225,17 @@ fn published(path: &str) -> bool {
     std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mcmat"))
 }
 
+/// The Launcher's Nightly protocol belongs to the GUI only, and is refused before any parsing.
+fn nightly_protocol_argument(args: &[String]) -> Option<&str> {
+    args.iter().map(String::as_str).find(|arg| ["--launch-profile", "--profile-root"].iter().any(|flag| *arg == *flag || arg.starts_with(&format!("{flag}="))))
+}
+
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(argument) = nightly_protocol_argument(&raw) {
+        eprintln!("materialcraft-cli: {argument} is the MaterialCraft Nightly GUI's protocol; this tool has no such channel");
+        std::process::exit(2);
+    }
     let code = match raw.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => {
             print!("{USAGE}");
@@ -364,12 +380,14 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "mcp" => {
             let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-            let server = match a.num::<u16>("--bridge")? {
-                Some(port) => {
+            let server = match mcp_mode(a, window_reachable())? {
+                McpMode::Bridge(port) => {
+                    eprintln!("{BRIDGE_DEPRECATED}");
                     let token = client_token(port, a.get("--token").map(str::to_string)).map_err(|e| e.to_string())?;
                     MaterialCraftMcp::bridge(BridgeClient::new(port, token))
                 }
-                None => MaterialCraftMcp::headless(Headless::new(Headless::default_session(), workspace(a)?)),
+                McpMode::Live(when_closed) => MaterialCraftMcp::live(live_config(a, when_closed)?),
+                McpMode::Headless => MaterialCraftMcp::headless(Headless::new(Headless::default_session(), workspace(a)?)),
             };
 
             rt.block_on(server.serve_stdio()).map_err(|e| e.to_string())?;
@@ -394,6 +412,66 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         other => return Err(format!("unknown command `{other}`")),
     }
     Ok(())
+}
+
+/// What `--bridge` says on stderr while it still works.
+const BRIDGE_DEPRECATED: &str = "materialcraft-cli: `mcp --bridge` is deprecated and goes away in the next release: turn on ArtCraft Launcher > Settings > AI agents for MaterialCraft and run plain `materialcraft-cli mcp`, which finds the open window by itself";
+
+/// How `mcp` serves.
+#[derive(Debug, PartialEq)]
+enum McpMode {
+    /// An app started with `materialcraft --control <port>` (deprecated)
+    Bridge(u16),
+    /// The open window while agents may use it, otherwise headless, with the closed-app override
+    Live(Option<WhenAppClosed>),
+    /// A session without a window
+    Headless,
+}
+
+/// `mcp`'s mode: `--bridge` (deprecated) an app started with `--control`; plain `mcp` where agents
+/// can reach the open window (`window`) the live client; `--headless`, and plain `mcp` without the
+/// window, a session without one.
+fn mcp_mode(a: &Args, window: bool) -> Result<McpMode, String> {
+    let when_closed =
+        a.get("--when-closed").map(|v| WhenAppClosed::parse(v).ok_or_else(|| format!("--when-closed: `{v}` is not launch, headless or error"))).transpose()?;
+    if let Some(port) = a.num::<u16>("--bridge")? {
+        if a.has("--headless") || when_closed.is_some() {
+            return Err("--bridge drives one app started with --control; it takes neither --headless nor --when-closed".into());
+        }
+        return Ok(McpMode::Bridge(port));
+    }
+    if window && !a.has("--headless") {
+        return Ok(McpMode::Live(when_closed));
+    }
+    if when_closed.is_some() {
+        return Err(
+            "--when-closed decides what happens while MaterialCraft is closed, and this session works without a window (--headless, or no AI-MCP flag in ArtCraft's flags)"
+                .into(),
+        );
+    }
+    Ok(McpMode::Headless)
+}
+
+/// Whether plain `mcp` can find the open window: the suite's AI-MCP flag is on, and the app has a
+/// settings folder to publish its connection in.
+fn window_reachable() -> bool {
+    agents::mcp_flag() && agents::settings_dir().is_some()
+}
+
+/// Plain `mcp`: the app's settings folder (its connection file, token and agent settings), the
+/// closed-app override, the app beside this CLI to start, and the command's roots for a session
+/// without the window.
+fn live_config(a: &Args, when_closed: Option<WhenAppClosed>) -> Result<materialcraft_automation::live::LiveConfig, String> {
+    let dir = agents::settings_dir().ok_or("can't find MaterialCraft's settings folder (no home folder; set MATERIALCRAFT_DATA_DIR)")?;
+    // As a headless `mcp` always did: roots that can't be opened stop the start, before the server
+    // answers anything, rather than at the first call that would fall back to them.
+    workspace(a)?;
+    let mut config = materialcraft_automation::live::LiveConfig::new(dir);
+    config.when_closed = when_closed;
+    config.read_root = a.get("--read-root").map(std::path::PathBuf::from);
+    config.write_root = a.get("--write-root").map(std::path::PathBuf::from);
+    config.launch = std::env::current_exe().ok().and_then(|exe| agents::launcher(&exe));
+    Ok(config)
 }
 
 /// File access for servers: none without roots, else only below them
@@ -442,9 +520,48 @@ mod tests {
         assert_eq!(a.get("--write-root"), Some("/b"));
     }
 
+    /// `mcp`'s window options: plain `mcp` uses the open window only where agents can reach it, and
+    /// `--headless` never; `--when-closed` takes one of the three choices and only means something for
+    /// a session that may use the window; `--bridge` takes neither, and still works for one release.
+    #[test]
+    fn mcp_chooses_the_window_only_where_agents_can_reach_it() {
+        let mode = |args: &[&str], window: bool| mcp_mode(&parse("mcp", &strings(args)).unwrap(), window);
+        assert_eq!(mode(&[], true), Ok(McpMode::Live(None)));
+        assert_eq!(mode(&["--when-closed", "error"], true), Ok(McpMode::Live(Some(WhenAppClosed::Error))));
+        assert_eq!(mode(&["--read-root", "/r", "--write-root", "/w"], true), Ok(McpMode::Live(None)), "the roots replace the agent folders");
+        assert_eq!(mode(&[], false), Ok(McpMode::Headless));
+        assert_eq!(mode(&["--headless"], true), Ok(McpMode::Headless));
+        assert_eq!(mode(&["--bridge", "7979"], true), Ok(McpMode::Bridge(7979)));
+
+        assert!(mode(&["--when-closed", "later"], true).unwrap_err().contains("launch, headless or error"));
+        for (args, window) in [(&["--when-closed", "launch"][..], false), (&["--headless", "--when-closed", "error"][..], true)] {
+            assert!(mode(args, window).unwrap_err().contains("--when-closed"), "{args:?}");
+        }
+        for args in [&["--bridge", "7979", "--headless"][..], &["--bridge", "7979", "--when-closed", "headless"][..]] {
+            assert!(mode(args, true).unwrap_err().contains("--bridge"), "{args:?}");
+        }
+        assert!(BRIDGE_DEPRECATED.contains("deprecated") && BRIDGE_DEPRECATED.contains("AI agents"));
+    }
+
     #[test]
     fn automation_root_flags_need_a_value_and_stay_unknown_elsewhere() {
         assert!(parse("mcp", &strings(&["--automation-read-root"])).is_err());
         assert!(parse("cook", &strings(&["--automation-read-root", "/r"])).is_err());
+    }
+
+    #[test]
+    fn the_launcher_nightly_protocol_is_refused_before_any_subcommand() {
+        let args = |values: &[&str]| values.iter().map(|value| value.to_string()).collect::<Vec<_>>();
+        for values in [
+            vec!["--launch-profile", "nightly-v1", "--profile-root", "/tmp/profile", "--version"],
+            vec!["--profile-root=/tmp/profile", "--version"],
+            vec!["--launch-profile=nightly-v1"],
+            vec!["info", "--launch-profile", "nightly-v1"],
+        ] {
+            assert!(nightly_protocol_argument(&args(&values)).is_some(), "{values:?}");
+        }
+        assert_eq!(nightly_protocol_argument(&args(&["info", "sample"])), None);
+        assert_eq!(nightly_protocol_argument(&args(&["--version"])), None);
+        assert_eq!(nightly_protocol_argument(&args(&["run", "--profile", "x"])), None, "only the exact protocol flags");
     }
 }

@@ -30,7 +30,7 @@ pub(crate) enum Then {
         document: u64,
     },
     SaveImage(Box<Image>),
-    /// The 3D view's frame to write as a PNG file: width, height and RGBA pixels
+    /// The 3D view's frame to write as a PNG, OpenEXR or TGA file: width, height and RGBA pixels
     SaveRender(Box<(u32, u32, std::sync::Arc<Vec<u8>>)>),
     /// The mesh the 3D view shows, to write as an OBJ file
     ExportGeometry(std::sync::Arc<materialcraft_engine::geom::Mesh>),
@@ -63,13 +63,13 @@ impl GraphRef {
 
 /// A queue for an app that has no window to wake yet (offscreen snapshots and tests)
 pub(crate) fn unattached() -> Dialogs {
-    craft_dialogs::Dialogs::new(std::sync::Arc::new(|| {}))
+    craft_dialogs::Dialogs::new(craft_dialogs::Wake::none())
 }
 
 /// A queue whose answers wake the window
 pub(crate) fn attached(ctx: &egui::Context) -> Dialogs {
     let ctx = ctx.clone();
-    craft_dialogs::Dialogs::new(std::sync::Arc::new(move || ctx.request_repaint()))
+    craft_dialogs::Dialogs::new(craft_dialogs::Wake::new(move || ctx.request_repaint()))
 }
 
 /// Queue a dialog unless one is already open or waiting, in which case the open one comes forward
@@ -135,12 +135,20 @@ pub(crate) fn save_before_action(app: &mut MaterialCraftApp) {
 
 /// Apply the answers that arrived since the last frame. Call once per frame
 pub(crate) fn poll(app: &mut MaterialCraftApp) {
+    // A file dialog's answer is the person's pick, even when an agent's click opened the dialog
+    let agent_input = std::mem::take(&mut app.agent_input);
+    poll_answers(app);
+    app.agent_input = agent_input;
+}
+
+fn poll_answers(app: &mut MaterialCraftApp) {
     for (then, answer) in app.dialogs.take_answers() {
         match answer {
             Answer::Paths(paths) => match paths.into_iter().next() {
                 Some(path) => chosen(app, then, &path),
                 None => cancelled(app, then),
             },
+            Answer::Saved { path, .. } => chosen(app, then, &path),
             Answer::Cancelled | Answer::Message(_) => cancelled(app, then),
             Answer::Unavailable(why) => {
                 app.toast(format!("{}: {why}", tr("The file dialog could not be shown")), true);

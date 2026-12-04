@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::budgets::{HQ_TRIANGLES, MAX_LOCAL_RENDER_SIDE, MAX_PNG_SIDE, check_png, encode_png};
 use crate::workspace::{MAX_READ_BYTES, authorize_command};
-use crate::{AutomationError, bad};
+use crate::{AuthorizedWorkspace, AutomationError, bad};
 pub use crate::{Filesystem, RenderOptions, Rendered};
 
 const MAX_EXPORTED_MATERIAL_BYTES: u64 = 256 << 20;
@@ -67,6 +67,17 @@ fn read_trusted(path: &str) -> Result<Vec<u8>, AutomationError> {
 impl Headless {
     pub fn new(session: Session, fs: Filesystem) -> Headless {
         Headless { session, fs, scene: None, light: None }
+    }
+
+    /// The open window's `session` for one agent request, with file access only below the agent
+    /// folders in `workspace`; [`Self::into_session`] hands it back.
+    pub fn confined(session: Session, workspace: AuthorizedWorkspace) -> Headless {
+        Headless::new(session, Filesystem::Workspace(workspace))
+    }
+
+    /// The session, for the window to keep after [`Self::confined`].
+    pub fn into_session(self) -> Session {
+        self.session
     }
 
     /// The session a fresh server starts with: the atomic sample
@@ -303,7 +314,7 @@ impl Headless {
 
         let (w, h) = (options.width.unwrap_or(image.width()).clamp(16, maximum_side), options.height.unwrap_or(image.height()).clamp(16, maximum_side));
         let image = image.resize(w, h, true);
-        Ok((w, h, image.to_rgba8_display()))
+        Ok((w, h, materialcraft_engine::graph_pixels::rgba8(&image, self.session.view2d.srgb)))
     }
 
     fn render_3d(&mut self, o: &RenderOptions, max: u32) -> (u32, u32, Vec<u8>) {
