@@ -8,7 +8,8 @@ use egui_kittest::Harness;
 use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 
 fn harness(w: f32, h: f32) -> Harness<'static, MaterialCraftApp> {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    // An empty session keeps this scheduling test independent of the sample material cook and relief.
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
 
     // Retain real background rendering with fewer pixels to test resize scheduling under coverage
     app.session.view3d.override_resolution = true;
