@@ -35,9 +35,9 @@ pub type WireRef = (materialcraft_engine::core::NodeId, String);
 
 #[cfg(test)]
 mod canvas_tests;
+mod navigation;
 #[cfg(test)]
 mod node_look_tests;
-mod navigation;
 mod node_style;
 pub(crate) mod search;
 pub(crate) mod selection_commands;
