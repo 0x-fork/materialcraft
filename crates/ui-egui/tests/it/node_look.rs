@@ -26,24 +26,23 @@ fn harness(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
     harness
 }
 
+/// A function graph's nodes are edited in the Properties panel only (review on #347): a constant's card has no value
+/// fields of its own, and every card is the same square, a constant's and an operator's alike.
 #[test]
-fn a_constant_node_fits_a_field_for_each_component() {
+fn a_constant_node_has_no_fields_and_shares_the_square_card() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     app.run("file.new", json!({"kind": "function", "name": "Faces"})).unwrap();
     app.run("graph.function.edit", json!({"edit": {"action": "add", "operation": "const_float4", "at": [0, 0]}})).unwrap();
     app.run("graph.function.edit", json!({"edit": {"action": "add", "operation": "add", "at": [200, 0]}})).unwrap();
     let harness = harness(app);
 
-    assert!(harness.state().ui.graph_camera.zoom >= 0.45, "value controls require an editable graph zoom");
     let card = harness.get(By::new().role(Role::GraphicsObject).label("Float4")).rect();
     for component in ["X", "Y", "Z", "W"] {
-        let field = harness.get(By::new().role(Role::SpinButton).label(component)).rect();
-
-        assert!(card.contains_rect(field), "{component} lies inside its node: {field:?} in {card:?}");
+        let inside = harness.query_all(By::new().role(Role::SpinButton).label(component)).any(|field| card.contains_rect(field.rect()));
+        assert!(!inside, "the node shows no {component} field: values are edited in Properties");
     }
 
     let operator = harness.get(By::new().role(Role::GraphicsObject).label("Add")).rect();
-
-    assert!(operator.height() < card.height(), "an operator is a compact node");
-    assert!(operator.height() < operator.width(), "an operator has no empty preview square");
+    assert!((operator.width() - card.width()).abs() < 0.5 && (operator.height() - card.height()).abs() < 0.5, "{operator:?} and {card:?}");
+    assert!((card.width() - card.height()).abs() < 0.5, "a card is square: {card:?}");
 }
