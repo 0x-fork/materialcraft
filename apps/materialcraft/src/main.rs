@@ -231,6 +231,32 @@ fn settings_location() -> craft_settings::Location {
         .map_or(Location::Auto, |dir| Location::Dir(std::path::PathBuf::from(dir).join("settings")))
 }
 
+/// Agents in the open window: while the ArtCraft Launcher's switch (Settings › AI agents) names
+/// MaterialCraft, the agent link serves the control channel for `materialcraft-cli mcp` and publishes
+/// `agent-connection.json` in the settings folder `dir` (`materialcraft_ui_egui::agents`), with the
+/// agent settings Edit › Preferences › AI Agents saves there. `--control` manages its own server for
+/// the whole run instead.
+fn agents(ctx: &egui::Context, dir: Option<std::path::PathBuf>, control: Option<u16>) -> materialcraft_ui_egui::agents::Agents {
+    use materialcraft_automation::agents::{LAUNCHER_APP_ID, read_settings, write_settings};
+    // A file a crashed (or, on macOS, quit) launch left behind names a port nothing serves.
+    if let Some(dir) = &dir {
+        craft_control::agents::remove_stale_connection(dir);
+    }
+    let wake = ctx.clone();
+    let switch = craft_control::agents::AgentSwitch::watch(LAUNCHER_APP_ID, move || wake.request_repaint());
+    let settings = dir.as_deref().map(read_settings).unwrap_or_default();
+    let save_dir = dir.clone();
+    let save: materialcraft_ui_egui::agents::SaveFn = Box::new(move |settings| match &save_dir {
+        Some(dir) => write_settings(dir, settings),
+        None => Err("MaterialCraft has no settings folder, so the agent settings can't be saved".into()),
+    });
+    let agents = materialcraft_ui_egui::agents::Agents::new(dir, version(), switch, settings, save);
+    match control {
+        Some(port) => agents.launched_with_control(port),
+        None => agents,
+    }
+}
+
 fn main() {
     let Some(arguments) = prepare_launch() else { return };
     let nightly = launch_profile::current().is_nightly();
@@ -280,6 +306,9 @@ fn main() {
     // run that only redirects MATERIALCRAFT_DATA_DIR keeps its storage and its update prompt.
     let throwaway_prefs = std::env::var_os("MATERIALCRAFT_NO_PREFS").is_some();
     let startup_update_check = !nightly && checks_for_updates_at_start(control, throwaway_prefs);
+    // A Nightly profile is not the app the launcher's switch names, and a scripted run keeps no
+    // settings: neither takes agents.
+    let agents_dir = (!nightly && !throwaway_prefs).then(materialcraft_automation::agents::settings_dir);
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, persistence_path, ..Default::default() };
 
     // After the primary claim, before entering the window loop. No document names, paths or
@@ -317,6 +346,9 @@ fn main() {
                 app.control = Some(craft_automation::ControlChannel::new(requests));
                 app.control_listener = Some(listening);
             }
+            if let Some(dir) = agents_dir {
+                app.agents = Some(agents(&cc.egui_ctx, dir, control));
+            }
             if previous_nightly_unclean || session_health_warning {
                 let message = if previous_nightly_unclean {
                     "The previous MaterialCraft Nightly session did not finish normally. You can report a problem from About. No diagnostics have been sent."
@@ -343,6 +375,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `materialcraft-cli mcp` finds the window's connection file in the folder the app keeps its
+    /// settings in; it looks it up without eframe, so the two must name the same folder.
+    #[test]
+    fn the_cli_looks_for_agents_in_the_apps_settings_folder() {
+        assert_eq!(materialcraft_automation::agents::stable_settings_dir(), eframe::storage_dir(os_window::name_for(os_window::LaunchIdentity::Stable)));
+    }
 
     /// A caller-written `--` separates files; it never becomes one, however many arrive.
     #[test]

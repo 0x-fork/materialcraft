@@ -53,6 +53,12 @@ sha2 = { workspace = true }
 craft-update = { workspace = true }
 # The Host's file service uses these native panels, pumped on the UI thread each pass.
 craft-dialogs = { workspace = true, features = ["ui"] }
+# Agents in the open window: the agent link (control server, token, connection file), the launcher's
+# switch and the AI Agents page of Preferences (agents.rs); the agent folders and the file tools' code
+# the window runs agent requests with. The web build has no control server.
+craft-automation = { workspace = true, features = ["ui", "agents"] }
+craft-control = { workspace = true, features = ["agents"] }
+materialcraft-automation = { workspace = true }
 
 # Browser file I/O (web_files.rs): async pickers and Blob downloads.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

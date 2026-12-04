@@ -156,6 +156,13 @@ fn log_for_export(session: &materialcraft_engine::Session) -> String {
 /// Apply the answers that arrived since the last frame. The app's frame logic calls it once per frame, outside the
 /// passes, so a second pass of a frame never applies an answer again
 pub(crate) fn poll(app: &mut MaterialCraftApp) {
+    // A file dialog's answer is the person's pick, even when an agent's click opened the dialog
+    let agent_input = std::mem::take(&mut app.agent_input);
+    answer_picks(app);
+    app.agent_input = agent_input;
+}
+
+fn answer_picks(app: &mut MaterialCraftApp) {
     let mut ids: Vec<PickId> = app.picks.keys().copied().collect();
     ids.sort_unstable();
     for id in ids {

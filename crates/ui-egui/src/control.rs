@@ -24,6 +24,12 @@
 //!   [`parse_events`]); replies once the input is processed.
 //! - `view.screenshot {view?: "3d"|"2d"}`: PNG of a view, `{base64, mime, width, height}`.
 //! - `ui.resize {width, height}`: the window's inner size in points.
+//!
+//! Requests from agents (the ArtCraft Launcher's switch, [`crate::agents`]) also have
+//! `agent.folders` and the file tools' methods (`package.open`, `package.save`, `bitmap.import`,
+//! `outputs.export`, `material.export`), which open and save files only below the agent folders;
+//! host paths, menu items that write the package's own file and UI state that names files are
+//! refused for them, also for the clicks and shortcuts their `ui.input` makes ([`handle_agent`]).
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -80,6 +86,8 @@ pub fn poll(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         ran = true;
     }
     app.control = Some(channel);
+    // The agent link's server (the ArtCraft Launcher's switch) feeds the same methods, held to the agent folders
+    ran |= poll_agents(app, ctx, &host, settle);
     if ran {
         ctx.request_repaint();
     }
@@ -90,18 +98,273 @@ pub fn poll(app: &mut MaterialCraftApp, ctx: &egui::Context) {
 /// again counts nothing toward settling, as its picture never shows; the input waiters are polled on every pass,
 /// as the framework reads which pass consumed the input from the host.
 pub(crate) fn ui_pass(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    let Some(channel) = app.control.as_mut() else { return };
     let host = WindowHost::of(ctx);
+    if let Some(channel) = app.control.as_mut() {
+        channel_pass(channel, ctx, &host);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(channel) = app.agents.as_mut().and_then(crate::agents::Agents::channel_mut) {
+        channel_pass(channel, ctx, &host);
+        // Input an agent queued stays its own until the pass that ran its last step has ended
+        if channel.waiting() == 0 {
+            app.agent_input = false;
+        }
+    }
+}
+
+/// [`ui_pass`] for one channel.
+fn channel_pass(channel: &mut craft_automation::ControlChannel, ctx: &egui::Context, host: &WindowHost) {
     if !craft_ui::runtime::frame::will_rerun(ctx) {
         channel.captures.note_pass();
-        let expired = channel.captures.issue(&host, motion::now(), None);
+        let expired = channel.captures.issue(host, motion::now(), None);
         channel.finish_captures(expired, &mut refuse_write);
     }
-    channel.poll_input(&host);
+    channel.poll_input(host);
     // An issued capture arrives with a later frame, so the app keeps painting until every capture is answered.
     if channel.captures.any_unissued() || channel.captures.any_pending() {
         ctx.request_repaint();
     }
+}
+
+/// The agent link's requests of this frame, each run under the agent folders' rules ([`dispatch_agent`]); whether
+/// any ran.
+#[cfg(not(target_arch = "wasm32"))]
+fn poll_agents(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, settle: f64) -> bool {
+    let Some(agents) = app.agents.as_mut() else { return false };
+    agents.sync(ctx);
+    // Without a scope nothing an agent sends may run.
+    let Some((mut channel, scope)) = agents.take_channel() else { return false };
+    channel.captures.note_windows(host, None);
+    let finished = channel.captures.drain(motion::now(), None);
+    channel.finish_captures(finished, &mut refuse_write);
+    let mut ran = false;
+    while let Some(mut request) = channel.next_request() {
+        let reply = dispatch_agent(app, ctx, host, &mut request, &scope);
+        channel.settle(request, reply, None, settle);
+        ran = true;
+    }
+    if let Some(agents) = app.agents.as_mut() {
+        agents.put_channel(channel);
+    }
+    ran
+}
+
+#[cfg(target_arch = "wasm32")]
+fn poll_agents(_: &mut MaterialCraftApp, _: &egui::Context, _: &WindowHost, _: f64) -> bool {
+    false
+}
+
+/// An agent's request through the agent link: the agent folders' file tools and the window's methods, with what could
+/// reach files outside the agent folders refused ([`handle_agent`]). The input it queues runs as agent-driven
+/// ([`MaterialCraftApp::agent_driven`]) until it has all run, and its window captures are fitted to what the agent
+/// link's server sends.
+#[cfg(not(target_arch = "wasm32"))]
+fn dispatch_agent(
+    app: &mut MaterialCraftApp,
+    ctx: &egui::Context,
+    host: &WindowHost,
+    request: &mut craft_automation::ControlRequest,
+    scope: &crate::agents::AgentScope,
+) -> Reply {
+    let (method, params) = (request.method.clone(), request.params.clone());
+    if let Some(reply) = agent_only(app, &method, &params, scope) {
+        return Reply::Done(reply);
+    }
+    app.agent_request = true;
+    let reply = dispatch(app, ctx, host, &method, &params);
+    app.agent_request = false;
+    match &reply {
+        Reply::AfterInput => app.agent_input = true,
+        Reply::Screenshot { .. } => request.reply = fitted_replies(request.reply.clone()),
+        _ => {}
+    }
+    reply
+}
+
+/// The reply channel a window capture for an agent answers through: the capture comes back downscaled to the side an
+/// agent's reply may have (the agent link's server sends at most 8 MiB per reply) before it reaches `reply`.
+#[cfg(not(target_arch = "wasm32"))]
+fn fitted_replies(reply: std::sync::mpsc::Sender<Value>) -> std::sync::mpsc::Sender<Value> {
+    let (fitted, answers) = std::sync::mpsc::channel::<Value>();
+    // The capture answers once, from a later frame; the thread ends with that answer or when the capture is dropped.
+    std::thread::spawn(move || {
+        if let Ok(answer) = answers.recv() {
+            let _ = reply.send(fit_capture(answer));
+        }
+    });
+    fitted
+}
+
+/// An inline PNG reply (`result.base64`, `width`, `height`) downscaled to [`materialcraft_automation::budgets::MAX_PNG_SIDE`].
+#[cfg(not(target_arch = "wasm32"))]
+fn fit_capture(mut answer: Value) -> Value {
+    use materialcraft_automation::budgets::{MAX_PNG_SIDE, fit_png};
+    let Some(png) = answer.pointer("/result/base64").and_then(Value::as_str).and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok()) else {
+        return answer;
+    };
+    match fit_png(png, MAX_PNG_SIDE) {
+        Ok(png) => {
+            // The size from the refit PNG's header (IHDR: width and height, big-endian, at bytes 16 and 20)
+            let at = |i: usize| png.get(i..i + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
+            let result = &mut answer["result"];
+            if let (Some(w), Some(h)) = (at(16), at(20)) {
+                result["width"] = json!(w);
+                result["height"] = json!(h);
+            }
+            result["base64"] = json!(base64::engine::general_purpose::STANDARD.encode(png));
+            answer
+        }
+        Err(e) => err(e),
+    }
+}
+
+/// The file tools' methods: an agent opens and saves files only below its agent folders.
+#[cfg(not(target_arch = "wasm32"))]
+const AGENT_FILE_METHODS: [&str; 5] = ["package.open", "package.save", "bitmap.import", "outputs.export", "material.export"];
+
+/// Menu items that write a package's own file, or hand it to another program, without asking where.
+#[cfg(not(target_arch = "wasm32"))]
+const WRITES_OWN_FILE: [&str; 3] = ["file.save", "file.saveAll", "file.sendToTextureCraft"];
+
+/// UI state that names files and folders on this computer (the recent list, the Export window's
+/// destinations): an agent's `ui.set` may not change it.
+#[cfg(not(target_arch = "wasm32"))]
+const NAMES_FILES: [&str; 3] = ["recent", "export", "exportDraft"];
+
+/// What only an agent's request has, or is refused: the agent folders, the file tools, and the refusals of what could
+/// reach files outside the agent folders. `None` for a request the window's methods take as they take the person's.
+#[cfg(not(target_arch = "wasm32"))]
+fn agent_only(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: &crate::agents::AgentScope) -> Option<Value> {
+    let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+    let refused = match method {
+        materialcraft_automation::agents::FOLDERS_METHOD => return Some(ok(materialcraft_automation::agents::folders_answer(&scope.folders))),
+        m if AGENT_FILE_METHODS.contains(&m) => return Some(agent_files(app, m, params, scope).map_or_else(err, ok)),
+        "command.run" => materialcraft_automation::workspace::authorize_command(id, params.get("params").unwrap_or(&Value::Null)).err().map(|e| e.to_string()),
+        "ui.menu.invoke" if WRITES_OWN_FILE.contains(&id) => Some(format!(
+            "`{id}` writes a package's own file, which may be outside the agent folders: use package_save with a path relative to the write folder (agent_folders)"
+        )),
+        "ui.set" => NAMES_FILES.iter().find(|key| params.get(**key).is_some()).map(|key| {
+            format!("agents can't set `{key}`: it names files and folders on this computer; use the file tools with paths relative to the agent folders (agent_folders)")
+        }),
+        _ => None,
+    };
+    refused.map(err)
+}
+
+/// An agent's request to the app's methods: what [`agent_only`] answers, else [`handle`] run as agent-driven. The
+/// input methods and window captures go through the agent link's channel instead ([`dispatch_agent`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn handle_agent(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, params: &Value, scope: &crate::agents::AgentScope) -> Value {
+    if let Some(reply) = agent_only(app, method, params, scope) {
+        return reply;
+    }
+    app.agent_request = true;
+    let mut reply = handle(app, ctx, method, params);
+    app.agent_request = false;
+    if method == "view.screenshot" {
+        reply = fit_capture(reply);
+    }
+    reply
+}
+
+/// A file tool's method on the window's package, with file access only below the agent folders: the
+/// headless session's own code ([`materialcraft_automation::Headless`]) runs on the window's session
+/// for this one request.
+#[cfg(not(target_arch = "wasm32"))]
+fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: &crate::agents::AgentScope) -> Result<Value, String> {
+    let mut params = params.clone();
+    let rel = |folder: Option<&std::path::Path>, path: &str| relative_in(folder, std::path::Path::new(path));
+    match method {
+        // The package's own file, when it is in the write folder
+        "package.save" if params.get("path").is_none_or(Value::is_null) => {
+            let own = app.session.path.clone().ok_or("the package has no file yet: give `path`, relative to the write folder (agent_folders)")?;
+            let inside = rel(scope.write_folder(), &own)
+                .ok_or("the package's own file is outside the folder agents can save to: give `path`, relative to the write folder (agent_folders)")?;
+            params["path"] = json!(inside);
+        }
+        // As File > Save As does: a file another open package uses is not written over
+        "package.save" => {
+            if let (Some(folder), Some(path)) = (scope.write_folder(), params.get("path").and_then(Value::as_str))
+                && let Ok(relative) = materialcraft_automation::workspace::relative_path(&materialcraft_engine::file_cmds::package_path(path))
+                && another_package_uses(app, &folder.join(relative))
+            {
+                return Err("another open package already uses this file: save to another name".into());
+            }
+        }
+        // A package the window already has open from the read folder is brought forward, not opened twice
+        "package.open" => {
+            // Only a path the workspace accepts (relative, inside the read folder) may name an open package; any other goes
+            // to the confined open below, which refuses it
+            if let (Some(folder), Some(path)) = (scope.read_folder(), params.get("path").and_then(Value::as_str))
+                && let Ok(relative) = materialcraft_automation::workspace::relative_path(path)
+            {
+                let full = folder.join(relative).display().to_string();
+                if let Some((document, ..)) = app.session.open_packages().into_iter().find(|entry| entry.2 == Some(full.as_str())) {
+                    app.session.activate_document(document).map_err(|e| e.to_string())?;
+                    return Ok(materialcraft_engine::inspect::session(&app.session, None));
+                }
+            }
+        }
+        _ => {}
+    }
+    // shortcut: a property text field's uncommitted draft is not committed before the session is lent out; it commits
+    // on its next blur instead, against the session the agent's tool left
+    let spare = app.agent_spare.take().unwrap_or_else(|| materialcraft_engine::Session::new(Default::default()));
+    let session = std::mem::replace(&mut app.session, spare);
+    let mut headless = materialcraft_automation::Headless::confined(session, scope.workspace.clone());
+    let result = headless.handle(method, &params);
+    app.agent_spare = Some(std::mem::replace(&mut app.session, headless.into_session()));
+    // Workspace paths are relative; the window keeps the file's real path, so Save and the title
+    // name the file the agent opened or saved
+    let folder = if method == "package.save" { scope.write_folder() } else { scope.read_folder() };
+    if let (Some(folder), Some(path)) = (folder, app.session.path.clone().filter(|p| std::path::Path::new(p).is_relative())) {
+        app.session.path = Some(folder.join(path).display().to_string());
+    }
+    let result = result.map_err(|e| e.to_string())?;
+    match method {
+        "package.open" => {
+            app.ui.frame_all = true;
+            app.toast(format!("{} {}", crate::i18n::tr("An AI agent opened"), app.session.path.clone().unwrap_or_default()), false);
+            crate::windows::after_open(app);
+        }
+        "package.save" => app.toast(format!("{} {}", crate::i18n::tr("An AI agent saved"), app.session.path.clone().unwrap_or_default()), false),
+        _ => {}
+    }
+    // The views and thumbnails follow what the agent opened or imported
+    if matches!(method, "package.open" | "bitmap.import") {
+        app.session.dirty = true;
+    }
+    Ok(result)
+}
+
+/// Whether an open package other than the active one has its file at `destination`.
+#[cfg(not(target_arch = "wasm32"))]
+fn another_package_uses(app: &MaterialCraftApp, destination: &std::path::Path) -> bool {
+    let same = |path: &str| {
+        let path = std::path::Path::new(path);
+        path == destination || std::fs::canonicalize(path).is_ok_and(|a| std::fs::canonicalize(destination).is_ok_and(|b| a == b))
+    };
+    app.session.open_packages().into_iter().any(|entry| entry.0 != app.session.document_id && entry.2.is_some_and(same))
+}
+
+/// `path` relative to `folder` with forward slashes, when it lies below it.
+#[cfg(not(target_arch = "wasm32"))]
+fn relative_in(folder: Option<&std::path::Path>, path: &std::path::Path) -> Option<String> {
+    let rel = path.strip_prefix(folder?).ok()?;
+    let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// Agents in the open window: where the link stands (`port`, `launchFlags`, `problem`), the suite's
+/// `AI-MCP` flag and whether the launcher's switch lets agents in now; `null` without a link.
+#[cfg(not(target_arch = "wasm32"))]
+fn agents_state(app: &MaterialCraftApp) -> Value {
+    app.agents.as_ref().map_or(Value::Null, crate::agents::Agents::inspect)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn agents_state(_: &MaterialCraftApp) -> Value {
+    Value::Null
 }
 
 /// The app's file authority for captures: it has no automation root, so every write is refused.
@@ -567,6 +830,7 @@ fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value 
             "error": card.toast.tone == Tone::Bad,
         })).collect::<Vec<_>>(),
         "dialogs": WindowDialogs::of(ctx, &WindowKey::main()).with(|dialog_host| dialogs::inspect(dialog_host)),
+        "agents": agents_state(shown),
     });
     if let Value::Object(fields) = fields {
         reply.extend(fields);

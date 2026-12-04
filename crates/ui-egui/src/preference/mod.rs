@@ -45,6 +45,10 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     app.ui.preferences.window = window;
 
     if output.closed.is_some() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(agents) = app.agents.as_mut() {
+            agents.discard_draft();
+        }
         app.ui.windows.preferences = false;
         app.ui.preferences.draft = None;
         app.ui.preferences.capturing = None;
@@ -113,6 +117,11 @@ impl PreferencesModel for PrefsDraft<'_> {
             library_page::page(prefs),
             shortcuts_page::page(),
         ]
+        .into_iter()
+        // The AI Agents page: on the desktop, with the suite's `AI-MCP` flag (MaterialCraft had no agent settings before
+        // the ArtCraft Launcher's switch, so without the flag there is nothing to set)
+        .chain(agents_page_shown(self.app).then(|| PageSpec::custom(preferences_page::AGENTS, tr(preferences_page::AGENTS_TITLE))))
+        .collect()
     }
 
     fn set(&mut self, key: &str, value: PrefValue) {
@@ -138,7 +147,10 @@ impl PreferencesModel for PrefsDraft<'_> {
         }
     }
 
-    fn custom_page(&mut self, _ui: &mut Ui, _page: &str) -> bool {
+    fn custom_page(&mut self, ui: &mut Ui, page: &str) -> bool {
+        if page == preferences_page::AGENTS {
+            agents_page(self.app, ui);
+        }
         false
     }
 
@@ -161,6 +173,7 @@ impl PreferencesDraft for PrefsDraft<'_> {
     fn differs(&self) -> bool {
         let ui = &self.app.ui;
         ui.preferences.draft.as_ref().is_some_and(|draft| draft.prefs != ui.prefs || draft.overrides != ui.shortcut_overrides)
+            || agent_settings_edited(self.app)
     }
 
     fn apply(&mut self) -> Result<(), String> {
@@ -174,10 +187,15 @@ impl PreferencesDraft for PrefsDraft<'_> {
         // `apply_prefs` bounds some values; the draft starts again from what was committed, so Apply disables itself
         let ui = &mut self.app.ui;
         ui.preferences.draft = Some(Draft::of(&ui.prefs, &ui.shortcut_overrides));
-        Ok(())
+        // A failed agent-settings save keeps its edits on the AI Agents page and the window open with the message
+        apply_agent_settings(self.app)
     }
 
     fn cancel(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(agents) = self.app.agents.as_mut() {
+            agents.discard_draft();
+        }
         let ui = &mut self.app.ui;
         ui.preferences.draft = Some(Draft::of(&ui.prefs, &ui.shortcut_overrides));
         ui.preferences.capturing = None;
@@ -205,4 +223,59 @@ pub(super) fn edit_view(prefs: &mut Prefs, edit: impl FnOnce(&mut materialcraft_
 /// `value` as a whole number held to `range`, for an integer row's edit.
 pub(super) fn whole<T: TryFrom<i64>>(value: i64, range: RangeInclusive<i64>) -> Option<T> {
     T::try_from(value.clamp(*range.start(), *range.end())).ok()
+}
+
+/// Whether Preferences shows the AI Agents page: on the desktop with the suite's `AI-MCP` flag
+#[cfg(not(target_arch = "wasm32"))]
+fn agents_page_shown(app: &MaterialCraftApp) -> bool {
+    app.agents.as_ref().is_some_and(crate::agents::Agents::mcp_flag)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn agents_page_shown(_: &MaterialCraftApp) -> bool {
+    false
+}
+
+/// The AI Agents page: the shared page over the agent settings (the launcher's switch, the control port, the agent
+/// folders and what happens while MaterialCraft is closed)
+#[cfg(not(target_arch = "wasm32"))]
+fn agents_page(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    if let Some(agents) = app.agents.as_mut() {
+        agents.page(ui);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn agents_page(_: &mut MaterialCraftApp, _: &mut Ui) {}
+
+/// Whether the AI Agents page holds edits that are not saved yet.
+#[cfg(not(target_arch = "wasm32"))]
+fn agent_settings_edited(app: &MaterialCraftApp) -> bool {
+    app.agents.as_ref().is_some_and(|agents| agents.edited().is_some())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn agent_settings_edited(_: &MaterialCraftApp) -> bool {
+    false
+}
+
+/// Apply or OK: the agent settings saved where `materialcraft-cli mcp` reads them and applied to the agent link; `Err`
+/// when they were not saved. Only the person changes them: while an agent drives the window (its clicks may have
+/// reached this button) nothing is saved. Either way the settings in use stay, the edits stay on the page and the
+/// window stays open with the reason, so the person can press it again.
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_agent_settings(app: &mut MaterialCraftApp) -> Result<(), String> {
+    let driven = app.agent_driven();
+    let Some(agents) = app.agents.as_mut() else { return Ok(()) };
+    let Some(next) = agents.edited() else { return Ok(()) };
+    let not_saved = tr("The AI agent settings were not saved");
+    if driven {
+        return Err(format!("{not_saved}: {}", tr("an AI agent is using the window; press the button again once it has finished")));
+    }
+    agents.set(next).map_err(|error| format!("{not_saved}: {error}"))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn apply_agent_settings(_: &mut MaterialCraftApp) -> Result<(), String> {
+    Ok(())
 }

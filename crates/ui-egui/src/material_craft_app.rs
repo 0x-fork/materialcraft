@@ -39,6 +39,20 @@ pub struct MaterialCraftApp {
     /// The control port's listening socket, held while the channel serves.
     #[cfg(not(target_arch = "wasm32"))]
     pub control_listener: Option<craft_automation::server::Listening>,
+    /// Agents in the open window through the ArtCraft Launcher's switch (set by the host)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub agents: Option<crate::agents::Agents>,
+    /// An agent's request is running ([`crate::control`]); what it starts may not reach files
+    /// outside the agent folders ([`Self::agent_driven`])
+    pub(crate) agent_request: bool,
+    /// Input an agent queued (`ui.input` and the input methods) has not all run yet: the shortcuts
+    /// and clicks it makes may not reach files outside the agent folders either
+    #[doc(hidden)]
+    pub agent_input: bool,
+    /// The session the window holds while an agent's file tool runs on its own one
+    /// ([`crate::control::handle_agent`]), kept for the next such request
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) agent_spare: Option<Session>,
     /// Messages waiting for `step` to post them as notices.
     pub toasts: Vec<Toast>,
     /// Who draws the window frame.
@@ -219,6 +233,12 @@ impl MaterialCraftApp {
             control: None,
             #[cfg(not(target_arch = "wasm32"))]
             control_listener: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            agents: None,
+            agent_request: false,
+            agent_input: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            agent_spare: None,
             toasts: Vec::new(),
             frame: None,
             command_states: Default::default(),
@@ -341,8 +361,23 @@ impl MaterialCraftApp {
         (result, output)
     }
 
+    /// Whether an agent drives the window now: its request runs, or input it queued is being fed
+    pub fn agent_driven(&self) -> bool {
+        self.agent_request || self.agent_input
+    }
+
     /// Run an engine command, reporting errors as toasts. Returns the result on success
     pub fn run(&mut self, id: &str, mut params: Value) -> Option<Value> {
+        // What an agent's clicks and shortcuts start may not read or write files outside the agent
+        // folders (File > Save to the package's own file, Open Recent, Send to TextureCraft): the same
+        // rule as for its command_run
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.agent_driven()
+            && let Err(error) = materialcraft_automation::workspace::authorize_command(id, &params)
+        {
+            self.toast(format!("{} ({id}): {error}", crate::i18n::tr("An AI agent can't do this")), true);
+            return None;
+        }
         if id.starts_with("graph.annotation.")
             || id.starts_with("graph.frame.")
             || id.starts_with("graph.comment.")
