@@ -96,3 +96,48 @@ pub(crate) fn insert(app: &mut MaterialCraftApp, editor: &mut super::FunctionEdi
         }
     }
 }
+
+/// The icon of a native function operation, in its toolbar button, its Add node menu row and wherever else it shows:
+/// its own where the icon set has one that fits, else its family's, so every operation has one.
+pub(crate) fn operation_icon(operation: &str) -> &'static str {
+    match operation {
+        "const_bool" => "toggle_right",
+        "const_string" => "text",
+        "swizzle1" | "swizzle2" | "swizzle3" | "swizzle4" | "iswizzle1" | "iswizzle2" | "iswizzle3" | "iswizzle4" => "shuffle",
+        "set" => "pencil",
+        "isdefined" => "check",
+        "samplelum" => "sampler",
+        "samplecol" => "eyedropper",
+        "add" => "plus",
+        "sub" | "neg" => "minus",
+        "mul" => "close",
+        "mulscalar" => "scaling",
+        "div" => "slash",
+        "dot" => "target",
+        "and" => "link",
+        "or" => "split_cross",
+        "not" => "ban",
+        "eq" => "equals",
+        "noteq" => "x_circle",
+        "gt" | "gteq" => "chevron_right",
+        "lr" | "lreq" => "chevron_left",
+        "cos" | "sin" | "tan" | "atan2" => "wave-sine",
+        "cartesian" => "compass",
+        "lerp" => "adjustments",
+        "min" => "arrow_down",
+        "max" => "arrow_up",
+        "rand" => "dice-five",
+        "sequence" => "list_numbered",
+        "ifelse" => "split",
+        "while" => "refresh",
+        "passthrough" => "dot-outline",
+        _ => match materialcraft_engine::nodes::function::definition(operation).map(|definition| definition.category) {
+            Some("Constant") => "hash",
+            Some("Vector") => "vector-three",
+            Some("Variables") => "eye",
+            Some("Cast") => "swap_horizontal",
+            Some("Operator") => "math-operations",
+            _ => "function",
+        },
+    }
+}

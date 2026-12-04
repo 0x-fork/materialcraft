@@ -77,14 +77,24 @@ fn slot_label(kind: PatternNodeKind, slot: usize) -> &'static str {
     labels.get(slot).copied().unwrap_or("Child")
 }
 
-/// The icon of the kind's symbol in the card body.
-fn symbol(kind: PatternNodeKind) -> Option<IconId> {
+/// The kind's icon in the toolbar and the Add node menu: its card symbol, a Dot's outline for a Dot.
+pub(crate) fn icon(kind: PatternNodeKind) -> IconId {
+    IconId::new(icon_name(kind))
+}
+
+/// The name of the kind's icon.
+pub(crate) const fn icon_name(kind: PatternNodeKind) -> &'static str {
     match kind {
-        PatternNodeKind::Quadrant => Some(IconId::new("grid")),
-        PatternNodeKind::Switch => Some(IconId::new("split")),
-        PatternNodeKind::Iterate => Some(IconId::new("refresh")),
-        PatternNodeKind::Dot => None,
+        PatternNodeKind::Quadrant => "grid",
+        PatternNodeKind::Switch => "split",
+        PatternNodeKind::Iterate => "refresh",
+        PatternNodeKind::Dot => "dot-outline",
     }
+}
+
+/// The icon of the kind's symbol in the card body; a Dot has none.
+fn symbol(kind: PatternNodeKind) -> Option<IconId> {
+    (kind != PatternNodeKind::Dot).then(|| icon(kind))
 }
 
 fn data(color: craft_theme::Rgba) -> DataColor {

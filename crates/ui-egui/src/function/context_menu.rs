@@ -24,7 +24,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: 
     let menu = craft_ui::menu::Menu::context(tr("Function graph"), opener)
         .opened_by(opener, craft_ui::contract::Trigger::Manual)
         .anchor(craft_ui::contract::overlay::Anchor::Point(anchor));
-    let _ = menu.open(craft_ui::contract::Bind::bound(&mut editor.menu_open)).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
+    let _ = menu
+        .open(craft_ui::contract::Bind::bound(&mut editor.menu_open))
+        .show(ui, |ui, _| craft_menu::context::rows_with_icons(ui, &rows, crate::graph::add_node_menu::node_icon));
 }
 
 /// The Add Comment and Add Frame rows at the menu's point.

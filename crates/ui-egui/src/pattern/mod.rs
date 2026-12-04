@@ -1,7 +1,7 @@
 pub(crate) mod actions;
 mod canvas;
 mod context_menu;
-mod kind;
+pub(crate) mod kind;
 pub(crate) mod library;
 mod parameter_value;
 mod pattern_editor;

@@ -36,7 +36,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &
     let Some(anchor) = anchor else { return };
     let menu = Menu::context(tr("FX-Map"), opener).opened_by(opener, Trigger::Manual).anchor(Anchor::Point(anchor));
     let _ = menu.open(Bind::bound(&mut editor.menu_open)).show(ui, |ui, _| {
-        craft_menu::context::rows(ui, &rows);
+        craft_menu::context::rows_with_icons(ui, &rows, crate::graph::add_node_menu::node_icon);
     });
 }
 
