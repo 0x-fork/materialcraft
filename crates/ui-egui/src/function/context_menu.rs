@@ -59,7 +59,10 @@ fn background_actions(app: &MaterialCraftApp, editor: &FunctionEditor) -> Vec<cr
     let Some(target) = editor.command_target() else { return Vec::new() };
     let at = editor.menu_at;
     let entries = target.available_operations(&app.session).filter(|op| op.id != "passthrough").map(|op| (op.id, op.label, ""));
-    let mut rows = add_node_menu::rows("ui.function.add", entries, |id| json!({"operation":id, "at":[at.x, at.y], "snap":app.ui.prefs.snap_to_grid}));
+    let nodes = add_node_menu::rows("ui.function.add", entries, |id| json!({"operation":id, "at":[at.x, at.y], "snap":app.ui.prefs.snap_to_grid}));
+    // The operations sit in an Add node submenu, as in the other graphs: listed inline they pushed every other row far
+    // below the window.
+    let mut rows = vec![craft_menu::Node::submenu(tr("Add node"), nodes)];
     rows.extend(annotations(editor));
     rows.push(edit_menu::row("ui.function.annotate", "Add Navigation pin", json!({"command":"graph.pin.add", "params":{"at":[at.x, at.y]}})));
     rows.push(edit_menu::row("ui.function.add", "Add Dot node", json!({"operation":"passthrough", "at":[at.x, at.y], "snap":app.ui.prefs.snap_to_grid})));

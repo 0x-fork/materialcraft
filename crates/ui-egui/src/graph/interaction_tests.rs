@@ -1030,6 +1030,11 @@ fn a_right_click_opens_the_menu_in_every_graph_type() {
             .unwrap();
         right_click(&mut frames, empty);
         assert!(has_menu_row(&frames, "Add Comment"), "{definition}: a right click on the empty canvas opens the menu");
+        // Its rows show at the click, inside the window: the node list sits in a submenu, not above them.
+        let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Add Comment");
+        let window = egui::Rect::from_min_size(Pos2::ZERO, frames.size);
+        assert!(window.contains_rect(row), "{definition}: the menu row {row:?} shows in the window {window:?}");
+        assert!((row.top() - empty.y).abs() < 120.0, "{definition}: the menu row {row:?} hangs by the click {empty:?}");
         let escape = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         frames.run(vec![escape], Modifiers::NONE);
         frames.run(Vec::new(), Modifiers::NONE);
