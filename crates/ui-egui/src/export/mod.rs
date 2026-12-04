@@ -298,6 +298,11 @@ fn footer(ui: &mut Ui, tab: ExportTab) -> Option<Action> {
 
 /// Export what the current tab describes; true when the window can close
 fn export(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
+    // The window's destination may be anywhere: an agent exports with outputs_export or material_export into its folders
+    if app.agent_driven() {
+        app.toast(tr("An AI agent can't export from this window: it writes outside the agent folders"), true);
+        return false;
+    }
     match app.ui.export_tab {
         ExportTab::MaterialX | ExportTab::Mcmat => publish(app, settings),
         ExportTab::FromGraph => {
