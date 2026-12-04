@@ -1,7 +1,19 @@
+use crate::properties::caption::{caption, saved_node};
 use crate::{MaterialCraftApp, function::FunctionTarget, i18n::tr};
-use craft_ui::contract::{Show as _, ShowContainer as _};
+use craft_behavior::IconId;
+use craft_ui::buttons::IconButton;
+use craft_ui::contract::{LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel};
+use craft_ui::form::Field;
+use craft_ui::primitives::IconSpec;
 use egui::Ui;
-use materialcraft_engine::core::{FunctionGraph, Value};
+use materialcraft_engine::core::{FunctionGraph, NodeId, Value};
+use std::collections::BTreeMap;
+
+/// The parameters pattern node `id` of the FX-Map node `owner` had as the package was last saved or opened.
+fn saved_parameters(app: &MaterialCraftApp, owner: NodeId, id: u32) -> Option<BTreeMap<String, Value>> {
+    let Some(Value::PatternGraph(graph)) = saved_node(app, owner)?.params.get("pattern") else { return None };
+    graph.nodes.iter().find(|node| node.id == id).map(|node| node.parameters.clone())
+}
 
 pub(crate) fn title(app: &MaterialCraftApp) -> String {
     let kind = app.pattern_editor.as_ref().and_then(|editor| {
@@ -27,38 +39,57 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(node) = &node_data {
         inspector = inspector.target(node.id).header(tr(node.kind.label()));
     }
+    let saved = node_data.as_ref().and_then(|node| saved_parameters(app, editor.node, node.id));
     let _ = inspector.show(ui, |ui, _| {
         let Some(node) = &node_data else { return };
         if root == Some(node.id) {
             let _ = craft_ui::display::Text::new(tr("Root node")).show(ui);
         }
-        if let Some(definition) = materialcraft_engine::nodes::pattern::definition(node.kind) {
-            for parameter in &definition.params {
-                let _ = craft_ui::display::Text::new(tr(parameter.label)).show(ui);
-                let _ = craft_ui::layout_components::Row::new().wrap(true).show(ui, |ui, _| {
-                    let value = node.parameters.get(parameter.id).unwrap_or(&parameter.default);
-                    if matches!(value, Value::Function(_)) {
-                        if craft_ui::buttons::Button::new(tr("Edit function")).show(ui).response.clicked() {
-                            function_target = Some(FunctionTarget::Pattern { node: node.id, parameter: parameter.id.to_string() });
+        let Some(definition) = materialcraft_engine::nodes::pattern::definition(node.kind) else { return };
+        for parameter in &definition.params {
+            let value = node.parameters.get(parameter.id).unwrap_or(&parameter.default);
+            let unsaved = saved.as_ref().is_some_and(|saved| saved.get(parameter.id).unwrap_or(&parameter.default) != value);
+            let function = matches!(value, Value::Function(_));
+            let (mut to_function, mut open, mut reset) = (false, false, false);
+            ui.push_id(parameter.id, |ui| {
+                // The caption and the control share the row's body; switching the value to a function, editing that
+                // function and resetting it sit at the row's end, as the material panel's parameter actions do.
+                let _ = Field::new(tr(parameter.label))
+                    .side(SideLabel::new().kind(LabelKind::Hidden))
+                    .trailing(|ui, _| {
+                        if function {
+                            open = IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Edit function")).show(ui).clicked();
+                            reset = IconButton::new(IconSpec::svg(IconId::new("undo"))).label(tr("Reset")).show(ui).clicked();
+                        } else {
+                            to_function = IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Function")).show(ui).clicked();
                         }
-                        if craft_ui::buttons::Button::new(tr("Reset")).show(ui).response.clicked() {
-                            edits.push((materialcraft_engine::PatternEdit::Value { id: node.id, parameter: parameter.id.into(), value: None }, false));
+                    })
+                    .show(ui, |ui, _| {
+                        if function {
+                            caption(ui, tr(parameter.label), unsaved);
+                            let _ = craft_ui::display::Text::new(tr("Function")).tone(craft_theme::variant::Tone::Accent).show(ui);
+                        } else {
+                            super::parameter_value::show(app, ui, editor.node, node.id, parameter, value, unsaved);
                         }
-                    } else {
-                        super::parameter_value::show(app, ui, editor.node, node.id, parameter.id, value);
-                        if craft_ui::buttons::Button::new(tr("Function")).show(ui).response.clicked() {
-                            edits.push((
-                                materialcraft_engine::PatternEdit::Value {
-                                    id: node.id,
-                                    parameter: parameter.id.into(),
-                                    value: Some(Value::Function(Box::new(FunctionGraph::constant(value.clone())))),
-                                },
-                                false,
-                            ));
-                            function_target = Some(FunctionTarget::Pattern { node: node.id, parameter: parameter.id.to_string() });
-                        }
-                    }
-                });
+                    });
+            });
+            let target = || FunctionTarget::Pattern { node: node.id, parameter: parameter.id.to_string() };
+            if open {
+                function_target = Some(target());
+            }
+            if reset {
+                edits.push((materialcraft_engine::PatternEdit::Value { id: node.id, parameter: parameter.id.into(), value: None }, false));
+            }
+            if to_function {
+                edits.push((
+                    materialcraft_engine::PatternEdit::Value {
+                        id: node.id,
+                        parameter: parameter.id.into(),
+                        value: Some(Value::Function(Box::new(FunctionGraph::constant(value.clone())))),
+                    },
+                    false,
+                ));
+                function_target = Some(target());
             }
         }
     });
@@ -69,4 +100,61 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         crate::graph::subgraph_navigation::open_function(app, editor.node, target);
     }
     app.pattern_editor = Some(editor);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{MaterialCraftApp, UiState};
+    use egui::accesskit::Role;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{By, NodeT as _, Queryable};
+    use materialcraft_engine::core::{NodeId, PatternGraph, PatternNodeKind};
+    use serde_json::json;
+
+    /// The Properties panel of an FX-Map's Quadrant, in a panel 320 points wide.
+    fn quadrant_harness() -> Harness<'static, MaterialCraftApp> {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let owner = NodeId(app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
+        let graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+        let root = graph.nodes[0].id;
+        app.run("graph.pattern.set", json!({"id": owner.0, "pattern": graph})).unwrap();
+        let mut editor = crate::pattern::PatternEditor::new(app.session.graph, owner);
+        editor.selection = vec![root];
+        app.pattern_editor = Some(editor);
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(320.0, 1400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app: &mut MaterialCraftApp| super::show(app, ui), app);
+        harness.run();
+        harness
+    }
+
+    /// Guards the FX-Map panel's look (review on #347): a parameter's caption sits above its control, a number is the
+    /// material panel's slider with the track left of the value, a vector's components share one line inside the panel,
+    /// and the switch to a function sits on the parameter's row, not on a row of its own under the value.
+    #[test]
+    fn an_fx_map_parameter_reads_as_the_material_panel_with_its_function_switch_on_its_row() {
+        let harness = quadrant_harness();
+        let caption = harness.get_all(By::new().label("Pattern rotation")).find(|node| node.accesskit_node().role() == Role::Label).expect("caption").rect();
+        let track = harness.get_all(By::new().role(Role::Slider).label("Pattern rotation")).next().expect("a slider").rect();
+        let number = harness.get_all(By::new().role(Role::SpinButton).label("Pattern rotation")).next().expect("its number").rect();
+        assert!(caption.bottom() <= track.top() + 0.5, "the caption {caption:?} sits above the slider {track:?}");
+        assert!(track.right() <= number.left() + 0.5 && (track.center().y - number.center().y).abs() < 4.0, "the track {track:?} lies left of {number:?}");
+
+        let switches: Vec<_> = harness.get_all(By::new().role(Role::Button).label("Function")).map(|node| node.rect()).collect();
+        assert!(!switches.is_empty(), "each parameter offers its function switch");
+        let switch = switches.iter().min_by(|a, b| (a.center().y - caption.center().y).abs().total_cmp(&(b.center().y - caption.center().y).abs())).unwrap();
+        assert!(switch.top() < track.bottom(), "the switch {switch:?} sits on the parameter's row, not under its control {track:?}");
+
+        let components: Vec<_> = ["X", "Y", "Z", "W"]
+            .iter()
+            .filter_map(|axis| harness.get_all(By::new().role(Role::SpinButton).label(axis)).next().map(|node| node.rect()))
+            .collect();
+        assert_eq!(components.len(), 4, "Color / luminosity shows its four components");
+        let tops: Vec<f32> = components.iter().map(|rect| rect.top()).collect();
+        assert!(tops.iter().all(|top| (top - tops[0]).abs() < 2.0), "the components share one line: {components:?}");
+        assert!(components.iter().all(|rect| rect.right() <= 320.0), "the components fit the panel: {components:?}");
+    }
 }

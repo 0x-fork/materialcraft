@@ -1,4 +1,4 @@
-mod caption;
+pub(crate) mod caption;
 mod expose_parameter_dialog;
 mod folder;
 mod function_card;
@@ -6,7 +6,7 @@ mod graph;
 mod graph_attributes;
 mod input;
 mod node;
-mod parameter;
+pub(crate) mod parameter;
 mod parameter_control;
 mod section;
 

@@ -20,9 +20,10 @@ static AXES: [&str; 4] = ["X", "Y", "Z", "W"];
 /// The captions of a colour's channels, in index order.
 static CHANNELS: [&str; 4] = ["Red", "Green", "Blue", "Alpha"];
 
-/// Edit a function value in one row of captioned fields, wrapped to the available width
+/// Edit a value in one row: a vector's components share the row's width equally, each named by its letter inside its
+/// field (X, Y, Z, W or the colour's channels), so the row never wraps onto a second line.
 pub(crate) fn show(ui: &mut Ui, value: &Value) -> EditEvents<Value> {
-    Row::new().fill_width().wrap(true).show(ui, |ui, _| fields(ui, value)).inner.unwrap_or_default()
+    Row::new().fill_width().show(ui, |ui, _| fields(ui, value)).inner.unwrap_or_default()
 }
 
 /// The numeric components of a value, in index order.
@@ -90,9 +91,20 @@ fn numbers(ui: &mut Ui, value: &Value) -> EditEvents<Value> {
         Parts::Ints(components) => (components.iter().map(|&c| f64::from(c)).collect(), true),
     };
     let mut events = EditEvents::new();
+    let vector = captions.len() > 1;
     for (index, (number, caption)) in numbers.into_iter().zip(captions).enumerate() {
         let caption = tr(caption);
-        let edits = number_field(ui, caption, number, integer);
+        // A single number fills the row under its caption; a component carries its letter in its field's leading slot.
+        let edits = if vector {
+            Field::new(caption)
+                .layout(FieldLayout::Inside)
+                .sizing(Sizing::FillWidth)
+                .show(ui, |ui, _| number_field(ui, caption, number, integer))
+                .inner
+                .unwrap_or_default()
+        } else {
+            number_field(ui, caption, number, integer)
+        };
         events.extend(edits.map(|typed| with_component(value, index, typed.unwrap_or(number))));
     }
     events
@@ -101,7 +113,7 @@ fn numbers(ui: &mut Ui, value: &Value) -> EditEvents<Value> {
 /// A number field named `caption`: a float shows up to 3 decimals and moves by hundredths; an integer shows whole
 /// numbers, steps by 1 and scrubs a tenth per point.
 fn number_field(ui: &mut Ui, caption: &'static str, number: f64, integer: bool) -> EditEvents<Option<f64>> {
-    let field = NumberField::new(caption, Bind::given(Some(number)));
+    let field = NumberField::new(caption, Bind::given(Some(number))).sizing(Sizing::FillWidth);
     // At least two decimals and at most three ("0.00", "0.125"), as 0.4.1's fields showed.
     let two = ((number * 100.0).round() - number * 100.0).abs() < 1e-9;
     let field = if integer {

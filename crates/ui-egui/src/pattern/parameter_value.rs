@@ -1,9 +1,30 @@
 use crate::{MaterialCraftApp, i18n::tr};
-use craft_ui::contract::Show as _;
+use craft_behavior::value::EditEvents;
+use craft_ui::contract::{Props as _, Show as _, Sizing};
 use egui::Ui;
 use materialcraft_engine::core::Value;
+use materialcraft_engine::nodes::ParameterDefinition;
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, owner: materialcraft_engine::core::NodeId, node: u32, parameter: &str, value: &Value) {
+/// A pattern node's parameter as the material panel shows a node parameter: its caption over its control, italic with
+/// " *" while `unsaved`. The pattern, blending and filtering numbers pick from their named choices.
+pub(super) fn show(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    owner: materialcraft_engine::core::NodeId,
+    node: u32,
+    definition: &ParameterDefinition,
+    value: &Value,
+    unsaved: bool,
+) {
+    let parameter = definition.id;
+    let send = |app: &mut MaterialCraftApp, events: &EditEvents<Value>| {
+        let _ = crate::edit_commit::send(
+            app,
+            events,
+            "graph.pattern.edit",
+            |v| serde_json::json!({"id":owner.0,"edit":materialcraft_engine::PatternEdit::Value{id:node,parameter:parameter.into(),value:Some(v.clone())},"merge":true}),
+        );
+    };
     let options: &[(i32, &str)] = match parameter {
         "patterntype" => &[
             (0, "None"),
@@ -29,28 +50,22 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, owner: materialcraft
         "blendingmode" => &[(0, "Add"), (1, "Blend"), (2, "Max")],
         "imagefiltering" => &[(0, "Bilinear with mipmaps"), (1, "Bilinear"), (2, "Nearest")],
         _ => {
-            let events = crate::value_editor::show(ui, value);
-            let _ = crate::edit_commit::send(
-                app,
-                &events,
-                "graph.pattern.edit",
-                |v| serde_json::json!({"id":owner.0,"edit":materialcraft_engine::PatternEdit::Value{id:node,parameter:parameter.into(),value:Some(v.clone())},"merge":true}),
-            );
+            // The rows the material panel draws, the edits sent as pattern edits of the value's own type.
+            let current = value.clone();
+            let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<serde_json::Value>| {
+                send(app, &events.clone().map(|shown| current.coerce_json(&shown).unwrap_or_else(|| current.clone())));
+            };
+            crate::properties::parameter::param_row_with(app, ui, owner, definition, value.clone(), unsaved, &mut out);
             return;
         }
     };
     if let Some(current) = value.as_i32() {
+        crate::properties::caption::caption(ui, tr(definition.label), unsaved);
         let entries: Vec<_> = options.iter().map(|(id, label)| craft_ui::contract::Entry::new(*id, tr(label))).collect();
-        let mut selected = current;
-        let response = craft_ui::pickers::Select::new(tr(parameter).to_owned(), craft_ui::contract::Bind::bound(&mut selected), &entries)
+        let response = craft_ui::pickers::Select::new(tr(definition.label).to_owned(), craft_ui::contract::Bind::given(current), &entries)
             .placeholder(tr("Custom"))
+            .sizing(Sizing::FillWidth)
             .show(ui);
-        let events = response.events.map(Value::Int);
-        let _ = crate::edit_commit::send(
-            app,
-            &events,
-            "graph.pattern.edit",
-            |v| serde_json::json!({"id":owner.0,"edit":materialcraft_engine::PatternEdit::Value{id:node,parameter:parameter.into(),value:Some(v.clone())},"merge":true}),
-        );
+        send(app, &response.events.map(Value::Int));
     }
 }

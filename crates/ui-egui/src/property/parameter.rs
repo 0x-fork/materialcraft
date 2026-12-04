@@ -31,10 +31,14 @@ const CURVE_MAX_POINTS: usize = 4096;
 /// narrower one three.
 const COARSE_SPAN: f64 = 20.0;
 
-/// Sends `events` as `graph.node.param` edits of `parameter`, `value` turning an event's value into the JSON the
-/// command takes.
-fn send<T>(app: &mut MaterialCraftApp, node: NodeId, parameter: &ParameterDefinition, events: &EditEvents<T>, value: impl Fn(&T) -> JsonValue) {
-    let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": value(shown)}));
+/// Where a parameter row's edits go: the events, each carrying the parameter's value as `graph.node.param` takes it.
+pub(crate) type Sender<'s> = &'s mut dyn FnMut(&mut MaterialCraftApp, &EditEvents<JsonValue>);
+
+/// Hands `events` to `out`, `value` turning an event's value into the JSON a parameter takes.
+fn send<T: Clone>(app: &mut MaterialCraftApp, out: Sender<'_>, events: &EditEvents<T>, value: impl Fn(&T) -> JsonValue) {
+    if !events.is_empty() {
+        out(app, &events.clone().map(|shown| value(&shown)));
+    }
 }
 
 /// The editor's `shown` points (in `level` units) as an engine curve. The editor moves positions only, so each point
@@ -77,6 +81,22 @@ fn slider<'a>(label: &str, value: f64, range: std::ops::RangeInclusive<f64>, dec
 /// The literal editor of a parameter as the parameter's row shows it: its caption above its control, italic with a
 /// trailing " *" while `unsaved`.
 pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parameter: &ParameterDefinition, current: Value, unsaved: bool) {
+    let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<JsonValue>| {
+        let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": shown}));
+    };
+    param_row_with(app, ui, node, parameter, current, unsaved, &mut out);
+}
+
+/// `param_row` with the edits handed to `out`: the FX-Map's node parameters share the material node's rows.
+pub(crate) fn param_row_with(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    node: NodeId,
+    parameter: &ParameterDefinition,
+    current: Value,
+    unsaved: bool,
+    out: Sender<'_>,
+) {
     let label = tr(parameter.label);
     // A check box names itself beside its box; every other control has the caption over it. The check box's label is
     // its accessible name too, so it carries no unsaved mark.
@@ -90,19 +110,19 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             let range = if parameter.angle { -360.0..=360.0 } else { f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value)) };
             let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
             let events = slider(label, f64::from(value) * per_unit, range, decimals).show(ui).edit.events;
-            send(app, node, parameter, &events, |shown| json!((shown / per_unit) as f32));
+            send(app, out, &events, |shown| json!((shown / per_unit) as f32));
         }
         Value::Int(integer) => {
             let range = f64::from(parameter.min).min(f64::from(integer))..=f64::from(parameter.max).max(f64::from(integer));
             let events = slider(label, f64::from(integer), range, 0).show(ui).edit.events;
             // Every event is sent, `Begin` included, so each gesture closes the previous undo step; an unchanged value is a no-op command.
-            send(app, node, parameter, &events, |shown| json!(shown.round() as i32));
+            send(app, out, &events, |shown| json!(shown.round() as i32));
         }
         Value::Float2(value) => {
             for (index, axis) in ["X", "Y"].into_iter().enumerate() {
                 let range = f64::from(parameter.min.min(value[index]))..=f64::from(parameter.max.max(value[index]));
                 let events = axis_row(ui, axis, || slider(axis, f64::from(value[index]), range.clone(), 3));
-                send(app, node, parameter, &events, |shown| {
+                send(app, out, &events, |shown| {
                     let mut components = value;
                     components[index] = *shown as f32;
                     json!(components)
@@ -113,7 +133,7 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
             for (index, axis) in ["X", "Y"].into_iter().enumerate() {
                 let range = f64::from(parameter.min)..=f64::from(parameter.max);
                 let events = axis_row(ui, axis, || slider(axis, f64::from(value[index]), range.clone(), 0));
-                send(app, node, parameter, &events, |shown| {
+                send(app, out, &events, |shown| {
                     let mut components = value;
                     components[index] = shown.round() as i32;
                     json!(components)
@@ -122,16 +142,16 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
         }
         Value::Bool(value) => {
             let events = Checkbox::new(Bind::given(value)).label(label).show(ui).events;
-            send(app, node, parameter, &events, |shown| json!(shown));
+            send(app, out, &events, |shown| json!(shown));
         }
         Value::Float3(_) | Value::Float4(_) | Value::Int3(_) | Value::Int4(_) => {
             let events = crate::value_editor::show(ui, &current);
-            send(app, node, parameter, &events, |shown| serde_json::to_value(shown).unwrap_or_default());
+            send(app, out, &events, |shown| serde_json::to_value(shown).unwrap_or_default());
         }
         Value::Color(color) => {
             let events = ColorPopover::new(label, Bind::given(to_picked(color))).wide().show(ui).events;
             // The picker edits colour only; the parameter keeps its alpha.
-            send(app, node, parameter, &events, |picked| {
+            send(app, out, &events, |picked| {
                 let [r, g, b] = from_picked(picked);
                 json!([r, g, b, color[3]])
             });
@@ -139,20 +159,20 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
         Value::Enum(selected) => {
             let entries: Vec<Entry<u32>> = parameter.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, tr(option))).collect();
             let events = Select::new(label, Bind::given(selected), &entries).placeholder("?").sizing(Sizing::FillWidth).show(ui).events;
-            send(app, node, parameter, &events, |shown| json!(shown));
+            send(app, out, &events, |shown| json!(shown));
         }
         Value::Text(text) if parameter.resource => {
             let entries: Vec<Entry<String>> =
                 app.session.pkg.resources.iter().map(|resource| Entry::new(resource.name.clone(), resource.name.clone())).collect();
             let events = Select::new(label, Bind::given(text.clone()), &entries).placeholder(tr("(checker)")).sizing(Sizing::FillWidth).show(ui).events;
-            send(app, node, parameter, &events, |shown| json!(shown));
+            send(app, out, &events, |shown| json!(shown));
             if Button::new(tr("Import bitmap...")).icon(IconId::new("image")).show(ui).clicked() {
                 crate::menus::invoke(app, ui.ctx(), "file.importBitmap");
             }
         }
         Value::Text(text) => {
             let events = TextField::new(label, Bind::given(text.clone())).sizing(Sizing::FillWidth).show(ui).events;
-            send(app, node, parameter, &events, |shown| json!(shown));
+            send(app, out, &events, |shown| json!(shown));
         }
         Value::Curve(curve) => {
             let level = CURVE_LEVELS as f32;
@@ -169,7 +189,7 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
                 .show(ui)
                 .edit
                 .events;
-            send(app, node, parameter, &events, |shown| {
+            send(app, out, &events, |shown| {
                 serde_json::to_value(Value::Curve(with_saved_handles(&curve, shown.points().unwrap_or_default(), level))).unwrap_or_default()
             });
         }
@@ -191,7 +211,7 @@ pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, p
                 .show(ui)
                 .edit
                 .events;
-            send(app, node, parameter, &events, |shown| {
+            send(app, out, &events, |shown| {
                 let keys = shown
                     .color
                     .iter()
