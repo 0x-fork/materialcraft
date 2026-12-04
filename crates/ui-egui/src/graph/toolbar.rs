@@ -44,8 +44,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         app.ui.frame_all = true;
     }
 
-    if !pattern {
-        let groups = if function { function_items(app) } else { atomic_items() };
+    {
+        let groups = if function {
+            function_items(app)
+        } else if pattern {
+            vec![materialcraft_engine::core::PatternNodeKind::ALL.iter().map(|kind| (kind.native_id(), None)).collect()]
+        } else {
+            atomic_items()
+        };
         Bar::new(crate::i18n::tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Sm).show(ui, |ui, _| {
             let items = groups.iter().enumerate().flat_map(|(section, group)| {
                 group.iter().map(move |(def, text)| {
@@ -56,7 +62,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                     }
                 })
             });
-            BarItems::new(items.collect()).show(ui);
+            // Tool-sized icons, as large as the Add node menu rows' (review on #347).
+            BarItems::new(items.collect()).glyphs(craft_ui::style::GlyphRole::Tool).show(ui);
         });
     }
 }

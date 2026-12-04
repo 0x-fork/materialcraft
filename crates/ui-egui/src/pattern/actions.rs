@@ -26,7 +26,9 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str) -> Option<bool> {
         | "ui.graph.previousPin"
         // The canvas keys (Space, Tab, F) run here as in the material graph
         | "ui.graph.nodeSearch"
-        | "ui.graph.frame" => None,
+        | "ui.graph.frame"
+        // The toolbar's FX-Map node buttons (`graph::actions` adds the node)
+        | "ui.graph.quickAdd" => None,
         command
             if command.starts_with("graph.")
                 || command.starts_with("ui.graph.")

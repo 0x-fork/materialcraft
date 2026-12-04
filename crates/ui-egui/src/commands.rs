@@ -170,8 +170,10 @@ fn quick_nodes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
         };
         (operation, label, icon)
     });
+    let pattern =
+        materialcraft_engine::core::PatternNodeKind::ALL.into_iter().map(|kind| (kind.native_id(), kind.label(), Some(crate::pattern::kind::icon_name(kind))));
     let mut seen = BTreeSet::new();
-    atomic.chain(function).filter(|(def, _, _)| seen.insert(*def)).collect()
+    atomic.chain(function).chain(pattern).filter(|(def, _, _)| seen.insert(*def)).collect()
 }
 
 /// Every command of the app, including `node.add.<entry id>` per node entry of `library`: the menu catalog's rows
@@ -325,7 +327,7 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
             match now.editor {
                 EditorTarget::Function => now.available.contains(&node),
                 EditorTarget::Material => now.graph && crate::graph::toolbar::ATOMIC_QUICK.iter().any(|group| group.iter().any(|(def, _)| *def == node)),
-                EditorTarget::Pattern => false,
+                EditorTarget::Pattern => materialcraft_engine::core::PatternNodeKind::ALL.iter().any(|kind| kind.native_id() == node),
             }
         }
         _ => menus::enabled_with(app, id, &command.params),

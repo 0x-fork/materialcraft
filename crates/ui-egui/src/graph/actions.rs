@@ -29,7 +29,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
     };
     match command {
         "graph.align" => Some(selected > 1),
-        "ui.graph.quickAdd" => Some(target != super::editor_target::EditorTarget::Pattern && params.get("def").and_then(Value::as_str).is_some()),
+        "ui.graph.quickAdd" => Some(params.get("def").and_then(Value::as_str).is_some()),
         "ui.graph.nodeSearch" | "ui.graph.frame" => Some(true),
         "edit.delete" | "edit.deleteRelink" if target == super::editor_target::EditorTarget::Material && refs.is_empty() => None,
         "edit.delete" | "edit.deleteRelink" if target == super::editor_target::EditorTarget::Material => Some(true),
@@ -103,7 +103,10 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             match target {
                 EditorTarget::Material => super::navigation::add_node_near_selection(app, def),
                 EditorTarget::Function => crate::function::library::add_near_selection(app, def),
-                EditorTarget::Pattern => return false,
+                EditorTarget::Pattern => {
+                    let Some(kind) = materialcraft_engine::core::PatternNodeKind::ALL.into_iter().find(|kind| kind.native_id() == def) else { return false };
+                    crate::pattern::library::add(app, kind);
+                }
             }
             return true;
         }
