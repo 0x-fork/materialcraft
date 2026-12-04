@@ -2,6 +2,7 @@
 # Build, sign and (optionally) notarize the macOS release artifacts:
 #
 #   $DIST/materialcraft-<version>-macos-<arch>.dmg          MaterialCraft.app on a drag-to-Applications DMG
+#                                                           (the CLI inside too: Contents/MacOS/materialcraft-cli)
 #   $DIST/materialcraft-cli-<version>-macos-<arch>.zip      the headless CLI
 #
 # Usage: packaging/macos/package.sh [--arch universal|aarch64|x86_64] [--skip-build]
@@ -102,6 +103,9 @@ echo "==> assembling $APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Executable and icon carry the display name (CFBundleExecutable / CFBundleIconFile).
 cp "$WORK/bin/materialcraft" "$APP/Contents/MacOS/MaterialCraft"
+# The CLI too, beside the app's executable: the ArtCraft Launcher finds `materialcraft-cli` next to it
+# and registers `materialcraft-cli mcp` for agents, which starts the app beside it when it is closed.
+cp "$WORK/bin/materialcraft-cli" "$APP/Contents/MacOS/materialcraft-cli"
 cp "$ROOT/assets/app-icon/materialcraft.icns" "$APP/Contents/Resources/MaterialCraft.icns"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHORT_VERSION@/$SHORT_VERSION/g" \
   -e "s/@BUILD_SHA@/${MATERIALCRAFT_BUILD_SHA:-unknown}/g" \
@@ -112,7 +116,9 @@ printf 'APPL????' >"$APP/Contents/PkgInfo"
 copy_docs "$APP/Contents/Resources"
 
 # Sign inside-out: nested code first, then the bundle itself (no --deep on the final signature).
-# Today the only nested code is the main executable; frameworks/helpers would be signed here too.
+# The bundled CLI is nested executable code, signed as the standalone CLI is (its own identifier,
+# hardened runtime), before the app's executable and the bundle are sealed.
+sign --options runtime --identifier ai.storyteller.materialcraft-cli "$APP/Contents/MacOS/materialcraft-cli"
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP/Contents/MacOS/MaterialCraft"
 sign --options runtime --entitlements "$HERE/entitlements.plist" "$APP"
 codesign --verify --strict --deep --verbose=2 "$APP"

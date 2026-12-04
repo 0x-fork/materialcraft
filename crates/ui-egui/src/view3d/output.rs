@@ -12,14 +12,23 @@ pub(super) fn copy_render(app: &mut MaterialCraftApp, context: &egui::Context) {
     app.toast(tr("Render copied to the clipboard"), false);
 }
 
-/// Ask where to save the shown frame as a PNG file
+/// Ask where to save the shown frame: PNG (the default), OpenEXR or TGA, named after the package
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn save_render(app: &mut MaterialCraftApp) {
     let Some(frame) = app.view3d.shown.clone() else { return };
 
-    let name = format!("{}.png", materialcraft_engine::formats::safe_file_name(&super::frame::shown_label(app)));
-    let dialog = craft_dialogs::FileDialog::save().file_name(name).filter("PNG", &["png"]);
+    let dialog = craft_dialogs::FileDialog::save()
+        .file_name(render_file_name(&app.session.pkg.name))
+        .filter("PNG", &["png"])
+        .filter("OpenEXR", &["exr"])
+        .filter("TGA", &["tga"]);
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::SaveRender(Box::new(frame)));
+}
+
+/// The Save Render dialog's default name: the package name, sanitized, with `-3d.png`
+#[cfg(any(not(target_arch = "wasm32"), test))]
+pub(crate) fn render_file_name(package: &str) -> String {
+    format!("{}-3d.png", materialcraft_engine::formats::safe_file_name(package))
 }
 
 /// The browser has no file dialog for a render: the frame goes to the clipboard instead
@@ -58,4 +67,16 @@ pub(super) fn save_state(app: &mut MaterialCraftApp) {
 pub(super) fn load_state(app: &mut MaterialCraftApp, with_mesh: bool) {
     let dialog = craft_dialogs::FileDialog::open().filter(tr("3D view state"), &[materialcraft_engine::VIEW_STATE_EXTENSION]);
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::LoadViewState { with_mesh });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_save_render_dialog_defaults_to_the_package_name_as_png() {
+        assert_eq!(render_file_name("clay"), "clay-3d.png");
+        assert_eq!(render_file_name("My/Studio: clay"), "Studio_ clay-3d.png");
+        assert_eq!(render_file_name(""), "resource-3d.png");
+    }
 }

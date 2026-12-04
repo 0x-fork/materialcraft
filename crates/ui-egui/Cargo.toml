@@ -11,7 +11,8 @@ workspace = true
 [dependencies]
 materialcraft-engine = { workspace = true }
 materialcraft-render = { workspace = true }
-eframe = { workspace = true, features = ["default_fonts", "wgpu", "persistence"] }
+# egui's default fonts: on desktop from egui; the web build uses craft-ui's deflated copies (`fonts::egui_default_definitions`).
+eframe = { workspace = true, features = ["wgpu", "persistence"] }
 egui = { workspace = true }
 craft-ui = { workspace = true }
 craft-behavior = { workspace = true }
@@ -26,15 +27,23 @@ serde_json = { workspace = true }
 log = { workspace = true }
 base64 = "0.22"
 image = { workspace = true }
-zip = { workspace = true }
+craft-zip = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { workspace = true, features = ["default_fonts"] }
+egui = { workspace = true, features = ["default_fonts"] }
 craft-atomic = { workspace = true }
 craft-png = { workspace = true }
 sha2 = { workspace = true }
 sys-locale = "0.3"
 craft-update = { workspace = true }
 craft-dialogs = { workspace = true }
+# Agents in the open window: the agent link (control server, token, connection file), the launcher's
+# switch and the AI Agents page of Preferences (agents.rs); the agent folders and the file tools' code
+# the window runs agent requests with. The web build has no control server.
+craft-automation = { workspace = true, features = ["ui", "agents"] }
+craft-control = { workspace = true, features = ["agents"] }
+materialcraft-automation = { workspace = true }
 
 # Browser file I/O (web_files.rs): async pickers and Blob downloads.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -49,3 +58,7 @@ tempfile = "3"
 eframe = { workspace = true, features = ["x11"] }
 # Offscreen renders of the real UI (tests/snapshot.rs).
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot", "eframe"] }
+
+[dev-dependencies]
+craft-zip = { workspace = true, features = ["test-support"] }
+zip = { workspace = true }

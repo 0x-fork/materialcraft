@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod agents;
 mod annotation;
 pub mod control;
 pub mod cook;
@@ -13,6 +15,7 @@ pub mod framework;
 pub mod function;
 pub mod graph;
 mod graph_drag_payload;
+use materialcraft_engine::graph_pixels;
 mod help_links;
 mod history;
 mod home_screen;
