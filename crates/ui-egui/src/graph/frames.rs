@@ -12,6 +12,8 @@ pub(super) struct Frames {
     /// Each text painted over the canvas last frame, with its rect on screen.
     pub(super) canvas_runs: Vec<(String, Rect)>,
     pub(super) access: Option<AccessTree>,
+    /// The bounds of each textured shape (an icon or a picture) painted last frame, in every layer.
+    pub(super) textured: Vec<Rect>,
     /// The window's size in points.
     pub(super) size: egui::Vec2,
 }
@@ -23,7 +25,8 @@ impl Frames {
         // The passes' access trees are read by `rect_of`; a context makes none unless asked
         ctx.enable_accesskit();
         let app = MaterialCraftApp::headless(session, crate::UiState::default());
-        let mut f = Frames { ctx, app, time: 0.0, canvas_text: Vec::new(), canvas_runs: Vec::new(), access: None, size: vec2(1600.0, 960.0) };
+        let mut f =
+            Frames { ctx, app, time: 0.0, canvas_text: Vec::new(), canvas_runs: Vec::new(), access: None, textured: Vec::new(), size: vec2(1600.0, 960.0) };
         MaterialCraftApp::install_headless_runtime(&f.ctx, None).expect("runtime");
         f.logic();
         for _ in 0..3 {
@@ -61,6 +64,15 @@ impl Frames {
             .iter()
             .filter_map(|shape| match shape {
                 egui::Shape::Text(text) => Some((text.galley.text().to_owned(), Rect::from_min_size(text.pos, text.galley.size()))),
+                _ => None,
+            })
+            .collect();
+        self.textured = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => Some(mesh.calc_bounds()),
+                egui::Shape::Rect(rect) if shape.shape.texture_id() != egui::TextureId::default() => Some(rect.rect),
                 _ => None,
             })
             .collect();

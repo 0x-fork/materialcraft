@@ -1059,5 +1059,106 @@ fn the_graph_menu_has_no_cut_and_lists_the_pins_after_select_all() {
     assert!(top("Previous pin") < top("Next pin") && top("Next pin") < top("Copy selection"), "the pins sit between Select all and Copy");
 
     let blur = craft_menu::Item::new(craft_keymap::CommandRef::with_params("graph.node.add", json!({"def": "blur"})), "Blur".to_owned());
-    assert_eq!(super::context_menu::atomic_icon(&blur), Some(craft_behavior::IconId::new("droplet")));
+    assert_eq!(super::add_node_menu::node_icon(&blur), Some(craft_behavior::IconId::new("droplet")));
+}
+
+/// The side of the largest textured shape (an icon) painted inside `rect` last frame.
+fn icon_side_in(frames: &Frames, rect: egui::Rect) -> f32 {
+    frames.textured.iter().filter(|shape| rect.contains_rect(**shape)).map(|shape| shape.width().max(shape.height())).fold(0.0, f32::max)
+}
+
+/// Opens the canvas menu at `at` and its Add node submenu, by resting the pointer on the row.
+fn open_add_node(frames: &mut Frames, at: Pos2) {
+    right_click(frames, at);
+    let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Add node");
+    for _ in 0..20 {
+        frames.time += 0.05;
+        frames.run(vec![Event::PointerMoved(row.center())], Modifiers::NONE);
+    }
+}
+
+/// Opens the embedded graph of a new `definition` node with Ctrl+E.
+fn open_embedded(definition: &str) -> Frames {
+    let mut frames = Frames::new(new_session());
+    let node = NodeId(frames.app.run("graph.node.add", json!({"def": definition})).unwrap()["id"].as_u64().unwrap());
+    frames.app.run("graph.select", json!({"ids": [node.0]}));
+    frames.run(Vec::new(), Modifiers::NONE);
+    let control = Modifiers::COMMAND;
+    for pressed in [true, false] {
+        frames.run(vec![Event::Key { key: egui::Key::E, physical_key: Some(egui::Key::E), pressed, repeat: false, modifiers: control }], control);
+    }
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    frames
+}
+
+/// Guards the quick-node icons' size (review on #347): a toolbar button's icon is as large as the same node's icon in
+/// the Add node menu.
+#[test]
+fn the_quick_node_icons_are_as_large_as_the_add_node_menu_icons() {
+    let mut frames = Frames::new(new_session());
+    frames.run(Vec::new(), Modifiers::NONE);
+    let button = frames.rect_of(egui::accesskit::Role::Button, "Blur");
+    let toolbar = icon_side_in(&frames, button);
+    let at = frames.app.graph.view.center() - vec2(300.0, 100.0);
+    open_add_node(&mut frames, at);
+    let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Blur");
+    let menu = icon_side_in(&frames, row);
+    assert!(menu > 0.0, "the menu row {row:?} shows an icon");
+    assert!((toolbar - menu).abs() < 0.5, "the toolbar's icon is {toolbar} points, the menu's {menu}");
+}
+
+/// Guards the FX-Map toolbar (review on #347): it shows a button per FX-Map node, with the node's icon, and a click
+/// adds that node to the open FX-Map.
+#[test]
+fn the_fx_map_toolbar_adds_its_nodes() {
+    let mut frames = open_embedded("fx_map");
+    assert!(frames.app.pattern_editor.is_some());
+    for label in ["Quadrant", "Switch", "Iterate"] {
+        let button = frames.rect_of(egui::accesskit::Role::Button, label);
+        assert!(icon_side_in(&frames, button) > 0.0, "the {label} button shows its icon");
+    }
+    let count = |frames: &Frames, kind| {
+        frames
+            .app
+            .pattern_editor
+            .as_ref()
+            .and_then(|editor| editor.current(&frames.app))
+            .map_or(0, |graph| graph.nodes.iter().filter(|node| node.kind == kind).count())
+    };
+    let before = count(&frames, materialcraft_engine::core::PatternNodeKind::Switch);
+    let button = frames.rect_of(egui::accesskit::Role::Button, "Switch");
+    frames.click(button.center(), Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
+    assert_eq!(count(&frames, materialcraft_engine::core::PatternNodeKind::Switch), before + 1, "the Switch button adds a Switch");
+}
+
+/// Guards the Add node menus' icons (review on #347): every Function operation and every FX-Map node has an icon the
+/// icon set draws, and the function and FX-Map menus show them.
+#[test]
+fn every_add_node_row_has_an_icon_the_set_draws() {
+    crate::app_icons::register();
+    let row = |params| craft_menu::Item::new(craft_keymap::CommandRef::with_params("ui.function.add", params), String::new());
+    for operation in materialcraft_engine::nodes::function::FUNCTIONS {
+        let icon = super::add_node_menu::node_icon(&row(json!({"operation": operation.id}))).expect("an icon");
+        assert!(craft_ui::primitives::has_icon(&icon), "{}'s icon {icon:?} is in the set", operation.id);
+    }
+    for kind in materialcraft_engine::core::PatternNodeKind::ALL {
+        let icon = super::add_node_menu::node_icon(&row(json!({"kind": kind.native_id()}))).expect("an icon");
+        assert!(craft_ui::primitives::has_icon(&icon), "{kind:?}'s icon {icon:?} is in the set");
+    }
+
+    for definition in ["pixel_processor", "fx_map"] {
+        let mut frames = open_embedded(definition);
+        let view = frames.app.graph.view;
+        let at = [view.left_top() + vec2(60.0, 60.0), view.center(), view.left_bottom() + vec2(60.0, -60.0)]
+            .into_iter()
+            .find(|at| !frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(16.0).contains(*at)))
+            .unwrap();
+        open_add_node(&mut frames, at);
+        let name = if definition == "fx_map" { "Switch" } else { "Add" };
+        let item = frames.rect_of(egui::accesskit::Role::MenuItem, name);
+        assert!(icon_side_in(&frames, item) > 0.0, "{definition}: the {name} row {item:?} shows its icon");
+    }
 }
