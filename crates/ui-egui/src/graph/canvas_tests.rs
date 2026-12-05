@@ -114,3 +114,52 @@ fn clicked_wires_swap_with_x_and_delete_together() {
     assert!(frames.app.session.graph().unwrap().connections.is_empty());
     assert!(frames.app.graph.selected_wire_refs().is_empty());
 }
+
+/// Two joined nodes dragged together fast past the canvas's edge and let go stay drawn where the canvas maps them:
+/// every card's title is painted at the top of the place the canvas published for it, as its wires and size caption
+/// are. The graph's node list once scrolled itself under the canvas, leaving the cards away from their wires.
+#[test]
+fn a_fast_drag_of_joined_nodes_keeps_every_card_on_its_wires() {
+    use egui::{Event, Modifiers, PointerButton, Pos2};
+    let mut frames = Frames::new(materialcraft_engine::new_session());
+    let mut pairs = Vec::new();
+    for row in 0..6 {
+        let y = row as f32 * 200.0;
+        let from = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0.0, y]})).unwrap()["id"].as_u64().unwrap());
+        let to = NodeId(frames.app.run("graph.node.add", json!({"def": "blur", "at": [320.0, y]})).unwrap()["id"].as_u64().unwrap());
+        frames.app.run("graph.connect", json!({"from": from.0, "to": to.0})).unwrap();
+        pairs.push((from, to));
+    }
+    frames.app.ui.frame_all = true;
+    for _ in 0..4 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let on_cards = |frames: &Frames, when: &str| {
+        let view = frames.app.graph.view;
+        for (id, card) in frames.app.graph.rects.iter().filter(|(_, card)| view.contains_rect(*card)) {
+            let titled =
+                frames.canvas_runs.iter().any(|(_, run)| card.x_range().contains(run.center().x) && (run.top() - card.top()).abs() < card.height() * 0.25);
+            assert!(titled, "{when}: node {id:?}'s title is painted at the top of its card {card:?}: {:?}", frames.canvas_runs);
+        }
+    };
+    on_cards(&frames, "at rest");
+
+    let (a, b) = pairs[0];
+    frames.app.run("graph.select", json!({"ids": [a.0, b.0]})).unwrap();
+    frames.run(Vec::new(), Modifiers::NONE);
+    let start = frames.center(a);
+    let bottom = Pos2::new(start.x, frames.app.graph.view.bottom() + 40.0);
+    let top = Pos2::new(start.x + 60.0, frames.app.graph.view.top() + 10.0);
+    frames.time += 1.0;
+    frames.run(vec![Event::PointerMoved(start)], Modifiers::NONE);
+    frames.run(vec![Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    for at in [start.lerp(bottom, 0.5), bottom, bottom, bottom, top, top, top, start + vec2(80.0, 40.0)] {
+        frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
+    }
+    let end = start + vec2(80.0, 40.0);
+    frames.run(vec![Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    for _ in 0..4 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    on_cards(&frames, "after the drag");
+}
