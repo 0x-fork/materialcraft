@@ -44,7 +44,7 @@ fn explorer_can_close_the_last_package_and_all_packages() {
 
     materialcraft_ui_egui::menus::invoke(harness.state_mut(), &context, "ui.closeAll");
     settle(&mut harness, 3);
-    harness.get_by_label("Discard").click();
+    harness.get_by_label("Don't Save").click();
     settle(&mut harness, 5);
 
     assert!(harness.state().session.open_packages().is_empty());

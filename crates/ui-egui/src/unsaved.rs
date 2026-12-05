@@ -1,6 +1,6 @@
 //! Ask before unsaved work is thrown away
 //!
-//! Closing a package, closing all packages, reverting or quitting asks Save / Discard / Cancel for each modified
+//! Closing a package, closing all packages, reverting or quitting asks Save / Don't Save / Cancel for each modified
 //! package the action touches, one at a time, with the package the question names made active
 //! Opening or creating another package retains the existing documents without asking
 //! Engine commands run by the control channel, MCP, the CLI and scripts never open a dialog
@@ -16,7 +16,6 @@ use craft_ui::shell::embed::CloseDecision;
 use serde_json::{Value, json};
 
 use crate::MaterialCraftApp;
-use crate::i18n::tr;
 
 mod guarded;
 pub use guarded::Guarded;
@@ -205,7 +204,7 @@ pub(crate) fn perform(app: &mut MaterialCraftApp, action: Guarded) {
     }
 }
 
-/// The Save / Discard / Cancel question for the package the held action asks about
+/// The Save / Don't Save / Cancel question for the package the held action asks about
 pub fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let Some(pending) = &app.unsaved else { return };
     // While a save runs, the question is not open
@@ -218,12 +217,8 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         return;
     }
 
-    let name = app.session.pkg.name.clone();
-    let mut dialog = UnsavedChangesDialog::new(scope, name.clone()).remaining(remaining).document_wording(true).dont_save_label(tr("Discard"));
-    // Reverting keeps the framework's question: it offers no Save
-    if scope != CloseScope::Revert {
-        dialog = dialog.message(format!("{} \"{name}\"?", tr("Save changes to"))).note(tr("Your changes will be lost if you don't save them."));
-    }
+    // The framework asks the one unsaved-changes question every Craft app asks: its words and order are fixed
+    let dialog = UnsavedChangesDialog::new(scope, app.session.pkg.name.clone()).remaining(remaining);
     // `app.unsaved`'s Ask step is the open state
     let mut open = true;
     if let Some(answer) = dialog.opened(Bind::bound(&mut open)).show(ui).answer {

@@ -49,13 +49,13 @@ fn quitting_asks_about_each_modified_package() {
     assert_eq!(app.session.document_id, 0, "the prompt names the first modified package and makes it active");
 
     let mut harness = prompt(app);
-    answer(&mut harness, "Discard");
+    answer(&mut harness, "Don't Save");
     let app = harness.state_mut();
     assert_eq!(app.session.pkg.name, "Second", "the prompt moves to the next modified package and makes it active");
     assert_eq!(held(app), Some(&Guarded::Quit));
     assert!(!app.quit_confirmed);
 
-    answer(&mut harness, "Discard");
+    answer(&mut harness, "Don't Save");
     assert_eq!(close_requested(harness.state_mut()), CloseDecision::Close);
 }
 
@@ -91,7 +91,7 @@ fn closing_one_package_only_prompts_for_that_packages_edits() {
     assert_eq!(held(&app), Some(&Guarded::Package { document: 0, reload: false }));
 
     let mut harness = prompt(app);
-    answer(&mut harness, "Discard");
+    answer(&mut harness, "Don't Save");
     let app = harness.state();
     assert!(app.unsaved.is_none());
     assert_eq!(app.session.document_id, third);
