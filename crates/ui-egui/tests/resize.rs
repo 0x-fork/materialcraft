@@ -1,7 +1,7 @@
 //! Resizing panels and the window must stay smooth: the 3D view does not re-render on every
 //! step of a resize, and its full-quality frame renders off the UI thread once the size rests.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::vec2;
 use egui_kittest::Harness;
@@ -33,7 +33,9 @@ fn harness(w: f32, h: f32) -> Harness<'static, MaterialCraftApp> {
 
 /// Step until the cook and the 3D view's background render are done (or give up).
 fn settle(h: &mut Harness<'static, MaterialCraftApp>) {
-    for _ in 0..400 {
+    // A wall-clock limit, not a step count: an instrumented coverage build renders far slower than a plain one.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while Instant::now() < deadline {
         h.step();
         let app = h.state();
         if !app.cooker.busy() && !app.session.dirty && !app.view3d.busy() && app.view3d.renders > 0 {
