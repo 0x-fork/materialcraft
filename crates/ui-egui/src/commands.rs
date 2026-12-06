@@ -7,7 +7,7 @@ use craft_keymap::{Binding, CommandDef, CommandKind, CommandRef, CommandScope, P
 use craft_menu::{Item, MenuBar, Node};
 use craft_tracked::Tracked;
 use craft_ui::runtime::commands::{AppCatalog, CommandDefError, CommandSet as _, CommandState, CommandStates, FirePhase, FireSource, Fired};
-use materialcraft_engine::NodeLibrary;
+use materialcraft_engine::LibraryEntry;
 use serde_json::{Value, json};
 
 use crate::MaterialCraftApp;
@@ -177,11 +177,12 @@ fn quick_nodes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
     atomic.chain(function).chain(pattern).filter(|(def, _, _)| seen.insert(*def)).collect()
 }
 
-/// Every command of the app, including `node.add.<entry id>` per node entry of `library`: the menu catalog's rows
+/// Every command of the app, including `node.add.<entry id>` per node entry of `entries` (the session's resolved
+/// library entries, the list Preferences binds shortcuts on): the menu catalog's rows
 /// first, so the catalog wins a chord an engine command shares, then the graph and view keys, the engine commands, the
 /// Recent packages rows and the node keys. `generation` is the session's `library_generation()`, so the catalog's
 /// moves when the library's node entries change and the board rebuilds its keymap then.
-pub(crate) fn catalog(platform: Platform, library: &NodeLibrary, generation: u64) -> AppCatalog {
+pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: u64) -> AppCatalog {
     // The defaults are one table on every platform (`Ctrl` in a shortcut text is Command on macOS through the
     // keymap's effective modifiers), so `platform` chooses nothing here; the board builds the keymap per platform.
     let _ = platform;
@@ -233,7 +234,7 @@ pub(crate) fn catalog(platform: Platform, library: &NodeLibrary, generation: u64
         defs.push(def(CommandRef::new("ui.openRecent"), "Open recent package", &app, None));
         defs.push(def(CommandRef::new("ui.clearRecent"), "Clear recent packages", &app, None));
     }
-    for entry in library.entries(&library.packages).iter().filter(|entry| crate::node_shortcuts::bindable(entry)) {
+    for entry in entries.iter().filter(|entry| crate::node_shortcuts::bindable(entry)) {
         defs.push(def(CommandRef::new(format!("{NODE_ADD}{}", entry.id)), &entry.label, &graph, None));
     }
 
@@ -521,6 +522,7 @@ fn recent(app: &MaterialCraftApp, modality: Modality, bar: &mut MenuBar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use materialcraft_engine::NodeLibrary;
 
     fn node_adds(catalog: &AppCatalog) -> BTreeSet<String> {
         catalog.defs().iter().filter_map(|def| def.command.id.strip_prefix(NODE_ADD).map(str::to_owned)).collect()
@@ -538,7 +540,8 @@ mod tests {
         let mut grown = NodeLibrary::default();
         grown.packages.insert("sbs://extra.sbs".into(), std::sync::Arc::new(package));
 
-        let (before, after) = (catalog(Platform::Linux, &plain, 1), catalog(Platform::Linux, &grown, 2));
+        let entries = |library: &NodeLibrary| library.entries(&library.packages);
+        let (before, after) = (catalog(Platform::Linux, &entries(&plain), 1), catalog(Platform::Linux, &entries(&grown), 2));
         for (library, catalog) in [(&plain, &before), (&grown, &after)] {
             let entries = library.entries(&library.packages);
             let bindable: BTreeSet<String> = entries.iter().filter(|entry| crate::node_shortcuts::bindable(entry)).map(|entry| entry.id.clone()).collect();
@@ -547,5 +550,28 @@ mod tests {
         }
 
         assert!(node_adds(&after).is_superset(&node_adds(&before)) && node_adds(&after).len() > node_adds(&before).len(), "the package adds a node entry");
+    }
+
+    /// A graph only the open package's `sbs://` dependencies hold is an atomic node Preferences can bind, so the
+    /// app's catalog has its `node.add` command too.
+    #[test]
+    fn node_add_commands_cover_the_open_packages_dependencies() {
+        let mut package = materialcraft_engine::sample_session().pkg.clone();
+        for graph in &mut package.graphs {
+            graph.attributes.category = "Atomic nodes".into();
+        }
+        let mut session = materialcraft_engine::new_session();
+        let plain: BTreeSet<String> = session.library_entries().iter().map(|entry| entry.id.clone()).collect();
+        session.pkg.dependencies.insert("sbs://extra.sbs".into(), std::sync::Arc::new(package));
+        let added: BTreeSet<String> = session
+            .library_entries()
+            .iter()
+            .filter(|entry| crate::node_shortcuts::bindable(entry) && !plain.contains(&entry.id))
+            .map(|entry| entry.id.clone())
+            .collect();
+        assert!(!added.is_empty(), "the dependency adds a bindable entry");
+
+        let app = MaterialCraftApp::headless(session, crate::UiState::default());
+        assert!(added.is_subset(&node_adds(&app.catalog)), "each entry Preferences can bind has its node.add command");
     }
 }

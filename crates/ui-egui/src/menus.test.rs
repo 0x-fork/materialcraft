@@ -92,7 +92,7 @@ fn catalog_shortcuts_parse_and_ids_are_unique() {
 fn every_shortcut_is_a_chord_and_the_catalog_wins_a_shared_chord() {
     let library = materialcraft_engine::NodeLibrary::default();
     for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
-        let catalog = crate::commands::catalog(platform, &library, 0);
+        let catalog = crate::commands::catalog(platform, &library.entries(&library.packages), 0);
         let map = Keymap::new(catalog.defs().to_vec(), Scopes::new(), platform);
         let mut owners = BTreeMap::new();
         // Ctrl+Q is the framework's Quit (`window.quit`), which runs from text fields and dialogs too, as main's did

@@ -266,7 +266,7 @@ impl MaterialCraftApp {
         ui.windows = crate::state::Windows::default();
         ui.frame_all = true;
         i18n::set_language(&ui.prefs.language);
-        let catalog = commands::catalog(craft_keymap::Platform::current(), &session.library, session.library_generation());
+        let catalog = commands::catalog(craft_keymap::Platform::current(), &session.library_entries(), session.library_generation());
         let mut app = MaterialCraftApp {
             session,
             ui,
@@ -688,7 +688,7 @@ impl MaterialCraftApp {
 
         // The catalog's generation follows the library's (sh.A13), so a new node list rebuilds the node commands.
         if self.catalog.generation() != self.session.library_generation() {
-            self.catalog = commands::catalog(craft_keymap::Platform::current(), &self.session.library, self.session.library_generation());
+            self.catalog = commands::catalog(craft_keymap::Platform::current(), &self.session.library_entries(), self.session.library_generation());
         }
         let fired = std::mem::take(&mut self.fired);
         commands::run_fired(self, ctx, &fired);
