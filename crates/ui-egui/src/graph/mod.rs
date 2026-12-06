@@ -28,7 +28,7 @@ pub use library_drag::LibraryDrag;
 pub use navigation::{add_entry_in_view, add_node_near_selection};
 use node_search::NodeSearch;
 // The card metrics are `pub(crate)`, and every reader is in this crate.
-pub(crate) use node_kind::{HEADER_HEIGHT, NODE_W, port_y};
+pub(crate) use node_kind::{NODE_W, node_header, port_y};
 pub use node_style::{node_label, shows_preview};
 pub use port_hit::PortHit;
 pub type WireRef = (materialcraft_engine::core::NodeId, String);

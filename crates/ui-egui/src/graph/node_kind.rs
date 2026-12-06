@@ -30,6 +30,13 @@ pub(crate) fn port_y(index: usize, count: usize, side: f32) -> f32 {
     HEADER_HEIGHT + (room - count as f32 * gap) * 0.5 + gap * 0.5 + index as f32 * gap
 }
 
+/// The header band every graph type's cards share, in `tone`: a white, centred title, elided when too long, and no
+/// icon. An overlay band keeps its title, white over a dark shadow, while it clears under the pointer.
+pub(crate) fn node_header(tone: craft_theme::Rgba, cx: &StyleCx<'_>) -> NodeHeader {
+    let title = DataColor::new(craft_ui::style::rgba_color(cx.token_group::<NodeColors>().header_title()));
+    NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(tone)), HEADER_HEIGHT).ink(title).centered().keeps_title()
+}
+
 /// A material graph node rendered by the framework graph.
 pub(crate) struct MaterialKind {
     title: String,
@@ -72,15 +79,9 @@ impl NodeKind<()> for MaterialKind {
         if self.dot {
             return None;
         }
-        let mut header = NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(cx.token_group::<NodeColors>().header(&self.def))), HEADER_HEIGHT);
+        let header = node_header(cx.token_group::<NodeColors>().header(&self.def), cx);
         // Over a picture the band lies on its top and clears under the pointer, so the whole picture shows.
-        if self.texture.is_some() {
-            header = header.overlay();
-        }
-        if self.def == "output" {
-            header = header.icon(IconSpec::svg(IconId::new("sign-out")));
-        }
-        Some(header)
+        Some(if self.texture.is_some() { header.overlay() } else { header })
     }
     fn footer(&self) -> Option<NodeFooter<'_>> {
         self.footer.as_deref().map(|text| NodeFooter::new(text, FOOTER_HEIGHT).below())

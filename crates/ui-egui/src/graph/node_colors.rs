@@ -16,6 +16,8 @@ pub(crate) struct NodeColors {
     header_pattern: Rgba,
     header_material: Rgba,
     header_filter: Rgba,
+    /// Every node header's title, whatever the band's colour.
+    header_title: Rgba,
     port_gray: Rgba,
     port_color: Rgba,
     port_value: Rgba,
@@ -53,6 +55,7 @@ impl NodeColors {
             header_pattern: Rgba::rgb(0xb3, 0x5a, 0x2c),
             header_material: Rgba::rgb(0x3a, 0x66, 0xb0),
             header_filter: Rgba::rgb(0x3b, 0x7f, 0x4c),
+            header_title: Rgba::rgb(0xff, 0xff, 0xff),
             port_gray: Rgba::rgb(0xc8, 0xc8, 0xc8),
             port_color: Rgba::rgb(0xe8, 0xa9, 0x3c),
             port_value: Rgba::rgb(0x8b, 0xc6, 0x74),
@@ -92,6 +95,11 @@ impl NodeColors {
             _ if category.starts_with("Filters") => self.header_filter,
             _ => self.header_atomic,
         }
+    }
+
+    /// The ink of every node header's title.
+    pub(crate) fn header_title(&self) -> Rgba {
+        self.header_title
     }
 
     /// The colour of a material port.

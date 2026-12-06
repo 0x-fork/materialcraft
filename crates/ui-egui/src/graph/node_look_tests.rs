@@ -1,7 +1,8 @@
-//! The node cards every graph type draws (review on #347): one square size, pin names outside the card while the
-//! pointer is over it, the resolution under the card, and a material node's title band clearing over its picture.
+//! The node cards every graph type draws (review on #347): one square size, a white, centred title with no icon in the
+//! header, pin names outside the card while the pointer is over it, the resolution under the card, and a material
+//! node's title band clearing over its picture while its title stays, white over a dark shadow.
 
-use egui::{Event, Key, Modifiers, Rect};
+use egui::{Color32, Event, Key, Modifiers, Rect};
 use materialcraft_engine::{core::NodeId, new_session};
 use serde_json::json;
 
@@ -37,21 +38,21 @@ fn open_embedded(frames: &mut Frames, node: NodeId) {
     settle(frames);
 }
 
-#[test]
-fn every_graph_type_draws_its_cards_as_one_square_size() {
-    let mut frames = Frames::new(new_session());
-    add(&mut frames, "uniform", [0.0, 0.0]);
-    add(&mut frames, "input_value", [300.0, 0.0]);
-    add(&mut frames, "blend", [600.0, 0.0]);
-    frames.app.ui.frame_all = true;
-    settle(&mut frames);
-    assert_same_squares(&frames, "material");
+/// A material graph, an FX-Map and a function graph, each laid out with a few cards; the material graph's output node
+/// is the one that carried an icon in its header.
+fn each_graph_type() -> Vec<(&'static str, Frames)> {
+    let mut material = Frames::new(new_session());
+    add(&mut material, "uniform", [0.0, 0.0]);
+    add(&mut material, "input_value", [300.0, 0.0]);
+    add(&mut material, "blend", [600.0, 0.0]);
+    add(&mut material, "output", [900.0, 0.0]);
+    material.app.ui.frame_all = true;
+    settle(&mut material);
 
     // A new FX-Map opens with its root node; a processor's function graph draws the function cards checked below.
-    let mut frames = Frames::new(new_session());
-    let node = add(&mut frames, "fx_map", [0.0, 0.0]);
-    open_embedded(&mut frames, node);
-    assert_same_squares(&frames, "fx_map");
+    let mut fx_map = Frames::new(new_session());
+    let node = add(&mut fx_map, "fx_map", [0.0, 0.0]);
+    open_embedded(&mut fx_map, node);
 
     let mut session = new_session();
     materialcraft_engine::execute(&mut session, "file.new", &json!({"kind": "function"})).unwrap();
@@ -61,9 +62,45 @@ fn every_graph_type_draws_its_cards_as_one_square_size() {
     function.nodes[1].pos = [256.0, 64.0];
     function.output = Some(multiply);
     materialcraft_engine::execute(&mut session, "graph.function.set", &json!({"function": function})).unwrap();
-    let mut frames = Frames::new(session);
-    settle(&mut frames);
-    assert_same_squares(&frames, "function");
+    let mut function = Frames::new(session);
+    settle(&mut function);
+    vec![("material", material), ("fx_map", fx_map), ("function", function)]
+}
+
+/// The cards on the canvas, Dots left out.
+fn cards(frames: &Frames) -> Vec<Rect> {
+    frames.app.graph.rects.iter().map(|(_, rect)| *rect).filter(|rect| rect.width() > 30.0).collect()
+}
+
+/// `card`'s header band on screen: 18 of the card's 100 units, from its top.
+fn band_of(card: Rect) -> Rect {
+    Rect::from_min_size(card.min, egui::vec2(card.width(), 18.0 * card.height() / 100.0))
+}
+
+#[test]
+fn every_graph_type_draws_its_cards_as_one_square_size() {
+    for (graph, frames) in each_graph_type() {
+        assert_same_squares(&frames, graph);
+    }
+}
+
+/// Every graph type titles each card in white, centred in the header band, whatever the band's colour (an FX-Map
+/// root's band is light), and puts no icon in the band.
+#[test]
+fn every_graph_type_titles_its_cards_white_and_centred_with_no_icon() {
+    for (graph, frames) in each_graph_type() {
+        for card in cards(&frames) {
+            let band = band_of(card);
+            let titles: Vec<_> = frames.canvas_runs.iter().filter(|(_, run, _)| band.expand(1.0).contains(run.center())).collect();
+            assert!(!titles.is_empty(), "{graph}: the card {card:?} shows a title in its band: {:?}", frames.canvas_runs);
+            for (text, run, ink) in titles {
+                assert_eq!(*ink, Color32::WHITE, "{graph}: the title {text:?} on {card:?} is white");
+                assert!((run.center().x - card.center().x).abs() < 1.5, "{graph}: the title {text:?} {run:?} centres on the card {card:?}");
+            }
+            let icon = frames.textured.iter().find(|mark| mark.height() <= band.height() + 1.0 && band.intersects(**mark));
+            assert!(icon.is_none(), "{graph}: no icon {icon:?} in the header band of {card:?}");
+        }
+    }
 }
 
 /// A function node shows its value as text and no field to edit it: values are edited in the Properties panel.
@@ -93,7 +130,7 @@ fn function_nodes_show_their_values_without_fields() {
 
 /// The text painted over the canvas whose text is `text`.
 fn run_of(frames: &Frames, text: &str) -> Option<Rect> {
-    frames.canvas_runs.iter().find(|(painted, _)| painted == text).map(|(_, rect)| *rect)
+    frames.canvas_runs.iter().find(|(painted, _, _)| painted == text).map(|(_, rect, _)| *rect)
 }
 
 #[test]
@@ -108,8 +145,8 @@ fn a_hovered_node_names_its_pins_outside_and_its_size_shows_under_it() {
     settle(&mut frames);
     let card = frames.app.graph.rects.iter().find(|(id, _)| *id == blur).unwrap().1;
 
-    let footer = frames.canvas_runs.iter().find(|(text, _)| text.contains('x') && text.chars().next().is_some_and(|c| c.is_ascii_digit()));
-    let (_, footer) = footer.unwrap_or_else(|| panic!("the resolution shows: {:?}", frames.canvas_runs));
+    let footer = frames.canvas_runs.iter().find(|(text, _, _)| text.contains('x') && text.chars().next().is_some_and(|c| c.is_ascii_digit()));
+    let (_, footer, _) = footer.unwrap_or_else(|| panic!("the resolution shows: {:?}", frames.canvas_runs));
     assert!(footer.top() >= card.bottom() - 1.0, "the resolution {footer:?} lies under the card {card:?}");
     let title = run_of(&frames, "Blur").expect("the title shows at rest");
     assert!(title.top() >= card.top() - 1.0 && title.top() < card.top() + 18.0 * card.height() / 100.0, "the title band lies at the card's top");
@@ -127,5 +164,9 @@ fn a_hovered_node_names_its_pins_outside_and_its_size_shows_under_it() {
     let named = |frames: &Frames, name: &str| run_of(frames, name).unwrap_or_else(|| panic!("{name} shows: {:?}", frames.canvas_runs));
     assert!(named(&frames, &input).right() <= card.left(), "the input's name lies left of the card");
     assert!(named(&frames, &output).left() >= card.right(), "the output's name lies right of the card");
-    assert!(run_of(&frames, "Blur").is_none(), "the title band clears over the picture while hovered");
+    // The band clears over the picture; the title stays, white, painted last over a dark shadow around it.
+    let inks: Vec<Color32> = frames.canvas_runs.iter().filter(|(text, _, _)| text == "Blur").map(|(_, _, ink)| *ink).collect();
+    assert_eq!(inks.last(), Some(&Color32::WHITE), "the title stays white while hovered: {inks:?}");
+    let dark = inks.iter().filter(|ink| egui::Rgba::from(**ink).intensity() < 0.5).count();
+    assert!(dark > 1, "a dark shadow rings the title while hovered: {inks:?}");
 }

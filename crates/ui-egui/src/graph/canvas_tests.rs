@@ -138,7 +138,7 @@ fn a_fast_drag_of_joined_nodes_keeps_every_card_on_its_wires() {
         let view = frames.app.graph.view;
         for (id, card) in frames.app.graph.rects.iter().filter(|(_, card)| view.contains_rect(*card)) {
             let titled =
-                frames.canvas_runs.iter().any(|(_, run)| card.x_range().contains(run.center().x) && (run.top() - card.top()).abs() < card.height() * 0.25);
+                frames.canvas_runs.iter().any(|(_, run, _)| card.x_range().contains(run.center().x) && (run.top() - card.top()).abs() < card.height() * 0.25);
             assert!(titled, "{when}: node {id:?}'s title is painted at the top of its card {card:?}: {:?}", frames.canvas_runs);
         }
     };

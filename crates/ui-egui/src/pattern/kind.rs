@@ -14,8 +14,6 @@ use crate::i18n::tr;
 const NODE_SIZE: f32 = crate::graph::NODE_W;
 /// The side of a Dot, centred on its stored position.
 const DOT_SIZE: f32 = 20.0;
-/// The height of a card's header band.
-const HEADER_HEIGHT: f32 = 18.0;
 /// The side of the kind symbol in the body.
 const SYMBOL_SIZE: f32 = 48.0;
 /// The side of the root's star and its inset from the body's top end corner.
@@ -152,7 +150,7 @@ impl NodeKind<()> for FxMapKind {
     }
 
     fn header(&self, cx: &StyleCx<'_>) -> Option<NodeHeader> {
-        (self.kind != PatternNodeKind::Dot).then(|| NodeHeader::new(data(Self::colors(cx).fx_kind(self.kind)), HEADER_HEIGHT))
+        (self.kind != PatternNodeKind::Dot).then(|| crate::graph::node_header(Self::colors(cx).fx_kind(self.kind), cx))
     }
 
     fn shape(&self) -> NodeShape {

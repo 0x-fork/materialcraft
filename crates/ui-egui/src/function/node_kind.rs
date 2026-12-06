@@ -10,7 +10,7 @@ use materialcraft_engine::nodes::function as functions;
 use super::node_face::{self, PADDING};
 use super::port_label::port_label;
 use crate::graph::node_colors::NodeColors;
-use crate::graph::{HEADER_HEIGHT, NODE_W, port_y};
+use crate::graph::{NODE_W, port_y};
 
 /// The side of a Dot, centred on its position.
 const DOT_SIDE: f32 = 14.0;
@@ -140,7 +140,7 @@ impl NodeKind<()> for FunctionKind<'_> {
         } else {
             colors.function_category(functions::definition(&self.node.op).map_or("", |definition| definition.category))
         };
-        Some(NodeHeader::new(DataColor::new(rgba_color(tone)), HEADER_HEIGHT))
+        Some(crate::graph::node_header(tone, cx))
     }
 
     fn port_tone(&self, _port: usize, cx: &StyleCx<'_>) -> Option<DataColor> {
