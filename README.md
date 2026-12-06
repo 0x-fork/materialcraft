@@ -144,7 +144,7 @@ cd materialcraft
 cargo run --release -p materialcraft                          # desktop app
 cargo run --release -p materialcraft -- package.sbs           # open an SBS package
 cargo run --release -p materialcraft -- --control 7878        # + JSON control channel
-cargo run --release -p materialcraft-cli -- mcp               # MCP server (stdio)
+cargo run --release -p materialcraft-cli -- mcp --headless --automation-read-root work --automation-write-root work   # MCP server (stdio)
 cargo run --release -p materialcraft-cli -- new pbr surface.sbs --name Surface
 cargo run --release -p materialcraft-cli -- render surface.sbs surface.png --scene sphere --full --hq
 cargo run --release -p materialcraft-cli -- export surface.sbs textures --format png --depth 16
@@ -158,21 +158,31 @@ cargo xtask ci                                                # fmt, clippy, tes
 You need Rust 1.95 or newer. The app opens with an empty graph in a new package; **File ▸ New ▸ Graph...**
 starts from a PBR template or one of the sample materials.
 
-### Use it from Claude Code and other agents
+### Use it from AI agents (MCP)
 
-Turn on **ArtCraft Launcher ▸ Settings ▸ AI agents**: the launcher adds one entry to Claude
-Desktop, Claude Code, Cursor and LM Studio, and agents then work in the open MaterialCraft window,
-with files in `Documents/ArtCraft/Agents/MaterialCraft` (**Edit ▸ Preferences ▸ AI Agents** sets
-other folders and what happens while MaterialCraft is closed).
-
-Without the launcher, register a headless MCP server with Claude Code, giving it the folders it may
-read and write:
+Build the CLI, then register it with your agent tool as a stdio MCP server, giving it the folders
+it may read and write:
 
 ```sh
-claude mcp add materialcraft -- /path/to/materialcraft-cli mcp --headless --read-root /work/materials --write-root /work/materials
+cargo build --release -p materialcraft-cli      # target/release/materialcraft-cli
 ```
 
-The details are in [`docs/control-protocol.md`](docs/control-protocol.md).
+```json
+{
+  "mcpServers": {
+    "materialcraft": {
+      "command": "/path/to/materialcraft-cli",
+      "args": ["mcp", "--headless",
+               "--automation-read-root", "/work/materials",
+               "--automation-write-root", "/work/materials"]
+    }
+  }
+}
+```
+
+Agents then open files only below the read root and save only below the write root; without the
+roots they get no file access. The details are in
+[`docs/control-protocol.md`](docs/control-protocol.md#set-up-mcp).
 
 ## Status
 
