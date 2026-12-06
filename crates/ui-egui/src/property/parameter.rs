@@ -4,7 +4,7 @@
 use super::caption::{caption, line, marked};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
-use craft_behavior::value::EditEvents;
+use craft_behavior::value::{EditEvent, EditEvents, GestureId};
 use craft_color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRows, StopRules};
 use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_imaging::ui::histogram::ChannelColor;
@@ -57,6 +57,26 @@ fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
         })
         .collect();
     Curve { points }
+}
+
+/// The curve whose point metadata an edit of `current` keeps: the one the running gesture began on, kept under `key`.
+/// Updates reach the engine as they come, so a point dragged off the plot is gone from `current` mid-gesture; reading
+/// the start gives it back its handles, broken-handle flags and lock when the same drag brings it back.
+fn gesture_start(ctx: &egui::Context, key: egui::Id, current: &Curve, events: &EditEvents<CurveShape>) -> Curve {
+    let gesture = events.iter().find_map(EditEvent::id);
+    let stored = ctx.data(|data| data.get_temp::<(GestureId, Curve)>(key));
+    let start = match stored {
+        Some((id, start)) if !events.began() && Some(id) == gesture => start,
+        _ => current.clone(),
+    };
+    ctx.data_mut(|data| match gesture {
+        _ if events.ended().is_some() => {
+            data.remove::<(GestureId, Curve)>(key);
+        }
+        Some(id) if events.began() => data.insert_temp(key, (id, start.clone())),
+        _ => {}
+    });
+    start
 }
 
 /// A colour of the engine (linear RGBA) as the picker shows it (encoded sRGB).
@@ -225,8 +245,9 @@ pub(crate) fn param_row_with(
                 .show(ui)
                 .edit
                 .events;
+            let saved = gesture_start(ui.ctx(), egui::Id::unique(("curve gesture", node.0, parameter.id)), &curve, &events);
             send(app, out, &events, |shown| {
-                serde_json::to_value(Value::Curve(with_saved_handles(&curve, shown.points().unwrap_or_default(), level))).unwrap_or_default()
+                serde_json::to_value(Value::Curve(with_saved_handles(&saved, shown.points().unwrap_or_default(), level))).unwrap_or_default()
             });
         }
         Value::Gradient(gradient) => {
@@ -286,5 +307,39 @@ mod tests {
         let added = with_saved_handles(&saved, &shown(&[[0.0, 0.25], [0.25, 0.3], [0.5, 0.5], [1.0, 0.75]]), level);
         assert!(added.points[1].left.is_none());
         assert!([0, 2, 3].iter().all(|&index| added.points[index].right.is_some()));
+    }
+
+    /// Guards against reading the handles from the curve as the engine holds it mid-drag: a point dragged off the plot
+    /// is removed there, so bringing it back in the same drag would give it none.
+    #[test]
+    fn a_point_dragged_off_and_back_keeps_its_handles() {
+        let level = CURVE_LEVELS as f32;
+        let handled = |x: f32, y: f32| CurvePoint { left: Some([x - 0.05, y]), right: Some([x + 0.05, y]), left_broken: true, ..CurvePoint::new(x, y) };
+        let saved = Curve { points: vec![handled(0.0, 0.25), handled(0.5, 0.5), handled(1.0, 0.75)] };
+        let shape = |points: &[[f32; 2]]| CurveShape::smooth(points.iter().map(|[x, y]| [x * level, y * level]).collect());
+        let (ctx, key, gesture) = (egui::Context::default(), egui::Id::unique("curve"), GestureId::new(7));
+
+        // The drag leaves the plot: the engine's curve loses the middle point
+        let mut off = EditEvents::new();
+        off.push(EditEvent::begin(gesture, craft_behavior::value::Mixed::Same(shape(&[[0.0, 0.25], [0.5, 0.5], [1.0, 0.75]])), "Curve".into(), None));
+        off.push(EditEvent::update(gesture, shape(&[[0.0, 0.25], [1.0, 0.75]])));
+        let start = gesture_start(&ctx, key, &saved, &off);
+        let removed = with_saved_handles(&start, off.landed().and_then(CurveShape::points).unwrap_or_default(), level);
+        assert_eq!(removed.points.len(), 2);
+
+        // ...and comes back before release
+        let mut back = EditEvents::new();
+        back.push(EditEvent::commit(
+            gesture,
+            craft_behavior::value::Mixed::Same(shape(&[[0.0, 0.25], [0.5, 0.5], [1.0, 0.75]])),
+            shape(&[[0.0, 0.25], [0.6, 0.4], [1.0, 0.75]]),
+        ));
+        let start = gesture_start(&ctx, key, &removed, &back);
+        let returned = with_saved_handles(&start, back.landed().and_then(CurveShape::points).unwrap_or_default(), level);
+        assert_eq!(returned.points[1].left, saved.points[1].left, "the returned point keeps its handles");
+        assert!(returned.points[1].left_broken);
+
+        // The gesture's end forgets its start
+        assert!(ctx.data(|data| data.get_temp::<(GestureId, Curve)>(key)).is_none());
     }
 }
