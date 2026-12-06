@@ -83,6 +83,14 @@ impl Cooker {
         self.rx.is_some()
     }
 
+    /// A worker channel with no worker behind it, for tests: the cook reads as running while the returned sender lives.
+    #[cfg(test)]
+    pub(crate) fn hold_worker(&mut self) -> std::sync::mpsc::Sender<Result<PreviewCook, String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.rx = Some(rx);
+        tx
+    }
+
     /// Ask the running cook to stop between nodes
     fn stop(&self) {
         #[cfg(not(target_arch = "wasm32"))]

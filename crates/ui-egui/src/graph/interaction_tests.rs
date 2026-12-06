@@ -1108,7 +1108,9 @@ fn the_quick_node_icons_are_as_large_as_the_add_node_menu_icons() {
     let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Blur");
     let menu = icon_side_in(&frames, row);
     assert!(menu > 0.0, "the menu row {row:?} shows an icon");
-    assert!((toolbar - menu).abs() < 0.5, "the toolbar's icon is {toolbar} points, the menu's {menu}");
+    // An icon is drawn on whole pixels inside its control's bounds, so a control at a fractional position draws it up to
+    // a pixel smaller: the two sizes agree to within one pixel.
+    assert!((toolbar - menu).abs() <= 1.0, "the toolbar's icon is {toolbar} points, the menu's {menu}");
 }
 
 /// Guards the FX-Map toolbar (review on #347): it shows a button per FX-Map node, with the node's icon, and a click
@@ -1159,8 +1161,11 @@ fn every_add_node_row_has_an_icon_the_set_draws() {
             .find(|at| !frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(16.0).contains(*at)))
             .unwrap();
         open_add_node(&mut frames, at);
-        let name = if definition == "fx_map" { "Switch" } else { "Add" };
+        // A row near the top of the submenu, so it shows: the Function list is long, and a row scrolled out of the
+        // submenu reports empty bounds and draws no icon.
+        let name = if definition == "fx_map" { "Switch" } else { "Float" };
         let item = frames.rect_of(egui::accesskit::Role::MenuItem, name);
+        assert!(item.height() > 0.0, "{definition}: the {name} row {item:?} shows in the submenu");
         assert!(icon_side_in(&frames, item) > 0.0, "{definition}: the {name} row {item:?} shows its icon");
     }
 }

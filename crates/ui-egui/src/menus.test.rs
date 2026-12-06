@@ -213,8 +213,9 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     });
     assert!(idle, "the opening cook ends");
     assert!(!board_enabled(&harness, "ui.cook.cancel"), "with no cook, Escape is left to the focused component");
-    // A small cook ends within the frame that starts it, so the cook is held running, as a capture holds it
-    harness.state_mut().cooker.hold = true;
+    // A small cook ends within the frame that starts it, so a worker channel with no worker keeps one running. A
+    // capture's `hold` alone is not a cook to cancel.
+    let _worker = harness.state_mut().cooker.hold_worker();
     harness.run_steps(2);
     assert!(board_enabled(&harness, "ui.cook.cancel"), "Escape cancels the running cook");
 }
