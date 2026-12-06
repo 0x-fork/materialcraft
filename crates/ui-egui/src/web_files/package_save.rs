@@ -117,21 +117,29 @@ impl PackageSave {
             // A save that cannot be asked while another file dialog waits must not leave the held action waiting
             Ok(_) if before_action && crate::native_dialogs::pending(app) => crate::unsaved::finish_save_dialog(app, false),
             Ok(bytes) => {
-                let then = crate::native_dialogs::Then::DownloadPackage { document: app.session.document_id, copy, before_action, path: path.to_string() };
+                let then = crate::native_dialogs::Then::DownloadPackage {
+                    document: app.session.document_id,
+                    copy,
+                    before_action,
+                    path: path.to_string(),
+                    revision: app.session.revision(),
+                };
                 crate::native_dialogs::save(app, craft_host::PickRequest::save("document").file_name(name), bytes, then);
             }
         }
     }
 
-    /// The download of `document` as `path` finished: unless it was a copy, the package now has that path and no
-    /// unsaved changes
+    /// The download of `document` as `path` finished: unless it was a copy, the package now has that path, and no
+    /// unsaved changes unless it was edited after `revision`, when the bytes were made
     // Package saves use the same host file service on every target.
-    pub(crate) fn downloaded(app: &mut MaterialCraftApp, document: u64, copy: bool, path: &str) {
+    pub(crate) fn downloaded(app: &mut MaterialCraftApp, document: u64, copy: bool, path: &str, revision: u64) {
         if copy || app.run("package.activate", serde_json::json!({"document": document})).is_none() {
             return;
         }
         app.session.path = Some(path.to_string());
-        app.session.modified = false;
+        if app.session.revision() == revision {
+            app.session.modified = false;
+        }
     }
 }
 

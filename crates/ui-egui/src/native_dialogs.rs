@@ -56,6 +56,8 @@ pub(crate) enum Then {
         before_action: bool,
         /// The path the save was requested for.
         path: String,
+        /// The session's revision when the bytes were made: a later edit is not in the download.
+        revision: u64,
     },
     /// A download with no follow-up beyond its toast (the browser build's exports).
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -222,8 +224,8 @@ fn cancelled(app: &mut MaterialCraftApp, then: Then) {
 /// Save in the unsaved-changes prompt goes on
 fn downloaded(app: &mut MaterialCraftApp, then: Then) {
     let held_save = match then {
-        Then::DownloadPackage { document, copy, before_action, path } => {
-            crate::web_files::PackageSave::downloaded(app, document, copy, &path);
+        Then::DownloadPackage { document, copy, before_action, path, revision } => {
+            crate::web_files::PackageSave::downloaded(app, document, copy, &path, revision);
             before_action
         }
         Then::SavePackage { before_action, .. } => before_action,

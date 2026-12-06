@@ -281,3 +281,22 @@ fn browser_save_dialog_buttons_and_escape_complete_or_cancel_the_close() {
         }
     }
 }
+
+/// Guards a browser save against certifying an edit it did not hold (review on #347): an edit made while the download
+/// waits keeps the package modified, and the held Quit stops instead of losing it.
+#[test]
+fn browser_save_keeps_an_edit_made_during_the_download() {
+    let (app, files) = app();
+    let mut harness = choose_save(app, Guarded::Quit);
+    let app = harness.state_mut();
+    PackageSave::finish(app, true);
+
+    // The bytes are made; the person edits before the browser answers.
+    app.session.changed();
+    answer(app, &files, Picked::Downloaded(asked_name(&files)));
+
+    assert!(app.session.modified, "the download does not hold the later edit");
+    assert!(!app.quit_confirmed, "the quit would lose the later edit");
+    assert!(app.unsaved.is_none(), "the held quit stops");
+    assert!(app.session.path.is_some(), "the package still names the file it downloaded");
+}
