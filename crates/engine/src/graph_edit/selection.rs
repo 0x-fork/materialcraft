@@ -36,7 +36,7 @@ pub fn run<G: EditableGraph>(
             let mut nodes = if duplicate { selected::<G>(graph, selection) } else { clipboard.clone() };
             graph.check_capacity(nodes.len())?;
             let anchor = nodes.first_mut().map_or([0.0; 2], |node| *G::position(node));
-            let offset = if duplicate { [32.0; 2] } else { [at[0] - anchor[0], at[1] - anchor[1]] };
+            let offset = if duplicate { crate::graph_grid::duplicate_offset(32.0, snap) } else { [at[0] - anchor[0], at[1] - anchor[1]] };
             let present: BTreeSet<_> = graph.nodes().iter().map(G::id).collect();
             let mut ids = BTreeMap::new();
             for mut node in nodes {

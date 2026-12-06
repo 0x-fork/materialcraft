@@ -148,7 +148,7 @@ fn paste(s: &mut Session, p: &J) -> Result<J> {
     let snap = s.snap_grid(crate::commands::boolp(p, "snapToGrid").unwrap_or(false));
 
     s.edit("Paste", |s| {
-        let ids = insert_clip(s, &clip, at, [40.0, 40.0], if keep_inputs { &clip.inputs } else { &[] }, snap)?;
+        let ids = insert_clip(s, &clip, at, crate::graph_grid::duplicate_offset(40.0, snap), if keep_inputs { &clip.inputs } else { &[] }, snap)?;
         s.selection = ids.clone();
         Ok(json!({"ids": ids.iter().map(|i| i.0).collect::<Vec<_>>()}))
     })
@@ -160,7 +160,7 @@ fn duplicate(s: &mut Session, p: &J) -> Result<J> {
     let keep = !matches!(p.get("withoutLinks"), Some(J::Bool(true)));
     let snap = s.snap_grid(crate::commands::boolp(p, "snapToGrid").unwrap_or(false));
     s.edit("Duplicate", |s| {
-        let new = insert_clip(s, &clip, None, [40.0, 40.0], if keep { &clip.inputs } else { &[] }, snap)?;
+        let new = insert_clip(s, &clip, None, crate::graph_grid::duplicate_offset(40.0, snap), if keep { &clip.inputs } else { &[] }, snap)?;
         s.selection = new.clone();
         Ok(json!({"ids": new.iter().map(|i| i.0).collect::<Vec<_>>()}))
     })

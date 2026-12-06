@@ -342,3 +342,23 @@ fn background_pins_preserve_connected_images_through_sbs() {
         assert!(loaded.cooked.nodes[&node.id].error.is_none());
     }
 }
+
+/// Guards the duplicate offset against a wide grid (review on #347): with a 128 grid, a 32 or 40 offset snapped back
+/// onto the source, so the duplicate covered it. Material graphs and FX-Maps both step at least one grid cell.
+#[test]
+fn a_duplicate_snapped_to_a_wide_grid_does_not_cover_its_source() {
+    let mut session = new_session();
+    execute(&mut session, "graph.grid.size", &json!({"size": 128})).unwrap();
+    let node = NodeId(execute(&mut session, "graph.node.add", &json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    let duplicated = execute(&mut session, "edit.duplicate", &json!({"ids": [node.0], "snapToGrid": true})).unwrap();
+    let copy = NodeId(duplicated["ids"][0].as_u64().unwrap());
+    assert_eq!(session.graph().unwrap().node(copy).unwrap().pos, [128.0, 128.0]);
+
+    let mut pattern = materialcraft_engine::core::PatternGraph::with_root(materialcraft_engine::core::PatternNodeKind::Quadrant);
+    let source = pattern.nodes[0].id;
+    pattern.nodes[0].position = [0.0, 0.0];
+    let (mut selection, mut clipboard) = (vec![source], Vec::new());
+    materialcraft_engine::graph_edit::run(&mut pattern, &mut selection, &mut clipboard, "edit.duplicate", [0.0; 2], Some(128)).unwrap();
+    let copy = pattern.nodes.iter().find(|node| node.id == selection[0]).unwrap();
+    assert_eq!(copy.position, [128.0, 128.0]);
+}

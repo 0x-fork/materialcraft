@@ -18,6 +18,12 @@ pub fn snap_position(position: [f32; 2], grid: Option<u32>) -> [f32; 2] {
     })
 }
 
+/// How far a duplicate moves from its source: `base`, or one grid step when snapping to a grid wider than that, so the
+/// snap never puts the duplicate back on its source
+pub fn duplicate_offset(base: f32, grid: Option<u32>) -> [f32; 2] {
+    [grid.map_or(base, |grid| base.max(grid.clamp(MIN_GRID_SIZE, MAX_GRID_SIZE) as f32)); 2]
+}
+
 /// Apply the same movement and snapping rule during a drag preview and its commit
 pub fn translate(position: [f32; 2], offset: [f32; 2], grid: Option<u32>) -> [f32; 2] {
     snap_position([position[0] + offset[0], position[1] + offset[1]], grid)
