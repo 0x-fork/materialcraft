@@ -55,7 +55,7 @@ carry through subsequent saves.
 | `ui.input {events}` | app | event descriptions run as the framework's input methods, below; replies `null` once the input is processed |
 | `ui.click`, `ui.focus`, `ui.move`, `ui.wheel`, `ui.key`, `ui.type`, `ui.release`, `ui.drop` | app | the framework's synthetic input, below |
 | `ui.dialog.set {dialog, field, value}` or `{dialog, fields: [{field, value}]}`, `ui.dialog.confirm {dialog, choice?}`, `ui.dialog.cancel {dialog}` | app | answer a framework dialog as its controls would; `dialog` is an id from `ui.inspect`'s `dialogs` or `"top"` |
-| `view.screenshot {view?: "3d"\|"2d"}` | app | the 3D or 2D view's shown image: `{base64, mime: "image/png", width, height}` in image pixels |
+| `view.screenshot {view?: "3d"\|"2d"}` | app | the 3D or 2D view's shown image: `{base64, png, mime: "image/png", width, height}` in image pixels (`png`, the original key, carries the same base64 as `base64`) |
 | `ui.screenshot {region?}` | app | the whole window, or `region` `[x0, y0, x1, y1]` of it in points, once it has settled: `{base64, mime: "image/png", width, height, pixels_per_point}`. The app has no automation write root, so a `path` is refused |
 | `ui.resize {width, height}` | app | window size in points |
 

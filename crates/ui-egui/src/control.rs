@@ -22,7 +22,8 @@
 //! - `ui.set {...}`: merge fields into the UI state (e.g. `{"prefs": {"thumbnails": false}}`).
 //! - `ui.input {events}`: event descriptions run as the framework's input methods (see
 //!   [`parse_events`]); replies once the input is processed.
-//! - `view.screenshot {view?: "3d"|"2d"}`: PNG of a view, `{base64, mime, width, height}`.
+//! - `view.screenshot {view?: "3d"|"2d"}`: PNG of a view, `{base64, png, mime, width, height}` (`png`
+//!   is the original key, the same base64 as `base64`).
 //! - `ui.resize {width, height}`: the window's inner size in points.
 //!
 //! Requests from agents (the ArtCraft Launcher's switch, [`crate::agents`]) also have
@@ -766,12 +767,17 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             let shown = if p.get("view").and_then(Value::as_str) == Some("2d") { &app.view2d.shown } else { &app.view3d.shown };
             let Some((width, height, pixels)) = shown.as_ref() else { return Some(err("that view has not drawn anything yet")) };
             match screenshot::encode_png(*width as usize, *height as usize, pixels.as_slice()) {
-                Ok(png) => ok(json!({
-                    "base64": base64::engine::general_purpose::STANDARD.encode(png),
-                    "mime": "image/png",
-                    "width": width,
-                    "height": height,
-                })),
+                Ok(png) => {
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+                    // `png` is the original key; existing control clients read it, so it stays beside `base64`.
+                    ok(json!({
+                        "png": encoded,
+                        "base64": encoded,
+                        "mime": "image/png",
+                        "width": width,
+                        "height": height,
+                    }))
+                }
                 Err(e) => err(format!("could not encode the view: {e}")),
             }
         }
@@ -1257,6 +1263,7 @@ mod tests {
         assert_eq!((reply["result"]["width"].as_u64(), reply["result"]["height"].as_u64()), (Some(2), Some(1)));
         let png = base64::engine::general_purpose::STANDARD.decode(reply["result"]["base64"].as_str().expect("base64")).expect("decodes");
         assert!(png.starts_with(b"\x89PNG"));
+        assert_eq!(reply["result"]["png"], reply["result"]["base64"], "the original `png` key stays for existing clients");
         let save = handle(&mut app, &ctx, "command.run", &json!({"id": "view.3d.saveRender"}));
         assert_eq!(save["ok"], json!(false), "saving needs a path: {save}");
     }
