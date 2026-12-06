@@ -71,6 +71,14 @@ fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
     Curve { points }
 }
 
+/// The output of every input level `0..=levels` of the editor's `shown` points, as the engine evaluates the curve
+/// with `saved`'s handles: the editor draws the curve the node cooks, not a plain smooth curve through the points.
+fn preview_samples(saved: &Curve, shown: &[[f32; 2]], levels: u32) -> Vec<f32> {
+    let level = levels.max(1) as f32;
+    let curve = with_saved_handles(saved, shown, level);
+    (0..=levels).map(|input| curve.eval(input as f32 / level) * level).collect()
+}
+
 /// The curve whose point metadata an edit of `current` keeps: the one the running gesture began on, kept under `key`.
 /// Updates reach the engine as they come, so a point dragged off the plot is gone from `current` mid-gesture; reading
 /// the start gives it back its handles, broken-handle flags and lock when the same drag brings it back.
@@ -254,6 +262,7 @@ pub(crate) fn param_row_with(
                 .bars(false)
                 .levels(CURVE_LEVELS)
                 .max_points(CURVE_MAX_POINTS)
+                .sampler(|points: &[[f32; 2]]| preview_samples(&curve, points, CURVE_LEVELS))
                 .show(ui)
                 .edit
                 .events;
@@ -373,5 +382,23 @@ mod tests {
         assert_eq!(returned.points[1].left, saved.points[0].left, "the point it moved past keeps its own");
         assert!(!returned.points[1].left_broken);
         assert_eq!(returned.points[2].left, saved.points[2].left);
+    }
+
+    /// Guards against previewing every curve as the same smooth shape: two curves on the same points with different
+    /// handles draw differently, each as the engine evaluates it.
+    #[test]
+    fn the_curve_preview_follows_the_stored_handles() {
+        let level = CURVE_LEVELS as f32;
+        let plain = Curve { points: vec![CurvePoint::new(0.0, 0.0), CurvePoint::new(1.0, 1.0)] };
+        let bent = Curve { points: vec![CurvePoint { right: Some([0.0, 1.0]), ..CurvePoint::new(0.0, 0.0) }, CurvePoint::new(1.0, 1.0)] };
+        let shown = [[0.0, 0.0], [level, level]];
+
+        let (plain_samples, bent_samples) = (preview_samples(&plain, &shown, CURVE_LEVELS), preview_samples(&bent, &shown, CURVE_LEVELS));
+
+        assert_eq!(plain_samples.len(), CURVE_LEVELS as usize + 1);
+        let middle = CURVE_LEVELS as usize / 2;
+        assert!((plain_samples[middle] - plain.eval(0.5) * level).abs() < 1e-3, "the straight curve stays straight");
+        assert!((bent_samples[middle] - bent.eval(0.5) * level).abs() < 1e-3, "the preview is the engine's curve");
+        assert!(bent_samples[middle] > plain_samples[middle] + 1.0, "the handle bends the preview");
     }
 }
