@@ -229,3 +229,24 @@ fn processor_search_and_toolbar_keep_both_samplers_available() {
         assert_eq!(frames.app.session.graph().unwrap().nodes.len(), parent_count);
     }
 }
+
+#[test]
+fn another_function_in_the_editor_drops_the_open_search() {
+    use crate::function::{FunctionEditor, FunctionTarget};
+
+    let mut frames = Frames::new(new_session());
+    let mut processor = || NodeId(frames.app.run("graph.node.add", json!({"def": "pixel_processor"})).unwrap()["id"].as_u64().unwrap());
+    let (first, second) = (processor(), processor());
+    let editor = |frames: &Frames, node| FunctionEditor::new(frames.app.session.graph, node, FunctionTarget::Parameter("function".into()));
+    frames.app.function_editor = Some(editor(&frames, first));
+    frames.run(Vec::new(), Modifiers::NONE);
+    let wire = SearchWire::From((NodeId(0), "output".to_owned()));
+    crate::graph::search::open(&mut frames.app, crate::graph::editor_target::EditorTarget::Function, Pos2::ZERO, Some(wire));
+    frames.run(Vec::new(), Modifiers::NONE);
+    assert!(search(&frames).is_some_and(|search| search.function.is_some()), "the search belongs to the first function");
+
+    // Opening another function replaces the editor without a command that closes the search
+    frames.app.function_editor = Some(editor(&frames, second));
+    frames.run(Vec::new(), Modifiers::NONE);
+    assert!(search(&frames).is_none(), "the search, whose wire names the first function's node, is gone");
+}

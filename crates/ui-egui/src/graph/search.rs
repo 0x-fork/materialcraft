@@ -37,7 +37,7 @@ pub(crate) fn open(app: &mut MaterialCraftApp, editor: EditorTarget, at: Pos2, w
     if app.graph.search.as_ref().is_some_and(|search| search.editor == editor) {
         return;
     }
-    app.graph.search = Some(NodeSearch { at, text: String::new(), wire, editor });
+    app.graph.search = Some(NodeSearch { at, text: String::new(), wire, editor, function: None });
 }
 
 /// Returns candidates whose label, id, and group contain every query word: the material graph's for `function` `None`,
@@ -131,6 +131,17 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, mut editor: SearchEd
         SearchEditor::Material => (EditorTarget::Material, app.ui.graph_camera.view(app.graph.view)),
         SearchEditor::Function(editor) => (EditorTarget::Function, editor.view),
     };
+    if let SearchEditor::Function(editor) = &editor
+        && let Some(search) = app.graph.search.as_mut()
+        && search.editor == EditorTarget::Function
+    {
+        let function = (editor.graph, editor.node, editor.target.clone());
+        if search.function.as_ref().is_some_and(|bound| *bound != function) {
+            app.graph.search = None;
+            return;
+        }
+        search.function = Some(function);
+    }
     let Some(search) = app.graph.search.as_ref().filter(|search| search.editor == target) else { return };
     let at = view.to_screen(Point::new(f64::from(search.at.x), f64::from(search.at.y)));
     let mut open = true;

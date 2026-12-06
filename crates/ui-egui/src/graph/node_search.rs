@@ -39,4 +39,7 @@ pub(crate) struct NodeSearch {
     pub(crate) text: String,
     pub(crate) wire: Option<SearchWire>,
     pub(crate) editor: super::editor_target::EditorTarget,
+    /// The Function graph a search in the Function editor belongs to (graph, owner node, target), bound on the search's
+    /// first pass: another Function graph opened in the editor drops the search, whose wire names this graph's nodes.
+    pub(crate) function: Option<(usize, Option<materialcraft_engine::core::NodeId>, crate::function::FunctionTarget)>,
 }
