@@ -41,7 +41,7 @@ fn get_properties_offer_typed_choices_and_accept_custom_names() {
     settle(&mut harness, 2);
     assert_eq!(harness.state().session.graph().unwrap().function.as_ref().unwrap().node(integer).unwrap().value, Some(Value::Text("$tiling".into())));
 
-    let field = harness.get(By::new().role(egui::accesskit::Role::TextInput).label("Variable name"));
+    let field = harness.get(By::new().role(egui::accesskit::Role::ComboBox).label("Variable name"));
     field.click();
     harness.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::COMMAND, egui::Key::A);
     harness.event(egui::Event::Text("MyInteger".into()));

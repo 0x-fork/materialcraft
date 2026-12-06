@@ -71,18 +71,18 @@ fn save(h: &mut Harness<'static, MaterialCraftApp>, dir: &std::path::Path, name:
 }
 
 fn assert_node_menu_order(harness: &Harness<'static, MaterialCraftApp>, labels: &[&str]) {
-    let button = |label| By::new().role(egui::accesskit::Role::Button).label(label);
+    let item = |label| By::new().role(egui::accesskit::Role::MenuItem).label(label);
 
-    // Canvas cards share these labels; compare the buttons within the submenu's own parent
+    // Canvas cards share these labels; compare the rows within the submenu's own parent
     let menu = harness
-        .get_all(button(labels[0]))
+        .get_all(item(labels[0]))
         .filter_map(|node| node.parent())
         .find(|parent| {
-            let actual: Vec<_> = parent.query_all(By::new().role(egui::accesskit::Role::Button)).filter_map(|node| node.accesskit_node().label()).collect();
+            let actual: Vec<_> = parent.query_all(By::new().role(egui::accesskit::Role::MenuItem)).filter_map(|node| node.accesskit_node().label()).collect();
             actual.len() == labels.len() && labels.iter().all(|label| actual.iter().any(|actual| actual == label))
         })
         .expect("the submenu must contain every available native operation exactly once");
-    let actual: Vec<_> = menu.query_all(By::new().role(egui::accesskit::Role::Button)).filter_map(|node| node.accesskit_node().label()).collect();
+    let actual: Vec<_> = menu.query_all(By::new().role(egui::accesskit::Role::MenuItem)).filter_map(|node| node.accesskit_node().label()).collect();
 
     assert_eq!(actual, labels, "native node menu order must match the catalog");
 }
@@ -233,16 +233,17 @@ fn function_output_highlight_follows_context_menu_and_undo() {
     settle(&mut harness, 6);
     let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").expect("set MC_SNAPSHOT_DIR"));
     std::fs::create_dir_all(&directory).unwrap();
-    let query = |label| By::new().role(egui::accesskit::Role::Button).label(label);
+    let card = |label| By::new().role(egui::accesskit::Role::GraphicsObject).label(label);
+    let query = |label| By::new().role(egui::accesskit::Role::MenuItem).label(label);
     let assert_highlight = |harness: &mut Harness<'static, MaterialCraftApp>, label, output| {
-        let bounds = harness.get(query(label)).rect();
+        let bounds = harness.get(card(label)).rect();
         let sample = if label == "Dot" { bounds.center() } else { bounds.min + bounds.size() * egui::vec2(0.2, 0.4) };
         let image = harness.render().unwrap();
         let pixel = image.get_pixel(sample.x as u32, sample.y as u32).0;
         assert_eq!(pixel == [255, 163, 26, 255], output, "{label}: {pixel:?}");
     };
 
-    harness.get(query("Multiplication")).click_secondary();
+    harness.get(card("Multiplication")).click_secondary();
     settle(&mut harness, 3);
     let labels = [
         "Add Comment",
@@ -264,7 +265,7 @@ fn function_output_highlight_follows_context_menu_and_undo() {
     let menu_column = harness.get(query("Copy info to clipboard")).rect();
     for label in ["Add node", "Add Dot node", "Add Navigation pin", "Save package", "Paste", "Cut selection", "Select all", "Previous pin", "Next pin"] {
         assert!(
-            harness.query_all(By::new().role(egui::accesskit::Role::Button).label_contains(label)).all(|button| {
+            harness.query_all(By::new().role(egui::accesskit::Role::MenuItem).label_contains(label)).all(|button| {
                 let center = button.rect().center();
                 center.x < menu_column.left() || center.x > menu_column.right() || center.y < rows[0] || center.y > *rows.last().unwrap()
             }),
@@ -273,12 +274,12 @@ fn function_output_highlight_follows_context_menu_and_undo() {
     }
     save(&mut harness, &directory, "function-output-context-menu");
     assert_highlight(&mut harness, "Add", true);
-    harness.get(By::new().role(egui::accesskit::Role::Button).label_contains("Set as output node")).click();
+    harness.get(By::new().role(egui::accesskit::Role::MenuItem).label_contains("Set as output node")).click();
     settle(&mut harness, 3);
     assert_eq!(harness.state().session.graph().unwrap().function.as_ref().unwrap().output, Some(multiply));
     assert_eq!(harness.state().session.history().len(), 1);
 
-    harness.get(query("Add")).click();
+    harness.get(card("Add")).click();
     settle(&mut harness, 3);
     assert_highlight(&mut harness, "Add", false);
     assert_highlight(&mut harness, "Multiplication", true);
@@ -293,7 +294,7 @@ fn function_output_highlight_follows_context_menu_and_undo() {
     settle(&mut harness, 3);
     assert_highlight(&mut harness, "Multiplication", true);
 
-    harness.get(query("Dot")).click_secondary();
+    harness.get(card("Dot")).click_secondary();
     settle(&mut harness, 3);
     assert!(harness.query(query("Set as output node")).is_none());
     assert_eq!(harness.state().session.graph().unwrap().function.as_ref().unwrap().output, Some(multiply));
@@ -316,7 +317,7 @@ fn function_output_highlight_follows_context_menu_and_undo() {
 
     harness.state_mut().run("graph.select", json!({"ids": [add, multiply]})).unwrap();
     settle(&mut harness, 2);
-    harness.get(query("Multiplication")).click_secondary();
+    harness.get(card("Multiplication")).click_secondary();
     settle(&mut harness, 3);
     assert!(harness.get(query("Set as output node")).accesskit_node().is_disabled());
     harness.get(query("Create graph from selection (2)"));
@@ -570,7 +571,7 @@ fn incomplete_functions_warn_in_standalone_and_processor_canvases() {
 
         harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Multiplication")).click_secondary();
         settle(&mut harness, 2);
-        harness.get(By::new().role(egui::accesskit::Role::Button).label_contains("Set as output node")).click();
+        harness.get(By::new().role(egui::accesskit::Role::MenuItem).label_contains("Set as output node")).click();
         settle(&mut harness, 3);
         assert!(harness.query(missing_output()).is_none());
         assert!(harness.query(missing_source()).is_some());
@@ -630,7 +631,7 @@ fn output_menu_and_package_warnings_follow_parameter_types() {
     }
     settle(&mut harness, 3);
 
-    assert!(harness.get(By::new().role(egui::accesskit::Role::Button).label("Set as output node")).accesskit_node().is_disabled());
+    assert!(harness.get(By::new().role(egui::accesskit::Role::MenuItem).label("Set as output node")).accesskit_node().is_disabled());
 
     let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").unwrap());
     std::fs::create_dir_all(&directory).unwrap();

@@ -98,7 +98,7 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     assert!(harness.query(By::new().label_contains("No output node defined")).is_none());
     save(&mut harness, &directory, "parameter-constant-function");
 
-    harness.get(button("Integer2")).click();
+    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Integer2")).click();
     settle(&mut harness, 3);
     assert!(harness.query(By::new().label("Output node")).is_some());
     assert!(harness.query_all(By::new().role(egui::accesskit::Role::SpinButton).label("X")).next().is_some());
