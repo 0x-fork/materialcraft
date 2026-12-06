@@ -225,6 +225,13 @@ impl MaterialCraftApp {
             app.thumbs.enable_persistence(app.ui.prefs.library_cache);
             host.files(Arc::new(files))
         };
+        // Without a service the Host answers every pick Cancelled: the browser's picker and downloads answer File >
+        // Open, the imports and the package saves.
+        #[cfg(target_arch = "wasm32")]
+        let host = {
+            let ctx = cc.egui_ctx.clone();
+            host.files(Arc::new(craft_platform::browser_files::BrowserFiles::new(move || ctx.request_repaint())))
+        };
         app.host = Arc::new(host.build());
         #[cfg(not(target_arch = "wasm32"))]
         {
