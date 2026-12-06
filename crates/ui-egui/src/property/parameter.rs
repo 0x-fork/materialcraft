@@ -43,15 +43,27 @@ fn send<T: Clone>(app: &mut MaterialCraftApp, out: Sender<'_>, events: &EditEven
 
 /// The editor's `shown` points (in `level` units) as an engine curve. The editor moves positions only, so each point
 /// keeps the handles, broken-handle flags and lock of the `saved` point it came from: the saved point at the same
-/// position, or, when the edit kept the count (a drag), the one at its index. An added point gets none.
+/// position, or, when the edit kept the count (a drag), a saved point no shown point sits on, in order, so a point
+/// dragged past its neighbours keeps its own. An added point gets none.
 fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
     let same_count = saved.points.len() == shown.len();
+    let all: &[CurvePoint] = &saved.points;
+    let mut free = vec![true; all.len()];
+    let mut take = move |matches: &dyn Fn(&CurvePoint) -> bool| {
+        let index = all.iter().zip(&free).position(|(point, free)| *free && matches(point))?;
+        if let Some(slot) = free.get_mut(index) {
+            *slot = false;
+        }
+        all.get(index)
+    };
+    // The points the edit left in place first, so the moved ones take only what is left
+    let placed: Vec<Option<&CurvePoint>> = shown.iter().map(|&[x, y]| take(&|point: &CurvePoint| point.x * level == x && point.y * level == y)).collect();
+    let sources: Vec<Option<&CurvePoint>> =
+        placed.into_iter().map(|source| source.or_else(|| if same_count { take(&|_: &CurvePoint| true) } else { None })).collect();
     let points = shown
         .iter()
-        .enumerate()
-        .map(|(index, &[x, y])| {
-            let source =
-                saved.points.iter().find(|point| point.x * level == x && point.y * level == y).or_else(|| saved.points.get(index).filter(|_| same_count));
+        .zip(sources)
+        .map(|(&[x, y], source)| {
             let (x, y) = (x / level, y / level);
             source.map_or_else(|| CurvePoint::new(x, y), |point| CurvePoint { x, y, ..*point })
         })
@@ -341,5 +353,25 @@ mod tests {
 
         // The gesture's end forgets its start
         assert!(ctx.data(|data| data.get_temp::<(GestureId, Curve)>(key)).is_none());
+    }
+
+    /// Guards against restoring metadata by index: a point dragged past its neighbour keeps its own handles, and the
+    /// neighbour keeps its own.
+    #[test]
+    fn a_point_moved_past_its_neighbour_keeps_its_own_handles() {
+        let level = CURVE_LEVELS as f32;
+        let handled =
+            |x: f32, y: f32, broken: bool| CurvePoint { left: Some([x - 0.05, y]), right: Some([x + 0.05, y]), left_broken: broken, ..CurvePoint::new(x, y) };
+        let saved = Curve { points: vec![handled(0.2, 0.2, false), handled(0.5, 0.5, true), handled(0.8, 0.8, false)] };
+
+        // The middle point comes back at x = 0.1, before the first one
+        let shown = [[0.1 * level, 0.4 * level], [0.2 * level, 0.2 * level], [0.8 * level, 0.8 * level]];
+        let returned = with_saved_handles(&saved, &shown, level);
+
+        assert_eq!(returned.points[0].left, saved.points[1].left, "the moved point keeps its own handles");
+        assert!(returned.points[0].left_broken);
+        assert_eq!(returned.points[1].left, saved.points[0].left, "the point it moved past keeps its own");
+        assert!(!returned.points[1].left_broken);
+        assert_eq!(returned.points[2].left, saved.points[2].left);
     }
 }
