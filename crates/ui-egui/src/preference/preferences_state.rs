@@ -32,6 +32,25 @@ impl Draft {
         merge_changed(&base, draft, &mut merged);
         serde_json::from_value(merged).unwrap_or_else(|_| self.prefs.clone())
     }
+
+    /// `committed` with the shortcut entries the user added, changed or reset in the draft, so Apply keeps a shortcut
+    /// a command changed meanwhile that the user left alone.
+    pub(super) fn merged_overrides(&self, committed: &craft_keymap::Overrides) -> craft_keymap::Overrides {
+        let mut merged = committed.clone();
+        let keys = self.base_overrides.iter().chain(self.overrides.iter()).map(|(key, _)| key);
+        for key in keys.collect::<std::collections::BTreeSet<_>>() {
+            match (self.base_overrides.get(key), self.overrides.get(key)) {
+                (base, draft) if base == draft => {}
+                (_, Some(texts)) => {
+                    merged.insert(key, texts.to_vec());
+                }
+                (_, None) => {
+                    merged.remove(key);
+                }
+            }
+        }
+        merged
+    }
 }
 
 /// Writes into `merged` each part of `draft` that differs from `base`, going into objects present in all three so a
@@ -90,5 +109,23 @@ mod tests {
 
         assert_eq!(merged.camera.pan_speed, open.camera.pan_speed + 1.0, "the user's edit applied");
         assert_eq!(merged.camera.pan_limit, open.camera.pan_limit + 2.0, "the command's edit stayed");
+    }
+
+    /// Apply writes the shortcuts the user changed or reset and keeps one a command changed meanwhile.
+    #[test]
+    fn apply_merges_shortcut_entries() {
+        let mut open = craft_keymap::Overrides::new();
+        open.insert("node.add.blur", vec!["F2".into()]);
+        let mut draft = Draft::of(&Prefs::default(), &open);
+        draft.overrides.insert("node.add.blend", vec!["F3".into()]);
+        draft.overrides.remove("node.add.blur");
+        let mut committed = open.clone();
+        committed.insert("node.add.levels", vec!["F4".into()]);
+
+        let merged = draft.merged_overrides(&committed);
+
+        assert_eq!(merged.get("node.add.blend"), Some(&["F3".to_owned()][..]), "the user's new shortcut applied");
+        assert_eq!(merged.get("node.add.blur"), None, "the user's reset applied");
+        assert_eq!(merged.get("node.add.levels"), Some(&["F4".to_owned()][..]), "the command's shortcut stayed");
     }
 }

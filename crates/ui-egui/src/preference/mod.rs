@@ -184,9 +184,7 @@ impl PreferencesDraft for PrefsDraft<'_> {
         let Some(draft) = self.app.ui.preferences.draft.clone() else { return Ok(()) };
         let ui = &mut self.app.ui;
         ui.prefs = draft.merged_prefs(&ui.prefs);
-        if draft.overrides != draft.base_overrides {
-            ui.shortcut_overrides = draft.overrides;
-        }
+        ui.shortcut_overrides = draft.merged_overrides(&ui.shortcut_overrides);
         crate::i18n::set_language(&ui.prefs.language);
         self.app.apply_prefs();
 
