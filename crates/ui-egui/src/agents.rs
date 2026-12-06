@@ -105,6 +105,19 @@ impl Agents {
         self
     }
 
+    /// Started with `--control`: that channel's client is not the person at the keyboard.
+    pub(crate) fn launched_with_control_flag(&self) -> bool {
+        self.link.is_none()
+    }
+
+    /// The AI Agents page as if the person had made these edits (`shown` as the page shows them).
+    #[cfg(test)]
+    pub(crate) fn stage_page(&mut self, shown: &AgentSettings) {
+        let mut draft = SettingsDraft::default();
+        let _ = draft.replace(&json!({ PAGE: shown }));
+        self.draft = Some(draft);
+    }
+
     /// `default` replaces the default agent folder (tests).
     pub fn with_default_folder(mut self, default: Option<PathBuf>) -> Self {
         self.default_folder = default;
@@ -338,7 +351,7 @@ mod tests {
         consent.connect_agents = true;
         let mut on = agents_with(dir, AgentSwitch::fixed(false, false), consent);
         on.sync(&ctx);
-        let port = on.status().port.expect("listening while Allow Agent Control is on");
+        let port = on.status().port.unwrap_or_else(|| panic!("not listening while Allow Agent Control is on: {:?}", on.status().problem));
         assert!(read_connection(dir).unwrap().is_some_and(|c| c.port == port), "the CLI finds the window through the connection file");
 
         on.set(AgentPrefs::default()).unwrap();

@@ -182,8 +182,10 @@ fn agents_page(_: &mut MaterialCraftApp, _: &mut Ui) {}
 
 /// Apply or OK: the agent settings saved where `materialcraft-cli mcp` reads them and applied to the agent link; false
 /// when they were not saved. Only the person changes them: while an agent drives the window (its clicks may have
-/// reached this button) nothing is saved. Either way the settings in use stay, the edits stay on the page and the
-/// window stays open, so the person can press it again; a toast says why.
+/// reached this button) nothing is saved, and a window started with `--control` (whose client may click it too) never
+/// changes Allow Agent Control, so no client grants itself agent access that outlives its run. Either way the settings
+/// in use stay, the edits stay on the page and the window stays open, so the person can press it again; a toast says
+/// why.
 #[cfg(not(target_arch = "wasm32"))]
 fn apply_agent_settings(app: &mut MaterialCraftApp) -> bool {
     let driven = app.agent_driven();
@@ -191,6 +193,11 @@ fn apply_agent_settings(app: &mut MaterialCraftApp) -> bool {
     let Some(next) = agents.edited() else { return true };
     if driven {
         let why = tr("an AI agent is using the window; press the button again once it has finished");
+        app.toast(format!("{}: {why}", tr("The AI agent settings were not saved")), true);
+        return false;
+    }
+    if agents.launched_with_control_flag() && next.connect_agents != agents.settings().connect_agents {
+        let why = tr("MaterialCraft was started with --control; start it normally to change Allow Agent Control");
         app.toast(format!("{}: {why}", tr("The AI agent settings were not saved")), true);
         return false;
     }
@@ -206,4 +213,56 @@ fn apply_agent_settings(app: &mut MaterialCraftApp) -> bool {
 #[cfg(target_arch = "wasm32")]
 fn apply_agent_settings(_: &mut MaterialCraftApp) -> bool {
     true
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use craft_automation::agents::{AgentSettings, AgentSwitch};
+    use materialcraft_automation::agents::{AgentPrefs, read_settings, write_settings};
+
+    fn app_with_agents(dir: &std::path::Path, control: bool) -> MaterialCraftApp {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        let save_dir = dir.to_path_buf();
+        let save: crate::agents::SaveFn = Box::new(move |settings| write_settings(&save_dir, settings));
+        let agents =
+            crate::agents::Agents::new(Some(dir.to_path_buf()), "MaterialCraft test".into(), AgentSwitch::fixed(false, false), AgentPrefs::default(), save);
+        app.agents = Some(if control { agents.launched_with_control(7) } else { agents });
+        app
+    }
+
+    /// Ticks Allow Agent Control on the AI Agents page and presses Apply.
+    fn tick_allow_and_apply(app: &mut MaterialCraftApp) -> bool {
+        let mut shown = AgentSettings::default();
+        shown.allow_agent_control = true;
+        app.agents.as_mut().unwrap().stage_page(&shown);
+        apply_agent_settings(app)
+    }
+
+    /// An agent can't grant itself access: Allow Agent Control ticked and applied by an agent's
+    /// request (or the input it queued), or by a `--control` client, is not saved and stays off; the
+    /// person's own Apply turns it on.
+    #[test]
+    fn only_the_person_turns_allow_agent_control_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+
+        let mut agent = app_with_agents(dir, false);
+        agent.agent_request = true;
+        assert!(!tick_allow_and_apply(&mut agent), "an agent's request saved its own consent");
+        agent.agent_request = false;
+        agent.agent_input = true;
+        assert!(!tick_allow_and_apply(&mut agent), "an agent's queued clicks saved its own consent");
+        assert!(!agent.agents.as_ref().unwrap().settings().connect_agents);
+
+        let mut control = app_with_agents(dir, true);
+        assert!(!tick_allow_and_apply(&mut control), "a --control client saved agent consent");
+        assert!(!control.agents.as_ref().unwrap().settings().connect_agents);
+        assert!(!read_settings(dir).connect_agents, "the consent reached the settings file");
+
+        let mut person = app_with_agents(dir, false);
+        assert!(tick_allow_and_apply(&mut person));
+        assert!(person.agents.as_ref().unwrap().settings().connect_agents);
+        assert!(read_settings(dir).connect_agents, "the person's choice is saved where the CLI reads it");
+    }
 }
