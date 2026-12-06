@@ -266,4 +266,47 @@ mod tests {
         settle(&mut harness);
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "a closed Explorer deletes nothing");
     }
+
+    /// Steps until the cook is idle; on a loaded machine a run can end before the cook does.
+    fn idle(harness: &mut egui_kittest::Harness<'_, MaterialCraftApp>) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while harness.state().cooker.busy() && std::time::Instant::now() < deadline {
+            harness.step();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        harness.run();
+    }
+
+    /// The sample package with a second graph, which is the open one, shown in a whole window; and the first graph's name.
+    fn two_graphs() -> (egui_kittest::Harness<'static, MaterialCraftApp>, String) {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        app.run("file.new", json!({"folder": "", "kind": "material", "name": "Second", "template": "empty"})).unwrap();
+        let first = app.session.pkg.graphs[0].name.clone();
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+        idle(&mut harness);
+        (harness, first)
+    }
+
+    /// Backspace removes no Explorer graph, with the list focused or the pointer over it; Delete still does.
+    #[test]
+    fn backspace_does_not_delete_an_explorer_graph() {
+        let (mut harness, first) = two_graphs();
+        let count = harness.state().session.pkg.graphs.len();
+        harness.get(row(&first)).click();
+        idle(&mut harness);
+        harness.key_press(egui::Key::Backspace);
+        idle(&mut harness);
+        assert_eq!(harness.state().session.pkg.graphs.len(), count, "Backspace with the list focused keeps the graph");
+        harness.get(row(&first)).hover();
+        idle(&mut harness);
+        harness.key_press(egui::Key::Backspace);
+        idle(&mut harness);
+        assert_eq!(harness.state().session.pkg.graphs.len(), count, "Backspace over the Explorer keeps the graph");
+        harness.key_press(egui::Key::Delete);
+        idle(&mut harness);
+        assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete removes it");
+    }
 }

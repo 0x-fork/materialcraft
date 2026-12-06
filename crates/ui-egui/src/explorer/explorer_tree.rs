@@ -256,6 +256,11 @@ fn takes_drops(target: &ExplorerTarget) -> bool {
 /// Shows the open packages as one tree list and reports what the user did.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
     let mut out = Output::default();
+    // The List reads Backspace as Delete too; only Delete removes an Explorer row, so Backspace is withdrawn before it.
+    let mut intents = craft_ui::runtime::keys::intents_of(ui.ctx(), Some(list_id()), false);
+    if intents.take_exact(&craft_ui::runtime::keys::Intent::delete(false, craft_behavior::Granularity::Unit)) {
+        craft_ui::runtime::keys::settle(ui.ctx(), Some(list_id()), &intents);
+    }
     let list = {
         let session = &app.session;
         let state = &app.ui.explorer;
