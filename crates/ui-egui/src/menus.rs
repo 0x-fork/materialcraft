@@ -239,7 +239,7 @@ pub(crate) fn enabled_with(app: &MaterialCraftApp, id: &str, params: &Value) -> 
     }
 
     if id == "ui.cook.cancel" {
-        return app.cooker.busy();
+        return app.cooker.running();
     }
 
     if id == "graph.cook" && app.cooker.suspended {

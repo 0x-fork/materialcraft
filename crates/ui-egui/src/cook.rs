@@ -78,6 +78,11 @@ impl Cooker {
         self.rx.is_some() || self.hold
     }
 
+    /// A cook worker is running: what Cancel rendering stops. The capture `hold` is not one.
+    pub fn running(&self) -> bool {
+        self.rx.is_some()
+    }
+
     /// Ask the running cook to stop between nodes
     fn stop(&self) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -93,7 +98,7 @@ pub(crate) fn preview_ready(app: &MaterialCraftApp) -> bool {
 
 /// Tools ▸ Cancel rendering: stop the running cook; the next edit cooks again
 pub fn cancel(app: &mut MaterialCraftApp) {
-    if !app.cooker.busy() {
+    if !app.cooker.running() {
         return;
     }
 
