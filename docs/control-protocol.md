@@ -39,7 +39,8 @@ it in your agent tool's MCP configuration as a stdio server the tool starts itse
 absolute path of the binary as the command. Two setups:
 
 **The open window.** In MaterialCraft turn on Edit › Preferences › AI Agents › Let AI agents use this window
-(off by default; Allow Agent Control below it must stay on, as it is by default), and register plain `mcp` (no arguments besides it):
+(off by default; Allow Agent Control below it must stay on, as it is by default; with the suite's
+`AI-MCP` flag, ArtCraft Launcher › Settings › AI agents instead), and register plain `mcp` (no arguments besides it):
 
 ```json
 { "mcpServers": { "materialcraft": { "command": "/path/to/materialcraft-cli", "args": ["mcp"] } } }
@@ -51,7 +52,8 @@ reads that file on every tool call, so the configuration holds no port and no to
 may start, quit or restart while the client stays connected. Files are opened and saved only in
 the agent folders ([Open-window sessions](#open-window-sessions)). Turning it off stops the server
 at once; the same entry then works without a window, with no file access (or the roots, when
-given).
+given). A session that started without a window (the setting off at its first tool call) stays
+without one until the MCP client restarts the server, also after the setting is turned on.
 
 **Without a window.** The arguments are
 `mcp --headless --automation-read-root <dir> --automation-write-root <dir>`, and both folders must

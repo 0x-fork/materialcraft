@@ -171,11 +171,12 @@ Then add it to your agent tool's MCP configuration; the tool starts the server i
 Use the absolute path of the installed binary (or of `target/release/materialcraft-cli` after
 `cargo build --release -p materialcraft-cli`). There are two setups:
 
-- **The open window:** in MaterialCraft, turn on **Edit ▸ Preferences ▸ AI Agents ▸ Let AI agents use this window**,
-  and register plain `mcp`. Agents then work in the window you have open, found by
+- **The open window:** in MaterialCraft, turn on **Edit ▸ Preferences ▸ AI Agents ▸ Let AI agents use this window**
+  (with the suite's AI-MCP flag, **ArtCraft Launcher ▸ Settings ▸ AI agents** instead), and register plain `mcp`. Agents then work in the window you have open, found by
   itself (no port or token to configure), and open and save files only in the agent folders
   (`Documents/ArtCraft/Agents/MaterialCraft` by default). While Let AI agents use this window is off, the
-  same entry works without a window.
+  same entry works without a window; a session that started that way stays without a window until
+  your agent tool restarts the server, also after you turn the setting on.
 
   ```json
   { "mcpServers": { "materialcraft": { "command": "/path/to/materialcraft-cli", "args": ["mcp"] } } }
