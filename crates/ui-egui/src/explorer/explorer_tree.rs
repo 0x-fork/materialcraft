@@ -336,7 +336,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 }
             }
             CollectionEvent::Delete(keys) => {
-                let deletion = keys.into_iter().find_map(|key| match &key {
+                // The open graph's highlight stands in for no picked row; only a picked row is deleted.
+                let deletion = keys.into_iter().filter(|key| state.selected.as_ref() == Some(key)).find_map(|key| match &key {
                     ExplorerTarget::Graph { .. } => Some((key, "graph.delete")),
                     ExplorerTarget::Folder { .. } if !key.is_resources_root() => Some((key, "folder.remove")),
                     _ => None,

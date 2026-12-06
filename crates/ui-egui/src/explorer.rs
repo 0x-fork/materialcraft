@@ -309,4 +309,17 @@ mod tests {
         idle(&mut harness);
         assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete removes it");
     }
+
+    /// With no row picked the open graph's row is highlighted, but Delete over the Explorer removes nothing.
+    #[test]
+    fn delete_needs_a_picked_explorer_row() {
+        let (mut harness, first) = two_graphs();
+        let count = harness.state().session.pkg.graphs.len();
+        assert_eq!(harness.state().ui.explorer.selected, None);
+        harness.get(row(&first)).hover();
+        idle(&mut harness);
+        harness.key_press(egui::Key::Delete);
+        idle(&mut harness);
+        assert_eq!(harness.state().session.pkg.graphs.len(), count, "the highlighted open graph stays");
+    }
 }
