@@ -138,7 +138,8 @@ fn library_tree_shows_every_category_and_adds_what_the_graph_takes() {
     harness.get(tree("Favorites")).click();
     settle(&mut harness, 3);
 
-    assert!(harness.query(tile("Blend")).is_some());
+    // The star badge's "Favorite" joins the tile's accessible name
+    assert!(harness.query_all(By::new().label_contains("Blend")).next().is_some());
     assert_eq!(harness.state().ui.library_favorites, ["node:blend"]);
 
     save(&mut harness, &directory, "library-favorites");
