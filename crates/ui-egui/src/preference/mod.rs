@@ -51,8 +51,8 @@ pub fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         app.ui.preferences.applied = Some(app.ui.prefs.clone());
     }
 
-    // The AI Agents page: on the desktop, with the suite's `AI-MCP` flag (MaterialCraft had no agent settings
-    // before the ArtCraft Launcher's switch, so without the flag there is nothing to set)
+    // The AI Agents page: on the desktop (with the suite's `AI-MCP` flag the launcher's view, without it Allow Agent
+    // Control and Control Port)
     if app.ui.preferences.page == PreferencesPage::Agents && !agents_page_shown(app) {
         app.ui.preferences.page = PreferencesPage::General;
     }
@@ -156,10 +156,10 @@ fn page_list(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
-/// Whether Preferences shows the AI Agents page: on the desktop with the suite's `AI-MCP` flag
+/// Whether Preferences shows the AI Agents page: on the desktop, wherever the window keeps agent settings
 #[cfg(not(target_arch = "wasm32"))]
 fn agents_page_shown(app: &MaterialCraftApp) -> bool {
-    app.agents.as_ref().is_some_and(crate::agents::Agents::mcp_flag)
+    app.agents.is_some()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -167,8 +167,9 @@ fn agents_page_shown(_: &MaterialCraftApp) -> bool {
     false
 }
 
-/// The AI Agents page: the shared page over the agent settings (the launcher's switch, the control port, the agent
-/// folders and what happens while MaterialCraft is closed)
+/// The AI Agents page: the shared page over the agent settings (with the suite's `AI-MCP` flag the launcher's switch,
+/// the control port, the agent folders and what happens while MaterialCraft is closed; without it Allow Agent Control
+/// and the control port)
 #[cfg(not(target_arch = "wasm32"))]
 fn agents_page(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(agents) = app.agents.as_mut() {
