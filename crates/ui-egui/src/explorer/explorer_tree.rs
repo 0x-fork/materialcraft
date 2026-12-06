@@ -53,6 +53,8 @@ struct Row {
 /// The rows of every open package, in display order; rebuilt each pass from the session.
 struct ExplorerRows {
     rows: Vec<Row>,
+    /// Each row's place in `rows`, so drawing a row finds it without a scan.
+    index: HashMap<ExplorerTarget, usize>,
     /// The `.sbs` path of each graph row, which a graph drag carries.
     graph_paths: Arc<HashMap<ExplorerTarget, String>>,
 }
@@ -108,11 +110,12 @@ impl ExplorerRows {
                 rows.append(&mut children);
             }
         }
-        ExplorerRows { rows, graph_paths: Arc::new(graph_paths) }
+        let index = rows.iter().enumerate().map(|(at, row)| (row.target.clone(), at)).collect();
+        ExplorerRows { rows, index, graph_paths: Arc::new(graph_paths) }
     }
 
     fn row(&self, key: &ExplorerTarget) -> ListRow<'static> {
-        let Some(row) = self.rows.iter().find(|row| row.target == *key) else { return ListRow::spacer() };
+        let Some(row) = self.index.get(key).and_then(|at| self.rows.get(*at)) else { return ListRow::spacer() };
         let line = ListRow::new(row.name.clone()).depth(row.depth).icon(IconSpec::svg(IconId::new(row.icon)));
         let line = if row.has_children { line.group(row.open) } else { line };
         let line = match &row.path {
@@ -268,7 +271,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
         // The shown selection is derived each pass: the picked row, else the open graph.
         let selected = state.selected.clone().or_else(|| {
             let open = ExplorerTarget::Graph { document: session.document_id, index: session.graph };
-            rows.rows.iter().any(|row| row.target == open).then_some(open)
+            rows.index.contains_key(&open).then_some(open)
         });
         let mut selection = selected.map_or_else(Selection::default, Selection::single);
         let paths = Arc::clone(&rows.graph_paths);
