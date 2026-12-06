@@ -167,6 +167,31 @@ mod tests {
         assert!(files.text(legacy).is_some(), "the old file is never removed");
     }
 
+    /// Guards the browser build's settings (review on #347): a browser resolves `Location::Auto` to memory, which saves
+    /// nothing, so the web app names a localStorage key prefix, imports eframe's `"ui"` item once and keeps what it saves.
+    #[test]
+    fn the_browser_options_keep_settings_and_import_the_old_ui_item() {
+        let options = crate::StartOptions::browser();
+        assert!(matches!(options.settings, Location::Dir(_)), "Auto and Memory keep nothing in a browser");
+        let files = Arc::new(MemoryFiles::new());
+        let legacy = options.legacy_settings.clone().unwrap();
+        craft_settings::SettingsFiles::write(&*files, &legacy, "(prefs:(brightness:light))").unwrap();
+        let open = || {
+            let legacy = options.legacy_settings.clone().into_iter().map(eframe_legacy).collect();
+            SettingsStore::<UiState>::open_with(OpenOptions::new(options.settings.clone()).files(files.clone()).legacy(legacy))
+        };
+
+        let (mut store, report) = open();
+        assert_eq!(report.source, Source::Legacy(legacy.clone()));
+        assert_ne!(store.get().prefs.appearance, UiState::default().prefs.appearance, "the old item imported");
+        store.update(|ui| ui.prefs.ui_scale = 1.25);
+        store.flush().unwrap();
+
+        let (reopened, report) = open();
+        assert_eq!(report.source, Source::File, "what the browser saved is read back");
+        assert_eq!(reopened.get().prefs.ui_scale, 1.25);
+    }
+
     #[test]
     fn an_old_brightness_value_reads_as_its_theme_and_an_unknown_one_as_the_default() {
         let parsed = |brightness: &str| parse_eframe(eframe_file(&format!("brightness:{brightness}")).as_bytes()).unwrap().0.prefs.appearance;

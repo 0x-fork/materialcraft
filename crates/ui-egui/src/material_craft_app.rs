@@ -31,6 +31,18 @@ impl Default for StartOptions {
     }
 }
 
+impl StartOptions {
+    /// The browser build's options: the settings live in localStorage under the `materialcraft/` key prefix, and
+    /// eframe's `"ui"` item is imported once. `Location::Auto` resolves to memory in a browser, which saves nothing.
+    pub fn browser() -> Self {
+        StartOptions {
+            settings: craft_settings::Location::Dir(std::path::PathBuf::from("materialcraft")),
+            legacy_settings: Some(std::path::PathBuf::from("ui")),
+            ..Default::default()
+        }
+    }
+}
+
 pub struct MaterialCraftApp {
     pub session: Session,
     pub ui: UiState,
