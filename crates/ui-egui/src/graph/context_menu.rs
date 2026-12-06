@@ -35,9 +35,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, graph: &craft_ui::gr
         selection.push(node);
         app.run("graph.select", json!({"ids": selection}));
     }
-    let screen = event_at.map(|(_, at)| at).or_else(|| request.map(|request| request.at)).unwrap_or(app.graph.view.min);
-    let point = crate::annotation::camera(app).to_doc(screen);
-    let at = Pos2::new(point.x as f32, point.y as f32);
+    // The graph point the right click landed on (`canvas_events::menu_at`), kept while the menu stays open: an empty
+    // canvas's menu has no request after its opening pass, and the rows built then would add at the canvas corner.
+    let at = app.graph.menu_at;
     let instance = target.is_some_and(|id| app.session.graph().ok().and_then(|graph| graph.node(id).ok()).is_some_and(|node| node.def == "graph_instance"));
     let rows = if instance { target.map_or_else(Vec::new, |node| super::instance_context_menu::rows(app, node, at)) } else { rows(app, target, at) };
     let menu = craft_ui::menu::Menu::context(crate::i18n::tr("Graph context menu"), &graph.collection.response);

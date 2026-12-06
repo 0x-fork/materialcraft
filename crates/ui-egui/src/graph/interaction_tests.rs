@@ -1164,3 +1164,68 @@ fn every_add_node_row_has_an_icon_the_set_draws() {
         assert!(icon_side_in(&frames, item) > 0.0, "{definition}: the {name} row {item:?} shows its icon");
     }
 }
+
+/// The graph positions of every node of the open editor (material graph, Function graph or FX-Map).
+fn node_positions(app: &MaterialCraftApp) -> Vec<[f32; 2]> {
+    // An open editor whose graph does not exist yet (a fresh processor's function) has no nodes.
+    if let Some(editor) = &app.function_editor {
+        return editor.current(app).map(|graph| graph.nodes.iter().map(|node| node.pos).collect()).unwrap_or_default();
+    }
+    if let Some(editor) = &app.pattern_editor {
+        return editor.current(app).map(|graph| graph.nodes.iter().map(|node| node.position).collect()).unwrap_or_default();
+    }
+    app.session.graph().map(|graph| graph.nodes.iter().map(|node| node.pos).collect()).unwrap_or_default()
+}
+
+/// Guards where a node added from the canvas menu lands (review on #347): at the graph point that was right-clicked,
+/// snapped to the grid, in the material graph, a Function graph and an FX-Map, for the Add node submenu's rows and
+/// the Add Dot node row.
+#[test]
+fn a_node_added_from_the_canvas_menu_lands_where_the_menu_was_opened() {
+    let mut failures = Vec::new();
+    for (definition, name) in [
+        (None, "Blur"),
+        (None, "Add Dot node"),
+        (Some("pixel_processor"), "Float2"),
+        (Some("pixel_processor"), "Add Dot node"),
+        (Some("fx_map"), "Switch"),
+        (Some("fx_map"), "Add Dot node"),
+    ] {
+        let mut frames = match definition {
+            Some(definition) => open_embedded(definition),
+            None => {
+                let mut frames = Frames::new(new_session());
+                frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]}));
+                frames.app.ui.frame_all = true;
+                frames.run(Vec::new(), Modifiers::NONE);
+                frames
+            }
+        };
+        let view = frames.app.graph.view;
+        let at = [view.center() + vec2(150.0, 110.0), view.left_bottom() + vec2(90.0, -90.0), view.right_top() + vec2(-90.0, 90.0)]
+            .into_iter()
+            .find(|at| !frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(16.0).contains(*at)))
+            .unwrap();
+        if name == "Add Dot node" {
+            right_click(&mut frames, at);
+        } else {
+            open_add_node(&mut frames, at);
+        }
+        let point = crate::annotation::camera(&frames.app).to_doc(at);
+        let expected = materialcraft_engine::graph_grid::snap_position([point.x as f32, point.y as f32], Some(frames.app.session.grid_size));
+        let before = node_positions(&frames.app);
+        let row = frames.rect_of(egui::accesskit::Role::MenuItem, name);
+        frames.click(row.center(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+        let after = node_positions(&frames.app);
+        match after.iter().find(|position| !before.contains(position)) {
+            Some(added) if after.len() == before.len() + 1 => {
+                if (added[0] - expected[0]).abs() > 1.0 || (added[1] - expected[1]).abs() > 1.0 {
+                    failures.push(format!("{definition:?} {name}: the node lands at {added:?}, the menu opened at {expected:?}"));
+                }
+            }
+            _ => failures.push(format!("{definition:?} {name}: the row added {} nodes, not one", after.len() as i64 - before.len() as i64)),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
