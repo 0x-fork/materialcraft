@@ -1,6 +1,6 @@
 //! Agents in the open window. While agents may use MaterialCraft (with the suite's `AI-MCP` flag the
-//! ArtCraft Launcher's switch, Settings › AI agents; without it Edit › Preferences › AI Agents › Allow
-//! Agent Control), the window serves its control channel on loopback for them, with a token kept
+//! ArtCraft Launcher's switch, Settings › AI agents; without it Edit › Preferences › AI Agents › Let
+//! AI agents use this window), the window serves its control channel on loopback for them, with a token kept
 //! in its settings folder, and publishes where in `agent-connection.json` beside it;
 //! `materialcraft-cli mcp` reads that file on every tool call. When the switch turns off, the server
 //! stops and the file goes, without a restart. The link, the switch and the AI Agents page are the
@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use craft_automation::ControlChannel;
-use craft_automation::agents::{AgentLink, AgentLinkStatus, AgentSettings, AgentSwitch, LinkProblem};
+use craft_automation::agents::{AgentLink, AgentLinkStatus, AgentSwitch, LinkProblem};
 use craft_control::agents::AgentFolders;
 use craft_ui::patterns::preferences::SettingsDraft;
 use craft_ui::runtime::windows::WindowHost;
@@ -31,6 +31,8 @@ pub type SaveFn = Box<dyn Fn(&AgentPrefs) -> Result<(), String>>;
 
 /// The key the AI Agents page keeps the agent settings under in its draft.
 const PAGE: &str = "agents";
+/// MaterialCraft's own consent in the draft and in `agents.json` ([`AgentPrefs::connect_agents`]).
+const CONSENT_KEY: &str = "connectAgents";
 
 /// What an agent request may do with files: open and save only below the agent folders.
 pub struct AgentScope {
@@ -112,7 +114,7 @@ impl Agents {
 
     /// The AI Agents page as if the person had made these edits (`shown` as the page shows them).
     #[cfg(test)]
-    pub(crate) fn stage_page(&mut self, shown: &AgentSettings) {
+    pub(crate) fn stage_page(&mut self, shown: &AgentPrefs) {
         let mut draft = SettingsDraft::default();
         let _ = draft.replace(&json!({ PAGE: shown }));
         self.draft = Some(draft);
@@ -140,7 +142,7 @@ impl Agents {
     }
 
     /// Whether agents may use MaterialCraft now: with the suite's `AI-MCP` flag the launcher's
-    /// switch, without it Allow Agent Control ([`AgentPrefs::connect_agents`]).
+    /// switch, without it Let AI agents use this window ([`AgentPrefs::connect_agents`]).
     pub fn allowed(&self) -> bool {
         self.switch.allows(self.settings.connect_agents)
     }
@@ -161,43 +163,42 @@ impl Agents {
     }
 
     /// The AI Agents page of Preferences over its working copy (made from the saved settings the
-    /// first time the page shows). With the suite's `AI-MCP` flag the shared page's launcher view;
-    /// without it Allow Agent Control and Control Port, Allow Agent Control being MaterialCraft's own
-    /// consent ([`AgentPrefs::connect_agents`]).
+    /// first time the page shows). With the suite's `AI-MCP` flag the shared page's launcher view.
+    /// Without it, first MaterialCraft's own consent, Let AI agents use this window
+    /// ([`AgentPrefs::connect_agents`]), then the shared page's Allow Agent Control (its own setting,
+    /// `allowAgentControl`, which refuses agents when off) and Control Port.
     pub(crate) fn page(&mut self, ui: &mut egui::Ui) {
+        use craft_ui::choice::Checkbox;
+        use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _};
+        use craft_ui::form::Field;
+
         let mcp_flag = self.mcp_flag();
         let status = self.link.as_ref().map_or(&self.launch, AgentLink::status);
         let settings = &self.settings;
         let draft = self.draft.get_or_insert_with(|| {
-            let mut shown = settings.agents.clone();
-            if !mcp_flag {
-                shown.allow_agent_control = settings.connect_agents;
-            }
             let mut draft = SettingsDraft::default();
-            if let Err(error) = draft.replace(&json!({ PAGE: shown })) {
+            if let Err(error) = draft.replace(&json!({ PAGE: settings })) {
                 log::warn!("the agent settings could not be shown: {error}");
             }
             draft
         });
+        if !mcp_flag {
+            let key = format!("{PAGE}.{CONSENT_KEY}");
+            let on = draft.get::<bool>(&key).unwrap_or(settings.connect_agents);
+            let mut next = None;
+            Field::new(crate::i18n::tr("Let AI agents use this window").to_string()).id_salt("connect").layout(FieldLayout::After).show(ui, |ui, _| {
+                next = Checkbox::new(Bind::given(on)).show(ui).events.landed().cloned();
+            });
+            if let Some(next) = next.filter(|next| *next != on) {
+                draft.set(&key, &next);
+            }
+        }
         craft_automation::ui::agents::AgentsPage::new(PAGE, draft, status).mcp_flag(mcp_flag).show(ui);
     }
 
     /// The settings the AI Agents page shows, when they differ from the saved ones.
     pub(crate) fn edited(&self) -> Option<AgentPrefs> {
-        let shown = self.draft.as_ref().and_then(|draft| draft.get::<AgentSettings>(PAGE))?;
-        Some(self.from_page(shown)).filter(|next| next != &self.settings)
-    }
-
-    /// The saved settings with the page's `shown` ones: without the flag the page's Allow Agent
-    /// Control is MaterialCraft's own consent, and the framework's setting keeps its saved value.
-    fn from_page(&self, mut shown: AgentSettings) -> AgentPrefs {
-        let mut next = self.settings.clone();
-        if !self.mcp_flag() {
-            next.connect_agents = shown.allow_agent_control;
-            shown.allow_agent_control = self.settings.agents.allow_agent_control;
-        }
-        next.agents = shown;
-        next
+        self.draft.as_ref().and_then(|draft| draft.get::<AgentPrefs>(PAGE)).filter(|next| next != &self.settings)
     }
 
     /// Preferences closed (or Cancel): the page's working copy goes, the next opening starts from
@@ -321,7 +322,7 @@ mod tests {
         assert!(!dir.join(CONNECTION_FILE).exists(), "and its connection file is gone");
     }
 
-    /// Without the suite's `AI-MCP` flag and with Allow Agent Control off (its default) MaterialCraft
+    /// Without the suite's `AI-MCP` flag and with Let AI agents use this window off (its default) MaterialCraft
     /// takes no agents this way. With `--control` the launch options manage the channel.
     #[test]
     fn without_the_flag_or_with_control_nothing_listens() {
@@ -338,11 +339,11 @@ mod tests {
         assert!(!dir.join(CONNECTION_FILE).exists());
     }
 
-    /// Without the suite's `AI-MCP` flag, Allow Agent Control turns the same agent link on: the
+    /// Without the suite's `AI-MCP` flag, Let AI agents use this window turns the same agent link on: the
     /// window listens and publishes its connection for plain `materialcraft-cli mcp`, whatever the
     /// launcher's switch says, and stops again when it is turned off.
     #[test]
-    fn without_the_flag_allow_agent_control_turns_the_link_on() {
+    fn without_the_flag_consent_turns_the_link_on() {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
         let ctx = egui::Context::default();
@@ -351,12 +352,12 @@ mod tests {
         consent.connect_agents = true;
         let mut on = agents_with(dir, AgentSwitch::fixed(false, false), consent);
         on.sync(&ctx);
-        let port = on.status().port.unwrap_or_else(|| panic!("not listening while Allow Agent Control is on: {:?}", on.status().problem));
+        let port = on.status().port.unwrap_or_else(|| panic!("not listening while Let AI agents use this window is on: {:?}", on.status().problem));
         assert!(read_connection(dir).unwrap().is_some_and(|c| c.port == port), "the CLI finds the window through the connection file");
 
         on.set(AgentPrefs::default()).unwrap();
         on.sync(&ctx);
-        assert_eq!(on.status().port, None, "stopped when Allow Agent Control turned off");
+        assert_eq!(on.status().port, None, "stopped when Let AI agents use this window turned off");
         assert!(!dir.join(CONNECTION_FILE).exists());
     }
 }

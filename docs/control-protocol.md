@@ -5,7 +5,7 @@
 Agents drive MaterialCraft three ways, all dispatching the same engine commands:
 
 1. **MCP** ([Set up MCP](#set-up-mcp)): plain `materialcraft-cli mcp` drives the open window
-   while Edit › Preferences › AI Agents › Allow Agent Control is on; `mcp --headless` is an
+   while Edit › Preferences › AI Agents › Let AI agents use this window is on; `mcp --headless` is an
    in-process session, files only below `--automation-read-root` / `--automation-write-root` (also
    spelled `--read-root` / `--write-root`; `serve` takes them too). Bridging to an app started with
    `--control` (`--bridge <port>`) is deprecated.
@@ -38,14 +38,14 @@ Install the CLI with `cargo install --path apps/materialcraft-cli --locked` (int
 it in your agent tool's MCP configuration as a stdio server the tool starts itself, with the
 absolute path of the binary as the command. Two setups:
 
-**The open window.** In MaterialCraft turn on Edit › Preferences › AI Agents › Allow Agent Control
-(off by default), and register plain `mcp` (no arguments besides it):
+**The open window.** In MaterialCraft turn on Edit › Preferences › AI Agents › Let AI agents use this window
+(off by default; Allow Agent Control below it must stay on, as it is by default), and register plain `mcp` (no arguments besides it):
 
 ```json
 { "mcpServers": { "materialcraft": { "command": "/path/to/materialcraft-cli", "args": ["mcp"] } } }
 ```
 
-While Allow Agent Control is on, the window serves agents on a loopback port with a token only
+While it is on, the window serves agents on a loopback port with a token only
 your user can read, and publishes where in `agent-connection.json` in its settings folder; the CLI
 reads that file on every tool call, so the configuration holds no port and no token, and the app
 may start, quit or restart while the client stays connected. Files are opened and saved only in
@@ -441,11 +441,11 @@ The named profiles choose their own file names and formats. Use `--format` and `
 
 ## Open-window sessions
 
-While Edit › Preferences › AI Agents › Allow Agent Control is on ([Set up MCP](#set-up-mcp)),
+While Edit › Preferences › AI Agents › Let AI agents use this window is on ([Set up MCP](#set-up-mcp)),
 plain `mcp` (without `--headless`) sends tool calls to the open window, whose files are confined
 to the agent folders (`Documents/ArtCraft/Agents/MaterialCraft`; the CLI's roots do not change them);
 `agent_folders` names them. Only the person changes these settings. With the suite's `AI-MCP` flag
-(not on for users) the ArtCraft Launcher's switch decides instead of Allow Agent Control, and the
+(not on for users) the ArtCraft Launcher's switch decides instead of Let AI agents use this window, and the
 page also sets the folders and what happens while MaterialCraft is closed. In the window:
 
 - The path tools (`package_open`, `package_save`, `bitmap_import`, `outputs_export`,

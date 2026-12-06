@@ -51,8 +51,8 @@ pub fn show(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         app.ui.preferences.applied = Some(app.ui.prefs.clone());
     }
 
-    // The AI Agents page: on the desktop (with the suite's `AI-MCP` flag the launcher's view, without it Allow Agent
-    // Control and Control Port)
+    // The AI Agents page: on the desktop (with the suite's `AI-MCP` flag the launcher's view, without it Let AI agents use this window,
+    // Allow Agent Control and Control Port)
     if app.ui.preferences.page == PreferencesPage::Agents && !agents_page_shown(app) {
         app.ui.preferences.page = PreferencesPage::General;
     }
@@ -168,8 +168,8 @@ fn agents_page_shown(_: &MaterialCraftApp) -> bool {
 }
 
 /// The AI Agents page: the shared page over the agent settings (with the suite's `AI-MCP` flag the launcher's switch,
-/// the control port, the agent folders and what happens while MaterialCraft is closed; without it Allow Agent Control
-/// and the control port)
+/// the control port, the agent folders and what happens while MaterialCraft is closed; without it Let AI agents use this window,
+/// Allow Agent Control and the control port)
 #[cfg(not(target_arch = "wasm32"))]
 fn agents_page(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(agents) = app.agents.as_mut() {
@@ -183,7 +183,7 @@ fn agents_page(_: &mut MaterialCraftApp, _: &mut Ui) {}
 /// Apply or OK: the agent settings saved where `materialcraft-cli mcp` reads them and applied to the agent link; false
 /// when they were not saved. Only the person changes them: while an agent drives the window (its clicks may have
 /// reached this button) nothing is saved, and a window started with `--control` (whose client may click it too) never
-/// changes Allow Agent Control, so no client grants itself agent access that outlives its run. Either way the settings
+/// changes Let AI agents use this window, so no client grants itself agent access that outlives its run. Either way the settings
 /// in use stay, the edits stay on the page and the window stays open, so the person can press it again; a toast says
 /// why.
 #[cfg(not(target_arch = "wasm32"))]
@@ -197,7 +197,7 @@ fn apply_agent_settings(app: &mut MaterialCraftApp) -> bool {
         return false;
     }
     if agents.launched_with_control_flag() && next.connect_agents != agents.settings().connect_agents {
-        let why = tr("MaterialCraft was started with --control; start it normally to change Allow Agent Control");
+        let why = tr("MaterialCraft was started with --control; start it normally to change Let AI agents use this window");
         app.toast(format!("{}: {why}", tr("The AI agent settings were not saved")), true);
         return false;
     }
@@ -218,7 +218,7 @@ fn apply_agent_settings(_: &mut MaterialCraftApp) -> bool {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use craft_automation::agents::{AgentSettings, AgentSwitch};
+    use craft_automation::agents::AgentSwitch;
     use materialcraft_automation::agents::{AgentPrefs, read_settings, write_settings};
 
     fn app_with_agents(dir: &std::path::Path, control: bool) -> MaterialCraftApp {
@@ -231,19 +231,19 @@ mod tests {
         app
     }
 
-    /// Ticks Allow Agent Control on the AI Agents page and presses Apply.
+    /// Ticks Let AI agents use this window on the AI Agents page and presses Apply.
     fn tick_allow_and_apply(app: &mut MaterialCraftApp) -> bool {
-        let mut shown = AgentSettings::default();
-        shown.allow_agent_control = true;
+        let mut shown = app.agents.as_ref().unwrap().settings().clone();
+        shown.connect_agents = true;
         app.agents.as_mut().unwrap().stage_page(&shown);
         apply_agent_settings(app)
     }
 
-    /// An agent can't grant itself access: Allow Agent Control ticked and applied by an agent's
+    /// An agent can't grant itself access: Let AI agents use this window ticked and applied by an agent's
     /// request (or the input it queued), or by a `--control` client, is not saved and stays off; the
     /// person's own Apply turns it on.
     #[test]
-    fn only_the_person_turns_allow_agent_control_on() {
+    fn only_the_person_gives_agents_the_window() {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
 

@@ -1,8 +1,8 @@
 //! Agents in the open window: MaterialCraft's side of the ArtCraft Launcher's switch.
 //!
 //! While agents may use MaterialCraft ([`allowed_now`]: with the suite's `AI-MCP` flag the
-//! launcher's *Settings › AI agents* switch, without it Edit › Preferences › AI Agents › Allow Agent
-//! Control), the desktop app serves agents on loopback and publishes where in its settings folder
+//! launcher's *Settings › AI agents* switch, without it Edit › Preferences › AI Agents › Let AI agents use this window),
+//! the desktop app serves agents on loopback and publishes where in its settings folder
 //! (`craft_automation::agents::AgentLink`, in `materialcraft-ui-egui`). Plain
 //! `materialcraft-cli mcp` reads that file before every tool call ([`crate::live`], over the shared
 //! `craft_control::agents::Live`), so an MCP client's configuration holds no port and no token, and
@@ -79,7 +79,7 @@ pub struct AgentPrefs {
     pub agents: AgentSettings,
     /// Without the suite's `AI-MCP` flag, agents may use the open window: it serves the agent link
     /// for plain `materialcraft-cli mcp`, and starts or stops it at once when this changes. Off by
-    /// default; Edit › Preferences › AI Agents shows it as Allow Agent Control. With the flag the
+    /// default; Edit › Preferences › AI Agents shows it as Let AI agents use this window. With the flag the
     /// ArtCraft Launcher's switch decides instead.
     pub connect_agents: bool,
 }
@@ -118,7 +118,7 @@ pub fn write_settings(dir: &Path, settings: &AgentPrefs) -> Result<(), String> {
 }
 
 /// Whether the person lets agents use MaterialCraft now, given its saved `prefs`: with the suite's
-/// `AI-MCP` flag the launcher's switch, without it Allow Agent Control ([`AgentPrefs::connect_agents`]).
+/// `AI-MCP` flag the launcher's switch, without it Let AI agents use this window ([`AgentPrefs::connect_agents`]).
 pub fn allowed_now(prefs: &AgentPrefs) -> bool {
     shared::agents_allowed(shared::mcp_flag(), shared::launcher_allows(LAUNCHER_APP_ID), prefs.connect_agents)
 }

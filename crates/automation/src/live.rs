@@ -1,6 +1,6 @@
 //! Plain `materialcraft-cli mcp`: tools go to the open MaterialCraft window while agents may use it
 //! ([`agents::allowed_now`]: with the suite's `AI-MCP` flag the ArtCraft Launcher's switch, without
-//! it Edit › Preferences › AI Agents › Allow Agent Control), found through the connection file
+//! it Edit › Preferences › AI Agents › Let AI agents use this window), found through the connection file
 //! the app publishes in its settings folder, and otherwise to a session without a window, as `mcp`
 //! always did (`--headless` forces that). The file is read again on every tool call, so the app may
 //! start, quit or move to another port while the MCP client stays connected; the client's

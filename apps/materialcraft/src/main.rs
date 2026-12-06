@@ -217,8 +217,8 @@ fn persistence_path() -> Option<std::path::PathBuf> {
 }
 
 /// Agents in the open window: while agents may use MaterialCraft (with the suite's `AI-MCP` flag the
-/// ArtCraft Launcher's switch, Settings › AI agents; without it Edit › Preferences › AI Agents › Allow
-/// Agent Control), the agent link serves the control channel for `materialcraft-cli mcp` and publishes
+/// ArtCraft Launcher's switch, Settings › AI agents; without it Edit › Preferences › AI Agents › Let AI agents use this window),
+/// the agent link serves the control channel for `materialcraft-cli mcp` and publishes
 /// `agent-connection.json` in the settings folder `dir` (`materialcraft_ui_egui::agents`), with the
 /// agent settings Edit › Preferences › AI Agents saves there. `--control` manages its own server for
 /// the whole run instead.
