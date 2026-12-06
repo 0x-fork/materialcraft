@@ -76,7 +76,16 @@ fn unapplied_function_json_is_not_shown_in_another_graph() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     let active = GraphTarget::active(&app.session);
     let other = GraphTarget { graph: active.graph + 1, ..active };
-    app.function_json = Some((other, NodeId(1), "p".into(), "typed in another graph".into()));
+    app.function_json.insert((other, NodeId(1), "p".into()), "typed in another graph".into());
+    let harness = function_card(app);
+
+    let field = harness.get_all(By::new().label("Function JSON")).find(|node| is_text_input(node.accesskit_node().role())).expect("the field");
+    let shown = field.accesskit_node().value().unwrap_or_default();
+    assert!(!shown.contains("typed in another graph"), "the card shows another graph's draft: {shown}");
+}
+
+/// The function card of parameter `p` of node 1 in the active graph, with its JSON section open.
+fn function_card(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
     let function = FunctionGraph::default();
     let mut harness = Harness::builder()
         .with_size(egui::vec2(320.0, 1200.0))
@@ -87,10 +96,27 @@ fn unapplied_function_json_is_not_shown_in_another_graph() {
     harness.run();
     harness.get_by_label("As JSON").click();
     harness.run();
+    harness
+}
 
-    let field = harness.get_all(By::new().label("Function JSON")).find(|node| is_text_input(node.accesskit_node().role())).expect("the field");
-    let shown = field.accesskit_node().value().unwrap_or_default();
-    assert!(!shown.contains("typed in another graph"), "the card shows another graph's draft: {shown}");
+#[test]
+fn editing_and_reverting_function_json_keeps_another_graphs_draft() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let active = GraphTarget::active(&app.session);
+    let other = (GraphTarget { graph: active.graph + 1, ..active }, NodeId(1), "p".to_string());
+    app.function_json.insert(other.clone(), "typed in another graph".into());
+    let mut harness = function_card(app);
+
+    type_into(&mut harness, "Function JSON", " ");
+    let mine = (active, NodeId(1), "p".to_string());
+    assert!(harness.state().function_json.contains_key(&mine), "the shown graph has its own draft");
+    assert_eq!(harness.state().function_json.get(&other).map(String::as_str), Some("typed in another graph"), "typing here keeps the other draft");
+
+    harness.get_by_label("Revert").click();
+    harness.run();
+    let drafts = &harness.state().function_json;
+    assert!(!drafts.contains_key(&mine), "Revert drops the shown draft");
+    assert_eq!(drafts.get(&other).map(String::as_str), Some("typed in another graph"), "Revert keeps the other graph's draft");
 }
 
 #[test]
