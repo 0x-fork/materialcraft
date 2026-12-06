@@ -247,6 +247,18 @@ fn function_link_swap_rejects_cycles_and_invalid_selections_atomically() {
     assert_eq!(session.history(), history);
 }
 
+/// Guards the grid snap size in Function graphs (review on #347): an add snaps to `graph.grid.size`.
+#[test]
+fn function_nodes_snap_to_the_grid_size() {
+    for kind in ["graph", "parameter", "dynamic", "pattern"] {
+        let (mut session, target) = function_session(kind);
+        execute(&mut session, "graph.grid.size", &json!({"size": 10})).unwrap();
+        let edit = json!({"target": target, "edit": {"action": "add", "operation": "const_float1", "at": [44, -46], "snap": true}});
+        let id = execute(&mut session, "graph.function.edit", &edit).unwrap()["id"].as_u64().unwrap() as u32;
+        assert_eq!(target.current(&session).unwrap().node(id).unwrap().pos, [40.0, -50.0], "{kind}");
+    }
+}
+
 #[test]
 fn creation_and_connections_use_the_same_rules_for_every_function_target() {
     for kind in ["graph", "parameter", "dynamic", "pattern"] {

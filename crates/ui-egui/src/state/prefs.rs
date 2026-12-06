@@ -18,6 +18,8 @@ pub struct Prefs {
     /// Show node thumbnails in the graph
     pub thumbnails: bool,
     pub snap_to_grid: bool,
+    /// The graph units snapping rounds to (`graph.grid.size`)
+    pub grid_size: u32,
     /// Library tiles: large icons or a list
     pub library_list: bool,
     /// Open the home screen when the app starts
@@ -65,6 +67,7 @@ impl Default for Prefs {
             library_cache: LibraryCachePrefs::default(),
             thumbnails: true,
             snap_to_grid: true,
+            grid_size: materialcraft_engine::graph_grid::GRID_SPACING,
             library_list: false,
             show_home: true,
             camera: CameraPrefs::default(),

@@ -124,6 +124,33 @@ fn snapping_is_explicit_in_engine_commands_and_preserves_saved_positions() {
     assert_eq!(loaded.pkg.graphs[0].nodes[0].pos, [19.0, -19.0]);
 }
 
+/// Guards the grid snap size (review on #347): `graph.grid.size` sets the spacing every snapping command rounds to,
+/// in the material graph and an FX-Map (`embedded_edit.rs` covers Function graphs), and refuses sizes outside 1..1024.
+#[test]
+fn the_grid_size_sets_what_snapping_rounds_to() {
+    let mut session = new_session();
+    assert_eq!(execute(&mut session, "graph.grid.size", &json!({})).unwrap(), json!({"size": 32}));
+    assert_eq!(execute(&mut session, "graph.grid.size", &json!({"size": 10})).unwrap(), json!({"size": 10}));
+    for size in [json!(0), json!(1025), json!(-4), json!(2.5), json!("16"), json!(null)] {
+        assert!(execute(&mut session, "graph.grid.size", &json!({"size": size})).is_err(), "{size} is refused");
+    }
+    assert_eq!(session.grid_size, 10);
+
+    let node =
+        NodeId(execute(&mut session, "graph.node.add", &json!({"def": "uniform", "at": [19, -14], "snapToGrid": true})).unwrap()["id"].as_u64().unwrap());
+    assert_eq!(session.graph().unwrap().node(node).unwrap().pos, [20.0, -10.0]);
+    execute(&mut session, "graph.node.move", &json!({"ids": [node.0], "by": [7, 7], "snapToGrid": true})).unwrap();
+    assert_eq!(session.graph().unwrap().node(node).unwrap().pos, [30.0, 0.0]);
+
+    let owner = add(&mut session, "fx_map");
+    let added =
+        execute(&mut session, "graph.pattern.edit", &json!({"id": owner.0, "edit": {"action": "add", "kind": "markov2", "at": [26, 34], "snap": true}}))
+            .unwrap();
+    let Value::PatternGraph(pattern) = &session.graph().unwrap().node(owner).unwrap().params["pattern"] else { panic!("missing pattern") };
+    let switch = pattern.nodes.iter().find(|node| Some(u64::from(node.id)) == added["id"].as_u64()).unwrap();
+    assert_eq!(switch.position, [30.0, 30.0]);
+}
+
 #[test]
 fn fx_map_starts_with_a_quadrant_and_grows_image_inputs_as_connected() {
     use materialcraft_engine::core::PatternNodeKind;

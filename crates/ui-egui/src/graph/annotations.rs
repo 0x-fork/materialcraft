@@ -79,7 +79,7 @@ pub(crate) fn layers(app: &MaterialCraftApp) -> AnnotationLayers {
             .iter()
             .find(|frame| frame.id == id)
             .and_then(|frame| target.capture_frame(&app.session, frame).ok())
-            .map(|contents| (contents, Vec2::from(snap_position([by.x, by.y], app.ui.prefs.snap_to_grid)))),
+            .map(|contents| (contents, Vec2::from(snap_position([by.x, by.y], app.session.snap_grid(app.ui.prefs.snap_to_grid))))),
         _ => None,
     };
     let offset = |key: AnnotationKey| {

@@ -20,7 +20,7 @@ pub fn run<G: EditableGraph>(
     clipboard: &mut Vec<G::Node>,
     command: &str,
     at: [f32; 2],
-    snap: bool,
+    snap: Option<u32>,
 ) -> Result<bool, String> {
     if read(graph, selection, clipboard, command) {
         return Ok(false);

@@ -72,7 +72,7 @@ fn placement_and_dragging_snap_by_default_and_can_be_disabled() {
         let from = frames.center(node);
         let zoom = frames.app.ui.graph_camera.zoom;
         drag(&mut frames, from, from + vec2(23.0, 7.0));
-        let expected = materialcraft_engine::graph_grid::snap_position([before[0] + 23.0 / zoom, before[1] + 7.0 / zoom], snapping);
+        let expected = materialcraft_engine::graph_grid::snap_position([before[0] + 23.0 / zoom, before[1] + 7.0 / zoom], snapping.then_some(32));
         let after = frames.app.session.graph().unwrap().node(node).unwrap().pos;
         assert!((after[0] - expected[0]).abs() < 0.001 && (after[1] - expected[1]).abs() < 0.001, "{after:?} != {expected:?}");
         menus::invoke(&mut frames.app, &frames.ctx, "ui.graph.snapToGrid");
@@ -810,8 +810,10 @@ fn review_library_drop_respects_grid_preference() {
         );
         frames.run(vec![Event::PointerMoved(position)], Modifiers::NONE);
         let graph_position = frames.app.ui.graph_camera.view(frames.app.graph.view).to_doc(position);
-        let expected =
-            materialcraft_engine::graph_grid::snap_position([graph_position.x as f32 - super::NODE_W * 0.5, graph_position.y as f32 - 20.0], snapping);
+        let expected = materialcraft_engine::graph_grid::snap_position(
+            [graph_position.x as f32 - super::NODE_W * 0.5, graph_position.y as f32 - 20.0],
+            snapping.then_some(32),
+        );
         let before = frames.app.session.graph().unwrap().nodes.len();
 
         frames.run(vec![Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);

@@ -111,7 +111,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
             if let Some(by) = moving
                 && editor.selection.contains(&node.id)
             {
-                pos = materialcraft_engine::graph_grid::translate(pos, by.into(), snap);
+                pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(snap));
             }
             let rect = kind.rect(pos);
             match &carried {

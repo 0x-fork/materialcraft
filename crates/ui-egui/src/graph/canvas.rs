@@ -116,7 +116,7 @@ fn node_list(app: &MaterialCraftApp, ctx: &egui::Context, layers: &AnnotationLay
         let kind = MaterialKind::new(app, ctx, node, ins, outs);
         let mut pos = node.pos;
         if let Some(by) = app.graph.node_move.filter(|by| by.length() > 0.5 && app.session.selection.contains(&node.id)) {
-            pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.ui.prefs.snap_to_grid);
+            pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(app.ui.prefs.snap_to_grid));
         }
         let mut rect = kind.rect(pos);
         if let Some((_, by)) = carried.filter(|(contents, _)| contents.nodes.contains(&node.id)) {

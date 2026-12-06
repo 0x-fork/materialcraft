@@ -106,7 +106,7 @@ fn frame_move(session: &mut Session, parameters: &J) -> Result<J> {
     let target = crate::AnnotationTarget::resolve(session, parameters)?;
     let id = u64p(parameters, "id").ok_or_else(|| bad("graph.frame.move", "`id` is required"))?;
     let offset = point(parameters, "by").ok_or_else(|| bad("graph.frame.move", "`by` is required"))?;
-    let offset = crate::graph_grid::snap_position(offset, boolp(parameters, "snapToGrid").unwrap_or(false));
+    let offset = crate::graph_grid::snap_position(offset, session.snap_grid(boolp(parameters, "snapToGrid").unwrap_or(false)));
     let items = target.items(session)?;
     let frame = items.frames.iter().find(|frame| frame.id == id).ok_or_else(|| bad("graph.frame.move", "frame does not exist"))?;
     let contents = target.capture_frame(session, frame)?;

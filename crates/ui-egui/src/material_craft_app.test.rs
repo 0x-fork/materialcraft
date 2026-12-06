@@ -5,6 +5,21 @@ mod lib_tests {
     use materialcraft_engine::sample_session;
     use serde_json::json;
 
+    /// Guards the grid snap size (review on #347): Preferences ▸ Graph's size reaches the engine, a node added with
+    /// snapping on rounds to it, and `graph.grid.size` from an agent writes the preference back.
+    #[test]
+    fn the_grid_size_preference_sets_what_nodes_snap_to() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.prefs.grid_size = 10;
+        app.apply_prefs();
+        assert_eq!(app.session.grid_size, 10);
+        let id = app.run("graph.node.add", json!({"def": "uniform", "at": [19, -14]})).unwrap()["id"].as_u64().unwrap();
+        let node = app.session.graph().unwrap().node(materialcraft_engine::core::NodeId(id)).unwrap();
+        assert_eq!(node.pos, [20.0, -10.0]);
+        app.run("graph.grid.size", json!({"size": 48})).unwrap();
+        assert_eq!(app.ui.prefs.grid_size, 48);
+    }
+
     /// Guards the Help menu's, Home's and About's links (review on #347): eframe is built without its `links` feature,
     /// so the desktop install hands URLs to the system's handler; the headless install leaves them in the output, so a
     /// test opens no browser.

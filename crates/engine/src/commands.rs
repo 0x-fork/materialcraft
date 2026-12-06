@@ -68,6 +68,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::edit_cmds::specs());
         v.extend(crate::document_history_commands::specs());
         v.extend(crate::library_cache_commands::specs());
+        v.extend(crate::graph_grid_commands::specs());
         v.extend(crate::embedded_edit_commands::specs());
         v.extend(crate::graph_cmds::specs());
         v.extend(crate::exposed_input_commands::specs());

@@ -53,7 +53,7 @@ impl FxMapKind {
 
     /// The `NODE_SIZE` square card or the 20 x 20 Dot at `pos`.
     pub(crate) fn rect(&self, pos: [f32; 2]) -> Rect {
-        let [x, y] = materialcraft_engine::graph_grid::snap_position(pos, false);
+        let [x, y] = materialcraft_engine::graph_grid::snap_position(pos, None);
         if self.kind == PatternNodeKind::Dot {
             Rect::from_center_size(pos2(x, y), Vec2::splat(DOT_SIZE))
         } else {

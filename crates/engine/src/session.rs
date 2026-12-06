@@ -84,6 +84,8 @@ pub struct Session {
     /// 3D view camera preferences (set with [`Session::set_camera_prefs`]).
     pub camera: CameraPrefs,
     pub history_prefs: crate::HistoryPrefs,
+    /// The graph units snapping rounds to (`graph.grid.size`); an app preference, not part of a package
+    pub grid_size: u32,
     pub library_cache_prefs: crate::LibraryCachePrefs,
     /// Requests handled by the UI without editing packages or their undo histories.
     pub library_cache_clear_epoch: u64,
@@ -184,6 +186,7 @@ impl Session {
             preview_size: Some(512),
             camera: CameraPrefs::default(),
             history_prefs: crate::HistoryPrefs::default(),
+            grid_size: crate::graph_grid::GRID_SPACING,
             library_cache_prefs: crate::LibraryCachePrefs::default(),
             library_cache_clear_epoch: 0,
             modified: false,

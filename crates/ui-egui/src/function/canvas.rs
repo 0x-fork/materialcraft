@@ -106,7 +106,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
             if let Some(by) = moving
                 && editor.selection.contains(&node.id)
             {
-                pos = materialcraft_engine::graph_grid::translate(pos, by.into(), snap);
+                pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(snap));
             }
             let rect = FunctionKind::rect(node, pos);
             match &carried {

@@ -330,6 +330,12 @@ impl MaterialCraftApp {
             let _ = materialcraft_engine::execute(&mut self.session, "session.history", &serde_json::json!(history));
         }
 
+        self.ui.prefs.grid_size =
+            self.ui.prefs.grid_size.clamp(materialcraft_engine::graph_grid::MIN_GRID_SIZE, materialcraft_engine::graph_grid::MAX_GRID_SIZE);
+        if self.session.grid_size != self.ui.prefs.grid_size {
+            let _ = materialcraft_engine::execute(&mut self.session, "graph.grid.size", &serde_json::json!({"size": self.ui.prefs.grid_size}));
+        }
+
         self.ui.recent.truncate(self.ui.prefs.recent_limit.clamp(1, crate::state::Prefs::MAX_RECENT));
         self.session.view_outputs_on_open = self.ui.prefs.view_outputs_on_open;
 
@@ -492,6 +498,7 @@ impl MaterialCraftApp {
             "view.3d.saveDefault" => prefs.default_view3d.clone_from(&self.session.default_view3d),
             "library.cache.configure" => prefs.library_cache = self.session.library_cache_prefs,
             "session.history" => prefs.history = self.session.history_prefs,
+            "graph.grid.size" => prefs.grid_size = self.session.grid_size,
             _ => {}
         }
     }

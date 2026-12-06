@@ -115,7 +115,7 @@ impl AnnotationTarget {
             return Ok(());
         }
 
-        let translate = |position: [f32; 2]| crate::graph_grid::snap_position([position[0] + offset[0], position[1] + offset[1]], false);
+        let translate = |position: [f32; 2]| crate::graph_grid::snap_position([position[0] + offset[0], position[1] + offset[1]], None);
         match self {
             Self::Function { target } => {
                 let mut graph = target.current(session)?.clone();
