@@ -758,6 +758,8 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                         crate::preferences::discard(app);
                     }
                     keys.apply(app);
+                    // The engine-backed preferences (preview size, history, grid, cache, camera) take effect now.
+                    app.apply_prefs();
                     ok(Value::Null)
                 }
                 Err(e) => err(format!("invalid UI state: {e}")),
@@ -1102,6 +1104,17 @@ mod tests {
         assert_ne!(fill(&mut app), cyan, "the copper accent reached the frame");
         handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"accent": "sepia"}}));
         assert_eq!(fill(&mut app), cyan, "an unknown accent shows the theme's own");
+    }
+
+    /// Guards `ui.set` on engine-backed preferences (review on #347): the engine takes the new preview size at once,
+    /// without a Preferences Apply.
+    #[test]
+    fn ui_set_applies_engine_backed_preferences() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let reply = handle(&mut app, &ctx, "ui.set", &json!({"prefs": {"previewSize": 1024}}));
+        assert_eq!(reply["ok"], json!(true), "{reply}");
+        assert_eq!(app.session.preview_size, Some(1024));
     }
 
     #[test]
