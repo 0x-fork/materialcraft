@@ -32,7 +32,7 @@ carry through subsequent saves.
 ## Set up MCP
 
 Install the CLI with `cargo install --path apps/materialcraft-cli --locked` (into
-`~/.cargo/bin`; `which materialcraft-cli`, or `where` on Windows, shows the path), or build it with
+`~/.cargo/bin`; `which materialcraft-cli`, or `where.exe` on Windows, shows the path), or build it with
 `cargo build --release -p materialcraft-cli` (`target/release/materialcraft-cli`). Then register
 it in your agent tool's MCP configuration as a stdio server the tool starts itself: the command is
 the absolute path of the binary, the arguments are

@@ -161,7 +161,7 @@ starts from a PBR template or one of the sample materials.
 ### Use it from AI agents (MCP)
 
 Install the CLI (into `~/.cargo/bin`; check the path with `which materialcraft-cli`, or
-`where materialcraft-cli` on Windows):
+`where.exe materialcraft-cli` on Windows):
 
 ```sh
 cargo install --path apps/materialcraft-cli --locked
