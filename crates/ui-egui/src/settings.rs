@@ -82,8 +82,10 @@ fn parse_eframe(bytes: &[u8]) -> Result<(UiState, Vec<SectionError>), String> {
         Some(None) => return Err(format!("no \"{EFRAME_KEY}\" entry")),
         None => text,
     };
-    let mut ui: UiState = ron::from_str(entry).map_err(|error| error.to_string())?;
-    let legacy: LegacyUi = ron::from_str(entry).map_err(|error| error.to_string())?;
+    // Optional fields added since the file was written (the 2D camera's) hold bare values there, not `Some(..)`.
+    let options = ron::Options::default().with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME);
+    let mut ui: UiState = options.from_str(entry).map_err(|error| error.to_string())?;
+    let legacy: LegacyUi = options.from_str(entry).map_err(|error| error.to_string())?;
     apply_legacy_prefs(&mut ui, legacy.prefs);
     Ok((ui, Vec::new()))
 }
@@ -203,5 +205,15 @@ mod tests {
         }
         assert_eq!(parsed("sepia"), parsed("mediumDark"), "an unknown level reads as the default");
         assert_eq!(parse_eframe(eframe_file("").as_bytes()).unwrap().0.prefs.appearance, parsed("mediumDark"), "a missing level too");
+    }
+
+    /// An eframe-era file holds the old 2D camera, `{zoom, offset, fit}` with bare values; it still imports.
+    #[test]
+    fn an_old_image_camera_does_not_stop_the_import() {
+        let ui = "(prefs:(brightness:light),imageCamera:(zoom:2.0,offset:(10.0,-4.0),fit:false))";
+        let map: HashMap<String, String> = [(EFRAME_KEY.to_owned(), ui.to_owned())].into();
+        let (imported, _) = parse_eframe(ron::to_string(&map).unwrap().as_bytes()).unwrap();
+        assert_eq!(imported.image_camera, crate::state::ImageCamera::default(), "the old offset has no meaning now");
+        assert_eq!(imported.prefs.appearance, parse_eframe(eframe_file("brightness:light").as_bytes()).unwrap().0.prefs.appearance);
     }
 }
