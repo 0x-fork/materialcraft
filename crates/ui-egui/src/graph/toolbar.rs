@@ -23,7 +23,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let actions = [
         ("graph.frame.add", annotation_frame(app, &selection)),
         ("graph.comment.add", json!({})),
-        ("graph.pin.add", json!({"at": {"x": center.x as f32, "y": center.y as f32}})),
+        ("graph.pin.add", json!({"at": [center.x as f32, center.y as f32]})),
     ];
 
     let mut frame_all = false;

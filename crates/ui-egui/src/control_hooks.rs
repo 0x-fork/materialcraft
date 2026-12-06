@@ -69,6 +69,14 @@ impl Pending {
             Pending::Hover(label) | Pending::OpenList(label) => label,
         }
     }
+
+    /// The control the input waits for: a list is the combo box of its name, not the row caption that shares it.
+    fn control(&self) -> Value {
+        match self {
+            Pending::Hover(label) => json!({"name": label}),
+            Pending::OpenList(label) => json!({"name": label, "role": "ComboBox"}),
+        }
+    }
 }
 
 /// What the hooks hold between frames: requests and records that live until a pass serves or reports them.
@@ -433,8 +441,26 @@ fn library_select(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) ->
     if !p.get("menu").and_then(Value::as_bool).unwrap_or(false) {
         return Ok(Some(Value::Null));
     }
-    input(ctx, "ui.click", json!({"control": {"name": label, "role": "ListItem"}, "button": "secondary"}))?;
+    let name = library_tile_name(ctx, &label)?;
+    input(ctx, "ui.click", json!({"control": {"name": name, "role": "ListItem"}, "button": "secondary"}))?;
     Ok(None)
+}
+
+/// The accessible name of the library entry `label`: a list row or a tile, whose name carries its badges after the
+/// label ("Blur, Favorite").
+fn library_tile_name(ctx: &egui::Context, label: &str) -> Result<String, String> {
+    let tree = WindowHost::of(ctx).access_tree(ViewportId::ROOT).ok_or(access::NO_TREE)?;
+    let badged = format!("{label}, ");
+    let mut found = tree.keys().into_iter().filter_map(|key| {
+        let node = access::describe(&tree, key);
+        let name = node["name"].as_str().filter(|name| *name == label || name.starts_with(&badged))?;
+        (node["role"] == "ListItem").then(|| name.to_owned())
+    });
+    match (found.next(), found.next()) {
+        (Some(name), None) => Ok(name),
+        (None, _) => Err(format!("{}: name `{label}` role `ListItem`", access::NO_CONTROL)),
+        (Some(_), Some(_)) => Err(format!("{}: name `{label}` role `ListItem`", access::AMBIGUOUS)),
+    }
 }
 
 fn open_function(app: &mut MaterialCraftApp, p: &Value) -> Answer {
@@ -493,11 +519,11 @@ fn drag_release(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> A
 /// the window host kept from the last settled pass, never the frame's input, so a frame's second pass changes
 /// nothing; it waits while queued input has not all run, since the tree before that is the one without the menu.
 pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    let Some(label) = app.hooks.pending.as_ref().map(|pending| pending.label().to_owned()) else { return };
+    let Some((label, control)) = app.hooks.pending.as_ref().map(|pending| (pending.label().to_owned(), pending.control())) else { return };
     if !WindowHost::of(ctx).injected_idle() {
         return;
     }
-    let found = rect_of(ctx, &json!({"name": label}));
+    let found = rect_of(ctx, &control);
     // `Target::rect` reports a missing tree or control through the framework's stable error constants.
     if let Err(error) = &found
         && (error.starts_with(access::NO_CONTROL) || error == access::NO_TREE)
@@ -508,7 +534,9 @@ pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let served = found.and_then(|rect| match pending {
         Pending::Hover(_) => input(ctx, "ui.move", json!({"x": rect.center().x, "y": rect.center().y})),
         Pending::OpenList(_) => {
-            input(ctx, "ui.focus", json!({"label": label}))?;
+            let tree = WindowHost::of(ctx).access_tree(ViewportId::ROOT).ok_or(access::NO_TREE)?;
+            let id = access::Target::from_params(&control)?.find(&tree)?.raw();
+            input(ctx, "ui.focus", json!({"id": id}))?;
             input(ctx, "ui.key", json!({"key": "Down", "alt": true}))
         }
     });
@@ -810,10 +838,9 @@ mod tests {
         assert!(!h.state().session.graph().expect("graph").exposed.iter().any(|input| input.id == "strength2"));
     }
 
-    /// `open: "group"` focuses the Group field by its label once the dialog has drawn; the field's row caption has the
-    /// same name, so the focus is refused as ambiguous and the list never opens.
+    /// `open: "group"` focuses the Group combo box once the dialog has drawn; the field's row caption has the same name,
+    /// so the hook names the combo box by its role.
     #[test]
-    #[ignore = "bug: ui.properties.expose {open: \"group\"} matches two `Group` controls"]
     fn expose_hook_opens_the_group_list() {
         let mut h = harness();
         let id = h.state_mut().run("graph.node.add", json!({"def": "blur"})).and_then(|added| added["id"].as_u64()).expect("a blur");
@@ -844,10 +871,8 @@ mod tests {
         assert!(h.state().ui.library_favorites.iter().any(|id| id == "node:blur"));
     }
 
-    /// A starred entry's tile is named with its badge ("Blur, Favorite"), so the hook's click by the bare label finds
-    /// no control and the menu of a favourite never opens.
+    /// A starred entry's tile is named with its badge ("Blur, Favorite"), which the hook's search takes in.
     #[test]
-    #[ignore = "bug: ui.library.select {menu: true} cannot find a favourite's tile"]
     fn library_select_hook_opens_a_favourite_entry_menu() {
         let mut h = harness();
         h.state_mut().ui.library_search = "blur".into();

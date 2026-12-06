@@ -1,4 +1,4 @@
-use super::{By, MaterialCraftApp, Queryable, UiState, harness, save, settle, vec2};
+use super::{By, MaterialCraftApp, NodeT, Queryable, UiState, harness, save, settle, vec2};
 
 /// Find a category by its accessible tree label.
 fn tree(label: &str) -> By<'_> {
@@ -139,7 +139,11 @@ fn library_tree_shows_every_category_and_adds_what_the_graph_takes() {
     settle(&mut harness, 3);
 
     // The star badge's "Favorite" joins the tile's accessible name
-    assert!(harness.query_all(By::new().label_contains("Blend")).next().is_some());
+    let role = egui::accesskit::Role::ListItem;
+    assert!(
+        harness.query_all(By::new().role(role).label_contains("Blend")).any(|tile| tile.accesskit_node().label().is_some_and(|name| name.starts_with("Blend"))),
+        "the favourite's tile is drawn"
+    );
     assert_eq!(harness.state().ui.library_favorites, ["node:blend"]);
 
     save(&mut harness, &directory, "library-favorites");

@@ -1,10 +1,8 @@
 //! Autosave of a modified package: the framework timer decides when a backup is due, and one Host job writes it.
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::MaterialCraftApp;
 
 /// The autosave schedule of the open package and the one backup write in flight.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct State {
     /// When a backup is due, from the document's revision and modified flag.
     timer: craft_platform::autosave::Autosave,
@@ -17,7 +15,6 @@ pub(crate) struct State {
 }
 
 /// How often a window with a backup in flight looks for its answer.
-#[cfg(not(target_arch = "wasm32"))]
 const JOB_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 impl Default for State {
@@ -35,7 +32,6 @@ impl State {
     /// When the next backup can be due, for `request_repaint_after`, so an idle window still saves; `None` while
     /// nothing waits to be saved. While a backup is in flight the timer has no deadline, so the window looks for the
     /// job's answer every [`JOB_POLL`]: a failed backup is reported and retried in an idle window too.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn deadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
         [self.timer.deadline(), self.job.as_ref().map(|_| now + JOB_POLL)].into_iter().flatten().min()
     }
@@ -44,7 +40,6 @@ impl State {
 /// Once per frame: finishes the backup whose job answered, then, every `prefs.autosave_minutes` (0 turns autosave
 /// off), writes a modified package's backup on one Host job. A slow disk never holds two package snapshots: while a
 /// backup is in flight the timer is not asked again. A failed backup's text goes to the status bar, not a toast.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn tick(app: &mut MaterialCraftApp, now: std::time::Instant) {
     let state = &mut app.autosave;
     if let Some((document, answer)) = &state.job {

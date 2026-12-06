@@ -7,7 +7,6 @@ use materialcraft_engine::nodes::ParameterDefinition;
 
 /// A pattern node's parameter as the material panel shows a node parameter: its caption over its control, italic with
 /// " *" while `unsaved`. The pattern, blending and filtering numbers pick from their named choices.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn show(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,

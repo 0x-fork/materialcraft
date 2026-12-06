@@ -60,7 +60,7 @@ pub(crate) enum Then {
         saved: Box<materialcraft_engine::core::Package>,
     },
     /// A download with no follow-up beyond its toast (the browser build's exports).
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(any(target_arch = "wasm32", test))]
     Download,
 }
 
@@ -92,7 +92,33 @@ pub(crate) fn ask(app: &mut MaterialCraftApp, request: PickRequest, then: Then) 
 /// Asks the host to write `bytes` where the user picks (a download in the browser), then does `then` with the answer.
 /// The same one-pick rule as [`ask`] applies.
 pub(crate) fn save(app: &mut MaterialCraftApp, request: PickRequest, bytes: Vec<u8>, then: Then) {
+    // A batch export hands over several downloads in one pass: the others wait for the one in flight
+    if pending(app) && is_export_download(&then) {
+        app.downloads.push_back((request, bytes));
+        return;
+    }
     start(app, then, |files| files.save(request, bytes));
+}
+
+/// Whether `then` is an export's download, which waits for its turn behind an open pick instead of being dropped.
+fn is_export_download(then: &Then) -> bool {
+    #[cfg(any(target_arch = "wasm32", test))]
+    return matches!(then, Then::Download);
+    #[cfg(not(any(target_arch = "wasm32", test)))]
+    return {
+        let _ = then;
+        false
+    };
+}
+
+/// Starts the next waiting export download once no pick is open.
+#[cfg(any(target_arch = "wasm32", test))]
+fn start_next_download(app: &mut MaterialCraftApp) {
+    if !pending(app)
+        && let Some((request, bytes)) = app.downloads.pop_front()
+    {
+        start(app, Then::Download, |files| files.save(request, bytes));
+    }
 }
 
 /// The one place a pick starts: the host's file service is read at each call, so a replaced host takes the next pick
@@ -161,6 +187,8 @@ pub(crate) fn poll(app: &mut MaterialCraftApp) {
     // A file dialog's answer is the person's pick, even when an agent's click opened the dialog
     let agent_input = std::mem::take(&mut app.agent_input);
     answer_picks(app);
+    #[cfg(any(target_arch = "wasm32", test))]
+    start_next_download(app);
     app.agent_input = agent_input;
 }
 
@@ -345,6 +373,7 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
         }
         then @ Then::DownloadPackage { .. } => downloaded(app, then),
         // The host wrote the bytes where the user picked
+        #[cfg(any(target_arch = "wasm32", test))]
         Then::Download => app.toast(format!("{} {picked}", tr("Saved")), false),
     }
 }

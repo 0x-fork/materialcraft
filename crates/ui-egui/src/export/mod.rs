@@ -447,11 +447,29 @@ impl PublishJobs {
         env: materialcraft_engine::core::EvaluationEnvironment,
     ) {
         self.queue.submit((), craft_host::queue::Priority::VISIBLE, move |_| {
-            let mut session = materialcraft_engine::Session::new(package);
-            session.environment = env;
-            materialcraft_engine::execute(&mut session, command, &params).map_err(|e| e.to_string())
+            reported(|| {
+                let mut session = materialcraft_engine::Session::new(package);
+                session.environment = env;
+                materialcraft_engine::execute(&mut session, command, &params).map_err(|e| e.to_string())
+            })
         });
     }
+
+    /// True while an export waits for a worker: one the host could not start is started by a later pass.
+    pub(crate) fn waiting(&self) -> bool {
+        self.queue.counts().queued > 0
+    }
+}
+
+/// How often a window with an export waiting for a worker asks the queue to start it again.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The outcome of `job`; a panic in it is an error to toast, as the queue would otherwise file no result and the
+/// export would vanish without a word.
+#[cfg(not(target_arch = "wasm32"))]
+fn reported(job: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).unwrap_or_else(|_| Err(tr("The material export stopped unexpectedly").to_string()))
 }
 
 /// Keep native and browser exports explicit about omitted shader connections.

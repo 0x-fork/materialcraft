@@ -66,13 +66,16 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 /// The fit cap in points per graph unit: Fit on Screen never magnifies a small graph past it.
 const FIT_CAP: f64 = 1.5;
 /// The graph units fitting leaves around the nodes.
-const FIT_PAD: f64 = 40.0;
+pub(super) const FIT_PAD: f64 = 40.0;
+
+/// The screen margin the framework leaves around the bounds Fit Layers frames, in points.
+const LAYERS_MARGIN: f64 = 20.0;
 
 /// How far above a frame its title reaches, in graph units: the fit keeps the title in view.
 const FRAME_TITLE: f32 = 32.0;
 
-/// The grid's major step in graph units and its minor lines per step (lines every 32 and 256 units).
-const GRID_STEP: f64 = 256.0;
+/// The minor lines per major step of the drawn grid: the minor lines lie on the snap grid (`graph.grid.size`), the major
+/// ones every `GRID_SUBDIVISIONS` of them.
 const GRID_SUBDIVISIONS: u32 = 8;
 
 /// The screen sizes node titles and footers stay between at any zoom, so a zoomed-out graph stays readable.
@@ -152,6 +155,21 @@ fn node_list(app: &MaterialCraftApp, ctx: &egui::Context, layers: &AnnotationLay
     Some(list)
 }
 
+/// The bounds Fit Layers frames for `layers`: with `FIT_PAD` graph units around them and no screen margin, as Fit on
+/// Screen frames the nodes. The framework keeps `LAYERS_MARGIN` points on every side of what it fits, so the padded
+/// bounds are narrowed by that margin's share of `room`, the canvas's size in points.
+pub(super) fn layers_frame(layers: DocRect, room: egui::Vec2) -> DocRect {
+    if layers.area() <= 0.0 {
+        return layers;
+    }
+    let padded = layers.inflate(FIT_PAD, FIT_PAD);
+    let share = |side: f32| {
+        let side = f64::from(side);
+        if side > 2.0 * LAYERS_MARGIN { (side - 2.0 * LAYERS_MARGIN) / side } else { 1.0 }
+    };
+    DocRect::from_center_size(padded.center(), (padded.width() * share(room.x), padded.height() * share(room.y)))
+}
+
 /// A rect in graph units as the canvas's document rect.
 fn doc_rect(rect: Rect) -> DocRect {
     DocRect::new(f64::from(rect.min.x), f64::from(rect.min.y), f64::from(rect.max.x), f64::from(rect.max.y))
@@ -199,7 +217,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // Fit Layers (F) shows the selected nodes, else the whole graph.
     let picked =
         list.ids.iter().zip(&list.positions).filter(|(id, _)| app.session.selection.contains(*id)).fold(Rect::NOTHING, |all, (_, rect)| all.union(*rect));
-    let layer_bounds = || Some(if picked.is_positive() { doc_rect(picked) } else { list.extent });
+    let room = given.rect.size();
+    let layer_bounds = || Some(layers_frame(if picked.is_positive() { doc_rect(picked) } else { list.extent }, room));
     let mut navigation = NavigationOptions::default();
     navigation.wheel = WheelScheme::Zoom;
     navigation.pinch_zooms = true;
@@ -207,6 +226,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
     let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
     let shown_key = super::shown_key(app, &ui.ctx().clone());
+
+    let grid_step = f64::from(app.session.grid_size) * f64::from(GRID_SUBDIVISIONS);
 
     let mut shown = None;
     // The editor is an instance of the graph scope around its canvas, as the 2D view is of its own: the graph keys
@@ -230,7 +251,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     .show(ui, |ui, body| {
                         let space = canvas_space(&body.env)?;
                         let _ = CanvasGrid::new(tr("Grid"))
-                            .spacing(DocVec::new(GRID_STEP, GRID_STEP))
+                            .spacing(DocVec::new(grid_step, grid_step))
                             .subdivisions(GRID_SUBDIVISIONS)
                             .color(grid_ink(ui))
                             .picture()

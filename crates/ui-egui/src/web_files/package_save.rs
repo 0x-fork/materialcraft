@@ -1,7 +1,12 @@
+#[cfg(any(target_arch = "wasm32", test))]
 use craft_ui::choice::{Radio, RadioGroup};
+#[cfg(any(target_arch = "wasm32", test))]
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+#[cfg(any(target_arch = "wasm32", test))]
 use craft_ui::layout_components::Stack;
+#[cfg(any(target_arch = "wasm32", test))]
 use craft_ui::patterns::form_dialogs::FormDialog;
+#[cfg(any(target_arch = "wasm32", test))]
 use craft_ui::text::TextField;
 
 use crate::MaterialCraftApp;
@@ -18,7 +23,7 @@ pub struct PackageSave {
 }
 
 /// What the Save package dialog edits: the file's name and whether it is a MaterialCraft Project
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Debug, Default, PartialEq)]
 struct SaveForm {
     name: String,
@@ -36,7 +41,7 @@ impl PackageSave {
         app.ui.windows.package_save = Some(Self { document: app.session.document_id, name: app.session.pkg.name.clone(), archive, copy, before_action: false });
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn save(app: &mut MaterialCraftApp) {
         if let Some(path) = app.session.path.clone() {
             Self::download(app, &path, false, false);
@@ -59,7 +64,7 @@ impl PackageSave {
         }
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         let Some(request) = &app.ui.windows.package_save else { return };
 
@@ -85,7 +90,7 @@ impl PackageSave {
         }
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(any(target_arch = "wasm32", test))]
     fn finish(app: &mut MaterialCraftApp, accept: bool) {
         let Some(request) = app.ui.windows.package_save.take() else { return };
 

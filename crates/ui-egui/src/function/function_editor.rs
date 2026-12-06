@@ -22,6 +22,9 @@ pub struct FunctionEditor {
     /// Whether the canvas menu is open, and the node it was opened on (`None` for the empty canvas).
     pub(super) menu_open: bool,
     pub(super) menu_node: Option<u32>,
+    /// The link whose menu is open: the framework reports the right click once, and the menu is drawn on every pass
+    /// until it closes.
+    pub(super) menu_wire: Option<WireRef>,
     pub(super) open_reference: Option<u32>,
     /// The live view of the canvas
     pub(crate) view: CanvasView,
@@ -52,6 +55,7 @@ impl FunctionEditor {
     pub(super) fn open_menu(&mut self, at: Pos2, node: Option<u32>) {
         self.menu_at = at;
         self.menu_node = node;
+        self.menu_wire = None;
         self.menu_open = true;
     }
 
@@ -81,6 +85,7 @@ impl FunctionEditor {
             menu_at: Pos2::ZERO,
             menu_open: false,
             menu_node: None,
+            menu_wire: None,
             open_reference: None,
             view: CanvasView::new(egui::Rect::NOTHING, craft_behavior::kurbo::Point::ZERO, 1.0),
             queued: vec![ViewRequest::Place(ViewCommands::FitOnScreen)],

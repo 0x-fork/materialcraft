@@ -29,13 +29,14 @@ fn previews_range() -> std::ops::RangeInclusive<i64> {
 
 pub(super) fn page(prefs: &Prefs) -> PageSpec<'_> {
     let rebuild = RowSpec::new(REBUILD, tr("Rebuild thumbnails"), RowKind::CustomRows).help(tr("Previews rebuild as they come into view."));
-    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-    let mut cache = vec![rebuild];
     #[cfg(not(target_arch = "wasm32"))]
-    cache.extend([
+    let cache = vec![
+        rebuild,
         RowSpec::new(DISK, tr("Disk limit (MiB, 0 = off)"), RowKind::int(i64::from(prefs.library_cache.disk_mib), disk_range())),
         RowSpec::new(PREVIEWS, tr("Maximum stored previews"), RowKind::int(i64::from(prefs.library_cache.max_previews), previews_range())),
-    ]);
+    ];
+    #[cfg(target_arch = "wasm32")]
+    let cache = vec![rebuild];
 
     let mut page = PageSpec::new(LIBRARY, tr(LIBRARY_TITLE), Vec::new());
     page.groups = vec![

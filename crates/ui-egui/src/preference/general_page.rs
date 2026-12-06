@@ -178,6 +178,7 @@ pub(super) fn reset(prefs: &mut Prefs, defaults: &Prefs) {
     prefs.language = defaults.language.clone();
     prefs.appearance.theme = defaults.appearance.theme.clone();
     prefs.appearance.mode = defaults.appearance.mode;
+    prefs.accent = defaults.accent;
     prefs.ui_scale = defaults.ui_scale;
     prefs.invert_zoom = defaults.invert_zoom;
     prefs.autosave_minutes = defaults.autosave_minutes;

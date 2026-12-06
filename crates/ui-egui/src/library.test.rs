@@ -296,6 +296,7 @@ mod panel {
         assert_eq!(h.state().ui.library_selected.as_deref(), Some("node:blur"));
         click(&mut h, egui::accesskit::Role::Button, "Add to Favorites");
         assert!(h.state().ui.library_favorites.iter().any(|id| id == "node:blur"));
+        assert!(h.query_all(By::new().label("Favorite")).next().is_some(), "the list view marks the favourite");
         let nodes = h.state().session.graph().expect("graph").nodes.len();
         h.get(By::new().role(egui::accesskit::Role::ListItem).label("Blur")).click_secondary();
         h.run_steps(3);

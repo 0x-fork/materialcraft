@@ -222,3 +222,11 @@ fn material_export_recovers_when_its_worker_cannot_start() {
     assert!(!app.material_export.busy(), "the next pass starts the queued export, so a later export is not refused forever");
     assert!(app.toasts.last().is_some_and(|toast| toast.error), "the export's outcome is reported");
 }
+
+/// A panic in a material export is reported as the export's error, which the next poll toasts.
+#[test]
+fn a_panicking_material_export_is_an_error() {
+    let error = reported(|| panic!("the export broke")).expect_err("a panic is an error");
+    assert!(!error.is_empty());
+    assert_eq!(reported(|| Ok(json!({"files": 1}))), Ok(json!({"files": 1})));
+}

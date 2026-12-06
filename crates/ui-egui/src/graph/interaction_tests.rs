@@ -712,6 +712,48 @@ fn function_links_swap_and_delete_without_editing_the_parent_graph() {
     }
 }
 
+/// Guards a Function link's menu (review on #347): it stays open past the pass of the right click, and has the rows a
+/// function graph runs, not the material graph's reroute row.
+#[test]
+fn a_function_links_menu_stays_open() {
+    use materialcraft_engine::{FunctionGraphTarget, core::FunctionGraph};
+
+    let mut session = materialcraft_engine::new_session();
+    materialcraft_engine::execute(&mut session, "file.new", &json!({"kind": "function"})).unwrap();
+    let mut graph = FunctionGraph::default();
+    let a = graph.add_constant(materialcraft_engine::core::Value::Float(1.0));
+    let b = graph.add_constant(materialcraft_engine::core::Value::Float(2.0));
+    let subtract = graph.add("sub", &[a, b], None);
+    graph.output = Some(subtract);
+    for (node, position) in graph.nodes.iter_mut().zip([[0.0, -150.0], [0.0, 150.0], [450.0, 0.0]]) {
+        node.pos = position;
+    }
+    materialcraft_engine::execute(&mut session, "graph.function.set", &json!({"target": FunctionGraphTarget::Graph, "function": graph})).unwrap();
+    let mut frames = Frames::new(session);
+    let curve = frames.app.graph.wires.iter().find(|(wire, _)| wire.0 == NodeId(u64::from(subtract)) && wire.1 == "0").unwrap().1;
+    right_click(&mut frames, Frames::wire_midpoint(&curve));
+    for pass in 0..3 {
+        assert!(has_menu_row(&frames, "Delete link"), "the link's menu is open on pass {pass}");
+        assert!(!has_menu_row(&frames, "Insert reroute dot"), "a function graph takes no reroute dot");
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+}
+
+/// Guards the toolbar's Add navigation pin (review on #347): the pin lands at the view's centre, not at the origin.
+#[test]
+fn the_toolbar_pin_lands_at_the_centre_of_the_view() {
+    let mut frames = Frames::new(new_session());
+    frames.app.ui.graph_camera = crate::state::GraphCamera { pan: [1000.0, 700.0], zoom: 1.0 };
+    frames.run(Vec::new(), Modifiers::NONE);
+    let center = crate::annotation::camera(&frames.app).center;
+    assert!(center.x > 500.0 && center.y > 500.0, "the view is away from the origin: {center:?}");
+    let button = frames.rect_of(egui::accesskit::Role::Button, "Add navigation pin");
+    frames.click(button.center(), Modifiers::NONE);
+    let pins = &frames.app.session.graph().unwrap().pins;
+    assert_eq!(pins.len(), 1, "the button adds a pin");
+    assert!((f64::from(pins[0].pos[0]) - center.x).abs() < 2.0 && (f64::from(pins[0].pos[1]) - center.y).abs() < 2.0, "{:?} against {center:?}", pins[0].pos);
+}
+
 #[test]
 fn wires_pulled_from_an_unconnected_input_connect_on_an_output() {
     let mut frames = Frames::new(new_session());
@@ -1045,6 +1087,23 @@ fn a_right_click_opens_the_menu_in_every_graph_type() {
             assert!(has_menu_row(&frames, "Add Comment"), "{definition}: a right click on a node opens the menu");
         }
     }
+}
+
+/// Guards the FX-Map menu's Frame all row (review on #347): it is enabled, as the command behind it is registered.
+#[test]
+fn the_fx_map_menu_can_frame_the_graph() {
+    let mut frames = open_embedded("fx_map");
+    let view = frames.app.graph.view;
+    right_click(&mut frames, view.center() + vec2(200.0, 150.0));
+    let tree = frames.access.as_ref().unwrap();
+    let row = tree
+        .keys()
+        .into_iter()
+        .find(|key| {
+            tree.role_of(*key) == Some(craft_ui::runtime::access::Role::Node(egui::accesskit::Role::MenuItem)) && tree.name_of(*key) == Some("Frame all")
+        })
+        .expect("the menu has a Frame all row");
+    assert!(!tree.is_disabled_key(row), "Frame all runs a registered command");
 }
 
 /// Guards the graph context menu's rows (review on #347): no Cut row, the pin rows right after Select all, and the Add

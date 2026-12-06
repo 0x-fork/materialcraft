@@ -110,12 +110,18 @@ fn numbers(ui: &mut Ui, value: &Value) -> EditEvents<Value> {
     events
 }
 
+/// Whether `number`, a stored `f32` widened to `f64`, is a whole number of hundredths: 0.1 is, though it is not exactly
+/// ten hundredths.
+pub(crate) fn in_hundredths(number: f64) -> bool {
+    ((number * 100.0).round() / 100.0) as f32 == number as f32
+}
+
 /// A number field named `caption`: a float shows up to 3 decimals and moves by hundredths; an integer shows whole
 /// numbers, steps by 1 and scrubs a tenth per point.
 fn number_field(ui: &mut Ui, caption: &'static str, number: f64, integer: bool) -> EditEvents<Option<f64>> {
     let field = NumberField::new(caption, Bind::given(Some(number))).sizing(Sizing::FillWidth);
     // At least two decimals and at most three ("0.00", "0.125"), as 0.4.1's fields showed.
-    let two = ((number * 100.0).round() - number * 100.0).abs() < 1e-9;
+    let two = in_hundredths(number);
     let field = if integer {
         field.scrub_step(0.1).fixed_decimals(0).commit_decimals(0)
     } else if two {

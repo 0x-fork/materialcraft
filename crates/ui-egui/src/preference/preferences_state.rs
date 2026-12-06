@@ -128,4 +128,17 @@ mod tests {
         assert_eq!(merged.get("node.add.blur"), None, "the user's reset applied");
         assert_eq!(merged.get("node.add.levels"), Some(&["F4".to_owned()][..]), "the command's shortcut stayed");
     }
+
+    /// The General page's Reset restores its Accent row too.
+    #[test]
+    fn general_reset_restores_the_accent_color() {
+        let defaults = Prefs::default();
+        let mut prefs = Prefs::default();
+        prefs.accent = crate::theme::Accent::Coral;
+        assert_ne!(prefs.accent, defaults.accent);
+
+        super::super::general_page::reset(&mut prefs, &defaults);
+
+        assert_eq!(prefs.accent, defaults.accent);
+    }
 }

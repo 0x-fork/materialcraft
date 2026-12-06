@@ -363,6 +363,32 @@ mod tests {
         assert!((track.center().y - number.center().y).abs() < 4.0, "the track and the number share a line: {track:?} {number:?}");
     }
 
+    /// A stored `f32` is a number of hundredths when it is the nearest `f32` to one, so 0.1 and 0.3 show two decimals as
+    /// 0.5 does, and a value with a third decimal does not.
+    #[test]
+    fn single_precision_values_count_in_hundredths() {
+        use crate::value_editor::in_hundredths;
+        for hundredths in [0.0_f32, 0.1, 0.3, 0.5, 0.75, 1.0, 12.34] {
+            assert!(in_hundredths(f64::from(hundredths)), "{hundredths}");
+        }
+        for other in [0.125_f32, 0.001, 0.333, 1.005] {
+            assert!(!in_hundredths(f64::from(other)), "{other}");
+        }
+    }
+
+    /// Guards the review's decimals (#347): a slider's number keeps the zeros of its step, as 0.4.1's did ("3.0", not "3").
+    #[test]
+    fn a_parameter_slider_shows_the_decimals_of_its_step() {
+        let mut harness = blur_harness();
+        harness.run();
+        let id = harness.state().session.graph().unwrap().nodes.last().map(|node| node.id).unwrap();
+        harness.state_mut().run("graph.node.param", json!({"id": id.0, "param": "intensity", "value": 3.0})).unwrap();
+        harness.run();
+        let number = harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Intensity")).next().expect("number");
+        let text = number.value().unwrap_or_default();
+        assert!(text.split_once('.').is_some_and(|(_, decimals)| !decimals.is_empty()), "the number shows its decimals: {text}");
+    }
+
     /// Guards the review's unsaved marks (#347): an edited parameter's caption and its section title end with " *"
     /// until the package is saved.
     #[test]

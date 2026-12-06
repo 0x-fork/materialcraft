@@ -14,7 +14,7 @@ use craft_ui::buttons::Button;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
 use craft_ui::display::Text;
-use craft_ui::form::{SliderField, SliderFieldLayout};
+use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::pickers::Select;
 use craft_ui::text::TextField;
 use egui::Ui;
@@ -117,6 +117,8 @@ pub(super) fn slider<'a>(label: &str, value: f64, range: std::ops::RangeInclusiv
     SliderField::new(label.to_owned(), Bind::given(value), range)
         .step(10f64.powi(-(decimals as i32)))
         .typed_decimals(decimals)
+        // Zeros included, as 0.4.1's sliders showed them ("0.750", not "0.75")
+        .field_decimals(FieldDecimals::Step)
         .layout(SliderFieldLayout::Inline)
 }
 
@@ -148,7 +150,6 @@ pub(super) fn param_row(
 }
 
 /// `param_row` with the edits handed to `out`: the FX-Map's node parameters share the material node's rows.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn param_row_with(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,

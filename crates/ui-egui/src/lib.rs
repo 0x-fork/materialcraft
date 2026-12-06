@@ -6,6 +6,7 @@ pub mod agents;
 mod annotation;
 mod app_icons;
 mod appearance;
+#[cfg(not(target_arch = "wasm32"))]
 mod autosave;
 #[cfg(test)]
 #[path = "../build_i18n_dir.rs"]

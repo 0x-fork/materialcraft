@@ -68,6 +68,8 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let Some(graph) = editor.current(app).cloned() else { return };
     let shown_key = crate::graph::shown_key(app, &ui.ctx().clone());
     let snap = app.ui.prefs.snap_to_grid;
+    // The drawn grid is the one nodes snap to
+    let step = f64::from(app.session.grid_size);
     let pixels_per_point = ui.ctx().pixels_per_point();
 
     // `NodeId(i)` is `ids[i]`: one vector names the nodes for the rects, the kinds, the selection and the menu.
@@ -204,7 +206,6 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                         }
                         let response = nodes.show_items(ui, &source, &mut |key, _| Node::new(*key, kinds[key.0 as usize]));
                         // In the picture slot, under the nodes.
-                        let step = f64::from(materialcraft_engine::graph_grid::GRID_SPACING);
                         let _ = CanvasGrid::new(crate::i18n::tr("Grid"))
                             .spacing(DocVec::new(step, step))
                             .color(crate::graph::canvas::grid_ink(ui))
@@ -277,14 +278,17 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     }
 
     for event in &response.wires {
-        let (wire, at) = match *event {
-            WireEvent::ContextMenu { wire, at, .. } => (wire, to_graph(&view, at)),
-            WireEvent::DoubleClicked { .. } => continue,
-            _ => continue,
-        };
-        if let Some(wire) = wire_of(wire) {
-            crate::graph::wire_actions::wire_menu(app, ui, &response.collection.response, wire, at);
+        if let WireEvent::ContextMenu { wire, at, .. } = *event
+            && let Some(wire) = wire_of(wire)
+        {
+            editor.menu_at = to_graph(&view, at);
+            editor.menu_open = false;
+            editor.menu_wire = Some(wire);
         }
+    }
+    // The press that opened the link's menu is reported once; the menu is drawn on every pass until it closes.
+    if let Some(wire) = editor.menu_wire.clone() {
+        crate::graph::wire_actions::wire_menu(app, ui, &response.collection.response, wire, editor.menu_at);
     }
 
     annotations::apply(app, &response.annotations);

@@ -91,7 +91,8 @@ impl CanvasTool for ViewTool<'_> {
 
     fn release(&mut self, pointer: &ToolPointer, _cx: &mut ToolContext<'_>) {
         let press = std::mem::take(&mut self.app.view3d.press);
-        if press.dragged {
+        // Only a primary click selects or resets; a secondary or middle one that did not move is not a click
+        if press.dragged || pointer.button != PointerButton::Primary {
             return;
         }
         if self.app.view3d.tool == Tool::Select || pointer.mods.shift {

@@ -100,30 +100,33 @@ pub(crate) fn swap_row(app: &MaterialCraftApp, target: Option<materialcraft_engi
     can_swap(app, &refs, target.as_ref()).then(|| Item::new(CommandRef::new("graph.wire.swap"), tr("Swap links")).into())
 }
 
-/// Shows the context menu for a link, with actions routed through the command board.
+/// Shows the context menu for a link, with actions routed through the command board. The selected links are the active
+/// editor's own, so the Delete row's label and count follow the graph the link is in.
 pub(crate) fn wire_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, opener: &egui::Response, wire: WireRef, at: Pos2) {
-    let selected = app.graph.selected_wire_refs();
+    let editor = EditorTarget::resolve(app);
+    let (selected, target) = match editor {
+        EditorTarget::Function => app.function_editor.as_ref().map_or_else(Default::default, |editor| {
+            (editor.selected_wire_refs(app), editor.command_target().map(materialcraft_engine::SelectionTarget::Function))
+        }),
+        EditorTarget::Pattern => app
+            .pattern_editor
+            .as_ref()
+            .map_or_else(Default::default, |editor| (editor.selected_wire_refs(app), Some(materialcraft_engine::SelectionTarget::Pattern(editor.node)))),
+        EditorTarget::Material => (app.graph.selected_wire_refs(), None),
+    };
     let count = selected.len();
     let wires = if count < 2 { vec![wire.clone()] } else { selected };
     let delete_label = if count >= 2 { tr("Delete selected links") } else { tr("Delete link") };
-    let mut rows = vec![
-        Item::new(CommandRef::with_params("graph.wire.insertDot", json!({"to": wire.0.0, "toPort": wire.1, "at": [at.x, at.y]})), tr("Insert reroute dot"))
-            .into(),
-    ];
-    if can_swap(app, &wires, None) {
+    let mut rows = Vec::new();
+    // Only the material graph takes a reroute dot; the other editors refuse `graph.*` commands they do not list.
+    if editor == EditorTarget::Material {
+        rows.push(
+            Item::new(CommandRef::with_params("graph.wire.insertDot", json!({"to": wire.0.0, "toPort": wire.1, "at": [at.x, at.y]})), tr("Insert reroute dot"))
+                .into(),
+        );
+    }
+    if can_swap(app, &wires, target.as_ref()) {
         rows.push(Item::new(CommandRef::new("graph.wire.swap"), tr("Swap links")).into());
-    } else if let Some(row) = match EditorTarget::resolve(app) {
-        EditorTarget::Function => app
-            .function_editor
-            .as_ref()
-            .and_then(|editor| editor.command_target())
-            .and_then(|target| swap_row(app, Some(materialcraft_engine::SelectionTarget::Function(target)))),
-        EditorTarget::Pattern => {
-            app.pattern_editor.as_ref().and_then(|editor| swap_row(app, Some(materialcraft_engine::SelectionTarget::Pattern(editor.node))))
-        }
-        EditorTarget::Material => None,
-    } {
-        rows.push(row);
     }
     rows.push(Item::new(CommandRef::new("graph.wire.delete"), delete_label).into());
     Menu::context(tr("Link"), opener).show(ui, |ui, _| {

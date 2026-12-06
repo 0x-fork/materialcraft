@@ -28,7 +28,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         ("Graph", "Node search (over the graph)", "Space / Tab"),
         ("Graph", "Frame all / the selection", "F"),
         ("Graph", "Zoom the graph and the views", "Wheel"),
-        ("Graph", "Pan the graph", "Middle drag / Alt+drag"),
+        ("Graph", "Pan the graph", "Middle drag"),
         ("Graph", "Show in the 2D view", "Double-click node"),
         ("Graph", "Disable selection", "Shift+D"),
         ("3D View", "Pan the camera", "Middle drag / Alt+drag (3D view)"),

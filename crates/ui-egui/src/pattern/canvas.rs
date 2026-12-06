@@ -69,10 +69,15 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
-    // A copy, so the kinds borrow the graph while the pass's events edit the session.
-    let Some(graph) = editor.current(app).cloned() else { return };
+    if editor.current(app).is_none() {
+        return;
+    }
     let shown_key = crate::graph::shown_key(app, &ui.ctx().clone());
+    // Borrowed until the nodes' rects, kinds and wires are built; the pass's events edit the session after that.
+    let Some(graph) = editor.current(app) else { return };
     let snap = app.ui.prefs.snap_to_grid;
+    // The drawn grid is the one nodes snap to
+    let step = f64::from(app.session.grid_size);
     let pixels_per_point = ui.ctx().pixels_per_point();
 
     // `NodeId(i)` is `ids[i]`: one vector names the nodes for the rects, the kinds, the selection and the wires.
@@ -83,7 +88,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     let keys: Vec<NodeId> = (0..ids.len()).map(|at| NodeId::new(at as u32)).collect();
 
     // A wire whose child slot was emptied leaves the selection.
-    let live: Vec<PatternWire> = wires(&graph);
+    let live: Vec<PatternWire> = wires(graph);
     let live_ids: Vec<u64> = live.iter().map(|wire| wire_id(&wire.wire)).collect();
     editor.selected_wires.items.retain(|id| live_ids.contains(id));
     let gone = |key: &Option<u64>| key.is_some_and(|key| !live_ids.contains(&key));
@@ -95,7 +100,6 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     if app.ui.frame_all {
         editor.queued.push(ViewRequest::Command(ViewCommands::FitOnScreen));
     }
-    app.ui.frame_all = false;
 
     let layers = annotations::layers(app);
     let (backdrops, notes, markers) = (layers.backdrops(), layers.notes(), layers.markers());
@@ -135,6 +139,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
         .iter()
         .map(|frame| Rect::from_min_size(pos2(frame.rect[0], frame.rect[1] - FRAME_TITLE), vec2(frame.rect[2], frame.rect[3] + FRAME_TITLE)));
     let all = rects.iter().copied().chain(frames).fold(Rect::NOTHING, Rect::union);
+    app.ui.frame_all = false;
     let extent = doc_rect(if all.is_positive() { all } else { Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0)) });
     let chosen = rects
         .iter()
@@ -197,7 +202,6 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                         }
                         let response = nodes.show_items(ui, &source, &mut |key, _| Node::new(*key, kind_refs[key.0 as usize]));
                         // In the picture slot, under the nodes.
-                        let step = f64::from(materialcraft_engine::graph_grid::GRID_SPACING);
                         let _ = CanvasGrid::new(tr("Grid"))
                             .spacing(DocVec::new(step, step))
                             .color(crate::graph::canvas::grid_ink(ui))

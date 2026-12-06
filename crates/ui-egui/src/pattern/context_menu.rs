@@ -59,6 +59,6 @@ fn rows(app: &MaterialCraftApp, editor: &PatternEditor) -> Vec<Node> {
         rows.push(row);
     }
     rows.push(Node::Separator);
-    rows.push(item("ui.graph.frameAll", json!({}), "Frame all"));
+    rows.push(item("ui.graph.frame", json!({}), "Frame all"));
     rows
 }

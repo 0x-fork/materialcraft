@@ -172,9 +172,11 @@ fn dispatch_agent(
     app.agent_request = true;
     let reply = dispatch(app, ctx, host, &method, &params);
     app.agent_request = false;
-    match &reply {
+    match reply {
         Reply::AfterInput => app.agent_input = true,
         Reply::Screenshot { .. } => request.reply = fitted_replies(request.reply.clone()),
+        // A view's capture is answered at once, at the view's own size
+        Reply::Done(answer) if method == "view.screenshot" => return Reply::Done(fit_capture(answer)),
         _ => {}
     }
     reply
@@ -210,7 +212,12 @@ fn fit_capture(mut answer: Value) -> Value {
                 result["width"] = json!(w);
                 result["height"] = json!(h);
             }
-            result["base64"] = json!(base64::engine::general_purpose::STANDARD.encode(png));
+            let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+            // `view.screenshot` also carries the same picture under its original `png` key
+            if result.get("png").is_some() {
+                result["png"] = json!(encoded);
+            }
+            result["base64"] = json!(encoded);
             answer
         }
         Err(e) => err(e),
@@ -1279,5 +1286,26 @@ mod tests {
         assert_eq!(reply["result"]["png"], reply["result"]["base64"], "the original `png` key stays for existing clients");
         let save = handle(&mut app, &ctx, "command.run", &json!({"id": "view.3d.saveRender"}));
         assert_eq!(save["ok"], json!(false), "saving needs a path: {save}");
+    }
+
+    /// An agent's `view.screenshot` is fitted to the side an agent's reply may have, both copies of the picture
+    /// (review on #347).
+    #[test]
+    fn an_agents_view_screenshot_is_downscaled() {
+        use materialcraft_automation::budgets::MAX_PNG_SIDE;
+
+        let ctx = egui::Context::default();
+        let host = WindowHost::of(&ctx);
+        let scope = crate::agents::AgentScope::new(craft_control::agents::AgentFolders::default(), None).unwrap();
+        let mut app = app();
+        let side = MAX_PNG_SIDE + 512;
+        app.view3d.shown = Some((side, 4, std::sync::Arc::new(vec![200; side as usize * 4 * 4])));
+        let (mut request, _answers) = craft_automation::ControlRequest::new("view.screenshot", json!({}));
+
+        let Reply::Done(answer) = dispatch_agent(&mut app, &ctx, &host, &mut request, &scope) else { panic!("the capture is answered at once") };
+
+        let result = &answer["result"];
+        assert!(result["width"].as_u64().is_some_and(|width| width <= u64::from(MAX_PNG_SIDE)), "{answer}");
+        assert_eq!(result["png"], result["base64"], "the original `png` key follows the fitted picture");
     }
 }

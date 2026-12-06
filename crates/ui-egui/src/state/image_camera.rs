@@ -54,9 +54,15 @@ impl ImageCamera {
     /// The camera with a finite centre and a zoom inside the 2D view's zoom range, in points per pixel (state set from
     /// outside can hold a zoom of 0 or NaN).
     pub fn sanitized(self) -> ImageCamera {
+        self.sanitized_for(Size::ZERO)
+    }
+
+    /// [`sanitized`](Self::sanitized) for an image of `image` pixels: the zoom may go below the lowest rung down to the
+    /// image's shorter side being 2 pixels, as the canvas allows a fit. With no image size the floor is the lowest rung.
+    pub fn sanitized_for(self, image: Size) -> ImageCamera {
         let center = self.center.map(|v| if v.is_finite() { v.clamp(-1.0e9, 1.0e9) } else { 0.0 });
-        // The scheme unscaled counts in points per pixel, the unit of `zoom`; with no image size its floor is the lowest rung.
-        let zoom = if self.zoom.is_finite() { crate::view2d::ZOOM_SCHEME.clamp(self.zoom, Size::ZERO) } else { 1.0 };
+        // The scheme unscaled counts in points per pixel, the unit of `zoom`.
+        let zoom = if self.zoom.is_finite() { crate::view2d::ZOOM_SCHEME.clamp(self.zoom, image) } else { 1.0 };
         ImageCamera { center, zoom, fit: self.fit }
     }
 }

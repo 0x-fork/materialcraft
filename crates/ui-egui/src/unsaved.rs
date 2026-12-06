@@ -81,8 +81,9 @@ pub fn guard(app: &mut MaterialCraftApp, action: Guarded) {
             let scope = if *reload { CloseScope::Revert } else { CloseScope::Close };
             (scope, if modified(app, *document) { vec![*document] } else { Vec::new() })
         }
-        Guarded::Menu { .. } | Guarded::Quit => (CloseScope::Quit, modified_documents(app)),
-        Guarded::OpenPath { .. } | Guarded::LoadBytes { .. } => (CloseScope::Close, modified_documents(app)),
+        Guarded::Quit => (CloseScope::Quit, modified_documents(app)),
+        // Close All asks the close question, not the quit one
+        Guarded::Menu { .. } | Guarded::OpenPath { .. } | Guarded::LoadBytes { .. } => (CloseScope::Close, modified_documents(app)),
     };
     let guard = CloseGuard::new(scope, documents);
     let step = guard.current().copied().map_or(GuardStep::Finished, GuardStep::Ask);

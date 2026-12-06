@@ -100,9 +100,12 @@ pub struct MaterialCraftApp {
     pub(crate) hooks: control_hooks::Hooks,
     /// The file picks in flight and what each does.
     pub(crate) picks: std::collections::HashMap<craft_host::PickId, crate::native_dialogs::Then>,
+    /// The export downloads waiting for the open pick to be answered, each with its bytes.
+    pub(crate) downloads: std::collections::VecDeque<(craft_host::PickRequest, Vec<u8>)>,
     /// The unsaved-changes prompt, while it is open.
     pub(crate) unsaved: Option<crate::unsaved::Pending>,
     /// Autosave of a modified package.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) autosave: crate::autosave::State,
     /// Background cooking of the open graph
     pub cooker: cook::Cooker,
@@ -297,7 +300,9 @@ impl MaterialCraftApp {
             fired: Vec::new(),
             hooks: Default::default(),
             picks: Default::default(),
+            downloads: Default::default(),
             unsaved: None,
+            #[cfg(not(target_arch = "wasm32"))]
             autosave: Default::default(),
             cooker: cook::Cooker::default(),
             thumbs: thumbs::Thumbs::default(),
@@ -667,7 +672,12 @@ impl MaterialCraftApp {
         control_hooks::step(self, ctx);
         crate::native_dialogs::poll(self);
         #[cfg(not(target_arch = "wasm32"))]
-        crate::export::poll(self);
+        {
+            crate::export::poll(self);
+            if self.material_export.waiting() {
+                ctx.request_repaint_after(crate::export::RETRY_AFTER);
+            }
+        }
 
         crate::edit_commit::step_pending_text(self);
         cook::drive(self, ctx);

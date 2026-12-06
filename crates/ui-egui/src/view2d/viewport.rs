@@ -165,13 +165,14 @@ fn release(app: &mut MaterialCraftApp) {
 /// The saved camera after the zoom lock's rule for a new image size: without the lock a manual zoom keeps the image as
 /// large on screen as the last one. The same size as last pass (a second pass of the frame among them) changes nothing.
 fn zoom_lock(app: &mut MaterialCraftApp, size: [u32; 2]) -> ImageCamera {
-    let camera = app.ui.image_camera.sanitized();
+    let image = Size::new(f64::from(size[0]), f64::from(size[1]));
+    let camera = app.ui.image_camera.sanitized_for(image);
     let Some(previous) = app.view2d.image_size.replace(size) else { return camera };
     if previous == size || app.session.view2d.maintain_zoom || camera.fit {
         return camera;
     }
     let longest_side = |size: [u32; 2]| f64::from(size[0].max(size[1]).max(1));
-    ImageCamera { zoom: camera.zoom * longest_side(previous) / longest_side(size), ..camera }.sanitized()
+    ImageCamera { zoom: camera.zoom * longest_side(previous) / longest_side(size), ..camera }.sanitized_for(image)
 }
 
 /// The revision of the picture: the cooked image and every setting that changes its texels.

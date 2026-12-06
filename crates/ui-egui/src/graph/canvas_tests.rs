@@ -163,3 +163,19 @@ fn a_fast_drag_of_joined_nodes_keeps_every_card_on_its_wires() {
     }
     on_cards(&frames, "after the drag");
 }
+
+/// Fit Layers frames the nodes as Fit on Screen does: the same graph units around them, and the same zoom.
+#[test]
+fn fit_layers_leaves_what_fit_on_screen_leaves() {
+    use craft_behavior::kurbo::Rect;
+
+    let layers = Rect::new(0.0, 0.0, 300.0, 100.0);
+    let room = vec2(800.0, 600.0);
+    let frame = super::canvas::layers_frame(layers, room);
+    assert_eq!(frame.center(), layers.center());
+    // The framework fits the frame inside the room less its fixed margin on each side
+    let zoom_of_frame = (f64::from(room.x) - 40.0) / frame.width();
+    let zoom_of_padded = f64::from(room.x) / (layers.width() + 2.0 * super::canvas::FIT_PAD);
+    assert!((zoom_of_frame - zoom_of_padded).abs() < 1e-9, "{zoom_of_frame} against {zoom_of_padded}");
+    assert!(frame.width() > layers.width(), "the frame has room around the nodes");
+}

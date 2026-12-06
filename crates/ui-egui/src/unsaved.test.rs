@@ -97,3 +97,14 @@ fn closing_one_package_only_prompts_for_that_packages_edits() {
     assert_eq!(app.session.document_id, third);
     assert_eq!(app.session.open_packages().len(), 1);
 }
+
+/// Close All asks to close, not to quit (review on #347): the prompt's words follow the scope.
+#[test]
+fn close_all_asks_the_close_question() {
+    for (action, scope) in [(Guarded::Menu { id: "ui.closeAll".into() }, craft_quit::CloseScope::Close), (Guarded::Quit, craft_quit::CloseScope::Quit)] {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.modified = true;
+        guard(&mut app, action);
+        assert_eq!(app.unsaved.as_ref().map(|pending| pending.guard.scope()), Some(scope));
+    }
+}
