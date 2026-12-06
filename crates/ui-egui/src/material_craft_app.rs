@@ -122,8 +122,8 @@ pub struct MaterialCraftApp {
     pub(crate) size_links: std::collections::HashMap<(usize, materialcraft_engine::core::NodeId), bool>,
     /// The name typed for a new preset
     pub(crate) preset_name: String,
-    /// The node, the parameter and the Function JSON text being edited
-    pub(crate) function_json: Option<(materialcraft_engine::core::NodeId, String, String)>,
+    /// The graph, the node, the parameter and the Function JSON text being edited
+    pub(crate) function_json: Option<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId, String, String)>,
     /// Attribute text typed and not committed yet
     pub(crate) pending_text: Option<crate::edit_commit::PendingText>,
     /// The Levels editor's histograms, per cook result and output port

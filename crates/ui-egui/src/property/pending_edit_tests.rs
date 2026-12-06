@@ -1,11 +1,13 @@
 //! Typed text in the Properties panel reaches the target it was typed for (review on #347): attribute text is
-//! committed when its inspector goes away or the window closes.
+//! committed when its inspector goes away or the window closes, and a function's unapplied JSON stays with its graph.
 
 use crate::{MaterialCraftApp, UiState};
 use craft_ui::shell::embed::CloseDecision;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT as _, Queryable};
+use materialcraft_engine::GraphTarget;
+use materialcraft_engine::core::{FunctionGraph, NodeId};
 use serde_json::json;
 
 /// The Properties panel, run as a frame runs it: the per-frame step, then the panel.
@@ -61,4 +63,26 @@ fn closing_the_window_commits_a_typed_label_and_asks_to_save() {
     let app = harness.state_mut();
     assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Hold, "the typed label makes the package modified");
     assert_eq!(app.session.graph().unwrap().attributes.label, "Typed");
+}
+
+#[test]
+fn unapplied_function_json_is_not_shown_in_another_graph() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let active = GraphTarget::active(&app.session);
+    let other = GraphTarget { graph: active.graph + 1, ..active };
+    app.function_json = Some((other, NodeId(1), "p".into(), "typed in another graph".into()));
+    let function = FunctionGraph::default();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 1200.0))
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+        })
+        .build_ui_state(move |ui, app: &mut MaterialCraftApp| super::function_card::show(app, ui, NodeId(1), "p", &function), app);
+    harness.run();
+    harness.get_by_label("As JSON").click();
+    harness.run();
+
+    let field = harness.get_all(By::new().label("Function JSON")).find(|node| node.accesskit_node().role() == Role::TextInput).expect("the field");
+    let shown = field.accesskit_node().value().unwrap_or_default();
+    assert!(!shown.contains("typed in another graph"), "the card shows another graph's draft: {shown}");
 }

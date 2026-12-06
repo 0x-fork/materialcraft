@@ -15,21 +15,22 @@ use serde_json::json;
 
 /// The function parameter `param` of `node`: a button opening its function graph editor, the node count, and a
 /// section holding the function as JSON with Apply and Revert. The text under edit lives in `app.function_json`
-/// until it is applied or reverted, and belongs to one node and parameter.
+/// until it is applied or reverted, and belongs to one graph, node and parameter.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, param: &str, function: &FunctionGraph) {
     if Button::new(tr("Edit function graph...")).icon(IconId::new("flow-arrow")).variant(Variant::PRIMARY).show(ui).clicked() {
         crate::graph::subgraph_navigation::open_function(app, node, crate::function::FunctionTarget::Parameter(param.to_string()));
     }
     Text::new(format!("{} {}", function.nodes.len(), tr("function nodes"))).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     super::section_closed(ui, "function-json", tr("As JSON"), |ui| {
+        let graph = materialcraft_engine::GraphTarget::active(&app.session);
         let shown = match &app.function_json {
-            Some((owner, owner_param, text)) if *owner == node && owner_param == param => text.clone(),
+            Some((owner_graph, owner, owner_param, text)) if *owner_graph == graph && *owner == node && owner_param == param => text.clone(),
             _ => serde_json::to_string_pretty(function).unwrap_or_default(),
         };
         let mut text = shown.clone();
         TextField::new(tr("Function JSON"), Bind::bound(&mut text)).lines(8).mono().show(ui);
         if text != shown {
-            app.function_json = Some((node, param.to_owned(), text.clone()));
+            app.function_json = Some((graph, node, param.to_owned(), text.clone()));
         }
         let (mut apply, mut revert) = (false, false);
         Row::new().show(ui, |ui, _| {
