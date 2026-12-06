@@ -378,3 +378,26 @@ fn review_hidden_explorer_ignores_delete() {
 
     assert_eq!(harness.state().session.pkg.graphs.len(), graphs);
 }
+
+/// Guards the Help menu's and Home's links (review on #347): each link row asks the platform to open its page.
+#[test]
+fn every_help_link_row_asks_to_open_its_page() {
+    let mut harness = harness_of(sample_app());
+    for (id, url) in crate::help_links::HELP_LINKS {
+        assert!(board_enabled(&harness, id), "{id} is enabled");
+        let ctx = harness.ctx.clone();
+        invoke(harness.state_mut(), &ctx, id);
+        harness.step();
+        let opened: Vec<_> = harness
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened, vec![url.to_string()], "{id}");
+    }
+}

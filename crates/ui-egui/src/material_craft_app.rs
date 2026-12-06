@@ -142,7 +142,7 @@ impl MaterialCraftApp {
     /// Installs the framework runtime on `ctx`: the app's root environment, fonts and window frame. Returns the
     /// installed font stack.
     pub fn install_runtime(ctx: &egui::Context, frame: Option<craft_window::policy::Decision>) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
-        Self::install_runtime_with_system(ctx, frame, Arc::new(craft_window::system::SystemWindows))
+        Self::install_runtime_with_system(ctx, frame, Arc::new(craft_window::system::SystemWindows), true)
     }
 
     /// Installs the same app runtime for an offscreen context, without polling the desktop pointer or physical
@@ -152,24 +152,38 @@ impl MaterialCraftApp {
         ctx: &egui::Context,
         frame: Option<craft_window::policy::Decision>,
     ) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
-        Self::install_runtime_with_system(ctx, frame, Arc::new(craft_window::system::NoWindows))
+        Self::install_runtime_with_system(ctx, frame, Arc::new(craft_window::system::NoWindows), false)
     }
 
     fn install_runtime_with_system(
         ctx: &egui::Context,
         frame: Option<craft_window::policy::Decision>,
         system: Arc<dyn craft_window::system::WindowSystem>,
+        links: bool,
     ) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
+        craft_ui::install(ctx, Self::install_spec(frame, system, links))?;
+        let fonts = appearance::ui_font_stack();
+        fonts.install(ctx);
+        Ok(fonts)
+    }
+
+    /// The runtime's install spec. With `links`, a native build opens the URLs a pass asks for (the Help menu, Home,
+    /// About) with the system's handler: eframe is built without its `links` feature, so nothing else opens them. A
+    /// headless install leaves them in the pass output, where a test reads them and no browser starts.
+    fn install_spec(frame: Option<craft_window::policy::Decision>, system: Arc<dyn craft_window::system::WindowSystem>, links: bool) -> craft_ui::InstallSpec {
         let shell = craft_host::target::ShellInfo::default().backend(craft_host::target::Backend::from_env());
         // Runtime defaults are the production wheel modifiers and eframe clipboard; repeats are set in root_env.
         let mut spec = craft_ui::InstallSpec::new(shell, system).app_id(crate::os_window::app_id());
         if let Some(decision) = frame {
             spec = spec.frame(decision);
         }
-        craft_ui::install(ctx, spec)?;
-        let fonts = appearance::ui_font_stack();
-        fonts.install(ctx);
-        Ok(fonts)
+        #[cfg(not(target_arch = "wasm32"))]
+        if links {
+            spec = spec.open_links(craft_platform::open::open_external);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = links;
+        spec
     }
 
     /// The app in an eframe window: installs the runtime with `options.frame`, keeps the decision, and opens the

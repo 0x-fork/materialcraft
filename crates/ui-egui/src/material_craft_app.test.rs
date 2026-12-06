@@ -5,6 +5,17 @@ mod lib_tests {
     use materialcraft_engine::sample_session;
     use serde_json::json;
 
+    /// Guards the Help menu's, Home's and About's links (review on #347): eframe is built without its `links` feature,
+    /// so the desktop install hands URLs to the system's handler; the headless install leaves them in the output, so a
+    /// test opens no browser.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_desktop_runtime_opens_links_and_the_headless_one_does_not() {
+        let system = || std::sync::Arc::new(craft_window::system::NoWindows);
+        assert!(MaterialCraftApp::install_spec(None, system(), true).links.is_some(), "the desktop install opens links");
+        assert!(MaterialCraftApp::install_spec(None, system(), false).links.is_none(), "a headless install opens none");
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn autosave_leaves_one_snapshot_worker_in_flight() {
