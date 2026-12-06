@@ -102,7 +102,7 @@ fn cut(s: &mut Session, p: &J) -> Result<J> {
 }
 
 /// Insert copied nodes and their wires with fresh ids
-fn insert_clip(s: &mut Session, clip: &Clip, at: Option<[f32; 2]>, offset: [f32; 2], outer: &[Connection], snap: bool) -> Result<Vec<NodeId>> {
+fn insert_clip(s: &mut Session, clip: &Clip, at: Option<[f32; 2]>, offset: [f32; 2], outer: &[Connection], snap: Option<u32>) -> Result<Vec<NodeId>> {
     let g = s.graph_mut()?;
     let min = clip.nodes.iter().fold([f32::MAX, f32::MAX], |m, n| [m[0].min(n.pos[0]), m[1].min(n.pos[1])]);
     let shift = match at {
@@ -145,10 +145,10 @@ fn paste(s: &mut Session, p: &J) -> Result<J> {
     }
     let at = point(p, "at");
     let keep_inputs = !crate::commands::boolp(p, "withoutLinks").unwrap_or(false) && clip.source_graph.as_deref() == Some(s.graph()?.name.as_str());
-    let snap = crate::commands::boolp(p, "snapToGrid").unwrap_or(false);
+    let snap = s.snap_grid(crate::commands::boolp(p, "snapToGrid").unwrap_or(false));
 
     s.edit("Paste", |s| {
-        let ids = insert_clip(s, &clip, at, [40.0, 40.0], if keep_inputs { &clip.inputs } else { &[] }, snap)?;
+        let ids = insert_clip(s, &clip, at, crate::graph_grid::duplicate_offset(40.0, snap), if keep_inputs { &clip.inputs } else { &[] }, snap)?;
         s.selection = ids.clone();
         Ok(json!({"ids": ids.iter().map(|i| i.0).collect::<Vec<_>>()}))
     })
@@ -158,9 +158,9 @@ fn duplicate(s: &mut Session, p: &J) -> Result<J> {
     let ids = ids_param(s, "edit.duplicate", p)?;
     let clip = clip_of(s, &ids)?;
     let keep = !matches!(p.get("withoutLinks"), Some(J::Bool(true)));
-    let snap = crate::commands::boolp(p, "snapToGrid").unwrap_or(false);
+    let snap = s.snap_grid(crate::commands::boolp(p, "snapToGrid").unwrap_or(false));
     s.edit("Duplicate", |s| {
-        let new = insert_clip(s, &clip, None, [40.0, 40.0], if keep { &clip.inputs } else { &[] }, snap)?;
+        let new = insert_clip(s, &clip, None, crate::graph_grid::duplicate_offset(40.0, snap), if keep { &clip.inputs } else { &[] }, snap)?;
         s.selection = new.clone();
         Ok(json!({"ids": new.iter().map(|i| i.0).collect::<Vec<_>>()}))
     })

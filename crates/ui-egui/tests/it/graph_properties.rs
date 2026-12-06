@@ -9,6 +9,29 @@ use materialcraft_engine::{
 };
 use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 use serde_json::json;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug)]
+struct Dropped {
+    name: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.name
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Ok(self.bytes.clone())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn bytes_async(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>> + '_>> {
+        Box::pin(std::future::ready(Ok(self.bytes.clone())))
+    }
+}
 
 fn harness(render: bool) -> Harness<'static, MaterialCraftApp> {
     let mut package = Package::new("Source");
@@ -25,16 +48,12 @@ fn harness(render: bool) -> Harness<'static, MaterialCraftApp> {
 }
 
 fn app_harness(app: MaterialCraftApp, render: bool) -> Harness<'static, MaterialCraftApp> {
-    let builder =
-        Harness::builder().with_context_setup(materialcraft_ui_egui::framework::install_headless).with_size(vec2(1600.0, 1000.0)).with_step_dt(1.0 / 60.0);
+    let builder = Harness::builder().with_size(vec2(1600.0, 1000.0)).with_step_dt(1.0 / 60.0);
     let builder = if render { builder.wgpu() } else { builder };
-    let mut harness = builder.build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            app.step(&ui.ctx().clone());
-            app.draw(ui);
-        },
-        app,
-    );
+    let mut harness = builder.build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app
+    });
     harness.run_steps(8);
     harness
 }
@@ -44,8 +63,10 @@ fn select(harness: &mut Harness<'static, MaterialCraftApp>, name: &str) {
     harness.run_steps(5);
 }
 
+/// The text field named `label`; Description is the one multi-line attribute.
 fn field(label: &str) -> By<'_> {
-    By::new().role(egui::Role::TextInput).label(label)
+    let role = if label == "Description" { egui::Role::MultilineTextInput } else { egui::Role::TextInput };
+    By::new().role(role).label(label)
 }
 
 fn type_field(harness: &mut Harness<'static, MaterialCraftApp>, label: &str, text: &str) {
@@ -151,21 +172,28 @@ fn close_with_focused_graph_text(native_close: bool) {
     type_field(&mut harness, "Label", "Pending label");
     assert!(!harness.state().session.modified);
 
-    if native_close {
-        let mut input = egui::RawInput::default();
-        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
-        let ctx = egui::Context::default();
-        materialcraft_ui_egui::framework::install_headless(&ctx);
-        let mut output = ctx.run_ui(input, |ui| harness.state_mut().close_path(ui.ctx()));
-
-        // This close-event frame has no renderer to consume texture updates
-        output.textures_delta.clear();
-        assert!(output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&egui::ViewportCommand::CancelClose));
-    } else {
-        materialcraft_ui_egui::unsaved::guard(harness.state_mut(), materialcraft_ui_egui::unsaved::Guarded::Quit);
+    if !native_close {
+        // Quit asks the root window to close; the windowing layer (egui-winit) hands that back as the window's close
+        // request, which the harness does not model. The press and release go in one frame, so each step below is one
+        // frame whose output is read.
+        let events = &mut harness.input_mut().events;
+        events.push(Event::ModifiersChanged(Modifiers::COMMAND));
+        for pressed in [true, false] {
+            events.push(Event::Key { key: Key::Q, physical_key: None, pressed, repeat: false, modifiers: Modifiers::COMMAND });
+        }
+        let asked = (0..3).any(|step| {
+            harness.step();
+            if step == 0 {
+                harness.input_mut().events.push(Event::ModifiersChanged(Modifiers::NONE));
+            }
+            harness.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|root| root.commands.contains(&egui::ViewportCommand::Close))
+        });
+        assert!(asked, "Quit asks the root window to close");
     }
+    harness.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
+    harness.run_steps(3);
 
-    assert!(harness.state().ui.windows.unsaved.is_some());
+    assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_some());
     assert_eq!(harness.state().session.graph().unwrap().attributes.label, "Pending label");
     assert!(harness.state().session.modified);
 }
@@ -177,7 +205,8 @@ fn opening_package_bytes_preserves_focused_graph_text() {
     type_field(&mut harness, "Label", "Pending label");
     let bytes = materialcraft_engine::formats::sbs::write_sbs(&Package::new("Dropped")).unwrap();
 
-    materialcraft_ui_egui::web_files::load(harness.state_mut(), "dropped.sbs", bytes, false);
+    harness.input_mut().dropped_files.push(std::sync::Arc::new(Dropped { name: PathBuf::from("dropped.sbs"), bytes }));
+    harness.run_steps(3);
 
     let target = materialcraft_engine::GraphTarget { document: 0, graph: 1 };
     assert_eq!(target.get(&harness.state().session).unwrap().attributes.label, "Pending label");
@@ -191,11 +220,18 @@ fn undo_limit_is_editable_in_preferences_and_through_commands() {
     harness.state_mut().ui.windows.preferences = true;
     harness.run_steps(5);
 
-    type_field(&mut harness, "Undo history (steps)", "500");
-    harness.key_press(Key::Enter);
+    // The row is a slider and its number field, which is a spin button
+    harness.get(By::new().role(egui::Role::SpinButton).label("Undo history (steps)")).click();
+    harness.step();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.step();
+    harness.event(Event::Text("500".into()));
+    harness.run_steps(3);
+    // Tab commits the field; Enter would also press the window's default button
+    harness.key_press(Key::Tab);
     harness.run_steps(4);
 
-    assert_eq!(harness.state().ui.prefs.history.undo_limit, 500);
+    assert_eq!(harness.state().ui.prefs.history.undo_limit, initial_limit);
     assert_eq!(harness.state().session.history_prefs.undo_limit, initial_limit);
 
     harness.get(By::new().role(egui::Role::Button).label("Apply")).click();

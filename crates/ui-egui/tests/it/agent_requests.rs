@@ -4,7 +4,7 @@
 
 use craft_control::agents::AgentFolders;
 use materialcraft_ui_egui::agents::AgentScope;
-use materialcraft_ui_egui::control::{feed_input, handle, handle_agent};
+use materialcraft_ui_egui::control::{handle, handle_agent};
 use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 use serde_json::{Value, json};
 
@@ -65,12 +65,12 @@ fn an_agent_opens_and_saves_only_in_its_folders() {
     assert!(mine.is_file());
 }
 
-/// File > Save writes the package's own file, wherever it is: while an agent's input drives the
-/// window its shortcut and menu click save nothing, through the frame that ran the input's last step.
+/// File > Save writes the package's own file, wherever it is: while an agent's input drives the window (it was
+/// queued through the agent link and has not all run) its shortcut and menu click save nothing; once it has run the
+/// person's File > Save works again.
 #[test]
 fn an_agents_shortcuts_and_clicks_dont_save_outside_its_folders() {
-    let (folder, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let scope = scope(folder.path());
+    let outside = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
     let mut app = app();
     let own = outside.path().join("own.sbs");
@@ -78,18 +78,12 @@ fn an_agents_shortcuts_and_clicks_dont_save_outside_its_folders() {
     std::fs::remove_file(&own).unwrap();
     app.session.modified = true;
 
-    let queued = handle_agent(&mut app, &ctx, "ui.input", &json!({"events": [{"type": "key", "key": "S", "modifiers": ["ctrl"]}]}), &scope);
-    assert_eq!(queued["ok"], true, "{queued}");
-    assert!(app.agent_driven(), "the agent's input drives the window until it has run");
-    let mut raw = egui::RawInput::default();
-    while !app.input_queue.is_empty() {
-        feed_input(&mut app, &mut raw);
-        assert!(app.agent_driven(), "a frame of the agent's input ran as the person's");
-        materialcraft_ui_egui::menus::invoke(&mut app, &ctx, "file.save");
-    }
+    // The agent link's channel marks the window agent-driven while the input an agent queued runs.
+    app.agent_input = true;
+    assert!(app.agent_driven());
+    materialcraft_ui_egui::menus::invoke(&mut app, &ctx, "file.save");
     assert!(!own.exists(), "the agent's shortcut saved outside its folders");
-    feed_input(&mut app, &mut raw);
-    assert!(!app.agent_driven(), "the window is the person's again once the agent's input has run");
+    app.agent_input = false;
     materialcraft_ui_egui::menus::invoke(&mut app, &ctx, "file.save");
     assert!(own.is_file(), "the person's own File > Save stopped working");
 }

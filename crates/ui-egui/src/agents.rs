@@ -24,8 +24,6 @@ use materialcraft_automation::AuthorizedWorkspace;
 use materialcraft_automation::agents::{APP_NAME, AgentPrefs};
 use serde_json::{Value, json};
 
-use crate::control::ControlRequest;
-
 /// Saves the agent settings where `materialcraft-cli mcp` reads them; `Err` says why it couldn't.
 pub type SaveFn = Box<dyn Fn(&AgentPrefs) -> Result<(), String>>;
 
@@ -237,11 +235,10 @@ impl Agents {
 
     /// Once per frame: brings the link in line with the switch and the settings (the control server
     /// starts, moves or stops, and the agent folders are opened again when they changed), then hands
-    /// over the requests its server received as the app's own control requests, each with what it may
-    /// do.
-    pub(crate) fn sync(&mut self, ctx: &egui::Context) -> Vec<ControlRequest> {
+    /// over its server's channel ([`Self::take_channel`]), whose requests run under the agent folders' rules.
+    pub(crate) fn sync(&mut self, ctx: &egui::Context) {
         let allowed = self.allowed();
-        let Some(link) = self.link.as_mut() else { return Vec::new() };
+        let Some(link) = self.link.as_mut() else { return };
         let update = link.sync(allowed.then_some(&self.settings.agents), &WindowHost::of(ctx));
         if update.stopped {
             self.channel = None;
@@ -261,9 +258,24 @@ impl Agents {
                 self.scope = scope.ok().map(Arc::new);
             }
         }
-        // Without a scope nothing an agent sends may run.
-        let (Some(scope), Some(channel)) = (self.scope.as_ref(), self.channel.as_mut()) else { return Vec::new() };
-        std::iter::from_fn(|| channel.next_request()).map(|r| ControlRequest::for_agent(r.method, r.params, r.reply, scope.clone())).collect()
+    }
+
+    /// The server's channel and the folders its requests are held to, lent for one frame's requests and handed back
+    /// with [`Self::put_channel`]. `None` while the link has no server, or no scope: without one nothing an agent sends
+    /// may run.
+    pub(crate) fn take_channel(&mut self) -> Option<(ControlChannel, Arc<AgentScope>)> {
+        let scope = self.scope.clone()?;
+        Some((self.channel.take()?, scope))
+    }
+
+    /// Hands back the channel [`Self::take_channel`] lent, unless the link replaced it meanwhile.
+    pub(crate) fn put_channel(&mut self, channel: ControlChannel) {
+        self.channel.get_or_insert(channel);
+    }
+
+    /// The server's channel, for the captures and input waiters of each pass's UI phase.
+    pub(crate) fn channel_mut(&mut self) -> Option<&mut ControlChannel> {
+        self.channel.as_mut()
     }
 }
 
@@ -316,9 +328,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
         let ctx = egui::Context::default();
-        crate::framework::install_headless(&ctx);
+        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
         let mut on = agents(dir, AgentSwitch::fixed(true, true));
-        assert!(on.sync(&ctx).is_empty());
+        on.sync(&ctx);
+        let (mut channel, scope) = on.take_channel().expect("a channel while the switch allows");
+        assert!(channel.next_request().is_none());
+        on.put_channel(channel);
         let port = on.status().port.expect("listening while the switch allows");
         assert!(read_connection(dir).unwrap().is_some_and(|c| c.port == port), "the CLI finds the window through the connection file");
 
@@ -330,14 +345,17 @@ mod tests {
         });
         let deadline = Instant::now() + Duration::from_secs(20);
         let request = loop {
-            if let Some(request) = on.sync(&ctx).pop() {
+            on.sync(&ctx);
+            let (mut channel, _) = on.take_channel().expect("a channel while the switch allows");
+            let request = channel.next_request();
+            on.put_channel(channel);
+            if let Some(request) = request {
                 break request;
             }
             assert!(Instant::now() < deadline, "the request never reached the app");
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(request.method, "ping");
-        let scope = request.agent.clone().expect("an agent request carries its folders");
         assert_eq!(scope.write_folder(), Some(dir.join("Agents").as_path()), "an empty setting is the default agent folder");
         request.reply.send(json!({"ok": true, "result": "pong"})).unwrap();
         let (stranger, pong) = client.join().unwrap();
@@ -350,6 +368,75 @@ mod tests {
         assert!(!dir.join(CONNECTION_FILE).exists(), "and its connection file is gone");
     }
 
+    /// Guards the agent link of a window started without `--control` (review on #347): the frame's poll still runs the
+    /// requests the link holds, so an agent's request is answered.
+    #[test]
+    fn agent_requests_run_without_the_control_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let ctx = egui::Context::default();
+        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
+        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let mut on = agents(dir, AgentSwitch::fixed(true, true));
+        on.sync(&ctx);
+        let port = on.status().port.expect("listening while the switch allows");
+        app.agents = Some(on);
+        assert!(app.control.is_none(), "no `--control` channel");
+
+        let token = std::fs::read_to_string(dir.join(TOKEN_FILE)).unwrap().trim().to_string();
+        let client = std::thread::spawn(move || {
+            let mut conn = signed_in(port, &token).expect("the window's own token was refused");
+            round_trip(&mut conn, json!({"id": 1, "method": "command.list", "params": {"filter": "file.save"}}))
+        });
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !client.is_finished() {
+            crate::control::poll(&mut app, &ctx);
+            assert!(Instant::now() < deadline, "the agent's request was never answered");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let reply = client.join().expect("the agent's request was never answered");
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+
+    /// Guards the agent rule for the commands an agent's last input step fired (review on #347): they run a frame after
+    /// the pass that took the step, after the input waiter was answered, and must still be refused File > Save of the
+    /// package's own file outside the agent folders. The person's own Save works once they have run.
+    #[test]
+    fn commands_fired_by_an_agents_last_input_stay_agent_driven() {
+        let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let ctx = egui::Context::default();
+        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
+        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        let mut on = agents(dir.path(), AgentSwitch::fixed(true, true));
+        on.sync(&ctx);
+        assert!(on.channel_mut().is_some_and(|channel| channel.waiting() == 0), "the agent link holds a channel");
+        app.agents = Some(on);
+        let own = outside.path().join("own.sbs");
+        assert!(app.run("file.saveAs", json!({"path": own.to_string_lossy()})).is_some());
+        std::fs::remove_file(&own).unwrap();
+        app.session.modified = true;
+        let save = || {
+            craft_ui::runtime::commands::Fired::new(
+                craft_keymap::CommandRef::new("file.save"),
+                craft_ui::runtime::commands::FireSource::Menu,
+                craft_ui::runtime::commands::FirePhase::Press,
+                0.0,
+            )
+        };
+
+        // The pass took the agent's last step and answered its waiter; the step fired File > Save.
+        app.agent_input = true;
+        crate::control::ui_pass(&mut app, &ctx);
+        app.fired.push(save());
+        app.step(&ctx);
+        assert!(!own.exists(), "a command the agent's input fired saved outside its folders");
+        assert!(!app.agent_driven(), "the agent's input has all run");
+
+        app.fired.push(save());
+        app.step(&ctx);
+        assert!(own.is_file(), "the person's own File > Save stopped working");
+    }
+
     /// Without the suite's `AI-MCP` flag and with Let AI agents use this window off (its default) MaterialCraft
     /// takes no agents this way. With `--control` the launch options manage the channel.
     #[test]
@@ -357,7 +444,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
         let ctx = egui::Context::default();
-        crate::framework::install_headless(&ctx);
+        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
         let mut off = agents(dir, AgentSwitch::fixed(false, true));
         off.sync(&ctx);
         assert_eq!(off.status().port, None);
@@ -375,7 +462,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
         let ctx = egui::Context::default();
-        crate::framework::install_headless(&ctx);
+        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
         let mut consent = AgentPrefs::default();
         consent.connect_agents = true;
         let mut on = agents_with(dir, AgentSwitch::fixed(false, false), consent);

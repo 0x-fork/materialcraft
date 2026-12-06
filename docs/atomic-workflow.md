@@ -136,5 +136,4 @@ order; Library previews are sorted by name. The regular graph menu separates pri
 Dot is excluded from every Add node list and is added through its separate action. Function
 Graph and both processor menus include Sample gray and Sample color. These samplers can also be
 dragged from the Library into either processor function. FX-Map lists
-Quadrant, Switch, Iterate in that order. Type a letter to enable names starting
-with it while keeping the full list visible; Backspace clears the filter.
+Quadrant, Switch, Iterate in that order.

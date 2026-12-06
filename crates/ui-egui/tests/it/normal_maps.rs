@@ -54,13 +54,10 @@ fn display_toggle_updates_the_session_and_rerenders_the_normal_map() {
     let mut app = app();
     // Exercise real rendered pixels without a viewport-sized CPU render competing with other UI tests.
     app.run("view.3d", json!({"overrideResolution": true, "viewportResolution": false, "renderResolution": [64, 64]})).unwrap();
-    let mut h = Harness::builder().with_context_setup(materialcraft_ui_egui::framework::install_headless).with_size(vec2(1400.0, 860.0)).build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            app.step(&ui.ctx().clone());
-            app.draw(ui);
-        },
-        app,
-    );
+    let mut h = Harness::builder().with_size(vec2(1400.0, 860.0)).build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app
+    });
     settle(&mut h, 0);
     let before = h.state().view3d.shown.clone().unwrap();
     let rendered = h.state().view3d.renders;
@@ -81,14 +78,13 @@ fn display_toggle_updates_the_session_and_rerenders_the_normal_map() {
 #[test]
 #[ignore = "requires an offscreen GPU; run explicitly with --ignored"]
 fn normal_convention_snapshot() {
-    let mut harness =
-        Harness::builder().with_context_setup(materialcraft_ui_egui::framework::install_headless).with_size(vec2(1400.0, 860.0)).wgpu().build_ui_state(
-            |ui, app: &mut MaterialCraftApp| {
-                app.step(&ui.ctx().clone());
-                app.draw(ui);
-            },
-            app(),
-        );
+    let mut harness = Harness::builder().with_size(vec2(1400.0, 860.0)).wgpu().build_ui_state(
+        |ui, app: &mut MaterialCraftApp| {
+            app.step(&ui.ctx().clone());
+            app.draw(ui);
+        },
+        app(),
+    );
     settle(&mut harness, 0);
     let rendered = harness.state().view3d.renders;
     open_material_properties(&mut harness);

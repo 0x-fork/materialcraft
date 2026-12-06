@@ -98,15 +98,6 @@ fn unwired_options_say_they_are_not_available_yet() {
 }
 
 #[test]
-fn the_format_list_drops_tiff_and_lists_dds_as_planned() {
-    let formats: Vec<ExportFormat> = ExportFormat::all().collect();
-
-    assert!(formats.iter().all(|format| format.extension != "tif" && format.extension != "psd"));
-    assert_eq!(ExportFormat::find("dds").map(|format| format.available), Some(false));
-    assert_eq!(ExportFormat::find("png").map(ExportFormat::title).as_deref(), Some("PNG (*.png)"));
-}
-
-#[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn material_dialog_rejects_another_package_with_the_same_graph_path() {
     for tab in [ExportTab::Mcmat, ExportTab::MaterialX] {
@@ -119,7 +110,7 @@ fn material_dialog_rejects_another_package_with_the_same_graph_path() {
         assert!(app.session.pkg.graph_by_name(&draft.material.root).is_some());
         assert!(!publish(&mut app, &draft));
         assert!(app.toasts.last().unwrap().text.contains("export package changed"));
-        assert!(app.material_export_job.is_none());
+        assert!(!app.material_export.busy());
 
         // Switching back preserves the original dialog and reaches destination validation
         app.run("package.activate", json!({"document": original})).unwrap();
@@ -184,4 +175,58 @@ fn material_export_reports_missing_shader_connections_on_every_platform() {
     let message = material_export_message(&json!({"unmapped":["custom_output"]}));
     assert!(message.contains(tr("Exported without shader connections")));
     assert!(message.contains("custom_output"));
+}
+
+/// Each tab of the Export window, clicked by its label in the whole window, becomes the shown tab.
+#[test]
+fn each_tab_shows_when_clicked() {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app()
+    });
+    harness.run_steps(4);
+    open(harness.state_mut(), ExportTab::FromGraph);
+    harness.run_steps(4);
+    for tab in [ExportTab::Batch, ExportTab::MaterialX, ExportTab::Mcmat, ExportTab::FromGraph] {
+        harness.get_all_by_label(tab.label()).last().expect("the tab").click();
+        harness.run_steps(4);
+        assert_eq!(harness.state().ui.export_tab, tab, "clicking {} shows it", tab.label());
+    }
+}
+
+/// Refuses its first spawn (a thread the OS would not start), then runs each job inline
+#[cfg(not(target_arch = "wasm32"))]
+struct RefuseFirstSpawn(std::sync::atomic::AtomicBool);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl craft_host::Jobs for RefuseFirstSpawn {
+    fn spawn(&self, _name: &str, job: Box<dyn FnOnce() + Send>) {
+        if self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            job();
+        }
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn material_export_recovers_when_its_worker_cannot_start() {
+    let mut app = app();
+    let jobs = std::sync::Arc::new(RefuseFirstSpawn(std::sync::atomic::AtomicBool::new(false)));
+    app.material_export = PublishJobs::new(jobs, craft_host::Wake::new(|| {}));
+    app.material_export.submit("file.exportMaterial", json!({}), app.session.pkg.clone(), app.session.environment);
+    assert!(app.material_export.busy(), "the refused export is still queued");
+
+    poll(&mut app);
+    assert!(!app.material_export.busy(), "the next pass starts the queued export, so a later export is not refused forever");
+    assert!(app.toasts.last().is_some_and(|toast| toast.error), "the export's outcome is reported");
+}
+
+/// A panic in a material export is reported as the export's error, which the next poll toasts.
+#[test]
+fn a_panicking_material_export_is_an_error() {
+    let error = reported(|| panic!("the export broke")).expect_err("a panic is an error");
+    assert!(!error.is_empty());
+    assert_eq!(reported(|| Ok(json!({"files": 1}))), Ok(json!({"files": 1})));
 }

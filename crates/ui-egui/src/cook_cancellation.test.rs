@@ -116,3 +116,20 @@ fn cancelled_preview_is_unavailable_for_parameter_capture_until_recooked() {
     assert!(preview_ready(&app));
     assert_eq!(intensity(&app), Value::Float(0.8));
 }
+
+/// Guards Cancel rendering under a capture hold (review on #347): with `cookHold` set and no worker, Cancel is
+/// disabled and does nothing, so the shown preview stays usable and a pending cook still runs.
+#[test]
+fn a_hold_without_a_worker_is_nothing_to_cancel() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+    app.session.cook();
+    app.session.dirty = true;
+    app.cooker.hold = true;
+    assert!(app.cooker.busy(), "the hold still shows Computing");
+    assert!(!crate::menus::enabled(&app, "ui.cook.cancel"));
+
+    cancel(&mut app);
+
+    assert!(app.session.dirty, "the pending cook is kept");
+    assert_eq!(app.cooker.cancelled_preview_epoch, None, "the preview is not marked cancelled");
+}

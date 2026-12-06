@@ -355,3 +355,43 @@ fn a_failed_group_recooks_if_it_cooked_a_temporary_document() {
 
     assert_eq!(s.cooked.image(id, 0).unwrap().data(), before.as_slice());
 }
+
+/// Guards the properties' unsaved marks: the saved package is the opened one until a save, keeps the values from
+/// before an edit while the document is modified, and becomes the open package again after a save.
+#[test]
+fn the_saved_package_is_the_one_before_the_unsaved_edits() {
+    let mut s = crate::new_session();
+    let id = crate::execute(&mut s, "graph.node.add", &serde_json::json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap();
+    s.modified = false;
+    let intensity = |pkg: &Package| pkg.graphs[0].node(materialcraft_core::NodeId(id)).unwrap().params.get("intensity").cloned();
+    let saved = intensity(s.saved_package().unwrap());
+    crate::execute(&mut s, "graph.node.param", &serde_json::json!({"id": id, "param": "intensity", "value": 7.0})).unwrap();
+    assert!(s.modified);
+    assert_eq!(intensity(s.saved_package().unwrap()), saved, "the saved package keeps the value from before the edit");
+    assert_ne!(intensity(&s.pkg), saved);
+    s.modified = false;
+    assert_eq!(intensity(s.saved_package().unwrap()), intensity(&s.pkg), "after a save the open package is the saved one");
+}
+
+/// A cancelled drag takes back everything it did (review on #347): dragging the seed clears the seed function, which
+/// setting the old number back cannot restore.
+#[test]
+fn cancel_edit_rolls_back_a_gesture_with_its_modified_flag() {
+    let mut s = crate::new_session();
+    s.pkg.graphs[0].seed = 3;
+    s.pkg.graphs[0].seed_function = Some(materialcraft_core::FunctionGraph::default());
+    s.modified = false;
+    s.finish_edit();
+    let history = s.history();
+    for seed in [5, 9] {
+        crate::execute(&mut s, "graph.seed", &serde_json::json!({"seed": seed})).unwrap();
+    }
+    assert!(s.pkg.graphs[0].seed_function.is_none() && s.modified);
+
+    assert!(s.cancel_edit());
+    assert_eq!(s.pkg.graphs[0].seed, 3);
+    assert!(s.pkg.graphs[0].seed_function.is_some(), "the seed function comes back");
+    assert!(!s.modified);
+    assert_eq!(s.history(), history, "a cancelled gesture leaves no undo step");
+    assert!(!s.cancel_edit(), "nothing is left to cancel");
+}

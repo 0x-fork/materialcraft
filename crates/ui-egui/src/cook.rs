@@ -64,6 +64,8 @@ pub struct Cooker {
     epoch: u64,
     /// Tools ▸ Suspend engine: nothing cooks until it is resumed
     pub suspended: bool,
+    /// `busy` reports true while this is set (`ui.set {cookHold}`), so thumbnails hold too.
+    pub hold: bool,
     /// Tools ▸ Cancel rendering stopped the running cook: it does not start again until the next edit
     stopped_by_user: bool,
     /// The retained preview cannot supply parameter values at this epoch
@@ -71,8 +73,22 @@ pub struct Cooker {
 }
 
 impl Cooker {
+    /// A cook is running, or a capture holds the Computing state (`hold`).
     pub fn busy(&self) -> bool {
+        self.rx.is_some() || self.hold
+    }
+
+    /// A cook worker is running: what Cancel rendering stops. The capture `hold` is not one.
+    pub fn running(&self) -> bool {
         self.rx.is_some()
+    }
+
+    /// A worker channel with no worker behind it, for tests: the cook reads as running while the returned sender lives.
+    #[cfg(test)]
+    pub(crate) fn hold_worker(&mut self) -> std::sync::mpsc::Sender<Result<PreviewCook, String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.rx = Some(rx);
+        tx
     }
 
     /// Ask the running cook to stop between nodes
@@ -90,7 +106,7 @@ pub(crate) fn preview_ready(app: &MaterialCraftApp) -> bool {
 
 /// Tools ▸ Cancel rendering: stop the running cook; the next edit cooks again
 pub fn cancel(app: &mut MaterialCraftApp) {
-    if !app.cooker.busy() {
+    if !app.cooker.running() {
         return;
     }
 
