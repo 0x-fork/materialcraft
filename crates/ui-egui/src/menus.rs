@@ -271,7 +271,7 @@ pub fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) {
 /// Runs the command `id` with `params` that nothing blocks: the app's UI action of that id, else the engine command.
 pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, params: &Value) {
     if let Some(target) = crate::explorer::row_target(params) {
-        crate::explorer::fired(app, ctx, target, id);
+        crate::explorer::fired(app, ctx, target, id, params);
         return;
     }
 

@@ -15,7 +15,7 @@ mod explorer_state;
 mod explorer_target;
 mod explorer_tree;
 pub(crate) use actions::is_package_file;
-pub(crate) use context_menu::{commands as row_commands, target as row_target};
+pub(crate) use context_menu::target as row_target;
 pub use explorer_state::ExplorerState;
 pub use explorer_target::ExplorerTarget;
 pub(crate) use explorer_tree::package_row_name;
@@ -69,9 +69,32 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command
     Ok(())
 }
 
-/// Runs the Explorer row command `command` its menu fired on `target`: Rename opens the row's in-place editor, every
-/// other row runs through [`invoke`].
-pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, target: ExplorerTarget, command: &str) {
+/// The path of the graph a Graph row shows, which the row menu's commands carry.
+pub(crate) fn graph_path(app: &MaterialCraftApp, target: &ExplorerTarget) -> Option<String> {
+    let ExplorerTarget::Graph { document, index } = target else { return None };
+    app.session.package(*document).ok()?.graphs.get(*index).map(materialcraft_engine::core::Graph::sbs_path)
+}
+
+/// The commands of `target`'s row menu, for the command states.
+pub(crate) fn row_commands(app: &MaterialCraftApp, target: &ExplorerTarget) -> Vec<craft_keymap::CommandRef> {
+    context_menu::commands(target, graph_path(app, target).as_deref())
+}
+
+/// `target` where its graph is now, found by the graph `path` the row's command carried: `None` once no graph has it.
+fn current(app: &MaterialCraftApp, target: ExplorerTarget, path: Option<&str>) -> Option<ExplorerTarget> {
+    let (ExplorerTarget::Graph { document, .. }, Some(path)) = (&target, path) else { return Some(target) };
+    let index = app.session.package(*document).ok()?.graphs.iter().position(|graph| graph.sbs_path() == path)?;
+    Some(ExplorerTarget::Graph { document: *document, index })
+}
+
+/// Runs the Explorer row command `command` its menu fired with `params` on `target`: Rename opens the row's in-place
+/// editor, every other row runs through [`invoke`]. A graph row's command acts on the graph whose path it carries, and
+/// on none once that graph is gone.
+pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, target: ExplorerTarget, command: &str, params: &serde_json::Value) {
+    let Some(target) = current(app, target, context_menu::graph_path(params)) else {
+        log::warn!("the graph the row menu named is gone: {command} not run");
+        return;
+    };
     if matches!(command, "graph.rename" | "folder.rename") && context_menu::offers(&target, command) {
         craft_ui::contract::request_rename(ctx, explorer_tree::list_id(), &target);
         return;
@@ -321,5 +344,31 @@ mod tests {
         harness.key_press(egui::Key::Delete);
         idle(&mut harness);
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "the highlighted open graph stays");
+    }
+
+    /// A Remove the row menu fired on a graph removes that graph when an earlier graph went before the command ran,
+    /// and nothing once the graph is gone.
+    #[test]
+    fn a_deferred_remove_follows_its_graph() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        for name in ["Second", "Third"] {
+            app.run("file.new", json!({"folder": "", "kind": "material", "name": name, "template": "empty"})).unwrap();
+        }
+        let names = |app: &MaterialCraftApp| app.session.pkg.graphs.iter().map(|graph| graph.name.clone()).collect::<Vec<_>>();
+        let index = names(&app).iter().position(|name| name == "Second").unwrap();
+        assert!(index > 0, "a graph comes before Second");
+        let target = super::ExplorerTarget::Graph { document: app.session.document_id, index };
+        let remove = super::row_commands(&app, &target).into_iter().find(|command| command.id == "graph.delete").unwrap();
+
+        app.run("graph.delete", json!({"graph": 0})).unwrap();
+        let count = app.session.pkg.graphs.len();
+        let ctx = egui::Context::default();
+        crate::menus::dispatch(&mut app, &ctx, &remove.id, &remove.params);
+        assert!(!names(&app).contains(&"Second".to_owned()), "the clicked graph is removed");
+        assert!(names(&app).contains(&"Third".to_owned()), "the graph that moved to its index stays");
+        assert_eq!(app.session.pkg.graphs.len(), count - 1);
+
+        crate::menus::dispatch(&mut app, &ctx, &remove.id, &remove.params);
+        assert_eq!(app.session.pkg.graphs.len(), count - 1, "a gone graph removes nothing");
     }
 }

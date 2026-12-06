@@ -379,7 +379,7 @@ fn checked(app: &MaterialCraftApp, id: &str) -> Option<bool> {
 pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tracked<CommandStates>) {
     let modality = Modality::capture(app, ctx);
     let now = Now::of(app, ctx);
-    let explorer = app.ui.explorer.selected.as_ref().map_or_else(Vec::new, crate::explorer::row_commands);
+    let explorer = app.ui.explorer.selected.as_ref().map_or_else(Vec::new, |target| crate::explorer::row_commands(app, target));
     let wanted: Vec<(CommandRef, CommandState)> = app
         .catalog
         .defs()

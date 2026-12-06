@@ -377,7 +377,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                     let _ = Menu::context(tr("Port menu"), &list.response).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
                 }
             }
-            target => context_menu::show(ui, &list.response, target),
+            target => context_menu::show(ui, &list.response, target, super::graph_path(app, target).as_deref()),
         }
     }
     out

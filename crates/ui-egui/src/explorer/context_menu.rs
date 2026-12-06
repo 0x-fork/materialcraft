@@ -14,6 +14,10 @@ mod tests;
 /// The parameter an Explorer row's command carries its right-clicked item in.
 const TARGET: &str = "explorer";
 
+/// The parameter a graph row's command carries the graph's path in: the command runs a frame after the click, when
+/// another edit may have moved the graph to another index.
+const GRAPH: &str = "graphPath";
+
 /// Rows the browser can't offer: it has no folders to show or package files to open
 fn hidden(command: &str) -> bool {
     cfg!(target_arch = "wasm32") && matches!(command, menus::EXPLORER_SHOW_IN_FOLDER | menus::EXPLORER_OPEN_DEPENDENCIES)
@@ -57,9 +61,12 @@ fn listed(target: &ExplorerTarget) -> Vec<Row> {
 
 /// The command a row of `target`'s menu fires: its id with the target. A row MaterialCraft does not offer yet keeps
 /// its label as well, which tells such rows apart.
-fn command(target: &ExplorerTarget, row: &Row) -> CommandRef {
+fn command(target: &ExplorerTarget, row: &Row, path: Option<&str>) -> CommandRef {
     let mut params = json!({});
     params[TARGET] = json!(target);
+    if let Some(path) = path {
+        params[GRAPH] = json!(path);
+    }
     if row.id == menus::EXPLORER_UNAVAILABLE {
         params["row"] = json!(row.label);
     }
@@ -67,11 +74,11 @@ fn command(target: &ExplorerTarget, row: &Row) -> CommandRef {
 }
 
 /// The command row of one table row, or a separator.
-fn node(target: &ExplorerTarget, row: &Row) -> Node {
+fn node(target: &ExplorerTarget, row: &Row, path: Option<&str>) -> Node {
     if row.label == "-" {
         return Node::Separator;
     }
-    let mut item = Item::new(command(target, row), tr(row.label)).english(row.label);
+    let mut item = Item::new(command(target, row, path), tr(row.label)).english(row.label);
     if row.id == menus::EXPLORER_UNAVAILABLE {
         item = item.enabled(false).tooltip(tr("Not available yet"));
     }
@@ -83,19 +90,19 @@ fn node(target: &ExplorerTarget, row: &Row) -> Node {
 
 /// The menu of `target` as command rows; consecutive rows that share a submenu become that submenu, whose rows show no
 /// shortcut.
-fn nodes(target: &ExplorerTarget) -> Vec<Node> {
+fn nodes(target: &ExplorerTarget, path: Option<&str>) -> Vec<Node> {
     let rows = listed(target);
     let mut nodes = Vec::new();
     let mut at = 0;
     while at < rows.len() {
         let row = rows[at];
         let Some(label) = row.sub else {
-            nodes.push(node(target, &row));
+            nodes.push(node(target, &row, path));
             at += 1;
             continue;
         };
         let end = rows[at..].iter().position(|entry| entry.sub != Some(label)).map_or(rows.len(), |len| at + len);
-        let children = rows[at..end].iter().map(|entry| node(target, &Row { shortcut: None, ..*entry })).collect();
+        let children = rows[at..end].iter().map(|entry| node(target, &Row { shortcut: None, ..*entry }, path)).collect();
         nodes.push(Node::submenu(tr(label), children).english(label));
         at = end;
     }
@@ -115,21 +122,26 @@ fn kind(target: &ExplorerTarget) -> &'static str {
 
 /// Shows the context menu of a package, folder, graph or resource, hung from the `List`'s response. Its rows fire their
 /// commands with the target; `menus::dispatch` runs them. A node has no menu.
-pub(super) fn show(ui: &mut egui::Ui, opener: &egui::Response, target: &ExplorerTarget) {
-    let rows = nodes(target);
+pub(super) fn show(ui: &mut egui::Ui, opener: &egui::Response, target: &ExplorerTarget, path: Option<&str>) {
+    let rows = nodes(target, path);
     if !rows.is_empty() {
         let _ = Menu::context(tr(kind(target)), opener).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
     }
 }
 
 /// Every command the menu of `target` fires, for the command states.
-pub(crate) fn commands(target: &ExplorerTarget) -> Vec<CommandRef> {
-    listed(target).iter().filter(|row| row.label != "-").map(|row| command(target, row)).collect()
+pub(crate) fn commands(target: &ExplorerTarget, path: Option<&str>) -> Vec<CommandRef> {
+    listed(target).iter().filter(|row| row.label != "-").map(|row| command(target, row, path)).collect()
 }
 
 /// The right-clicked item an Explorer row's command `params` carry.
 pub(crate) fn target(params: &Value) -> Option<ExplorerTarget> {
     serde_json::from_value(params.get(TARGET)?.clone()).ok()
+}
+
+/// The path of the graph a graph row's command `params` carry.
+pub(super) fn graph_path(params: &Value) -> Option<&str> {
+    params.get(GRAPH)?.as_str()
 }
 
 /// True when the target's row menu lists the command and the platform does not hide it, built from the same rows as `show`.
