@@ -107,10 +107,6 @@ pub(crate) fn ui_pass(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(channel) = app.agents.as_mut().and_then(crate::agents::Agents::channel_mut) {
         channel_pass(channel, ctx, &host);
-        // Input an agent queued stays its own until the pass that ran its last step has ended
-        if channel.waiting() == 0 {
-            app.agent_input = false;
-        }
     }
 }
 

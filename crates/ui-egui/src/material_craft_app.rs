@@ -683,6 +683,11 @@ impl MaterialCraftApp {
         }
         let fired = std::mem::take(&mut self.fired);
         commands::run_fired(self, ctx, &fired);
+        // Input an agent queued stays its own until the commands its last step fired have run: they run here, a frame
+        // after the pass that took the step. The window host holds the queued steps, also once the agent link is gone.
+        if self.agent_input && craft_ui::runtime::windows::WindowHost::of(ctx).injected_idle() {
+            self.agent_input = false;
+        }
         #[cfg(target_os = "macos")]
         if let Some(mut native) = self.native_menu.take() {
             native.poll(ctx);

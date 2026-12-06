@@ -332,6 +332,45 @@ mod tests {
         assert_eq!(reply["ok"], true, "{reply}");
     }
 
+    /// Guards the agent rule for the commands an agent's last input step fired (review on #347): they run a frame after
+    /// the pass that took the step, after the input waiter was answered, and must still be refused File > Save of the
+    /// package's own file outside the agent folders. The person's own Save works once they have run.
+    #[test]
+    fn commands_fired_by_an_agents_last_input_stay_agent_driven() {
+        let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let ctx = egui::Context::default();
+        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
+        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        let mut on = agents(dir.path(), AgentSwitch::fixed(true, true));
+        on.sync(&ctx);
+        assert!(on.channel_mut().is_some_and(|channel| channel.waiting() == 0), "the agent link holds a channel");
+        app.agents = Some(on);
+        let own = outside.path().join("own.sbs");
+        assert!(app.run("file.saveAs", json!({"path": own.to_string_lossy()})).is_some());
+        std::fs::remove_file(&own).unwrap();
+        app.session.modified = true;
+        let save = || {
+            craft_ui::runtime::commands::Fired::new(
+                craft_keymap::CommandRef::new("file.save"),
+                craft_ui::runtime::commands::FireSource::Menu,
+                craft_ui::runtime::commands::FirePhase::Press,
+                0.0,
+            )
+        };
+
+        // The pass took the agent's last step and answered its waiter; the step fired File > Save.
+        app.agent_input = true;
+        crate::control::ui_pass(&mut app, &ctx);
+        app.fired.push(save());
+        app.step(&ctx);
+        assert!(!own.exists(), "a command the agent's input fired saved outside its folders");
+        assert!(!app.agent_driven(), "the agent's input has all run");
+
+        app.fired.push(save());
+        app.step(&ctx);
+        assert!(own.is_file(), "the person's own File > Save stopped working");
+    }
+
     /// Without the suite's `AI-MCP` flag MaterialCraft takes no agents this way: it had no consent of
     /// its own before the launcher's switch. With `--control` the launch options manage the channel.
     #[test]

@@ -69,6 +69,18 @@ mod lib_tests {
         assert!(app.autosave.deadline(later).is_some_and(|due| due <= later + std::time::Duration::from_secs(1)), "nothing wakes the window");
     }
 
+    /// Guards a stopped agent link (review on #347): once the input an agent queued has run, the window is the
+    /// person's again, also when the link that queued it is gone.
+    #[test]
+    fn agent_input_ends_when_nothing_it_queued_is_left_without_the_link() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let ctx = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&ctx, None).unwrap();
+        app.agent_input = true;
+        app.step(&ctx);
+        assert!(!app.agent_driven(), "the agent's restriction outlived its input");
+    }
+
     #[test]
     fn copy_and_cut_fill_the_system_clipboard_in_material_and_function_canvases() {
         use crate::function::{FunctionEditor, FunctionTarget};
