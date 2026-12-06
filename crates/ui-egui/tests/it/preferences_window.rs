@@ -226,3 +226,19 @@ fn a_users_f6_node_shortcut_wins_over_the_pane_move() {
     assert_eq!(graph.nodes.last().unwrap().def, "blur");
     assert_eq!(harness.ctx.memory(|memory| memory.focused()), focused, "F6 moved no pane");
 }
+
+/// Apply commits only what the user changed: a grid size a command set while the window was open stays.
+#[test]
+fn apply_keeps_a_preference_a_command_changed_while_open() {
+    let mut harness = window_harness(app());
+    let initial = harness.state().session.preview_size;
+    assert_ne!(harness.state().ui.prefs.grid_size, 48, "the trial sets a size the preferences do not have");
+    open(&mut harness);
+    choose(&mut harness, "Preview size while editing", "1024 px");
+    harness.state_mut().run("graph.grid.size", serde_json::json!({"size": 48})).unwrap();
+    assert_eq!(harness.state().ui.prefs.grid_size, 48, "the command set the committed size");
+    click(&mut harness, Role::Button, "Apply");
+    assert_ne!(harness.state().session.preview_size, initial, "the user's edit applied");
+    assert_eq!(harness.state().ui.prefs.grid_size, 48, "Apply put back the grid size the window opened with");
+    assert_eq!(harness.state().session.grid_size, 48);
+}

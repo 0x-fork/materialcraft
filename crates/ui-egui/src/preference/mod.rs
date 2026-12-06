@@ -172,15 +172,16 @@ impl PreferencesModel for PrefsDraft<'_> {
 impl PreferencesDraft for PrefsDraft<'_> {
     fn differs(&self) -> bool {
         let ui = &self.app.ui;
-        ui.preferences.draft.as_ref().is_some_and(|draft| draft.prefs != ui.prefs || draft.overrides != ui.shortcut_overrides)
-            || agent_settings_edited(self.app)
+        ui.preferences.draft.as_ref().is_some_and(Draft::edited) || agent_settings_edited(self.app)
     }
 
     fn apply(&mut self) -> Result<(), String> {
         let Some(draft) = self.app.ui.preferences.draft.clone() else { return Ok(()) };
         let ui = &mut self.app.ui;
-        ui.prefs = draft.prefs;
-        ui.shortcut_overrides = draft.overrides;
+        ui.prefs = draft.merged_prefs(&ui.prefs);
+        if draft.overrides != draft.base_overrides {
+            ui.shortcut_overrides = draft.overrides;
+        }
         crate::i18n::set_language(&ui.prefs.language);
         self.app.apply_prefs();
 
