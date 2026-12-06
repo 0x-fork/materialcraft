@@ -84,7 +84,7 @@ fn agent_folder(dir: &Path) -> PathBuf {
 
 /// A live session over the settings folder `dir`, with the launcher's switch given by `allowed`
 /// and no app to start.
-fn live(dir: &Path, allowed: fn() -> bool) -> MaterialCraftMcp {
+fn live(dir: &Path, allowed: fn(&crate::agents::AgentPrefs) -> bool) -> MaterialCraftMcp {
     let mut config = LiveConfig::new(dir.to_path_buf());
     config.allowed = allowed;
     config.default_folder = Some(agent_folder(dir));
@@ -102,7 +102,7 @@ async fn live_calls_go_to_the_open_window_while_the_switch_allows() {
     let dir = tempfile::tempdir().unwrap();
     let (port, seen) = agent_server(TOKEN);
     publish(dir.path(), port);
-    let m = live(dir.path(), || true);
+    let m = live(dir.path(), |_| true);
     let r = m.ui_inspect().await.unwrap();
     assert_ne!(r.is_error, Some(true), "{r:?}");
     // The window, not the CLI, decides about paths: the file tools reach it.
@@ -134,7 +134,7 @@ async fn a_server_without_the_token_gets_no_proof() {
 async fn live_without_the_switch_works_without_a_window() {
     let dir = tempfile::tempdir().unwrap();
     save_agent_settings(dir.path(), json!({"whenAppClosed": "error"}));
-    let m = live(dir.path(), || false);
+    let m = live(dir.path(), |_| false);
     let list = m.command_list(Parameters(FilterParams::default())).await.unwrap();
     assert_ne!(list.is_error, Some(true), "{list:?}");
     let r = m.ui_inspect().await.unwrap();
@@ -151,12 +151,12 @@ async fn live_with_the_app_closed_follows_the_saved_choice() {
     publish(dir.path(), gone);
 
     save_agent_settings(dir.path(), json!({"whenAppClosed": "error"}));
-    let r = live(dir.path(), || true).command_list(Parameters(FilterParams::default())).await.unwrap();
+    let r = live(dir.path(), |_| true).command_list(Parameters(FilterParams::default())).await.unwrap();
     assert_eq!(r.is_error, Some(true), "{r:?}");
     assert!(text(&r).contains("MaterialCraft isn't running"), "{r:?}");
 
     save_agent_settings(dir.path(), json!({"whenAppClosed": "headless"}));
-    let r = live(dir.path(), || true).command_list(Parameters(FilterParams::default())).await.unwrap();
+    let r = live(dir.path(), |_| true).command_list(Parameters(FilterParams::default())).await.unwrap();
     assert_ne!(r.is_error, Some(true), "{r:?}");
 }
 
@@ -167,7 +167,7 @@ async fn a_headless_session_saves_only_in_the_agent_folder() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
     save_agent_settings(dir, json!({"whenAppClosed": "headless"}));
-    let m = live(dir, || true);
+    let m = live(dir, |_| true);
     let r = m.agent_folders().await.unwrap();
     let v: Value = serde_json::from_str(&r.content[0].as_text().unwrap().text).unwrap();
     let agents = agent_folder(dir);

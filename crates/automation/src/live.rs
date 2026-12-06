@@ -1,5 +1,6 @@
-//! Plain `materialcraft-cli mcp` with the suite's `AI-MCP` flag: tools go to the open MaterialCraft
-//! window while the ArtCraft Launcher's switch lets agents use it, found through the connection file
+//! Plain `materialcraft-cli mcp`: tools go to the open MaterialCraft window while agents may use it
+//! ([`agents::allowed_now`]: with the suite's `AI-MCP` flag the ArtCraft Launcher's switch, without
+//! it Edit › Preferences › AI Agents › Let AI agents use this window), found through the connection file
 //! the app publishes in its settings folder, and otherwise to a session without a window, as `mcp`
 //! always did (`--headless` forces that). The file is read again on every tool call, so the app may
 //! start, quit or move to another port while the MCP client stays connected; the client's
@@ -38,8 +39,9 @@ pub struct LiveConfig {
     /// Starts the app; `None` when this install can't (no app beside the CLI).
     pub launch: Option<LaunchFn>,
     pub launch_timeout: Duration,
-    /// Whether the person lets agents use the open app ([`agents::allowed_now`]); tests replace it.
-    pub allowed: fn() -> bool,
+    /// Whether the person lets agents use the open app, given its saved agent settings
+    /// ([`agents::allowed_now`]); tests replace it.
+    pub allowed: fn(&agents::AgentPrefs) -> bool,
     /// The default agent folder for an empty folder setting (`Documents/ArtCraft/Agents/MaterialCraft`);
     /// tests replace it.
     pub default_folder: Option<PathBuf>,
@@ -93,7 +95,10 @@ pub struct Live {
 impl Live {
     pub fn new(cfg: LiveConfig) -> Self {
         let LiveConfig { config_dir, when_closed, read_root, write_root, launch, launch_timeout, allowed, default_folder } = cfg;
-        let consent = move |dir: &Path| Consent::new(allowed(), agents::read_settings(dir));
+        let consent = move |dir: &Path| {
+            let prefs = agents::read_settings(dir);
+            Consent::new(allowed(&prefs), prefs.agents)
+        };
         let connect = |w: &Window| Ok(Arc::new(BridgeClient::signed_in(w.port, w.token.clone())));
         let settings_dir = config_dir.clone();
         let headless = move |folders: &HeadlessFolders| -> Result<Arc<HeadlessRoute>, String> {

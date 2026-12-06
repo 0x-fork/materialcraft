@@ -8,7 +8,7 @@ pub enum PreferencesPage {
     View3d,
     Library,
     Shortcuts,
-    /// AI agents in the open window: shown on the desktop with the suite's `AI-MCP` flag
+    /// AI agents in the open window: shown on the desktop
     Agents,
 }
 

@@ -45,11 +45,11 @@ USAGE:
       material_ball), or one node's output (--view 2d), to PNG. No GPU needed. The height output
       raises the surface; --hq is a beauty render with a finer mesh, ambient occlusion and a key light.
   materialcraft-cli mcp [--headless] [--when-closed launch|headless|error] [--read-root <dir>] [--write-root <dir>]
-      MCP server on stdio. While ArtCraft Launcher > Settings > AI agents lets agents use MaterialCraft
-      (the suite's AI-MCP flag), each tool call goes to the open window, found by itself: no port or
-      token to configure. Its files are opened and saved only in the agent folders of Edit > Preferences
-      > AI Agents (Documents/ArtCraft/Agents/MaterialCraft by default; the roots, when given, replace
-      them). While MaterialCraft is closed, that page's choice (or --when-closed) decides: open it, work
+      MCP server on stdio. While agents may use MaterialCraft (Edit > Preferences > AI Agents > Let AI agents use this window;
+      with the suite's AI-MCP flag, ArtCraft Launcher > Settings > AI agents instead),
+      each tool call goes to the open window, found by itself: no port or token to configure. Its files are opened and saved only in the agent folders of Edit > Preferences
+      > AI Agents (Documents/ArtCraft/Agents/MaterialCraft by default; the roots do not change them,
+      they replace them only in a session without a window). While MaterialCraft is closed, that page's choice (or --when-closed) decides: open it, work
       without a window, or report an error. Otherwise, and with --headless, a session without a window,
       with file access only below the roots. --automation-read-root / --automation-write-root are the
       same as --read-root / --write-root (mcp and serve). `--bridge <port> [--token <token>]` (drive
@@ -415,7 +415,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
 }
 
 /// What `--bridge` says on stderr while it still works.
-const BRIDGE_DEPRECATED: &str = "materialcraft-cli: `mcp --bridge` is deprecated and goes away in the next release: turn on ArtCraft Launcher > Settings > AI agents for MaterialCraft and run plain `materialcraft-cli mcp`, which finds the open window by itself";
+const BRIDGE_DEPRECATED: &str = "materialcraft-cli: `mcp --bridge` is deprecated and goes away in the next release: turn on Edit > Preferences > AI Agents > Let AI agents use this window in MaterialCraft (with the suite's AI-MCP flag, ArtCraft Launcher > Settings > AI agents instead) and run plain `materialcraft-cli mcp`, which finds the open window by itself";
 
 /// How `mcp` serves.
 #[derive(Debug, PartialEq)]
@@ -445,17 +445,19 @@ fn mcp_mode(a: &Args, window: bool) -> Result<McpMode, String> {
     }
     if when_closed.is_some() {
         return Err(
-            "--when-closed decides what happens while MaterialCraft is closed, and this session works without a window (--headless, or no AI-MCP flag in ArtCraft's flags)"
+            "--when-closed decides what happens while MaterialCraft is closed, and this session works without a window (--headless, or no settings folder)"
                 .into(),
         );
     }
     Ok(McpMode::Headless)
 }
 
-/// Whether plain `mcp` can find the open window: the suite's AI-MCP flag is on, and the app has a
-/// settings folder to publish its connection in.
+/// Whether plain `mcp` can find the open window: the app has a settings folder to publish its
+/// connection in. Whether agents may use it (the launcher's switch with the suite's AI-MCP flag,
+/// Let AI agents use this window without it) is read again on every tool call; while they may not, tools run
+/// without a window over the command's roots, as `mcp` always did.
 fn window_reachable() -> bool {
-    agents::mcp_flag() && agents::settings_dir().is_some()
+    agents::settings_dir().is_some()
 }
 
 /// Plain `mcp`: the app's settings folder (its connection file, token and agent settings), the
