@@ -1,7 +1,7 @@
 //! The literal editor of one node parameter, a framework control per value type. Every edit goes through
 //! `edit_commit::send`, so one gesture is one undo step.
 
-use super::caption::{caption, marked};
+use super::caption::{caption, line, marked};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
 use craft_behavior::value::EditEvents;
@@ -12,9 +12,9 @@ use craft_imaging::ui::{Curve as CurveShape, CurveChannel, CurveEditor, PointHan
 use craft_theme::Srgba;
 use craft_ui::buttons::Button;
 use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
 use craft_ui::display::Text;
-use craft_ui::form::{Field, SliderField, SliderFieldLayout};
+use craft_ui::form::{SliderField, SliderFieldLayout};
 use craft_ui::pickers::Select;
 use craft_ui::text::TextField;
 use egui::Ui;
@@ -71,23 +71,42 @@ pub(super) fn from_picked(picked: &PickedColor) -> [f32; 3] {
 
 /// A slider field over `range` showing `decimals` places: the track, then the number on the same line, under the
 /// row's caption.
-fn slider<'a>(label: &str, value: f64, range: std::ops::RangeInclusive<f64>, decimals: usize) -> SliderField<'a> {
+pub(super) fn slider<'a>(label: &str, value: f64, range: std::ops::RangeInclusive<f64>, decimals: usize) -> SliderField<'a> {
     SliderField::new(label.to_owned(), Bind::given(value), range)
         .step(10f64.powi(-(decimals as i32)))
         .typed_decimals(decimals)
         .layout(SliderFieldLayout::Inline)
 }
 
+/// Where a row's actions go: drawn at the end of its caption line.
+pub(crate) type Actions<'s> = &'s mut dyn FnMut(&mut Ui);
+
+/// A Properties row of one number: `caption` over a slider of `range` showing `decimals` places. The rows that are not
+/// node parameters (sizes, seeds) share it, so every slider in the panel has one layout.
+pub(super) fn slider_row(ui: &mut Ui, caption: &str, value: f64, range: std::ops::RangeInclusive<f64>, decimals: usize) -> EditEvents<f64> {
+    super::caption::caption(ui, caption, false);
+    slider(caption, value, range, decimals).show(ui).edit.events
+}
+
 /// The literal editor of a parameter as the parameter's row shows it: its caption above its control, italic with a
-/// trailing " *" while `unsaved`.
-pub(super) fn param_row(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parameter: &ParameterDefinition, current: Value, unsaved: bool) {
+/// trailing " *" while `unsaved`, and `actions` at the caption line's end.
+pub(super) fn param_row(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    node: NodeId,
+    parameter: &ParameterDefinition,
+    current: Value,
+    unsaved: bool,
+    actions: Actions<'_>,
+) {
     let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<JsonValue>| {
         let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": shown}));
     };
-    param_row_with(app, ui, node, parameter, current, unsaved, &mut out);
+    param_row_with(app, ui, node, parameter, current, unsaved, &mut out, actions);
 }
 
 /// `param_row` with the edits handed to `out`: the FX-Map's node parameters share the material node's rows.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn param_row_with(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,
@@ -96,12 +115,32 @@ pub(crate) fn param_row_with(
     current: Value,
     unsaved: bool,
     out: Sender<'_>,
+    actions: Actions<'_>,
 ) {
     let label = tr(parameter.label);
-    // A check box names itself beside its box; every other control has the caption over it. The check box's label is
-    // its accessible name too, so it carries no unsaved mark.
-    if !matches!(current, Value::Bool(_) | Value::PatternGraph(_)) {
-        caption(ui, label, unsaved);
+    // A check box names itself beside its box on the caption line; every other control has the caption over it. The
+    // check box's label is its accessible name too, so it carries no unsaved mark.
+    match &current {
+        Value::Bool(value) => {
+            let events = line(ui, |ui| Checkbox::new(Bind::given(*value)).label(label).show(ui).events, &mut *actions).unwrap_or_default();
+            send(app, out, &events, |shown| json!(shown));
+            return;
+        }
+        Value::PatternGraph(graph) => {
+            let count = graph.nodes.len();
+            line(
+                ui,
+                |ui| {
+                    let text = Text::new(format!("{}: {count} nodes", marked(label, unsaved)));
+                    let _ = if unsaved { text.italic() } else { text }.show(ui);
+                },
+                &mut *actions,
+            );
+            return;
+        }
+        _ => {
+            line(ui, |ui| caption(ui, label, unsaved), &mut *actions);
+        }
     }
     match current {
         Value::Float(value) => {
@@ -121,7 +160,7 @@ pub(crate) fn param_row_with(
         Value::Float2(value) => {
             for (index, axis) in ["X", "Y"].into_iter().enumerate() {
                 let range = f64::from(parameter.min.min(value[index]))..=f64::from(parameter.max.max(value[index]));
-                let events = axis_row(ui, axis, || slider(axis, f64::from(value[index]), range.clone(), 3));
+                let events = slider(axis, f64::from(value[index]), range, 3).show(ui).edit.events;
                 send(app, out, &events, |shown| {
                     let mut components = value;
                     components[index] = *shown as f32;
@@ -132,7 +171,7 @@ pub(crate) fn param_row_with(
         Value::Int2(value) => {
             for (index, axis) in ["X", "Y"].into_iter().enumerate() {
                 let range = f64::from(parameter.min)..=f64::from(parameter.max);
-                let events = axis_row(ui, axis, || slider(axis, f64::from(value[index]), range.clone(), 0));
+                let events = slider(axis, f64::from(value[index]), range.clone(), 0).show(ui).edit.events;
                 send(app, out, &events, |shown| {
                     let mut components = value;
                     components[index] = shown.round() as i32;
@@ -140,10 +179,7 @@ pub(crate) fn param_row_with(
                 });
             }
         }
-        Value::Bool(value) => {
-            let events = Checkbox::new(Bind::given(value)).label(label).show(ui).events;
-            send(app, out, &events, |shown| json!(shown));
-        }
+        Value::Bool(_) | Value::PatternGraph(_) => {}
         Value::Float3(_) | Value::Float4(_) | Value::Int3(_) | Value::Int4(_) => {
             let events = crate::value_editor::show(ui, &current);
             send(app, out, &events, |shown| serde_json::to_value(shown).unwrap_or_default());
@@ -224,19 +260,10 @@ pub(crate) fn param_row_with(
                 serde_json::to_value(Value::Gradient(Gradient { keys })).unwrap_or_default()
             });
         }
-        Value::PatternGraph(graph) => {
-            let text = Text::new(format!("{}: {} nodes", marked(label, unsaved), graph.nodes.len()));
-            let _ = if unsaved { text.italic() } else { text }.show(ui);
-        }
         Value::Function(function) => {
             super::function_card::show(app, ui, node, parameter.id, &function);
         }
     }
-}
-
-/// A vector component's slider on one line behind its axis letter.
-fn axis_row<'a>(ui: &mut Ui, axis: &'static str, slider: impl Fn() -> SliderField<'a>) -> EditEvents<f64> {
-    Field::new(axis).show(ui, |ui, _| slider().show(ui).edit.events).inner.unwrap_or_default()
 }
 
 #[cfg(test)]

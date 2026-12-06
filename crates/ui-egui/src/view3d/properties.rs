@@ -13,7 +13,6 @@ use craft_ui::contract::{Bind, Entry, FieldLayout, LabelKind, Props as _, Show a
 use craft_ui::display::{Icon, Shade, Text};
 use craft_ui::form::{Field, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::{Row, Stack};
-use craft_ui::patterns::panels::Inspector;
 use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
 use craft_ui::style::TypeRole;
@@ -45,7 +44,8 @@ pub(crate) fn title(app: &MaterialCraftApp) -> Option<String> {
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let Some(subject) = super::inspected(app) else { return false };
 
-    let _ = Inspector::new(tr("Properties")).target(("view3d", subject.label())).header(tr("3D View")).show(ui, |ui, _| {
+    // The graphs' Properties container, so the panel keeps one inset whatever it shows; the dock tab names the subject.
+    crate::properties::inspect(app, ui, ("view3d", subject.label()), |app, ui| {
         header(app, ui, subject);
         match subject {
             Subject::Material => material(app, ui),

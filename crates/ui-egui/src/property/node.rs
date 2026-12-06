@@ -8,7 +8,6 @@ use craft_ui::buttons::Button;
 use craft_ui::choice::{Checkbox, Swatch, SwatchShape};
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::{Shade, Text};
-use craft_ui::form::SliderField;
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::notices::Notice;
 use craft_ui::primitives::IconSpec;
@@ -56,8 +55,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     if node.def == "input_value"
         && let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default")
     {
-        super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui| {
-            let _ = Text::new(tr("Default value")).show(ui);
+        super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
+            super::caption::line(ui, |ui| super::caption::caption(ui, tr("Default value"), false), actions);
             crate::value_input_editor::default_value(app, ui, node);
         });
     }
@@ -90,9 +89,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
                 && descriptor.supports_function
             {
-                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui| param_row(app, ui, node.id, parameter, current.clone(), changed));
+                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
+                    param_row(app, ui, node.id, parameter, current.clone(), changed, actions)
+                });
             } else {
-                param_row(app, ui, node.id, parameter, current, changed);
+                param_row(app, ui, node.id, parameter, current, changed, &mut |_| {});
             }
         }
     });
@@ -101,7 +102,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
 fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
     for parameter in BaseParameter::ALL {
         let descriptor = ParameterDescriptor::base(parameter);
-        let driven = super::parameter_control::row(app, ui, node, &descriptor, Some(parameter), |_, _| {});
+        let driven = super::parameter_control::row(app, ui, node, &descriptor, Some(parameter), |_, _, _| {});
         let inheritance = parameter.inheritance(&node.base);
         ui.push_id(parameter, |ui| {
             if !driven && parameter == BaseParameter::OutputSize {
@@ -137,7 +138,7 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
                 };
                 // A stack, so the control fills the panel's width as production's does; a row would give it its content's.
                 let _ = Stack::new().fill_width().enabled(editable).show(ui, |ui, _| {
-                    input_editor(app, ui, &input, &value, false, |app, events| {
+                    input_editor(app, ui, &input, &value, false, &mut |_| {}, |app, events| {
                         let _ =
                             edit_commit::send(app, events, "graph.node.base", |value| json!({"id": node.id, "param": parameter.identifier(), "value": value}));
                     });
@@ -168,7 +169,7 @@ fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_en
             format!("{}: ×{}", tr(label), 2f32.powi(node.base.size[axis].clamp(-12, 12)))
         };
         let range = if absolute { 4.0..=13.0 } else { -12.0..=12.0 };
-        let events = SliderField::new(caption, Bind::given(f64::from(node.base.size[axis])), range).step(1.0).typed_decimals(0).show(ui).edit.events;
+        let events = super::parameter::slider_row(ui, &caption, f64::from(node.base.size[axis]), range, 0);
         let _ = edit_commit::send(app, &events, "graph.node.base", |exponent| {
             let mut size = node.base.size;
             size[axis] = exponent.round() as i32;
@@ -204,8 +205,8 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         let unsaved = saved.as_ref().is_some_and(|saved| saved.get(&entry.id) != node.params.get(&entry.id));
         let descriptor = ParameterDescriptor::for_node(&app.session.pkg, node, &entry.id);
         let current = node.params.get(&entry.id).unwrap_or_else(|| descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default)).clone();
-        let literal = |app: &mut MaterialCraftApp, ui: &mut Ui| {
-            input_editor(app, ui, &entry, &current, unsaved, |app, events| {
+        let literal = |app: &mut MaterialCraftApp, ui: &mut Ui, actions: super::parameter::Actions<'_>| {
+            input_editor(app, ui, &entry, &current, unsaved, actions, |app, events| {
                 let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
             });
         };
@@ -214,7 +215,7 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         {
             super::parameter_control::row(app, ui, node, &descriptor, None, literal);
         } else {
-            literal(app, ui);
+            literal(app, ui, &mut |_| {});
         }
     }
 }

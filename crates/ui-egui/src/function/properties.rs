@@ -23,7 +23,6 @@ pub(crate) fn title(app: &MaterialCraftApp) -> Option<String> {
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let Some((graph, id)) = current(app) else { return false };
     let Some(node) = graph.node(id) else { return false };
-    let label = tr(node_label(node)).to_owned();
     let op = node.op.clone();
     let value = node.value.clone();
     let instance = node.instance.clone();
@@ -32,7 +31,9 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let output = materialcraft_engine::nodes::function::output_node(graph).is_some_and(|n| n.id == id);
     let target = app.function_editor.as_ref().and_then(|e| e.command_target());
     let Some(target) = target else { return false };
-    let _ = craft_ui::patterns::panels::Inspector::new(tr("Properties")).target(id).header(label).show(ui, |ui, _| {
+    // The material panel's container, so every graph type's Properties keep one inset; the dock tab names the node.
+    let salt = (app.session.graph, "function-node", id);
+    crate::properties::inspect(app, ui, salt, |app, ui| {
         if output {
             let _ = craft_ui::display::Text::new(tr("Output node")).show(ui);
         }

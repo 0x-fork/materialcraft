@@ -2,8 +2,7 @@ use crate::properties::caption::{caption, saved_node};
 use crate::{MaterialCraftApp, function::FunctionTarget, i18n::tr};
 use craft_behavior::IconId;
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel};
-use craft_ui::form::Field;
+use craft_ui::contract::{Props as _, Show as _};
 use craft_ui::primitives::IconSpec;
 use egui::Ui;
 use materialcraft_engine::core::{FunctionGraph, NodeId, Value};
@@ -35,13 +34,14 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let root = graph.root;
     let mut edits = Vec::new();
     let mut function_target = None;
-    let mut inspector = craft_ui::patterns::panels::Inspector::new(tr("FX-Map")).empty(tr("Select a node to edit its parameters"));
-    if let Some(node) = &node_data {
-        inspector = inspector.target(node.id).header(tr(node.kind.label()));
-    }
     let saved = node_data.as_ref().and_then(|node| saved_parameters(app, editor.node, node.id));
-    let _ = inspector.show(ui, |ui, _| {
-        let Some(node) = &node_data else { return };
+    // The material panel's container and rows, so every graph type's Properties keep one inset and one row layout.
+    let salt = (editor.node, node_data.as_ref().map(|node| node.id));
+    crate::properties::inspect(app, ui, salt, |app, ui| {
+        let Some(node) = &node_data else {
+            let _ = craft_ui::display::Text::new(tr("Select a node to edit its parameters")).show(ui);
+            return;
+        };
         if root == Some(node.id) {
             let _ = craft_ui::display::Text::new(tr("Root node")).show(ui);
         }
@@ -51,27 +51,23 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let unsaved = saved.as_ref().is_some_and(|saved| saved.get(parameter.id).unwrap_or(&parameter.default) != value);
             let function = matches!(value, Value::Function(_));
             let (mut to_function, mut open, mut reset) = (false, false, false);
+            // Switching the value to a function, editing that function and resetting it end the caption line, as the
+            // material panel's parameter actions do.
+            let mut actions = |ui: &mut Ui| {
+                if function {
+                    open |= IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Edit function")).show(ui).clicked();
+                    reset |= IconButton::new(IconSpec::svg(IconId::new("undo"))).label(tr("Reset")).show(ui).clicked();
+                } else {
+                    to_function |= IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Function")).show(ui).clicked();
+                }
+            };
             ui.push_id(parameter.id, |ui| {
-                // The caption and the control share the row's body; switching the value to a function, editing that
-                // function and resetting it sit at the row's end, as the material panel's parameter actions do.
-                let _ = Field::new(tr(parameter.label))
-                    .side(SideLabel::new().kind(LabelKind::Hidden))
-                    .trailing(|ui, _| {
-                        if function {
-                            open = IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Edit function")).show(ui).clicked();
-                            reset = IconButton::new(IconSpec::svg(IconId::new("undo"))).label(tr("Reset")).show(ui).clicked();
-                        } else {
-                            to_function = IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Function")).show(ui).clicked();
-                        }
-                    })
-                    .show(ui, |ui, _| {
-                        if function {
-                            caption(ui, tr(parameter.label), unsaved);
-                            let _ = craft_ui::display::Text::new(tr("Function")).tone(craft_theme::variant::Tone::Accent).show(ui);
-                        } else {
-                            super::parameter_value::show(app, ui, editor.node, node.id, parameter, value, unsaved);
-                        }
-                    });
+                if function {
+                    crate::properties::caption::line(ui, |ui| caption(ui, tr(parameter.label), unsaved), &mut actions);
+                    let _ = craft_ui::display::Text::new(tr("Function")).tone(craft_theme::variant::Tone::Accent).show(ui);
+                } else {
+                    super::parameter_value::show(app, ui, editor.node, node.id, parameter, value, unsaved, &mut actions);
+                }
             });
             let target = || FunctionTarget::Pattern { node: node.id, parameter: parameter.id.to_string() };
             if open {

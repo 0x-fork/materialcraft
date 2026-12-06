@@ -160,7 +160,7 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
             preview.label = tr("Default").into();
             preview.clamp = false;
             let mut landed = None;
-            super::input::input_editor(app, ui, &preview, &input.default, false, |_, events| landed = events.value().cloned());
+            super::input::input_editor(app, ui, &preview, &input.default, false, &mut |_| {}, |_, events| landed = events.value().cloned());
             if let Some(value) = landed.and_then(|landed| input.default.coerce_json(&json!(landed))) {
                 input.default = value;
             }

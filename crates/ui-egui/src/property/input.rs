@@ -5,8 +5,8 @@ use super::parameter::{from_picked, to_picked};
 use craft_behavior::value::EditEvents;
 use craft_color_ui::ui::ColorPopover;
 use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
-use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
+use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::Stack;
 use craft_ui::pickers::Select;
 use craft_ui::runtime::env::Label;
@@ -18,14 +18,16 @@ use std::ops::RangeInclusive;
 /// The captions of a vector's components, in index order.
 const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
 
-/// One control per exposed input value under its caption, italic with a trailing " *" while `unsaved`; its edits, as
-/// whole values, go to `send` once when there are any. The description is the tooltip of the whole editor.
+/// One control per exposed input value under its caption, italic with a trailing " *" while `unsaved`, with `actions`
+/// at the caption line's end; its edits, as whole values, go to `send` once when there are any. The description is the
+/// tooltip of the whole editor.
 pub(super) fn input_editor(
     app: &mut crate::MaterialCraftApp,
     ui: &mut Ui,
     exposed: &ExposedParameter,
     current: &Value,
     unsaved: bool,
+    actions: super::parameter::Actions<'_>,
     send: impl FnOnce(&mut crate::MaterialCraftApp, &EditEvents<Value>),
 ) {
     let label = Label::from(if exposed.label.is_empty() { exposed.id.clone() } else { exposed.label.clone() });
@@ -35,9 +37,11 @@ pub(super) fn input_editor(
         .show(ui, |ui, _| {
             // A check box names itself beside its box; every other control has the caption over it. The check box's label
             // is its accessible name too, so it carries no unsaved mark.
-            if !matches!(current, Value::Bool(_)) {
-                super::caption::caption(ui, label.as_str(), unsaved);
+            if let Value::Bool(value) = current {
+                let line = super::caption::line(ui, |ui| Checkbox::new(Bind::given(*value)).label(label.clone()).show(ui).events, &mut *actions);
+                return line.unwrap_or_default().map(Value::Bool);
             }
+            super::caption::line(ui, |ui| super::caption::caption(ui, label.as_str(), unsaved), &mut *actions);
             edit(ui, exposed, current, &label)
         })
         .inner
@@ -148,22 +152,15 @@ fn numeric_fields(ui: &mut Ui, exposed: &ExposedParameter, value: &Value) -> Edi
     let names: &[&'static str] = if numbers.len() == 1 { &["Value"] } else { &AXES[..numbers.len()] };
     let mut events = EditEvents::new();
     for (index, (number, name)) in numbers.into_iter().zip(names.iter().copied()).enumerate() {
-        events.extend(number_field(ui, exposed, name, number, integer, names.len() > 1).map(|typed| crate::value_editor::with_component(value, index, typed)));
+        events.extend(number_field(ui, exposed, name, number, integer).map(|typed| crate::value_editor::with_component(value, index, typed)));
     }
     events
 }
 
-/// A number field named `name`, or a slider field when the input's editor is a slider. A vector's `component`
-/// slider is one row, as production's: the slider, the field, then the axis letter.
-fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, number: f64, integer: bool, component: bool) -> EditEvents<f64> {
+/// A number field named `name`, or a slider field when the input's editor is a slider. A vector's component slider
+/// spans the row as every other slider of the panel does, named by its axis.
+fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, number: f64, integer: bool) -> EditEvents<f64> {
     if exposed.editor() == ParameterEditor::Slider {
-        if component {
-            return Field::new(name)
-                .layout(FieldLayout::After)
-                .show(ui, |ui, _| slider(exposed, name, number).layout(SliderFieldLayout::Inline).short(true).show(ui).edit.events)
-                .inner
-                .unwrap_or_default();
-        }
         return slider(exposed, name, number).layout(SliderFieldLayout::Inline).show(ui).edit.events;
     }
     let (track, _) = ranges(exposed, number);
@@ -208,7 +205,7 @@ mod tests {
                     |ui, state: &mut State| {
                         let State { app, value } = state;
                         let shown = value.clone();
-                        input_editor(app, ui, &input, &shown, false, |_, events| {
+                        input_editor(app, ui, &input, &shown, false, &mut |_| {}, |_, events| {
                             for event in events.iter() {
                                 event.apply(value);
                             }
@@ -249,7 +246,7 @@ mod tests {
                 |ui, state: &mut State| {
                     let State { app, value } = state;
                     let shown = value.clone();
-                    input_editor(app, ui, &input, &shown, false, |_, _| {});
+                    input_editor(app, ui, &input, &shown, false, &mut |_| {}, |_, _| {});
                 },
                 state,
             );

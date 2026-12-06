@@ -5,6 +5,8 @@ mod function_card;
 mod graph;
 mod graph_attributes;
 mod input;
+#[cfg(test)]
+mod layout_tests;
 mod node;
 pub(crate) mod parameter;
 mod parameter_control;
@@ -73,7 +75,7 @@ pub fn title(app: &MaterialCraftApp) -> String {
 
 /// The inspector panel's content for the current target. The panel scrolls and shows no header: the dock tab names it.
 /// `salt` tells one target's controls from another's.
-fn inspect(app: &mut MaterialCraftApp, ui: &mut Ui, salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut MaterialCraftApp, &mut Ui)) {
+pub(crate) fn inspect(app: &mut MaterialCraftApp, ui: &mut Ui, salt: impl egui::AsIdSalt, mut body: impl FnMut(&mut MaterialCraftApp, &mut Ui)) {
     let title = title(app);
     let _ = Panel::new(title).labels(LabelScheme::Inspector).id_salt(salt).show(ui, |ui, _| body(app, ui));
 }

@@ -4,9 +4,8 @@
 use crate::{MaterialCraftApp, i18n::tr, i18n::trf};
 use craft_behavior::IconId;
 use craft_ui::buttons::IconButton;
-use craft_ui::contract::{Bind, Entry, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Trigger};
+use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::display::{Icon, Text};
-use craft_ui::form::Field;
 use craft_ui::layout_components::Row;
 use craft_ui::menu::{Menu, MenuPick, MenuRow, menu_rows};
 use craft_ui::primitives::IconSpec;
@@ -119,20 +118,17 @@ fn actions(
     rows
 }
 
-/// One parameter's row, as production's: a `Field` named by the parameter whose label is hidden, since its body shows
-/// the one caption: `literal`'s control with its own caption, or the label alone (in the accent tone while the
-/// parameter is driven) for a driven or a base parameter, whose control follows the row. The end holds the actions
-/// menu, "Edit function" while driven and, for a base parameter, the inheritance menu. Returns whether the parameter
-/// is driven.
-///
-/// `literal` runs in every pass of the body, measuring runs included, so the row is measured with its control.
+/// One parameter's row, as production's: `literal`'s caption line and control, or the label's line alone (in the accent
+/// tone while the parameter is driven) for a driven or a base parameter, whose control follows the row. The caption
+/// line ends with the actions `literal` is handed: the actions menu, "Edit function" while driven and, for a base
+/// parameter, the inheritance menu. Returns whether the parameter is driven.
 pub(super) fn row(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,
     node: &Node,
     descriptor: &ParameterDescriptor,
     base: Option<BaseParameter>,
-    mut literal: impl FnMut(&mut MaterialCraftApp, &mut Ui),
+    mut literal: impl FnMut(&mut MaterialCraftApp, &mut Ui, super::parameter::Actions<'_>),
 ) -> bool {
     let (function, bound) = {
         let graph = app.session.graph().ok();
@@ -166,39 +162,38 @@ pub(super) fn row(
     });
     let actions_name = format!("{}: {}", tr("Parameter actions"), descriptor.label);
     ui.push_id((node.id, base.is_some(), &descriptor.id), |ui| {
-        Field::new(label.clone())
-            .side(SideLabel::new().kind(LabelKind::Hidden))
-            .trailing(|ui, _| {
-                if let Some(parameter) = base {
-                    let held = inheritance_request.then_some(&mut inheritance_menu_open);
-                    let shown = inheritance_menu(ui, parameter.label(), parameter.inheritance(&node.base), held);
-                    if let Some(value) = shown.picked {
-                        inheritance_picked = Some(value);
-                    }
-                    menu_closed |= shown.closed.is_some();
+        let mut actions = |ui: &mut Ui| {
+            if let Some(parameter) = base {
+                let held = inheritance_request.then_some(&mut inheritance_menu_open);
+                let shown = inheritance_menu(ui, parameter.label(), parameter.inheritance(&node.base), held);
+                if let Some(value) = shown.picked {
+                    inheritance_picked = Some(value);
                 }
-                if driven {
-                    edit_clicked |= IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Edit function")).show(ui).clicked();
-                }
-                let button = IconButton::new(IconSpec::svg(IconId::new("more"))).label(actions_name.clone()).show(ui);
-                let menu = Menu::new(actions_name.clone()).opened_by(&button.response, Trigger::Press);
-                let menu = if hold_actions { menu.open(Bind::bound(&mut menu_open)) } else { menu };
-                let shown = menu.show(ui, |ui, _| menu_rows(ui, &rows));
-                if let Some(action) = shown.inner.flatten() {
-                    picked = Some(action);
-                }
-                menu_closed |= shown.output.closed.is_some();
-            })
-            .show(ui, |ui, _| {
-                if driven {
-                    let text = Text::new(super::caption::marked(&label, unsaved)).tone(craft_theme::variant::Tone::Accent);
-                    let _ = if unsaved { text.italic() } else { text }.show(ui);
-                } else if base.is_some() {
-                    super::caption::caption(ui, &label, unsaved);
-                } else {
-                    literal(app, ui);
-                }
-            });
+                menu_closed |= shown.closed.is_some();
+            }
+            if driven {
+                edit_clicked |= IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Edit function")).show(ui).clicked();
+            }
+            let button = IconButton::new(IconSpec::svg(IconId::new("more"))).label(actions_name.clone()).show(ui);
+            let menu = Menu::new(actions_name.clone()).opened_by(&button.response, Trigger::Press);
+            let menu = if hold_actions { menu.open(Bind::bound(&mut menu_open)) } else { menu };
+            let shown = menu.show(ui, |ui, _| menu_rows(ui, &rows));
+            if let Some(action) = shown.inner.flatten() {
+                picked = Some(action);
+            }
+            menu_closed |= shown.output.closed.is_some();
+        };
+        if driven {
+            let caption = |ui: &mut Ui| {
+                let text = Text::new(super::caption::marked(&label, unsaved)).tone(craft_theme::variant::Tone::Accent);
+                let _ = if unsaved { text.italic() } else { text }.show(ui);
+            };
+            super::caption::line(ui, caption, &mut actions);
+        } else if base.is_some() {
+            super::caption::line(ui, |ui| super::caption::caption(ui, &label, unsaved), &mut actions);
+        } else {
+            literal(app, ui, &mut actions);
+        }
     });
     if request && menu_closed {
         app.hooks.parameter_menu = None;

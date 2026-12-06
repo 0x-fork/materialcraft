@@ -7,7 +7,7 @@ use craft_ui::contract::{
     ActivateOn, Bind, CollectionEvent, Entry, FieldLayout, ItemCx, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
 use craft_ui::display::{Shade, Text};
-use craft_ui::form::{Field, SliderField};
+use craft_ui::form::Field;
 use craft_ui::layout_components::Row;
 use craft_ui::list::{List, ListRow};
 use craft_ui::pickers::Select;
@@ -123,16 +123,17 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
                 let _ = Text::new(exposed.group.clone()).role(TypeRole::SectionCaption).shade(Shade::Muted).show(ui);
             }
             last_group = Some(exposed.group.as_str());
-            Row::new().show(ui, |ui, _| {
-                if IconButton::new(IconId::new("close")).label(tr("Delete input")).show(ui).clicked() {
-                    app.run("graph.exposed.delete", params(target, json!({"id": exposed.id})));
-                }
-                input_editor(app, ui, exposed, current, unsaved(exposed, current), |app, events| {
-                    let _ = edit_commit::send(app, events, "graph.exposed.set", |value| {
-                        params(target, json!({"id": exposed.id, "value": serde_json::to_value(value).unwrap_or(JsonValue::Null)}))
-                    });
+            // Delete ends the caption line, so the control takes the panel's width as every other row's does.
+            let mut delete = false;
+            let mut actions = |ui: &mut Ui| delete |= IconButton::new(IconId::new("close")).label(tr("Delete input")).show(ui).clicked();
+            input_editor(app, ui, exposed, current, unsaved(exposed, current), &mut actions, |app, events| {
+                let _ = edit_commit::send(app, events, "graph.exposed.set", |value| {
+                    params(target, json!({"id": exposed.id, "value": serde_json::to_value(value).unwrap_or(JsonValue::Null)}))
                 });
             });
+            if delete {
+                app.run("graph.exposed.delete", params(target, json!({"id": exposed.id})));
+            }
         }
     });
 
@@ -174,26 +175,32 @@ fn base_parameters(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget,
             let exponent = size[axis].min(MAX_SIZE_LOG2);
             let caption = format!("{}  {} px", tr(label), 1u32 << exponent);
             let range = f64::from(MIN_SIZE_LOG2)..=f64::from(MAX_SIZE_LOG2);
-            let events = SliderField::new(caption, Bind::given(f64::from(exponent)), range).step(1.0).typed_decimals(0).show(ui).edit.events;
+            let events = super::parameter::slider_row(ui, &caption, f64::from(exponent), range, 0);
             let _ = edit_commit::send(app, &events, "graph.size", |value| {
                 let mut edited = size;
                 edited[axis] = value.round() as u32;
                 params(target, json!({"log2": edited}))
             });
         }
-        let events = Field::new(tr("Output format"))
-            .show(ui, |ui, _| Select::new(tr("Output format"), Bind::given(current), &entries).sizing(Sizing::FillWidth).show(ui).events)
-            .inner
-            .unwrap_or_default();
+        super::caption::caption(ui, tr("Output format"), false);
+        let events = Select::new(tr("Output format"), Bind::given(current), &entries).sizing(Sizing::FillWidth).show(ui).events;
         let _ = edit_commit::send(app, &events, "graph.format", |format| params(target, json!({"format": format})));
-        Row::new().show(ui, |ui, _| {
-            let shown = super::parameter_control::inheritance_menu(ui, tr("Random seed"), graph.seed_mode, None);
-            if let Some(mode) = shown.picked {
-                app.run("graph.seed", params(target, json!({"inheritance": mode})));
-            }
-            let events = SliderField::new(tr("Random seed"), Bind::given(seed), 0.0..=1000.0).step(1.0).typed_decimals(0).show(ui).edit.events;
-            let _ = edit_commit::send(app, &events, "graph.seed", |value| params(target, json!({"seed": value.round() as i64})));
-        });
+        // The inheritance menu ends the caption line, as a node parameter's actions do.
+        let mut picked = None;
+        super::caption::line(
+            ui,
+            |ui| super::caption::caption(ui, tr("Random seed"), false),
+            |ui| {
+                if let Some(mode) = super::parameter_control::inheritance_menu(ui, tr("Random seed"), graph.seed_mode, None).picked {
+                    picked = Some(mode);
+                }
+            },
+        );
+        if let Some(mode) = picked {
+            app.run("graph.seed", params(target, json!({"inheritance": mode})));
+        }
+        let events = super::parameter::slider(tr("Random seed"), seed, 0.0..=1000.0, 0).show(ui).edit.events;
+        let _ = edit_commit::send(app, &events, "graph.seed", |value| params(target, json!({"seed": value.round() as i64})));
     });
 }
 

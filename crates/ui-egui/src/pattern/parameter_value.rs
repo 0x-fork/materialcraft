@@ -7,6 +7,7 @@ use materialcraft_engine::nodes::ParameterDefinition;
 
 /// A pattern node's parameter as the material panel shows a node parameter: its caption over its control, italic with
 /// " *" while `unsaved`. The pattern, blending and filtering numbers pick from their named choices.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn show(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,
@@ -15,6 +16,7 @@ pub(super) fn show(
     definition: &ParameterDefinition,
     value: &Value,
     unsaved: bool,
+    actions: crate::properties::parameter::Actions<'_>,
 ) {
     let parameter = definition.id;
     let send = |app: &mut MaterialCraftApp, events: &EditEvents<Value>| {
@@ -55,12 +57,12 @@ pub(super) fn show(
             let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<serde_json::Value>| {
                 send(app, &events.clone().map(|shown| current.coerce_json(&shown).unwrap_or_else(|| current.clone())));
             };
-            crate::properties::parameter::param_row_with(app, ui, owner, definition, value.clone(), unsaved, &mut out);
+            crate::properties::parameter::param_row_with(app, ui, owner, definition, value.clone(), unsaved, &mut out, actions);
             return;
         }
     };
     if let Some(current) = value.as_i32() {
-        crate::properties::caption::caption(ui, tr(definition.label), unsaved);
+        crate::properties::caption::line(ui, |ui| crate::properties::caption::caption(ui, tr(definition.label), unsaved), actions);
         let entries: Vec<_> = options.iter().map(|(id, label)| craft_ui::contract::Entry::new(*id, tr(label))).collect();
         let response = craft_ui::pickers::Select::new(tr(definition.label).to_owned(), craft_ui::contract::Bind::given(current), &entries)
             .placeholder(tr("Custom"))
