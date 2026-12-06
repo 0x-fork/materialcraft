@@ -18,7 +18,9 @@ Agents drive MaterialCraft three ways, all dispatching the same engine commands:
    handshake (`auth.challenge`, then `auth` with the proof), which never sends the token. Until then
    nothing else is answered. The token is 64 hexadecimal characters: `MATERIALCRAFT_CONTROL_TOKEN`
    (the desktop app refuses any other form and starts no server; the headless `serve --port`
-   still takes 16 to 1024 printable ASCII characters), or else the token in
+   still takes 16 to 1024 printable ASCII characters; versions before the Craft framework took those in
+   the desktop app too, so a script that sets a shorter token must now set 64 hexadecimal characters,
+   for example from `openssl rand -hex 32`, or leave the variable unset), or else the token in
    `<temp>/materialcraft-control-<bound port>.token`. That file is read when it exists (it must be
    a regular file the owner alone can read) and otherwise created with a fresh random 256-bit
    token (mode 0600 on Unix); a file that cannot be trusted keeps the control server off, with
