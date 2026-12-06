@@ -63,7 +63,9 @@ pub fn wire_id(wire: &WireRef) -> u64 {
 impl GraphView {
     /// The wires selected, as references, in the order they were picked; ids not on screen last frame drop out.
     pub(crate) fn selected_wire_refs(&self) -> Vec<WireRef> {
-        self.selected_wires.items.iter().filter_map(|id| self.wires.iter().find(|(wire, _)| wire_id(wire) == *id)).map(|(wire, _)| wire.clone()).collect()
+        // One pass over the wires, so a large selection does not search them once per id
+        let live: std::collections::HashMap<u64, &WireRef> = self.wires.iter().map(|(wire, _)| (wire_id(wire), wire)).collect();
+        self.selected_wires.items.iter().filter_map(|id| live.get(id).map(|wire| (*wire).clone())).collect()
     }
 
     /// Queues a view command for the canvas's next pass.
