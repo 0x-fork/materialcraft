@@ -72,21 +72,23 @@ fn err(e: impl std::fmt::Display) -> Value {
 /// holds. The logic phase runs once per frame, before its passes, so a frame that runs a second pass takes no
 /// request twice.
 pub fn poll(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-    let Some(mut channel) = app.control.take() else { return };
     let host = WindowHost::of(ctx);
-    // The app has one window and no document identity a capture could be attributed to.
-    channel.captures.note_windows(&host, None);
-    let finished = channel.captures.drain(motion::now(), None);
-    channel.finish_captures(finished, &mut refuse_write);
     let settle = screenshot::settle_ms(ctx.global_style().animation_time);
     let mut ran = false;
-    while let Some(request) = channel.next_request() {
-        let reply = dispatch(app, ctx, &host, &request.method, &request.params);
-        channel.settle(request, reply, None, settle);
-        ran = true;
+    if let Some(mut channel) = app.control.take() {
+        // The app has one window and no document identity a capture could be attributed to.
+        channel.captures.note_windows(&host, None);
+        let finished = channel.captures.drain(motion::now(), None);
+        channel.finish_captures(finished, &mut refuse_write);
+        while let Some(request) = channel.next_request() {
+            let reply = dispatch(app, ctx, &host, &request.method, &request.params);
+            channel.settle(request, reply, None, settle);
+            ran = true;
+        }
+        app.control = Some(channel);
     }
-    app.control = Some(channel);
-    // The agent link's server (the ArtCraft Launcher's switch) feeds the same methods, held to the agent folders
+    // The agent link's server (the ArtCraft Launcher's switch) feeds the same methods, held to the agent folders, also
+    // in a window started without `--control`
     ran |= poll_agents(app, ctx, &host, settle);
     if ran {
         ctx.request_repaint();

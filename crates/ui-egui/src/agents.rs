@@ -302,6 +302,36 @@ mod tests {
         assert!(!dir.join(CONNECTION_FILE).exists(), "and its connection file is gone");
     }
 
+    /// Guards the agent link of a window started without `--control` (review on #347): the frame's poll still runs the
+    /// requests the link holds, so an agent's request is answered.
+    #[test]
+    fn agent_requests_run_without_the_control_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let ctx = egui::Context::default();
+        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
+        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let mut on = agents(dir, AgentSwitch::fixed(true, true));
+        on.sync(&ctx);
+        let port = on.status().port.expect("listening while the switch allows");
+        app.agents = Some(on);
+        assert!(app.control.is_none(), "no `--control` channel");
+
+        let token = std::fs::read_to_string(dir.join(TOKEN_FILE)).unwrap().trim().to_string();
+        let client = std::thread::spawn(move || {
+            let mut conn = signed_in(port, &token).expect("the window's own token was refused");
+            round_trip(&mut conn, json!({"id": 1, "method": "command.list", "params": {"filter": "file.save"}}))
+        });
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !client.is_finished() {
+            crate::control::poll(&mut app, &ctx);
+            assert!(Instant::now() < deadline, "the agent's request was never answered");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let reply = client.join().expect("the agent's request was never answered");
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+
     /// Without the suite's `AI-MCP` flag MaterialCraft takes no agents this way: it had no consent of
     /// its own before the launcher's switch. With `--control` the launch options manage the channel.
     #[test]
