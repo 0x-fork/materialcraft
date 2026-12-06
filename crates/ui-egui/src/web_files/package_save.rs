@@ -101,6 +101,8 @@ impl PackageSave {
     /// Hand the package to the browser as `path` (an SBS package as a ZIP with its resources); the answer arrives in
     /// `native_dialogs::poll`, which calls [`PackageSave::downloaded`] on success
     fn download(app: &mut MaterialCraftApp, path: &str, copy: bool, before_action: bool) {
+        // Text still held in a graph or folder field belongs in the bytes
+        crate::edit_commit::flush_pending_text(app);
         let archive = materialcraft_engine::file_cmds::is_mcraft(path);
         let name = if archive { path.to_string() } else { format!("{}_sbs.zip", path.strip_suffix(".sbs").unwrap_or(path)) };
         let bytes = materialcraft_engine::file_cmds::save_files_at(&app.session, path)
@@ -122,7 +124,7 @@ impl PackageSave {
                     copy,
                     before_action,
                     path: path.to_string(),
-                    revision: app.session.revision(),
+                    saved: Box::new(app.session.pkg.clone()),
                 };
                 crate::native_dialogs::save(app, craft_host::PickRequest::save("document").file_name(name), bytes, then);
             }
@@ -130,14 +132,19 @@ impl PackageSave {
     }
 
     /// The download of `document` as `path` finished: unless it was a copy, the package now has that path, and no
-    /// unsaved changes unless it was edited after `revision`, when the bytes were made
+    /// unsaved changes unless it differs from `saved`, the package the bytes were made from. The package itself is
+    /// compared, so edits to other packages meanwhile do not count and edits to this one, typed text included, do.
     // Package saves use the same host file service on every target.
-    pub(crate) fn downloaded(app: &mut MaterialCraftApp, document: u64, copy: bool, path: &str, revision: u64) {
-        if copy || app.run("package.activate", serde_json::json!({"document": document})).is_none() {
+    pub(crate) fn downloaded(app: &mut MaterialCraftApp, document: u64, copy: bool, path: &str, saved: &materialcraft_engine::core::Package) {
+        if copy {
+            return;
+        }
+        crate::edit_commit::flush_pending_text(app);
+        if app.run("package.activate", serde_json::json!({"document": document})).is_none() {
             return;
         }
         app.session.path = Some(path.to_string());
-        if app.session.revision() == revision {
+        if app.session.pkg == *saved {
             app.session.modified = false;
         }
     }

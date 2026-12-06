@@ -292,11 +292,56 @@ fn browser_save_keeps_an_edit_made_during_the_download() {
     PackageSave::finish(app, true);
 
     // The bytes are made; the person edits before the browser answers.
-    app.session.changed();
+    app.run("folder.create", json!({"name": "Later"})).unwrap();
     answer(app, &files, Picked::Downloaded(asked_name(&files)));
 
     assert!(app.session.modified, "the download does not hold the later edit");
     assert!(!app.quit_confirmed, "the quit would lose the later edit");
     assert!(app.unsaved.is_none(), "the held quit stops");
     assert!(app.session.path.is_some(), "the package still names the file it downloaded");
+}
+
+/// A browser save of one package is not undone by edits to another (review on #347): the package itself is compared,
+/// not a counter every package's edits advance.
+#[test]
+fn browser_save_completes_when_another_package_is_edited_during_the_download() {
+    let (mut app, files) = app();
+    app.session.path = Some("first.sbs".into());
+    let first = app.session.document_id;
+    PackageSave::save(&mut app);
+
+    app.run("file.newPackage", json!({"name": "Second"})).unwrap();
+    app.run("folder.create", json!({"name": "Stuff"})).unwrap();
+    answer(&mut app, &files, Picked::Downloaded(asked_name(&files)));
+
+    assert_eq!(app.session.document_id, first);
+    assert!(!app.session.modified, "the download holds everything this package has");
+}
+
+/// Text typed into a graph field while the browser saves is not in the download (review on #347): the package stays
+/// modified.
+#[test]
+fn browser_save_keeps_text_typed_during_the_download_unsaved() {
+    use craft_behavior::value::{EditEvent, EditEvents, GestureId, Mixed};
+
+    let (mut app, files) = app();
+    app.session.path = Some("first.sbs".into());
+    PackageSave::save(&mut app);
+
+    // The person types a label and stays in the field
+    let target = materialcraft_engine::GraphTarget::active(&app.session);
+    let gesture = GestureId::new(1);
+    let mut events = EditEvents::new();
+    events.push(EditEvent::begin(gesture, Mixed::Same(String::new()), "Label".into(), None));
+    events.push(EditEvent::update(gesture, "Typed".to_string()));
+    let _ = crate::edit_commit::commit_only(
+        &mut app,
+        &events,
+        "graph.attributes",
+        |text| json!({"document": target.document, "graph": target.graph, "label": text}),
+    );
+    answer(&mut app, &files, Picked::Downloaded(asked_name(&files)));
+
+    assert_eq!(app.session.graph().unwrap().attributes.label, "Typed", "the typed label is kept");
+    assert!(app.session.modified, "the download does not hold the typed label");
 }
