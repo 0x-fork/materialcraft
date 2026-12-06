@@ -37,16 +37,12 @@ fn choose(harness: &mut Harness<'static, MaterialCraftApp>, menu: &str, item: &s
 #[test]
 fn a_suspended_engine_cooks_nothing_until_it_is_resumed() {
     let mut harness = harness();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while std::time::Instant::now() < deadline {
+    // Wait for the initial cook by its state, not a clock: a loaded runner may take any time, and a
+    // cook that never settles is stopped by the test runner's own timeout.
+    while harness.state().cooker.busy() || harness.state().session.dirty {
         harness.step();
-        if !harness.state().cooker.busy() && !harness.state().session.dirty {
-            break;
-        }
-
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(!harness.state().cooker.busy() && !harness.state().session.dirty, "the initial cook must settle");
 
     choose(&mut harness, "Tools", "Suspend engine");
     assert!(harness.state().cooker.suspended);
