@@ -123,8 +123,8 @@ impl PreferencesModel for PrefsDraft<'_> {
             shortcuts_page::page(),
         ]
         .into_iter()
-        // The AI Agents page: on the desktop, with the suite's `AI-MCP` flag (MaterialCraft had no agent settings before
-        // the ArtCraft Launcher's switch, so without the flag there is nothing to set)
+        // The AI Agents page: on the desktop (with the suite's `AI-MCP` flag the launcher's view, without it Let AI agents
+        // use this window, Allow Agent Control and Control Port)
         .chain(agents_page_shown(self.app).then(|| PageSpec::custom(preferences_page::AGENTS, tr(preferences_page::AGENTS_TITLE))))
         .collect()
     }
@@ -229,10 +229,10 @@ pub(super) fn whole<T: TryFrom<i64>>(value: i64, range: RangeInclusive<i64>) -> 
     T::try_from(value.clamp(*range.start(), *range.end())).ok()
 }
 
-/// Whether Preferences shows the AI Agents page: on the desktop with the suite's `AI-MCP` flag
+/// Whether Preferences shows the AI Agents page: on the desktop, wherever the window keeps agent settings
 #[cfg(not(target_arch = "wasm32"))]
 fn agents_page_shown(app: &MaterialCraftApp) -> bool {
-    app.agents.as_ref().is_some_and(crate::agents::Agents::mcp_flag)
+    app.agents.is_some()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -240,8 +240,9 @@ fn agents_page_shown(_: &MaterialCraftApp) -> bool {
     false
 }
 
-/// The AI Agents page: the shared page over the agent settings (the launcher's switch, the control port, the agent
-/// folders and what happens while MaterialCraft is closed)
+/// The AI Agents page: the shared page over the agent settings (with the suite's `AI-MCP` flag the launcher's switch,
+/// the control port, the agent folders and what happens while MaterialCraft is closed; without it Let AI agents use this window,
+/// Allow Agent Control and the control port)
 #[cfg(not(target_arch = "wasm32"))]
 fn agents_page(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(agents) = app.agents.as_mut() {
@@ -265,8 +266,10 @@ fn agent_settings_edited(_: &MaterialCraftApp) -> bool {
 
 /// Apply or OK: the agent settings saved where `materialcraft-cli mcp` reads them and applied to the agent link; `Err`
 /// when they were not saved. Only the person changes them: while an agent drives the window (its clicks may have
-/// reached this button) nothing is saved. Either way the settings in use stay, the edits stay on the page and the
-/// window stays open with the reason, so the person can press it again.
+/// reached this button) nothing is saved, and a window started with `--control` (whose client may click it too) never
+/// changes Let AI agents use this window, so no client grants itself agent access that outlives its run. Either way
+/// the settings in use stay, the edits stay on the page and the window stays open with the reason, so the person can
+/// press it again.
 #[cfg(not(target_arch = "wasm32"))]
 fn apply_agent_settings(app: &mut MaterialCraftApp) -> Result<(), String> {
     let driven = app.agent_driven();
@@ -276,10 +279,67 @@ fn apply_agent_settings(app: &mut MaterialCraftApp) -> Result<(), String> {
     if driven {
         return Err(format!("{not_saved}: {}", tr("an AI agent is using the window; press the button again once it has finished")));
     }
+    if agents.launched_with_control_flag() && next.connect_agents != agents.settings().connect_agents {
+        let why = tr("MaterialCraft was started with --control; start it normally to change Let AI agents use this window");
+        return Err(format!("{not_saved}: {why}"));
+    }
     agents.set(next).map_err(|error| format!("{not_saved}: {error}"))
 }
 
 #[cfg(target_arch = "wasm32")]
 fn apply_agent_settings(_: &mut MaterialCraftApp) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use craft_automation::agents::AgentSwitch;
+    use materialcraft_automation::agents::{AgentPrefs, read_settings, write_settings};
+
+    fn app_with_agents(dir: &std::path::Path, control: bool) -> MaterialCraftApp {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        let save_dir = dir.to_path_buf();
+        let save: crate::agents::SaveFn = Box::new(move |settings| write_settings(&save_dir, settings));
+        let agents =
+            crate::agents::Agents::new(Some(dir.to_path_buf()), "MaterialCraft test".into(), AgentSwitch::fixed(false, false), AgentPrefs::default(), save);
+        app.agents = Some(if control { agents.launched_with_control(7) } else { agents });
+        app
+    }
+
+    /// Ticks Let AI agents use this window on the AI Agents page and presses Apply.
+    fn tick_allow_and_apply(app: &mut MaterialCraftApp) -> bool {
+        let Some(agents) = app.agents.as_mut() else { return false };
+        let mut shown = agents.settings().clone();
+        shown.connect_agents = true;
+        agents.stage_page(&shown);
+        apply_agent_settings(app).is_ok()
+    }
+
+    /// An agent can't grant itself access: Let AI agents use this window ticked and applied by an agent's
+    /// request (or the input it queued), or by a `--control` client, is not saved and stays off; the
+    /// person's own Apply turns it on.
+    #[test]
+    fn only_the_person_gives_agents_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+
+        let mut agent = app_with_agents(dir, false);
+        agent.agent_request = true;
+        assert!(!tick_allow_and_apply(&mut agent), "an agent's request saved its own consent");
+        agent.agent_request = false;
+        agent.agent_input = true;
+        assert!(!tick_allow_and_apply(&mut agent), "an agent's queued clicks saved its own consent");
+        assert!(!agent.agents.as_ref().unwrap().settings().connect_agents);
+
+        let mut control = app_with_agents(dir, true);
+        assert!(!tick_allow_and_apply(&mut control), "a --control client saved agent consent");
+        assert!(!control.agents.as_ref().unwrap().settings().connect_agents);
+        assert!(!read_settings(dir).connect_agents, "the consent reached the settings file");
+
+        let mut person = app_with_agents(dir, false);
+        assert!(tick_allow_and_apply(&mut person));
+        assert!(person.agents.as_ref().unwrap().settings().connect_agents);
+        assert!(read_settings(dir).connect_agents, "the person's choice is saved where the CLI reads it");
+    }
 }

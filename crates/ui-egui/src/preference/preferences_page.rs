@@ -13,7 +13,7 @@ pub(crate) const VIEW3D: &str = "view3d";
 pub(crate) const LIBRARY: &str = "library";
 /// Shortcuts: node creation shortcuts.
 pub(crate) const SHORTCUTS: &str = "shortcuts";
-/// AI Agents: agents in the open window, shown on the desktop with the suite's `AI-MCP` flag; it follows the others.
+/// AI Agents: agents in the open window, shown on the desktop; it follows the others.
 pub(crate) const AGENTS: &str = "agents";
 /// Every page id every build shows, in list order.
 pub(crate) const PAGES: [&str; 6] = [GENERAL, PROJECTS, GRAPH, VIEW3D, LIBRARY, SHORTCUTS];

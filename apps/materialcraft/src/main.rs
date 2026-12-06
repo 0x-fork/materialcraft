@@ -231,8 +231,9 @@ fn settings_location() -> craft_settings::Location {
         .map_or(Location::Auto, |dir| Location::Dir(std::path::PathBuf::from(dir).join("settings")))
 }
 
-/// Agents in the open window: while the ArtCraft Launcher's switch (Settings › AI agents) names
-/// MaterialCraft, the agent link serves the control channel for `materialcraft-cli mcp` and publishes
+/// Agents in the open window: while agents may use MaterialCraft (with the suite's `AI-MCP` flag the
+/// ArtCraft Launcher's switch, Settings › AI agents; without it Edit › Preferences › AI Agents › Let AI agents use this window),
+/// the agent link serves the control channel for `materialcraft-cli mcp` and publishes
 /// `agent-connection.json` in the settings folder `dir` (`materialcraft_ui_egui::agents`), with the
 /// agent settings Edit › Preferences › AI Agents saves there. `--control` manages its own server for
 /// the whole run instead.

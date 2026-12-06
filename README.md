@@ -144,7 +144,7 @@ cd materialcraft
 cargo run --release -p materialcraft                          # desktop app
 cargo run --release -p materialcraft -- package.sbs           # open an SBS package
 cargo run --release -p materialcraft -- --control 7878        # + JSON control channel
-cargo run --release -p materialcraft-cli -- mcp               # MCP server (stdio)
+cargo install --path apps/materialcraft-cli --locked         # materialcraft-cli, also the MCP server for agents
 cargo run --release -p materialcraft-cli -- new pbr surface.sbs --name Surface
 cargo run --release -p materialcraft-cli -- render surface.sbs surface.png --scene sphere --full --hq
 cargo run --release -p materialcraft-cli -- export surface.sbs textures --format png --depth 16
@@ -158,21 +158,49 @@ cargo xtask ci                                                # fmt, clippy, tes
 You need Rust 1.95 or newer. The app opens with an empty graph in a new package; **File ▸ New ▸ Graph...**
 starts from a PBR template or one of the sample materials.
 
-### Use it from Claude Code and other agents
+### Use it from AI agents (MCP)
 
-Turn on **ArtCraft Launcher ▸ Settings ▸ AI agents**: the launcher adds one entry to Claude
-Desktop, Claude Code, Cursor and LM Studio, and agents then work in the open MaterialCraft window,
-with files in `Documents/ArtCraft/Agents/MaterialCraft` (**Edit ▸ Preferences ▸ AI Agents** sets
-other folders and what happens while MaterialCraft is closed).
-
-Without the launcher, register a headless MCP server with Claude Code, giving it the folders it may
-read and write:
+Install the CLI (into `~/.cargo/bin`; check the path with `which materialcraft-cli`, or
+`where.exe materialcraft-cli` on Windows):
 
 ```sh
-claude mcp add materialcraft -- /path/to/materialcraft-cli mcp --headless --read-root /work/materials --write-root /work/materials
+cargo install --path apps/materialcraft-cli --locked
 ```
 
-The details are in [`docs/control-protocol.md`](docs/control-protocol.md).
+Then add it to your agent tool's MCP configuration; the tool starts the server itself over stdio.
+Use the absolute path of the installed binary (or of `target/release/materialcraft-cli` after
+`cargo build --release -p materialcraft-cli`). There are two setups:
+
+- **The open window:** in MaterialCraft, turn on **Edit ▸ Preferences ▸ AI Agents ▸ Let AI agents use this window**
+  (with the suite's AI-MCP flag, **ArtCraft Launcher ▸ Settings ▸ AI agents** instead), and register plain `mcp`. Agents then work in the window you have open, found by
+  itself (no port or token to configure), and open and save files only in the agent folders
+  (`Documents/ArtCraft/Agents/MaterialCraft` by default). While Let AI agents use this window is off, the
+  same entry works without a window; a session that started that way stays without a window until
+  your agent tool restarts the server, also after you turn the setting on.
+
+  ```json
+  { "mcpServers": { "materialcraft": { "command": "/path/to/materialcraft-cli", "args": ["mcp"] } } }
+  ```
+
+- **Without a window:** `mcp --headless` with both roots, folders that already exist:
+
+  ```json
+  {
+    "mcpServers": {
+      "materialcraft": {
+        "command": "/path/to/materialcraft-cli",
+        "args": ["mcp", "--headless",
+                 "--automation-read-root", "/work/materials",
+                 "--automation-write-root", "/work/materials"]
+      }
+    }
+  }
+  ```
+
+  Agents then open files only below the read root and save only below the write root; without the
+  roots they get no file access.
+
+The details are in [`docs/control-protocol.md`](docs/control-protocol.md#set-up-mcp).
 
 ## Status
 

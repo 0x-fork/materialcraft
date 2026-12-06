@@ -362,7 +362,8 @@ fn relative_in(folder: Option<&std::path::Path>, path: &std::path::Path) -> Opti
 }
 
 /// Agents in the open window: where the link stands (`port`, `launchFlags`, `problem`), the suite's
-/// `AI-MCP` flag and whether the launcher's switch lets agents in now; `null` without a link.
+/// `AI-MCP` flag and whether agents may use the window now (the launcher's switch, or Let AI agents use this window
+/// without the flag); `null` without a link.
 #[cfg(not(target_arch = "wasm32"))]
 fn agents_state(app: &MaterialCraftApp) -> Value {
     app.agents.as_ref().map_or(Value::Null, crate::agents::Agents::inspect)
