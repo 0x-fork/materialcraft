@@ -407,6 +407,8 @@ fn publish(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
 /// Toast each material export that finished since the last pass
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn poll(app: &mut MaterialCraftApp) {
+    // A refused worker spawn leaves the export queued with no lane; without this `busy()` refuses every later export
+    app.material_export.queue.resume();
     while let Some(done) = app.material_export.queue.try_recv() {
         match done.result {
             Ok(report) => app.toast(material_export_message(&report), false),

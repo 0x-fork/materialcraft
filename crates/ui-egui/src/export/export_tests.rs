@@ -195,3 +195,30 @@ fn each_tab_shows_when_clicked() {
         assert_eq!(harness.state().ui.export_tab, tab, "clicking {} shows it", tab.label());
     }
 }
+
+/// Refuses its first spawn (a thread the OS would not start), then runs each job inline
+#[cfg(not(target_arch = "wasm32"))]
+struct RefuseFirstSpawn(std::sync::atomic::AtomicBool);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl craft_host::Jobs for RefuseFirstSpawn {
+    fn spawn(&self, _name: &str, job: Box<dyn FnOnce() + Send>) {
+        if self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            job();
+        }
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn material_export_recovers_when_its_worker_cannot_start() {
+    let mut app = app();
+    let jobs = std::sync::Arc::new(RefuseFirstSpawn(std::sync::atomic::AtomicBool::new(false)));
+    app.material_export = PublishJobs::new(jobs, craft_host::Wake::new(|| {}));
+    app.material_export.submit("file.exportMaterial", json!({}), app.session.pkg.clone(), app.session.environment);
+    assert!(app.material_export.busy(), "the refused export is still queued");
+
+    poll(&mut app);
+    assert!(!app.material_export.busy(), "the next pass starts the queued export, so a later export is not refused forever");
+    assert!(app.toasts.last().is_some_and(|toast| toast.error), "the export's outcome is reported");
+}
