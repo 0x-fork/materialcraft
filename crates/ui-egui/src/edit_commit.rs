@@ -40,8 +40,9 @@ pub(crate) fn send<T>(
 }
 
 /// Text typed into a [`commit_only`] field and not committed yet, with the command and parameters that commit it to the
-/// field's own target. [`flush_pending_text`] commits it when the field is gone (another target is inspected) or before
-/// the app closes or an agent saves, so typed text is never dropped.
+/// field's own target. [`flush_pending_text`] commits it when the field is gone (another target is inspected), before
+/// any other command runs (so a delete or rename never moves its target from under it, and every save holds it),
+/// and before the app closes or an agent saves, so typed text is never dropped.
 pub(crate) struct PendingText {
     command: &'static str,
     text: String,
@@ -144,6 +145,67 @@ mod tests {
         assert_eq!(saved["ok"], true, "{saved}");
         let file = std::fs::read_to_string(folder.path().join("drafted.sbs")).unwrap();
         assert!(file.contains(&typed), "the agent saved the description without what was typed");
+    }
+
+    /// Types `text` into a field that commits `command` with `params`, and stays in the field.
+    fn hold(app: &mut MaterialCraftApp, command: &'static str, text: &str, params: impl Fn(&String) -> serde_json::Value) {
+        let gesture = GestureId::new(7);
+        let mut events = EditEvents::new();
+        events.push(EditEvent::begin(gesture, Mixed::Same(String::new()), "Field".into(), None));
+        events.push(EditEvent::update(gesture, text.to_string()));
+        assert!(commit_only(app, &events, command, params).is_none());
+        assert!(app.pending_text.is_some(), "the text is held");
+    }
+
+    #[test]
+    fn a_local_save_holds_the_attribute_the_person_is_typing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("typed.sbs");
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.path = Some(path.display().to_string());
+        let target = materialcraft_engine::GraphTarget::active(&app.session);
+        let typed = "typed-before-saving";
+        hold(&mut app, "graph.attributes", typed, |text| json!({"document": target.document, "graph": target.graph, "description": text}));
+
+        assert!(crate::windows::file_action(&mut app, "file.save"));
+        let file = std::fs::read_to_string(&path).unwrap();
+        assert!(file.contains(typed), "File > Save wrote the description without what was typed");
+    }
+
+    #[test]
+    fn held_text_does_not_move_to_the_next_graph_when_an_agent_deletes_its_graph() {
+        let mut package = materialcraft_engine::core::Package::new("Graphs");
+        for name in ["A", "B", "C"] {
+            package.graphs.push(materialcraft_engine::core::Graph::new(name));
+        }
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::Session::new(package), crate::UiState::default());
+        let document = app.session.document_id;
+        let c_label = app.session.pkg.graphs[2].attributes.label.clone();
+        hold(&mut app, "graph.attributes", "typed for B", |text| json!({"document": document, "graph": 1, "label": text}));
+
+        let deleted = crate::control::handle(&mut app, &egui::Context::default(), "command.run", &json!({"id": "graph.delete", "params": {"graph": 1}}));
+        assert_eq!(deleted["ok"], true, "{deleted}");
+        flush_pending_text(&mut app);
+
+        let c = app.session.pkg.graphs.iter().find(|graph| graph.name == "C").unwrap();
+        assert_eq!(c.attributes.label, c_label, "the label typed for B landed on C");
+    }
+
+    #[test]
+    fn held_folder_text_follows_its_folder_through_an_agent_rename() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let document = app.session.document_id;
+        let path = app.run("folder.create", json!({"name": "Stuff"})).unwrap()["folder"].as_str().unwrap().to_owned();
+        let held = path.clone();
+        hold(&mut app, "folder.attributes", "Typed", move |text| json!({"document": document, "folder": held, "description": text}));
+
+        let params = json!({"id": "folder.attributes", "params": {"document": document, "folder": path, "identifier": "Things"}});
+        let renamed = crate::control::handle(&mut app, &egui::Context::default(), "command.run", &params);
+        assert_eq!(renamed["ok"], true, "{renamed}");
+        flush_pending_text(&mut app);
+
+        let renamed = renamed["result"]["folder"].as_str().unwrap();
+        assert_eq!(app.session.pkg.folder_descriptions.get(renamed).map(String::as_str), Some("Typed"));
     }
 
     #[test]

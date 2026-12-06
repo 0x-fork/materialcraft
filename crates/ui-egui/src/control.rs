@@ -672,6 +672,8 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
         "command.run" => {
             let Some(id) = p.get("id").and_then(Value::as_str) else { return Some(err("`id` is required")) };
             let params = p.get("params").cloned().unwrap_or(Value::Null);
+            // As for the window's own commands: held field text reaches its target before the agent's command moves it
+            crate::edit_commit::flush_pending_text(app);
             if matches!(id, "view.3d.saveRender" | "view.3d.exportGeometry" | "view.2d.copyImage") {
                 return Some(displayed_command(app, ctx, id, &params));
             }

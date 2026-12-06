@@ -420,6 +420,9 @@ impl MaterialCraftApp {
             self.toast(format!("{} ({id}): {error}", crate::i18n::tr("An AI agent can't do this")), true);
             return None;
         }
+        // Text held in a graph or folder field commits first, against the target it was typed for: a later command
+        // can delete, rename or save that target
+        crate::edit_commit::flush_pending_text(self);
         if id.starts_with("graph.annotation.")
             || id.starts_with("graph.frame.")
             || id.starts_with("graph.comment.")
