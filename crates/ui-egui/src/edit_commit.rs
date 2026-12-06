@@ -112,3 +112,34 @@ fn run_alone(app: &mut MaterialCraftApp, command: &str, params: serde_json::Valu
     app.session.finish_edit();
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_behavior::value::GestureId;
+    use serde_json::json;
+
+    #[test]
+    fn an_agent_save_holds_the_attribute_the_person_is_typing() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut folders = craft_control::agents::AgentFolders::default();
+        folders.write = Some(folder.path().to_path_buf());
+        let scope = crate::agents::AgentScope::new(folders, None).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        let target = materialcraft_engine::GraphTarget::active(&app.session);
+        let params = |text: &String| json!({"document": target.document, "graph": target.graph, "description": text});
+        let typed = "typed-but-not-committed".to_string();
+        let gesture = GestureId::new(1);
+        let mut events = EditEvents::new();
+        events.push(EditEvent::begin(gesture, Mixed::Same(String::new()), "Description".into(), None));
+        events.push(EditEvent::update(gesture, typed.clone()));
+        assert!(commit_only(&mut app, &events, "graph.attributes", params).is_none());
+        assert_ne!(target.get(&app.session).unwrap().attributes.description, typed, "the draft is not committed yet");
+
+        let saved = crate::control::handle_agent(&mut app, &ctx, "package.save", &json!({"path": "drafted.sbs"}), &scope);
+        assert_eq!(saved["ok"], true, "{saved}");
+        let file = std::fs::read_to_string(folder.path().join("drafted.sbs")).unwrap();
+        assert!(file.contains(&typed), "the agent saved the description without what was typed");
+    }
+}

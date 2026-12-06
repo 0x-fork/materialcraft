@@ -305,8 +305,8 @@ fn agent_files(app: &mut MaterialCraftApp, method: &str, params: &Value, scope: 
         }
         _ => {}
     }
-    // shortcut: a property text field's uncommitted draft is not committed before the session is lent out; it commits
-    // on its next blur instead, against the session the agent's tool left
+    // What the person typed into a graph or folder field that still has focus belongs in what the agent saves
+    crate::edit_commit::flush_pending_text(app);
     let spare = app.agent_spare.take().unwrap_or_else(|| materialcraft_engine::Session::new(Default::default()));
     let session = std::mem::replace(&mut app.session, spare);
     let mut headless = materialcraft_automation::Headless::confined(session, scope.workspace.clone());
