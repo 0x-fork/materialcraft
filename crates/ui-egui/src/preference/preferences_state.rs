@@ -24,18 +24,35 @@ impl Draft {
         self.prefs != self.base_prefs || self.overrides != self.base_overrides
     }
 
-    /// `committed` with the fields the user changed in the draft, so Apply keeps what a command changed meanwhile in
-    /// the fields the user left alone. A field both changed takes the draft's value.
+    /// `committed` with the fields the user changed in the draft, down to nested fields, so Apply keeps what a command
+    /// changed meanwhile in the fields the user left alone. A field both changed takes the draft's value.
     pub(super) fn merged_prefs(&self, committed: &Prefs) -> Prefs {
-        use serde_json::Value;
         let values = (serde_json::to_value(&self.base_prefs), serde_json::to_value(&self.prefs), serde_json::to_value(committed));
-        let (Ok(Value::Object(base)), Ok(Value::Object(draft)), Ok(Value::Object(mut merged))) = values else { return self.prefs.clone() };
-        for (key, value) in draft {
-            if base.get(&key) != Some(&value) {
-                merged.insert(key, value);
+        let (Ok(base), Ok(draft), Ok(mut merged)) = values else { return self.prefs.clone() };
+        merge_changed(&base, draft, &mut merged);
+        serde_json::from_value(merged).unwrap_or_else(|_| self.prefs.clone())
+    }
+}
+
+/// Writes into `merged` each part of `draft` that differs from `base`, going into objects present in all three so a
+/// nested field the user left alone keeps its value in `merged`.
+fn merge_changed(base: &serde_json::Value, draft: serde_json::Value, merged: &mut serde_json::Value) {
+    use serde_json::Value;
+    if *base == draft {
+        return;
+    }
+    match (base, draft, merged) {
+        (Value::Object(base), Value::Object(draft), Value::Object(merged)) => {
+            for (key, value) in draft {
+                match (base.get(&key), merged.get_mut(&key)) {
+                    (Some(base), Some(merged)) => merge_changed(base, value, merged),
+                    _ => {
+                        merged.insert(key, value);
+                    }
+                }
             }
         }
-        serde_json::from_value(Value::Object(merged)).unwrap_or_else(|_| self.prefs.clone())
+        (_, draft, merged) => *merged = draft,
     }
 }
 
@@ -54,4 +71,24 @@ pub(crate) struct State {
     pub(super) draft: Option<Draft>,
     /// The framework preferences window's own state.
     pub(super) window: craft_ui::patterns::preferences::PreferencesState,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A nested field a command changed while the window was open survives Apply of a sibling field the user changed.
+    #[test]
+    fn apply_merges_nested_fields() {
+        let open = Prefs::default();
+        let mut draft = Draft::of(&open, &craft_keymap::Overrides::new());
+        draft.prefs.camera.pan_speed = open.camera.pan_speed + 1.0;
+        let mut committed = open.clone();
+        committed.camera.pan_limit = open.camera.pan_limit + 2.0;
+
+        let merged = draft.merged_prefs(&committed);
+
+        assert_eq!(merged.camera.pan_speed, open.camera.pan_speed + 1.0, "the user's edit applied");
+        assert_eq!(merged.camera.pan_limit, open.camera.pan_limit + 2.0, "the command's edit stayed");
+    }
 }
