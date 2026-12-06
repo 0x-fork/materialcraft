@@ -250,3 +250,25 @@ mod unsaved_state_tests {
         assert!(a.session.open_packages().is_empty());
     }
 }
+
+#[cfg(test)]
+mod quit_fallback_tests {
+    use super::super::menu_or_quit_fallback;
+
+    /// Guards ⌘Q's unsaved-changes check (review on #347): when AppKit refuses the menu bar, the minimal app menu
+    /// whose Quit asks first is installed instead; an installed menu bar needs none, and a failed fallback is no crash.
+    #[test]
+    fn a_refused_menu_bar_installs_the_asking_quit() {
+        let mut calls = 0;
+        assert_eq!(
+            menu_or_quit_fallback(None::<u8>, || -> Result<(), String> {
+                calls += 1;
+                Ok(())
+            }),
+            None
+        );
+        assert_eq!(calls, 1, "the fallback app menu is installed");
+        assert_eq!(menu_or_quit_fallback(Some(7u8), || -> Result<(), String> { panic!("the menu bar has its own Quit") }), Some(7));
+        assert_eq!(menu_or_quit_fallback(None::<u8>, || Err("AppKit refused")), None);
+    }
+}

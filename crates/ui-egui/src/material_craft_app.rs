@@ -241,7 +241,9 @@ impl MaterialCraftApp {
 
         #[cfg(target_os = "macos")]
         {
-            app.native_menu = craft_menu::mac::install(&cc.egui_ctx, &app.menu);
+            let name = crate::os_window::name_for(crate::os_window::identity());
+            app.native_menu =
+                menu_or_quit_fallback(craft_menu::mac::install(&cc.egui_ctx, &app.menu), || craft_menu::mac::install_app_menu(&cc.egui_ctx, name));
         }
         app
     }
@@ -793,6 +795,18 @@ fn title_bar(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     if output.close_requested {
         craft_ui::runtime::windows::WindowHost::of(ui.ctx()).act(egui::ViewportId::ROOT, craft_ui::runtime::windows::WindowAction::Close);
     }
+}
+
+/// The installed macOS menu bar, or, when AppKit refused it, the minimal app menu from `fallback`: winit's default menu
+/// would otherwise stay, and its Quit (⌘Q) ends the process without the unsaved-changes check.
+#[cfg(any(target_os = "macos", test))]
+fn menu_or_quit_fallback<M, E: std::fmt::Display>(installed: Option<M>, fallback: impl FnOnce() -> Result<(), E>) -> Option<M> {
+    if installed.is_none()
+        && let Err(error) = fallback()
+    {
+        log::warn!("could not install the app menu: {error}");
+    }
+    installed
 }
 
 #[cfg(test)]
