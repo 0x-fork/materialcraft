@@ -664,9 +664,10 @@ impl MaterialCraftApp {
         cook::drive(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            crate::autosave::tick(self, std::time::Instant::now());
-            if let Some(due) = self.autosave.deadline() {
-                ctx.request_repaint_after(due.saturating_duration_since(std::time::Instant::now()));
+            let now = std::time::Instant::now();
+            crate::autosave::tick(self, now);
+            if let Some(due) = self.autosave.deadline(now) {
+                ctx.request_repaint_after(due.saturating_duration_since(now));
             }
             crate::updates_ui::tick(self, ctx);
         }

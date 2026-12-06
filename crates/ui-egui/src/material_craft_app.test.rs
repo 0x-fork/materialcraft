@@ -62,6 +62,11 @@ mod lib_tests {
             crate::autosave::tick(&mut app, now + interval * passed + std::time::Duration::from_secs(1));
             assert_eq!(jobs.waiting(), 1, "one backup write in flight after interval {passed}");
         }
+
+        // Guards the idle window (review on #347): with the backup in flight the timer has no deadline, yet the
+        // window keeps waking to take the job's answer.
+        let later = now + interval * 3 + std::time::Duration::from_secs(2);
+        assert!(app.autosave.deadline(later).is_some_and(|due| due <= later + std::time::Duration::from_secs(1)), "nothing wakes the window");
     }
 
     #[test]

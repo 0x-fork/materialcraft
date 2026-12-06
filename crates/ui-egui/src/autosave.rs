@@ -16,6 +16,10 @@ pub(crate) struct State {
     job: Option<(u64, std::sync::mpsc::Receiver<Result<(), String>>)>,
 }
 
+/// How often a window with a backup in flight looks for its answer.
+#[cfg(not(target_arch = "wasm32"))]
+const JOB_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
 impl Default for State {
     fn default() -> Self {
         State {
@@ -29,10 +33,11 @@ impl Default for State {
 
 impl State {
     /// When the next backup can be due, for `request_repaint_after`, so an idle window still saves; `None` while
-    /// nothing waits to be saved.
+    /// nothing waits to be saved. While a backup is in flight the timer has no deadline, so the window looks for the
+    /// job's answer every [`JOB_POLL`]: a failed backup is reported and retried in an idle window too.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn deadline(&self) -> Option<std::time::Instant> {
-        self.timer.deadline()
+    pub(crate) fn deadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        [self.timer.deadline(), self.job.as_ref().map(|_| now + JOB_POLL)].into_iter().flatten().min()
     }
 }
 
