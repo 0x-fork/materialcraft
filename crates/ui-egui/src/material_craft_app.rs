@@ -663,7 +663,7 @@ impl MaterialCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         crate::export::poll(self);
 
-        crate::edit_commit::step_pending_text(self, ctx);
+        crate::edit_commit::step_pending_text(self);
         cook::drive(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -750,6 +750,7 @@ impl MaterialCraftApp {
         }
         control::ui_pass(self, ui.ctx());
         control_hooks::after_draw(self);
+        crate::edit_commit::pending_text_drawn(self, ui.ctx());
         let dt = (now_ms() - t0) as f32;
         self.ui_ms = if self.ui_ms == 0.0 { dt } else { self.ui_ms * 0.9 + dt * 0.1 };
     }

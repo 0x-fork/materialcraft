@@ -10,7 +10,7 @@ use materialcraft_engine::GraphTarget;
 use materialcraft_engine::core::{FunctionGraph, NodeId};
 use serde_json::json;
 
-/// The Properties panel, run as a frame runs it: the per-frame step, then the panel.
+/// The Properties panel, run as a frame runs it: the per-frame step, the panel, then the check after drawing.
 fn panel(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(320.0, 1200.0))
@@ -19,8 +19,9 @@ fn panel(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
         })
         .build_ui_state(
             |ui, app: &mut MaterialCraftApp| {
-                crate::edit_commit::step_pending_text(app, ui.ctx());
+                crate::edit_commit::step_pending_text(app);
                 super::show(app, ui);
+                crate::edit_commit::pending_text_drawn(app, ui.ctx());
             },
             app,
         );
@@ -28,9 +29,14 @@ fn panel(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
     harness
 }
 
+/// A one-line or multi-line text field (a field with `lines` reports the multi-line role).
+fn is_text_input(role: Role) -> bool {
+    matches!(role, Role::TextInput | Role::MultilineTextInput)
+}
+
 /// Types `text` into the text field labelled `label`, without leaving it.
 fn type_into(harness: &mut Harness<'static, MaterialCraftApp>, label: &str, text: &str) {
-    harness.get_all(By::new().label(label)).find(|node| node.accesskit_node().role() == Role::TextInput).expect("the field").click();
+    harness.get_all(By::new().label(label)).find(|node| is_text_input(node.accesskit_node().role())).expect("the field").click();
     harness.run();
     harness.event(egui::Event::Text(text.into()));
     harness.run();
@@ -82,7 +88,17 @@ fn unapplied_function_json_is_not_shown_in_another_graph() {
     harness.get_by_label("As JSON").click();
     harness.run();
 
-    let field = harness.get_all(By::new().label("Function JSON")).find(|node| node.accesskit_node().role() == Role::TextInput).expect("the field");
+    let field = harness.get_all(By::new().label("Function JSON")).find(|node| is_text_input(node.accesskit_node().role())).expect("the field");
     let shown = field.accesskit_node().value().unwrap_or_default();
     assert!(!shown.contains("typed in another graph"), "the card shows another graph's draft: {shown}");
+}
+
+#[test]
+fn a_field_holding_typed_text_lets_the_window_go_idle() {
+    let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let mut harness = panel(app);
+    // Typing runs the harness until no frame is asked for: a field that asks for every frame never gets there.
+    type_into(&mut harness, "Label", "Typed");
+    assert!(harness.try_run().is_ok(), "the window keeps repainting while the field is shown");
+    assert!(harness.state().pending_text.is_some(), "the text stays held while its field is shown");
 }

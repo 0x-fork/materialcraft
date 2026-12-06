@@ -94,18 +94,22 @@ pub(crate) fn flush_pending_text(app: &mut MaterialCraftApp) -> Option<serde_jso
     run_alone(app, held.command, held.params)
 }
 
-/// Once per frame: commits held text whose field was not drawn since the last check, and keeps frames coming while
-/// text is held so a field that goes away is noticed.
-pub(crate) fn step_pending_text(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+/// Once per frame, before drawing: commits held text whose field was not drawn since the last check.
+pub(crate) fn step_pending_text(app: &mut MaterialCraftApp) {
     match &mut app.pending_text {
-        Some(held) if held.drawn => {
-            held.drawn = false;
-            ctx.request_repaint();
-        }
+        Some(held) if held.drawn => held.drawn = false,
         Some(_) => {
             flush_pending_text(app);
         }
         None => {}
+    }
+}
+
+/// After drawing: asks for one more frame only when held text lost its field, so [`step_pending_text`] commits it;
+/// a field still shown lets the window go idle.
+pub(crate) fn pending_text_drawn(app: &MaterialCraftApp, ctx: &egui::Context) {
+    if app.pending_text.as_ref().is_some_and(|held| !held.drawn) {
+        ctx.request_repaint();
     }
 }
 
