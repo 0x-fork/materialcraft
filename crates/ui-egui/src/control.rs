@@ -746,7 +746,14 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                     if let Some(level) = brightness {
                         crate::settings::apply_brightness(&mut ui, level);
                     }
+                    // The open Preferences window's draft is no saved state: it stays while the window does.
+                    let (was_open, preferences) = (app.ui.windows.preferences, std::mem::take(&mut app.ui.preferences));
                     app.ui = ui;
+                    if app.ui.windows.preferences {
+                        app.ui.preferences = preferences;
+                    } else if was_open {
+                        crate::preferences::discard(app);
+                    }
                     keys.apply(app);
                     ok(Value::Null)
                 }

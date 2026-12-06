@@ -45,14 +45,19 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     app.ui.preferences.window = window;
 
     if output.closed.is_some() {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(agents) = app.agents.as_mut() {
-            agents.discard_draft();
-        }
         app.ui.windows.preferences = false;
-        app.ui.preferences.draft = None;
-        app.ui.preferences.capturing = None;
+        discard(app);
     }
+}
+
+/// Drops the open window's staged edits, the AI Agents page's included, as closing the window does.
+pub(crate) fn discard(app: &mut MaterialCraftApp) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(agents) = app.agents.as_mut() {
+        agents.discard_draft();
+    }
+    app.ui.preferences.draft = None;
+    app.ui.preferences.capturing = None;
 }
 
 /// Row texts the pages borrow that are made at run time, not English keys.

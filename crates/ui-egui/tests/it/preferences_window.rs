@@ -242,3 +242,27 @@ fn apply_keeps_a_preference_a_command_changed_while_open() {
     assert_eq!(harness.state().ui.prefs.grid_size, 48, "Apply put back the grid size the window opened with");
     assert_eq!(harness.state().session.grid_size, 48);
 }
+
+/// `ui.set` on another field keeps the open window's staged edit, and closing the window through it drops the edit.
+#[test]
+fn ui_set_keeps_the_open_preferences_draft() {
+    let mut harness = window_harness(app());
+    let ctx = egui::Context::default();
+    let set = |harness: &mut Harness<'static, MaterialCraftApp>, patch: serde_json::Value| {
+        let reply = materialcraft_ui_egui::control::handle(harness.state_mut(), &ctx, "ui.set", &patch);
+        assert!(reply.get("error").is_none(), "{reply}");
+        harness.run_steps(4);
+    };
+    open(&mut harness);
+    choose(&mut harness, "Preview size while editing", "1024 px");
+    set(&mut harness, serde_json::json!({"preferencesPage": "graph"}));
+    set(&mut harness, serde_json::json!({"preferencesPage": "general"}));
+    click(&mut harness, Role::Button, "Apply");
+    assert_eq!(harness.state().session.preview_size, Some(1024), "the staged pick survived the patches");
+
+    choose(&mut harness, "Preview size while editing", "Full size");
+    set(&mut harness, serde_json::json!({"windows": {"preferences": false}}));
+    open(&mut harness);
+    click(&mut harness, Role::Button, "OK");
+    assert_eq!(harness.state().session.preview_size, Some(1024), "closing through ui.set dropped the staged pick");
+}
