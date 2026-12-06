@@ -144,7 +144,7 @@ cd materialcraft
 cargo run --release -p materialcraft                          # desktop app
 cargo run --release -p materialcraft -- package.sbs           # open an SBS package
 cargo run --release -p materialcraft -- --control 7878        # + JSON control channel
-cargo run --release -p materialcraft-cli -- mcp --headless --automation-read-root work --automation-write-root work   # MCP server (stdio)
+cargo install --path apps/materialcraft-cli --locked         # materialcraft-cli, also the MCP server for agents
 cargo run --release -p materialcraft-cli -- new pbr surface.sbs --name Surface
 cargo run --release -p materialcraft-cli -- render surface.sbs surface.png --scene sphere --full --hq
 cargo run --release -p materialcraft-cli -- export surface.sbs textures --format png --depth 16
@@ -160,12 +160,16 @@ starts from a PBR template or one of the sample materials.
 
 ### Use it from AI agents (MCP)
 
-Build the CLI, then register it with your agent tool as a stdio MCP server, giving it the folders
-it may read and write:
+Install the CLI (into `~/.cargo/bin`; check the path with `which materialcraft-cli`, or
+`where materialcraft-cli` on Windows):
 
 ```sh
-cargo build --release -p materialcraft-cli      # target/release/materialcraft-cli
+cargo install --path apps/materialcraft-cli --locked
 ```
+
+Then add it to your agent tool's MCP configuration; the tool starts the server itself over stdio.
+Use the absolute path of the installed binary (or of `target/release/materialcraft-cli` after
+`cargo build --release -p materialcraft-cli`) and folders that already exist:
 
 ```json
 {
