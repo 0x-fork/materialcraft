@@ -142,12 +142,22 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
     if events.iter().any(|event| matches!(event, EditEvent::Begin { .. })) {
         app.session.finish_edit();
     }
-    for ((part, id), now) in PARTS.into_iter().zip(IDS).zip(current) {
-        if moves(&events, part, now) {
-            let part_events = events.clone().map(|levels| part_value(&levels, part));
-            let _ = edit_commit::send(app, &part_events, "graph.node.param", |value| json!({"id": n.id.0, "param": id, "value": value}));
-        }
+    for (part, id) in writes(n, &levels, &events) {
+        let part_events = events.clone().map(|levels| part_value(&levels, part));
+        let _ = edit_commit::send(app, &part_events, "graph.node.param", |value| json!({"id": n.id.0, "param": id, "value": value}));
     }
+}
+
+/// The parts the gesture moves and their parameters. `shown` is the value the editor started from, so each part is
+/// compared in the editor's own representation (a stored mid of 0 shows as 0.01 and is not a move). Parameters driven by
+/// an input or a function are never written: writing one would drop its function.
+fn writes(n: &Node, shown: &Levels, events: &EditEvents<Levels>) -> Vec<(LevelsPart, &'static str)> {
+    PARTS
+        .into_iter()
+        .zip(IDS)
+        .filter(|(_, id)| !n.bindings.contains_key(*id) && !n.functions.contains_key(*id))
+        .filter(|(part, _)| moves(events, *part, part_value(shown, *part)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -167,6 +177,25 @@ mod tests {
         assert_eq!(h.len(), 3);
         // Out of range and NaN values land in the end bins
         assert_eq!((h[0][255], h[1][0], h[2][0]), (4, 4, 4));
+    }
+
+    #[test]
+    fn a_drag_writes_only_the_parts_it_moves() {
+        use craft_behavior::value::GestureId;
+        let mut node = Node::new(NodeId(1), "levels", [0.0, 0.0]);
+        // A stored mid of 0 shows as 0.01: dragging output white must not write it back
+        node.params.insert("in_mid".into(), Value::Float(0.0));
+        let current = values(&node);
+        let shown = Levels::new(f64::from(current[0]), gamma_of(current[1]), f64::from(current[2]), f64::from(current[3]), f64::from(current[4]));
+        let mut dragged = shown;
+        dragged.out_white = 0.7;
+        let mut events = EditEvents::new();
+        events.push(EditEvent::update(GestureId::new(1), dragged));
+        assert_eq!(writes(&node, &shown, &events), vec![(LevelsPart::OutWhite, "out_high")]);
+
+        // A function-driven parameter is never written, even when the gesture moves it
+        node.functions.insert("out_high".into(), Default::default());
+        assert!(writes(&node, &shown, &events).is_empty());
     }
 
     #[test]
