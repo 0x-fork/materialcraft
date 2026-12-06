@@ -181,7 +181,7 @@ fn explorer_drags_a_linked_graph_between_open_packages() {
     assert!(harness.state().session.modified);
 
     save(&mut harness, &directory, "linked-instance-source-edit");
-    let position = harness.get(By::new().role(egui::accesskit::Role::Button).label("Reusable tint")).rect().center();
+    let position = harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Reusable tint")).rect().center();
     double_click(&mut harness, position);
 
     assert_eq!(harness.state().session.document_id, target_document, "double-click must not open the instance source");
@@ -195,7 +195,7 @@ fn explorer_drags_a_linked_graph_between_open_packages() {
     assert_eq!(harness.state().session.graph().unwrap().name, "Target canvas");
     assert_eq!(harness.state().session.history(), ["Add graph instance"]);
 
-    harness.get(By::new().role(egui::accesskit::Role::Button).label("Reusable tint")).click_secondary();
+    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Reusable tint")).click_secondary();
     settle(&mut harness, 2);
     for label in ["View output in 2D view", "Copy info to clipboard", "Open reference", "Create graph from selection (1)", "Duplicate selection Ctrl+D"] {
         assert!(harness.query(By::new().label(label)).is_some(), "missing instance action: {label}");
@@ -874,7 +874,7 @@ fn graph_context_menu_has_flat_node_list() {
     let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     let mut harness = harness(app, 1600.0, 960.0);
     settle(&mut harness, 8);
-    harness.get(By::new().role(egui::accesskit::Role::Button).label("Brightness")).click_secondary();
+    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Brightness")).click_secondary();
     settle(&mut harness, 3);
     let directory = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from);
     if let Some(directory) = &directory {
@@ -1046,7 +1046,7 @@ fn graph_context_menu_has_flat_node_list() {
     assert_eq!(harness.state().graph.ports.len(), 5);
     harness.event(egui::Event::PointerGone);
     settle(&mut harness, 3);
-    assert!(harness.query_all(By::new().role(egui::accesskit::Role::Button).label("Quadrant")).next().is_some());
+    assert!(harness.query_all(By::new().role(egui::accesskit::Role::GraphicsObject).label("Quadrant")).next().is_some());
     if let Some(directory) = &directory {
         save(&mut harness, directory, "default-pattern-root");
     }
@@ -1057,14 +1057,14 @@ fn graph_context_menu_has_flat_node_list() {
         save(&mut harness, directory, "hovered-pattern-root");
     }
 
-    harness.get_all(By::new().role(egui::accesskit::Role::Button).label("Quadrant")).last().unwrap().click();
+    harness.get_all(By::new().role(egui::accesskit::Role::GraphicsObject).label("Quadrant")).last().unwrap().click();
     settle(&mut harness, 3);
     let blank = harness.state().graph.view.left_bottom() + vec2(12.0, -12.0);
     click_canvas(&mut harness, blank);
     if let Some(directory) = &directory {
         save(&mut harness, directory, "deselected-pattern-properties");
     }
-    harness.get_all(By::new().role(egui::accesskit::Role::Button).label("Quadrant")).last().unwrap().click_secondary();
+    harness.get_all(By::new().role(egui::accesskit::Role::GraphicsObject).label("Quadrant")).last().unwrap().click_secondary();
     settle(&mut harness, 3);
     harness.get_by_label("Add node").click();
     settle(&mut harness, 3);
@@ -1204,7 +1204,7 @@ fn function_cards_and_dot_share_the_regular_graph_style() {
     app.run("graph.function.set", json!({"function": function})).unwrap();
     let mut harness = harness(app, 1600.0, 960.0);
     settle(&mut harness, 5);
-    assert!(harness.query_all(By::new().role(egui::accesskit::Role::Button).label("Dot")).next().is_some());
+    assert!(harness.query_all(By::new().role(egui::accesskit::Role::GraphicsObject).label("Dot")).next().is_some());
     let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").unwrap());
     std::fs::create_dir_all(&directory).unwrap();
     save(&mut harness, &directory, "function-cards-and-dot");
