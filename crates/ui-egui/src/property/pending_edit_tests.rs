@@ -94,7 +94,8 @@ fn function_card(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
         })
         .build_ui_state(move |ui, app: &mut MaterialCraftApp| super::function_card::show(app, ui, NodeId(1), "p", &function), app);
     harness.run();
-    harness.get_by_label("As JSON").click();
+    // The section heading and its button both carry the title: open the section through the button.
+    harness.get_all(By::new().label("As JSON")).find(|node| node.accesskit_node().role() == Role::Button).expect("the As JSON button").click();
     harness.run();
     harness
 }

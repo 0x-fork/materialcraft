@@ -132,8 +132,8 @@ impl PackageSave {
     }
 
     /// The download of `document` as `path` finished: unless it was a copy, the package now has that path, and no
-    /// unsaved changes unless it differs from `saved`, the package the bytes were made from. The package itself is
-    /// compared, so edits to other packages meanwhile do not count and edits to this one, typed text included, do.
+    /// unsaved changes unless it differs from `saved`, the package the bytes were made from (its resolved linked packages
+    /// aside). The package itself is compared, so edits to other packages meanwhile do not count and edits to this one, typed text included, do.
     // Package saves use the same host file service on every target.
     pub(crate) fn downloaded(app: &mut MaterialCraftApp, document: u64, copy: bool, path: &str, saved: &materialcraft_engine::core::Package) {
         if copy {
@@ -144,7 +144,11 @@ impl PackageSave {
             return;
         }
         app.session.path = Some(path.to_string());
-        if app.session.pkg == *saved {
+        // Linked packages refresh while the download waits (opening another package adds it to `dependencies`); they
+        // are resolved references, not edits to this package, so they do not count.
+        let mut now = app.session.pkg.clone();
+        now.dependencies.clone_from(&saved.dependencies);
+        if now == *saved {
             app.session.modified = false;
         }
     }
