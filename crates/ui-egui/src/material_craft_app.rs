@@ -80,6 +80,9 @@ pub struct MaterialCraftApp {
     /// The native menu bar (macOS).
     #[cfg(target_os = "macos")]
     pub(crate) native_menu: Option<craft_menu::NativeMenu>,
+    /// The drop under way arrived while input was blocked: its files are refused when they are delivered, which on the
+    /// web is after the browser has read them, by when the prompt may have closed.
+    drop_refused: bool,
     /// The shared services, replaced as a whole on a language change.
     pub(crate) host: Arc<craft_host::Host>,
     /// The native file panels behind the Host's file service: they open on the main thread, once per pass.
@@ -284,6 +287,7 @@ impl MaterialCraftApp {
             menu: Default::default(),
             #[cfg(target_os = "macos")]
             native_menu: None,
+            drop_refused: false,
             host: Arc::new(Self::host_builder().jobs(Arc::new(craft_host::InlineJobs)).build()),
             #[cfg(not(target_arch = "wasm32"))]
             file_panels: None,
@@ -735,6 +739,10 @@ impl MaterialCraftApp {
         crate::annotation::activate(self, crate::annotation::target(self));
         let t0 = now_ms();
         let show_toolbar = self.ui.prefs.show_toolbar;
+        // A drop is judged when it arrives: egui reports it in this pass only, its files can come passes later.
+        if ui.ctx().input(|i| !i.raw.dropped_files.is_empty()) {
+            self.drop_refused = crate::shell::modality::Modality::capture(self, ui.ctx()).is_blocked();
+        }
         let veil = craft_ui::popover::DropVeil::new(i18n::tr("Drop files to open")).show_with_files(ui, |ui, _| {
             craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
                 // The bars read session state that has no version of its own, so they run every pass.
@@ -746,6 +754,7 @@ impl MaterialCraftApp {
             windows::show(self, ui);
         });
         if let Some(files) = veil.output.dropped
+            && !std::mem::take(&mut self.drop_refused)
             && !crate::shell::modality::Modality::capture(self, ui.ctx()).is_blocked()
         {
             web_files::dropped(self, &files);

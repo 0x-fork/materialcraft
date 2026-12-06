@@ -183,3 +183,37 @@ fn a_file_dropped_behind_a_prompt_does_not_reach_the_package() {
     drop(&mut harness);
     assert_eq!(harness.state().session.graph().unwrap().nodes.len(), nodes + 1, "the drop works once the prompt is answered");
 }
+
+/// Guards a drop refused when it arrives (review on #347): the web reads a dropped file after the drop, so its files can
+/// be delivered after the prompt open at the drop has closed; they stay refused, and a fresh drop then works.
+#[test]
+fn a_drop_received_behind_a_prompt_stays_refused_when_its_files_arrive_later() {
+    use materialcraft_engine::formats::{Depth, encode};
+    use materialcraft_engine::image::{Image, Kind};
+
+    let mut harness = egui_kittest::Harness::builder().build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app()
+    });
+    harness.step();
+    harness.step();
+    let png = encode(&Image::filled(2, 2, Kind::Gray, [0.5; 4]), "png", Depth::U8, false).unwrap();
+    let receive = |harness: &mut egui_kittest::Harness<'_, MaterialCraftApp>| {
+        harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(400.0, 300.0)));
+        harness.step();
+        harness.input_mut().dropped_files.push(Arc::new(Dropped("dropped.png".into(), png.clone())));
+        harness.step();
+    };
+
+    prompt(harness.state_mut());
+    let nodes = harness.state().session.graph().unwrap().nodes.len();
+    // The drop arrives behind the prompt; the prompt closes before the passes that deliver its files.
+    receive(&mut harness);
+    harness.state_mut().unsaved = None;
+    harness.run_steps(3);
+    assert_eq!(harness.state().session.graph().unwrap().nodes.len(), nodes, "the drop received behind the prompt is refused");
+
+    receive(&mut harness);
+    harness.run_steps(3);
+    assert_eq!(harness.state().session.graph().unwrap().nodes.len(), nodes + 1, "a fresh drop works once the prompt is answered");
+}
