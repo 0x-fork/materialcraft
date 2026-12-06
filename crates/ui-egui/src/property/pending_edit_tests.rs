@@ -1,0 +1,64 @@
+//! Typed text in the Properties panel reaches the target it was typed for (review on #347): attribute text is
+//! committed when its inspector goes away or the window closes.
+
+use crate::{MaterialCraftApp, UiState};
+use craft_ui::shell::embed::CloseDecision;
+use egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{By, NodeT as _, Queryable};
+use serde_json::json;
+
+/// The Properties panel, run as a frame runs it: the per-frame step, then the panel.
+fn panel(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 1200.0))
+        .with_context_setup(|ctx| {
+            MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+        })
+        .build_ui_state(
+            |ui, app: &mut MaterialCraftApp| {
+                crate::edit_commit::step_pending_text(app, ui.ctx());
+                super::show(app, ui);
+            },
+            app,
+        );
+    harness.run();
+    harness
+}
+
+/// Types `text` into the text field labelled `label`, without leaving it.
+fn type_into(harness: &mut Harness<'static, MaterialCraftApp>, label: &str, text: &str) {
+    harness.get_all(By::new().label(label)).find(|node| node.accesskit_node().role() == Role::TextInput).expect("the field").click();
+    harness.run();
+    harness.event(egui::Event::Text(text.into()));
+    harness.run();
+}
+
+#[test]
+fn a_folder_description_typed_is_kept_when_another_target_is_inspected() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let path = app.run("folder.create", json!({"name": "Stuff"})).unwrap()["folder"].as_str().unwrap().to_owned();
+    app.inspected_folder = Some((app.session.document_id, path.clone()));
+    let mut harness = panel(app);
+    type_into(&mut harness, "Description", "Typed");
+
+    // The inspector moves to the graph while the field still has focus: no blur reaches the field.
+    harness.state_mut().inspected_folder = None;
+    harness.run();
+
+    let app = harness.state();
+    assert_eq!(app.session.pkg.folder_descriptions.get(&path).map(String::as_str), Some("Typed"));
+    assert!(app.pending_text.is_none());
+}
+
+#[test]
+fn closing_the_window_commits_a_typed_label_and_asks_to_save() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.session.modified = false;
+    let mut harness = panel(app);
+    type_into(&mut harness, "Label", "Typed");
+
+    let app = harness.state_mut();
+    assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Hold, "the typed label makes the package modified");
+    assert_eq!(app.session.graph().unwrap().attributes.label, "Typed");
+}

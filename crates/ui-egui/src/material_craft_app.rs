@@ -124,6 +124,8 @@ pub struct MaterialCraftApp {
     pub(crate) preset_name: String,
     /// The node, the parameter and the Function JSON text being edited
     pub(crate) function_json: Option<(materialcraft_engine::core::NodeId, String, String)>,
+    /// Attribute text typed and not committed yet
+    pub(crate) pending_text: Option<crate::edit_commit::PendingText>,
     /// The Levels editor's histograms, per cook result and output port
     pub(crate) levels_histograms: std::collections::HashMap<(u64, usize), Arc<craft_imaging::ui::histogram::HistogramData>>,
     /// What Copy or Cut put on the clipboard this frame, for the system clipboard
@@ -296,6 +298,7 @@ impl MaterialCraftApp {
             size_links: Default::default(),
             preset_name: String::new(),
             function_json: None,
+            pending_text: None,
             levels_histograms: Default::default(),
             system_clipboard: None,
             build_version: materialcraft_engine::VERSION.to_owned(),
@@ -638,6 +641,7 @@ impl MaterialCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         crate::export::poll(self);
 
+        crate::edit_commit::step_pending_text(self, ctx);
         cook::drive(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         {

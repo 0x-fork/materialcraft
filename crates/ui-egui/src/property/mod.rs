@@ -10,6 +10,8 @@ mod layout_tests;
 mod node;
 pub(crate) mod parameter;
 mod parameter_control;
+#[cfg(test)]
+mod pending_edit_tests;
 mod section;
 
 pub(crate) use expose_parameter_dialog::ExposeParameterDialog;

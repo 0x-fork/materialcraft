@@ -38,6 +38,7 @@ pub fn close_requested(app: &mut MaterialCraftApp) -> CloseDecision {
     if app.quit_confirmed {
         return CloseDecision::Close;
     }
+    crate::edit_commit::flush_pending_text(app);
     if app.unsaved.is_none() && !needs_confirmation(&app.session) {
         return CloseDecision::Close;
     }
@@ -73,6 +74,8 @@ pub fn guard(app: &mut MaterialCraftApp, action: Guarded) {
     if app.unsaved.is_some() {
         return;
     }
+    // Typed attribute text belongs to the document before the guard asks whether it is modified.
+    crate::edit_commit::flush_pending_text(app);
     let (scope, documents) = match &action {
         Guarded::Package { document, reload } => {
             let scope = if *reload { CloseScope::Revert } else { CloseScope::Close };

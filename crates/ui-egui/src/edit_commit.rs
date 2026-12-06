@@ -36,21 +36,73 @@ pub(crate) fn send<T>(
     last
 }
 
+/// Text typed into a [`commit_only`] field and not committed yet, with the command and parameters that commit it to the
+/// field's own target. [`flush_pending_text`] commits it when the field is gone (another target is inspected) or before
+/// the app closes or an agent saves, so typed text is never dropped.
+pub(crate) struct PendingText {
+    command: &'static str,
+    text: String,
+    params: serde_json::Value,
+    /// The field was drawn since the last frame's check.
+    drawn: bool,
+}
+
 /// Runs the command for `Commit` and `Set` only (graph and folder attributes) and returns the last command's
-/// result.
-pub(crate) fn commit_only<T>(
+/// result. Typed text (`Update`) is held at `app.pending_text` until the field commits or cancels it.
+pub(crate) fn commit_only(
     app: &mut MaterialCraftApp,
-    events: &EditEvents<T>,
-    command: &str,
-    params: impl Fn(&T) -> serde_json::Value,
+    events: &EditEvents<String>,
+    command: &'static str,
+    params: impl Fn(&String) -> serde_json::Value,
 ) -> Option<serde_json::Value> {
+    // The held text is this field's when it gives the same command the same parameters.
+    let mine = |app: &MaterialCraftApp| app.pending_text.as_ref().is_some_and(|held| held.command == command && params(&held.text) == held.params);
+    if mine(app)
+        && let Some(held) = &mut app.pending_text
+    {
+        held.drawn = true;
+    }
     let mut last = None;
     for event in events.iter() {
-        if let EditEvent::Commit { after, .. } | EditEvent::Set { after, .. } = event {
-            last = run_alone(app, command, params(after));
+        match event {
+            EditEvent::Update { value, .. } => {
+                if !mine(app) {
+                    flush_pending_text(app);
+                }
+                app.pending_text = Some(PendingText { command, text: value.clone(), params: params(value), drawn: true });
+            }
+            EditEvent::Commit { after, .. } | EditEvent::Set { after, .. } => {
+                if mine(app) {
+                    app.pending_text = None;
+                }
+                last = run_alone(app, command, params(after));
+            }
+            EditEvent::Cancel { .. } if mine(app) => app.pending_text = None,
+            _ => {}
         }
     }
     last
+}
+
+/// Commits the held text of a [`commit_only`] field to the target it was typed for.
+pub(crate) fn flush_pending_text(app: &mut MaterialCraftApp) -> Option<serde_json::Value> {
+    let held = app.pending_text.take()?;
+    run_alone(app, held.command, held.params)
+}
+
+/// Once per frame: commits held text whose field was not drawn since the last check, and keeps frames coming while
+/// text is held so a field that goes away is noticed.
+pub(crate) fn step_pending_text(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+    match &mut app.pending_text {
+        Some(held) if held.drawn => {
+            held.drawn = false;
+            ctx.request_repaint();
+        }
+        Some(_) => {
+            flush_pending_text(app);
+        }
+        None => {}
+    }
 }
 
 /// Runs `command` as an undo step of its own.
