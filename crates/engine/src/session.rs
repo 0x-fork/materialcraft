@@ -135,6 +135,12 @@ impl Session {
         self.revision
     }
 
+    /// Another document became active. Its content can have changed while it was inactive (an edit, undo or a linked
+    /// source naming it) without advancing [`Self::revision`], so the switch advances it.
+    pub(crate) fn document_switched(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// The package as last saved or opened: the open one while unmodified, else the newest unmodified state the undo
     /// history recorded; `None` once the history's limit dropped it.
     pub fn saved_package(&self) -> Option<&Package> {

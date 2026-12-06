@@ -229,3 +229,20 @@ fn a_new_package_resolves_reserved_graph_names() {
         assert_eq!(session.open_packages().len(), if new_package { 2 } else { 1 });
     }
 }
+
+/// Guards autosave (review on #347): an edit made while a package is inactive changes the revision it has once active
+/// again, so a backup recorded for its old revision does not hide the edit.
+#[test]
+fn an_inactive_edit_advances_the_revision_seen_after_activation() {
+    let mut session = materialcraft_engine::new_session();
+    let first = session.document_id;
+    execute(&mut session, "file.newPackage", &json!({"name": "Second"})).unwrap();
+    let second = session.document_id;
+    execute(&mut session, "package.activate", &json!({"document": first})).unwrap();
+    // The revision a backup of the first package would hold.
+    let before = session.revision();
+    execute(&mut session, "package.activate", &json!({"document": second})).unwrap();
+    execute(&mut session, "graph.size", &json!({"document": first, "width": 32})).unwrap();
+    execute(&mut session, "package.activate", &json!({"document": first})).unwrap();
+    assert_ne!(session.revision(), before, "the inactive edit is a new revision");
+}
