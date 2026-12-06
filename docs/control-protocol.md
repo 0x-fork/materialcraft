@@ -1,12 +1,13 @@
 # Control protocol and MCP
 
-> **Last reviewed:** 2026-11-02 · **Last updated:** 2026-12-06 · **Change:** minor (set up MCP with `materialcraft-cli` alone) · **Target:** the professional node-based material workflow
+> **Last reviewed:** 2026-11-02 · **Last updated:** 2026-12-06 · **Change:** minor (set up MCP with `materialcraft-cli` alone, for the open window or without one) · **Target:** the professional node-based material workflow
 
 Agents drive MaterialCraft three ways, all dispatching the same engine commands:
 
-1. **MCP** (`materialcraft-cli mcp --headless`, [Set up MCP](#set-up-mcp)): an in-process
-   session, files only below `--automation-read-root` / `--automation-write-root` (also spelled
-   `--read-root` / `--write-root`; `serve` takes them too). Bridging to an app started with
+1. **MCP** ([Set up MCP](#set-up-mcp)): plain `materialcraft-cli mcp` drives the open window
+   while Edit › Preferences › AI Agents › Allow Agent Control is on; `mcp --headless` is an
+   in-process session, files only below `--automation-read-root` / `--automation-write-root` (also
+   spelled `--read-root` / `--write-root`; `serve` takes them too). Bridging to an app started with
    `--control` (`--bridge <port>`) is deprecated.
 2. **JSON lines** (`materialcraft-cli serve`): the same methods on stdio, or on `127.0.0.1:<port>`
    behind a token.
@@ -34,8 +35,25 @@ carry through subsequent saves.
 Install the CLI with `cargo install --path apps/materialcraft-cli --locked` (into
 `~/.cargo/bin`; `which materialcraft-cli`, or `where.exe` on Windows, shows the path), or build it with
 `cargo build --release -p materialcraft-cli` (`target/release/materialcraft-cli`). Then register
-it in your agent tool's MCP configuration as a stdio server the tool starts itself: the command is
-the absolute path of the binary, the arguments are
+it in your agent tool's MCP configuration as a stdio server the tool starts itself, with the
+absolute path of the binary as the command. Two setups:
+
+**The open window.** In MaterialCraft turn on Edit › Preferences › AI Agents › Allow Agent Control
+(off by default), and register plain `mcp` (no arguments besides it):
+
+```json
+{ "mcpServers": { "materialcraft": { "command": "/path/to/materialcraft-cli", "args": ["mcp"] } } }
+```
+
+While Allow Agent Control is on, the window serves agents on a loopback port with a token only
+your user can read, and publishes where in `agent-connection.json` in its settings folder; the CLI
+reads that file on every tool call, so the configuration holds no port and no token, and the app
+may start, quit or restart while the client stays connected. Files are opened and saved only in
+the agent folders ([Open-window sessions](#open-window-sessions)). Turning it off stops the server
+at once; the same entry then works without a window, with no file access (or the roots, when
+given).
+
+**Without a window.** The arguments are
 `mcp --headless --automation-read-root <dir> --automation-write-root <dir>`, and both folders must
 already exist (the server stops at start otherwise). For a client that reads a JSON configuration:
 
@@ -421,12 +439,14 @@ The named profiles choose their own file names and formats. Use `--format` and `
 | `library.functions` | `{filter?}`: list reusable SBS functions with package URI, full graph path, typed ports and missing status |
 | `library.function.add` | `{graph, package? (default: sbs://functions.sbs), function?: FunctionGraphTarget, at?, snapToGrid?}`: insert a reference into the active Function or processor canvas |
 
-## Open-window sessions (behind a suite flag)
+## Open-window sessions
 
-Not a setup route: this needs the suite's `AI-MCP` flag, which is not on for users. With it, plain
-`mcp` (without `--headless`) sends tool calls to the open window, whose files are confined to the
-agent folders of Edit › Preferences › AI Agents (the CLI's roots do not change them); `agent_folders`
-names them. Only the person changes these settings. In the window:
+While Edit › Preferences › AI Agents › Allow Agent Control is on ([Set up MCP](#set-up-mcp)),
+plain `mcp` (without `--headless`) sends tool calls to the open window, whose files are confined
+to the agent folders (`Documents/ArtCraft/Agents/MaterialCraft`; the CLI's roots do not change them);
+`agent_folders` names them. Only the person changes these settings. With the suite's `AI-MCP` flag
+(not on for users) the ArtCraft Launcher's switch decides instead of Allow Agent Control, and the
+page also sets the folders and what happens while MaterialCraft is closed. In the window:
 
 - The path tools (`package_open`, `package_save`, `bitmap_import`, `outputs_export`,
   `material_export`) take forward-slash paths relative to those folders, as without a window.
@@ -447,10 +467,10 @@ names them. Only the person changes these settings. In the window:
 
 - **Headless** (`--headless`, [Set up MCP](#set-up-mcp)): an in-process session on the atomic
   sample, with files only below the roots (none without them).
-- **Open window** (plain `mcp` with the suite's `AI-MCP` flag only, [not a setup
-  route](#open-window-sessions-behind-a-suite-flag)): tool calls go to the open window;
-  `--when-closed launch|headless|error` decides what happens while MaterialCraft is closed. A
-  session that went without a window stays so until the MCP client restarts it.
+- **Open window** (plain `mcp`, [Open-window sessions](#open-window-sessions)): tool calls go to
+  the open window while agents may use it, otherwise to a session without a window over the roots;
+  `--when-closed launch|headless|error` decides what happens while agents may use MaterialCraft but
+  it is closed. A session that went without a window stays so until the MCP client restarts it.
 - **Bridge** (deprecated, goes away in the next release; it says so on stderr): `--bridge <port>`
   forwards to a running `materialcraft --control <port>`. It takes neither `--headless` nor
   `--when-closed`.

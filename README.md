@@ -169,24 +169,37 @@ cargo install --path apps/materialcraft-cli --locked
 
 Then add it to your agent tool's MCP configuration; the tool starts the server itself over stdio.
 Use the absolute path of the installed binary (or of `target/release/materialcraft-cli` after
-`cargo build --release -p materialcraft-cli`) and folders that already exist:
+`cargo build --release -p materialcraft-cli`). There are two setups:
 
-```json
-{
-  "mcpServers": {
-    "materialcraft": {
-      "command": "/path/to/materialcraft-cli",
-      "args": ["mcp", "--headless",
-               "--automation-read-root", "/work/materials",
-               "--automation-write-root", "/work/materials"]
+- **The open window:** in MaterialCraft, turn on **Edit ▸ Preferences ▸ AI Agents ▸ Allow Agent
+  Control**, and register plain `mcp`. Agents then work in the window you have open, found by
+  itself (no port or token to configure), and open and save files only in the agent folders
+  (`Documents/ArtCraft/Agents/MaterialCraft` by default). While Allow Agent Control is off, the
+  same entry works without a window.
+
+  ```json
+  { "mcpServers": { "materialcraft": { "command": "/path/to/materialcraft-cli", "args": ["mcp"] } } }
+  ```
+
+- **Without a window:** `mcp --headless` with both roots, folders that already exist:
+
+  ```json
+  {
+    "mcpServers": {
+      "materialcraft": {
+        "command": "/path/to/materialcraft-cli",
+        "args": ["mcp", "--headless",
+                 "--automation-read-root", "/work/materials",
+                 "--automation-write-root", "/work/materials"]
+      }
     }
   }
-}
-```
+  ```
 
-Agents then open files only below the read root and save only below the write root; without the
-roots they get no file access. The details are in
-[`docs/control-protocol.md`](docs/control-protocol.md#set-up-mcp).
+  Agents then open files only below the read root and save only below the write root; without the
+  roots they get no file access.
+
+The details are in [`docs/control-protocol.md`](docs/control-protocol.md#set-up-mcp).
 
 ## Status
 
