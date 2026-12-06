@@ -34,6 +34,32 @@ const PAGE: &str = "agents";
 /// MaterialCraft's own consent in the draft and in `agents.json` ([`AgentPrefs::connect_agents`]).
 const CONSENT_KEY: &str = "connectAgents";
 
+/// Where the agent link stands, for the AI Agents page without the suite's `AI-MCP` flag: the launch
+/// options manage it, its problem, the port agents connect on, or off.
+fn status_line(ui: &mut egui::Ui, status: &AgentLinkStatus) {
+    use craft_theme::variant::Tone;
+    use craft_ui::contract::Show as _;
+    use craft_ui::display::{Shade, Text};
+    use craft_ui::notices::{Notice, NoticeLayout};
+    use craft_ui::runtime::env::{Env, Label};
+
+    use crate::i18n::{tr, trf};
+
+    if status.launch_flags {
+        Text::new(tr("Managed by the launch options (--control).").to_string()).shade(Shade::Muted).show(ui);
+    } else if let Some(problem) = &status.problem {
+        let line = match problem {
+            LinkProblem::NotAllowed => tr("Agents can't connect: Allow Agent Control is off.").to_string(),
+            other => Env::of(ui).words::<craft_automation::ui::agents::AgentsWords>().problem(other, APP_NAME),
+        };
+        Notice::new(Tone::Bad, Label::from(line)).layout(NoticeLayout::Inline).show(ui);
+    } else if let Some(port) = status.port {
+        Text::new(trf("Agents can connect on 127.0.0.1:{port}.", &[("port", &port)])).show(ui);
+    } else {
+        Text::new(tr("Off: agents can't use this window.").to_string()).shade(Shade::Faint).show(ui);
+    }
+}
+
 /// What an agent request may do with files: open and save only below the agent folders.
 pub struct AgentScope {
     /// The folders as the person set them (the default agent folder for an empty one), for
@@ -192,6 +218,8 @@ impl Agents {
             if let Some(next) = next.filter(|next| *next != on) {
                 draft.set(&key, &next);
             }
+            // The shared page shows where the link stands only with the flag.
+            status_line(ui, status);
         }
         craft_automation::ui::agents::AgentsPage::new(PAGE, draft, status).mcp_flag(mcp_flag).show(ui);
     }

@@ -233,9 +233,10 @@ mod tests {
 
     /// Ticks Let AI agents use this window on the AI Agents page and presses Apply.
     fn tick_allow_and_apply(app: &mut MaterialCraftApp) -> bool {
-        let mut shown = app.agents.as_ref().unwrap().settings().clone();
+        let Some(agents) = app.agents.as_mut() else { return false };
+        let mut shown = agents.settings().clone();
         shown.connect_agents = true;
-        app.agents.as_mut().unwrap().stage_page(&shown);
+        agents.stage_page(&shown);
         apply_agent_settings(app)
     }
 
