@@ -372,3 +372,26 @@ fn the_saved_package_is_the_one_before_the_unsaved_edits() {
     s.modified = false;
     assert_eq!(intensity(s.saved_package().unwrap()), intensity(&s.pkg), "after a save the open package is the saved one");
 }
+
+/// A cancelled drag takes back everything it did (review on #347): dragging the seed clears the seed function, which
+/// setting the old number back cannot restore.
+#[test]
+fn cancel_edit_rolls_back_a_gesture_with_its_modified_flag() {
+    let mut s = crate::new_session();
+    s.pkg.graphs[0].seed = 3;
+    s.pkg.graphs[0].seed_function = Some(materialcraft_core::FunctionGraph::default());
+    s.modified = false;
+    s.finish_edit();
+    let history = s.history();
+    for seed in [5, 9] {
+        crate::execute(&mut s, "graph.seed", &serde_json::json!({"seed": seed})).unwrap();
+    }
+    assert!(s.pkg.graphs[0].seed_function.is_none() && s.modified);
+
+    assert!(s.cancel_edit());
+    assert_eq!(s.pkg.graphs[0].seed, 3);
+    assert!(s.pkg.graphs[0].seed_function.is_some(), "the seed function comes back");
+    assert!(!s.modified);
+    assert_eq!(s.history(), history, "a cancelled gesture leaves no undo step");
+    assert!(!s.cancel_edit(), "nothing is left to cancel");
+}

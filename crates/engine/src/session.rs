@@ -407,6 +407,29 @@ impl Session {
         Some(label)
     }
 
+    /// Rolls back a gesture's merged edits (`edit_merged` since the last `finish_edit`) on every open document, to
+    /// the state before the gesture, modified flag included, leaving no undo or redo step. False when no gesture edit
+    /// is open, so the caller can fall back to setting the value back.
+    pub fn cancel_edit(&mut self) -> bool {
+        if self.group.is_some() {
+            return false;
+        }
+        let mut cancelled = false;
+        if let Some(snapshot) = self.history.cancel() {
+            self.reset_changed_sampling(&snapshot.pkg);
+            self.restore(snapshot);
+            self.dirty = true;
+            cancelled = true;
+        }
+        for document in self.documents.values_mut() {
+            cancelled |= document.cancel_edit();
+        }
+        if cancelled {
+            self.refresh_links();
+        }
+        cancelled
+    }
+
     pub fn redo(&mut self) -> Option<String> {
         self.end_group();
         if !self.can_redo() {

@@ -6,8 +6,8 @@ use crate::MaterialCraftApp;
 
 /// Runs `command` for each event in order, closing the undo group as the event says, and returns the result of
 /// the last command it ran. `Begin` closes the open group; `Update` runs the command; `Commit` runs it, then
-/// closes the group; `Cancel` with a prior value runs it with that value, then closes the group; `Set` closes the
-/// group, runs the command, and closes it again.
+/// closes the group; `Cancel` rolls back the gesture's merged edit, or without one runs the command with the prior
+/// value, then closes the group; `Set` closes the group, runs the command, and closes it again.
 pub(crate) fn send<T>(
     app: &mut MaterialCraftApp,
     events: &EditEvents<T>,
@@ -24,7 +24,10 @@ pub(crate) fn send<T>(
                 app.session.finish_edit();
             }
             EditEvent::Cancel { before, .. } => {
-                if let Some(Mixed::Same(before)) = before {
+                // Setting the old value back cannot undo all a drag did (a seed drag also clears the seed function)
+                if !app.session.cancel_edit()
+                    && let Some(Mixed::Same(before)) = before
+                {
                     last = app.run(command, params(before));
                 }
                 app.session.finish_edit();
@@ -141,5 +144,23 @@ mod tests {
         assert_eq!(saved["ok"], true, "{saved}");
         let file = std::fs::read_to_string(folder.path().join("drafted.sbs")).unwrap();
         assert!(file.contains(&typed), "the agent saved the description without what was typed");
+    }
+
+    #[test]
+    fn cancelling_a_seed_drag_restores_the_seed_function_and_the_unmodified_package() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.pkg.graphs[0].seed_function = Some(materialcraft_engine::core::FunctionGraph::default());
+        app.session.modified = false;
+        let target = materialcraft_engine::GraphTarget::active(&app.session);
+        let gesture = GestureId::new(3);
+        let mut events = EditEvents::new();
+        events.push(EditEvent::begin(gesture, Mixed::Same(0.0), "Random seed".into(), None));
+        events.push(EditEvent::update(gesture, 5.0));
+        events.push(EditEvent::cancel(gesture, craft_behavior::value::CancelReason::Escape, Some(Mixed::Same(0.0))));
+        let _ = send(&mut app, &events, "graph.seed", |value: &f64| json!({"document": target.document, "graph": target.graph, "seed": value.round() as i64}));
+
+        let graph = &app.session.pkg.graphs[0];
+        assert!(graph.seed_function.is_some(), "Cancel left the seed function cleared");
+        assert!(!app.session.modified, "Cancel left the package modified");
     }
 }

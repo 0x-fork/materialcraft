@@ -31,6 +31,13 @@ impl DocumentHistory {
         self.merge_key = None;
     }
 
+    /// Takes back the gesture still open (merged edits since the last [`Self::finish_edit`]): the state before it,
+    /// leaving no undo or redo step. `None` when no gesture is open.
+    pub(crate) fn cancel(&mut self) -> Option<Snapshot> {
+        self.merge_key.take()?;
+        self.undo.pop()
+    }
+
     pub(crate) fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

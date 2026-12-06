@@ -62,6 +62,13 @@ impl OpenDocument {
         Ok(result)
     }
 
+    /// Rolls back the gesture still open on this document; false when none is.
+    pub(crate) fn cancel_edit(&mut self) -> bool {
+        let Some(snapshot) = self.history.cancel() else { return false };
+        self.restore(snapshot);
+        true
+    }
+
     pub(crate) fn undo(&mut self, limit: usize) -> Option<String> {
         if !self.history.can_undo() {
             return None;
