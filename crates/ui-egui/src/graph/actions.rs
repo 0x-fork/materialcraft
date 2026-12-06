@@ -174,7 +174,7 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
         {
             return crate::function::actions::invoke_ui(app, ctx, command, params);
         }
-        "ui.pattern.add" if target == EditorTarget::Pattern => return crate::pattern::actions::invoke_ui(app, command, params),
+        "ui.pattern.add" | "ui.pattern.setRoot" if target == EditorTarget::Pattern => return crate::pattern::actions::invoke_ui(app, command, params),
         "graph.node.edit" => {
             if !crate::menus::enabled(app, command) {
                 return true;

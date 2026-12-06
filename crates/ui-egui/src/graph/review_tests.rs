@@ -263,3 +263,22 @@ fn standalone_function_creation_keeps_selection_after_the_next_frame() {
     frames.run(Vec::new(), egui::Modifiers::NONE);
     assert_eq!(frames.app.function_editor.as_ref().unwrap().selection, selected);
 }
+
+#[test]
+fn fx_map_menu_set_as_root_moves_the_root() {
+    let mut app = MaterialCraftApp::headless(new_session(), UiState::default());
+    let owner = NodeId(app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
+    let graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    let root = graph.root;
+    app.run("graph.pattern.set", json!({"id": owner.0, "pattern": graph})).unwrap();
+    app.pattern_editor = Some(crate::pattern::PatternEditor::new(app.session.graph, owner));
+    let context = egui::Context::default();
+    super::actions::invoke(&mut app, &context, "ui.pattern.add", &json!({"kind": PatternNodeKind::Quadrant.native_id(), "at": [100.0, 0.0]}));
+    let Value::PatternGraph(added) = &app.session.graph().unwrap().node(owner).unwrap().params["pattern"] else { panic!("missing pattern") };
+    let other = added.nodes.iter().map(|node| node.id).find(|id| Some(*id) != root).expect("the added node");
+
+    // The context menu's row fires this command with the selected node
+    crate::commands::run(&mut app, &context, &craft_menu::CommandRef::with_params("ui.pattern.setRoot", json!({"id": other})));
+    let Value::PatternGraph(graph) = &app.session.graph().unwrap().node(owner).unwrap().params["pattern"] else { panic!("missing pattern") };
+    assert_eq!(graph.root, Some(other));
+}

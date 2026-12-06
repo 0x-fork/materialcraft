@@ -78,6 +78,7 @@ const MENU_ONLY: &[(&str, &str)] = &[
     ("ui.function.add", "Add node"),
     ("ui.function.annotate", "Add annotation"),
     ("ui.pattern.add", "Add node"),
+    ("ui.pattern.setRoot", "Set as root"),
 ];
 
 /// The Explorer's own row commands, which run on the row their `explorer` parameter names.

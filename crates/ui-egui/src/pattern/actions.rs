@@ -82,12 +82,21 @@ pub(super) fn invoke_editor(app: &mut MaterialCraftApp, editor: &mut PatternEdit
 
 /// Runs the FX-Map editor's menu action `ui.pattern.add` with its `params`: `{kind, at}` adds a node of the kind
 /// whose native id is `kind` at the graph point `at` and selects it; `{entry, at}` adds that library item (a comment,
-/// frame or pin) there and leaves no node selected. Returns whether it ran.
+/// frame or pin) there and leaves no node selected. `ui.pattern.setRoot` with `{id}` makes that node the root. Returns
+/// whether it ran.
 pub(crate) fn invoke_ui(app: &mut MaterialCraftApp, command: &str, params: &serde_json::Value) -> bool {
-    if command != "ui.pattern.add" || !active(app) {
+    if !matches!(command, "ui.pattern.add" | "ui.pattern.setRoot") || !active(app) {
         return false;
     }
     let Some(mut editor) = app.pattern_editor.take() else { return false };
+    if command == "ui.pattern.setRoot" {
+        let id = params.get("id").and_then(serde_json::Value::as_u64).and_then(|id| u32::try_from(id).ok());
+        if let Some(id) = id {
+            editor.edit(app, materialcraft_engine::PatternEdit::Root { id }, false);
+        }
+        app.pattern_editor = Some(editor);
+        return id.is_some();
+    }
 
     let point = |at: &serde_json::Value| Some([at.get(0)?.as_f64()? as f32, at.get(1)?.as_f64()? as f32]);
     let at = params.get("at").and_then(point).unwrap_or([editor.menu_at.x, editor.menu_at.y]);
