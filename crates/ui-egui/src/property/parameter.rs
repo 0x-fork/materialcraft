@@ -93,7 +93,9 @@ fn gesture_start(ctx: &egui::Context, key: egui::Id, current: &Curve, events: &E
         _ if events.ended().is_some() => {
             data.remove::<(GestureId, Curve)>(key);
         }
-        Some(id) if events.began() => data.insert_temp(key, (id, start.clone())),
+        Some(id) if events.began() => {
+            data.insert_temp(key, (id, start.clone()));
+        }
         _ => {}
     });
     start
