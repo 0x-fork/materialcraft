@@ -1,7 +1,7 @@
 //! UI text lookup. Keys are the English strings, so English needs no catalog and a missing translation shows in
 //! English. Every user-visible literal goes through [`tr`] (or [`trf`] for text with `{name}` placeholders). The
-//! catalogs are craft-i18n's, embedded at build time from `CRAFT_I18N_DIR` (`build.rs`); without it every lookup
-//! returns its key. `Prefs::language` picks the language.
+//! catalogs are the app's own in `locales/`, merged with craft-i18n's when `CRAFT_I18N_DIR` names a checkout, embedded
+//! at build time (`build.rs`). `Prefs::language` picks the language.
 
 use std::fmt::Display;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
@@ -83,4 +83,14 @@ pub fn trf(template: &str, args: &[(&str, &dyn Display)]) -> String {
 /// fits.
 pub fn os_language() -> &'static str {
     I18N.code(I18N.system_lang())
+}
+
+#[cfg(test)]
+mod tests {
+    /// A plain source build, with no craft-i18n checkout, still carries the Arabic catalog.
+    #[test]
+    fn arabic_is_embedded_without_a_checkout() {
+        let arabic = super::I18N.from_code("ar").filter(|lang| super::I18N.code(*lang) == "ar");
+        assert!(arabic.is_some_and(|lang| super::I18N.t(lang, "2D View") == "عرض ثنائي الأبعاد"));
+    }
 }

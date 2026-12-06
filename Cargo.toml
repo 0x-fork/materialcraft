@@ -113,6 +113,8 @@ craft-update = { git = "https://github.com/storytold/craft-libs", rev = "33ab94e
 craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "33ab94e6b3659c145bf8055166c3d7d895f0aa26" }
 craft-host = { git = "https://github.com/storytold/craft-libs", rev = "33ab94e6b3659c145bf8055166c3d7d895f0aa26" }
 craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "33ab94e6b3659c145bf8055166c3d7d895f0aa26" }
+# Embeds the translation catalogs at build time (crates/ui-egui/build.rs)
+craft-i18n-build = { git = "https://github.com/storytold/craft-libs", rev = "33ab94e6b3659c145bf8055166c3d7d895f0aa26" }
 craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "33ab94e6b3659c145bf8055166c3d7d895f0aa26" }
 craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "33ab94e6b3659c145bf8055166c3d7d895f0aa26" }
 craft-tracked = { git = "https://github.com/storytold/craft-libs", rev = "33ab94e6b3659c145bf8055166c3d7d895f0aa26" }

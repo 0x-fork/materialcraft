@@ -42,7 +42,7 @@ craft-zip = { workspace = true }
 craft-quit = { workspace = true, features = ["ui"] }
 
 [build-dependencies]
-craft-i18n = { workspace = true }
+craft-i18n-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { workspace = true, features = ["default_fonts"] }

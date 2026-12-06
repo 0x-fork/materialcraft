@@ -1236,6 +1236,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-i18n-build"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=33ab94e6b3659c145bf8055166c3d7d895f0aa26#33ab94e6b3659c145bf8055166c3d7d895f0aa26"
+
+[[package]]
 name = "craft-image-codecs"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=33ab94e6b3659c145bf8055166c3d7d895f0aa26#33ab94e6b3659c145bf8055166c3d7d895f0aa26"
@@ -4090,6 +4095,7 @@ dependencies = [
  "craft-dialogs",
  "craft-host",
  "craft-i18n",
+ "craft-i18n-build",
  "craft-imaging",
  "craft-keymap",
  "craft-menu",
