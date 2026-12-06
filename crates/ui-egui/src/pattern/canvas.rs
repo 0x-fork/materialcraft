@@ -19,7 +19,7 @@ use craft_ui::graph::{AnnotationEvent, AnnotationRect, Node, NodeEvent, NodeGrap
 use craft_ui::runtime::env::with_env;
 use egui::{Pos2, Rect, Ui, Vec2, pos2, vec2};
 use materialcraft_engine::PatternEdit;
-use materialcraft_engine::core::{NodeId as GraphNodeId, PatternGraph};
+use materialcraft_engine::core::NodeId as GraphNodeId;
 use materialcraft_engine::nodes::PortKind;
 use serde_json::json;
 
@@ -77,7 +77,9 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
 
     // `NodeId(i)` is `ids[i]`: one vector names the nodes for the rects, the kinds, the selection and the wires.
     let ids: Vec<u32> = graph.nodes.iter().map(|node| node.id).collect();
-    let index = |id: u32| ids.iter().position(|node| *node == id).map(|at| NodeId::new(at as u32));
+    // Reversed, so a repeated id keeps its first position
+    let positions: std::collections::HashMap<u32, usize> = ids.iter().enumerate().rev().map(|(at, id)| (*id, at)).collect();
+    let index = |id: u32| positions.get(&id).map(|at| NodeId::new(*at as u32));
     let keys: Vec<NodeId> = (0..ids.len()).map(|at| NodeId::new(at as u32)).collect();
 
     // A wire whose child slot was emptied leaves the selection.
@@ -252,7 +254,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
         }
     }
 
-    publish(app, &graph, &kinds, &ids, &rects, &live, &view, &response.annotation_rects);
+    publish(app, &positions, &kinds, &ids, &rects, &live, &view, &response.annotation_rects);
     // A menu Space opened has no request this pass: it opens at its graph point.
     let pointer = Some(to_screen(&view, editor.menu_at));
     super::context_menu::show(app, editor, ui, &response, pointer);
@@ -287,7 +289,7 @@ fn dropped(app: &mut MaterialCraftApp, editor: &mut PatternEditor, payload: &Dro
 /// Stores what the pass drew, in screen points, for `ui.inspect` and scripted input.
 fn publish(
     app: &mut MaterialCraftApp,
-    graph: &PatternGraph,
+    positions: &std::collections::HashMap<u32, usize>,
     kinds: &[FxMapKind],
     ids: &[u32],
     rects: &[Rect],
@@ -312,7 +314,7 @@ fn publish(
             });
         }
     }
-    let at_of = |id: u32| graph.nodes.iter().position(|node| node.id == id);
+    let at_of = |id: u32| positions.get(&id).copied();
     let wires = live
         .iter()
         .filter_map(|wire| {
