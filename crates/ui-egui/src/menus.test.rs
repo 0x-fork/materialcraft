@@ -203,14 +203,22 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     invoke(harness.state_mut(), &ctx, "graph.node.edit");
     assert_ne!(harness.state().session.graph, active, "Edit node graph from the menu opens the instanced graph");
 
-    // Escape cancels a cook only while one runs
-    let mut harness = harness_of(sample_app());
-    // The board is filled in during the pass, before a cook that ends in it reports idle: wait for a pass that starts idle
-    let idle = (0..600).any(|_| {
+    // Escape cancels a cook only while one runs. Use an empty graph; this verifies
+    // command availability, not the cost of cooking the sample material.
+    let mut harness = harness_of(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()));
+    // The board is filled in during the pass, before a cook that ends in it reports idle: wait for a pass that starts idle.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let idle = loop {
         let was_idle = !harness.state().cooker.busy();
         harness.step();
-        was_idle && !harness.state().cooker.busy()
-    });
+        if was_idle && !harness.state().cooker.busy() {
+            break true;
+        }
+        if std::time::Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
     assert!(idle, "the opening cook ends");
     assert!(!board_enabled(&harness, "ui.cook.cancel"), "with no cook, Escape is left to the focused component");
     // A small cook ends within the frame that starts it, so a worker channel with no worker keeps one running. A

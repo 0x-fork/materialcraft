@@ -1,3 +1,9 @@
+//! The 3D view's normal-map convention toggle re-renders real pixels and restores them.
+//!
+//! This is its own test executable, like resize.rs: its 64x64 render passes alone in about
+//! five seconds but timed out after 60 seconds when it shared the global Rayon pool with the
+//! rest of the UI integration tests (issue #339), so it runs in a separate process.
+
 use egui::vec2;
 use egui_kittest::{Harness, kittest::Queryable};
 use materialcraft_ui_egui::{MaterialCraftApp, UiState};

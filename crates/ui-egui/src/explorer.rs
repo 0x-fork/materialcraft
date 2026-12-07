@@ -229,7 +229,8 @@ mod tests {
             }
             harness.run_steps(8);
         }
-        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        // Graph selection and shortcuts do not depend on the expensive sample material.
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
         app.run("file.new", json!({"folder": "", "kind": "material", "name": "Second", "template": "empty"})).unwrap();
         let first = app.session.pkg.graphs[0].name.clone();
         let count = app.session.pkg.graphs.len();
