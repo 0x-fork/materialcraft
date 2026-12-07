@@ -69,6 +69,7 @@ pub use history_prefs::HistoryPrefs;
 pub use library_cache_prefs::LibraryCachePrefs;
 pub mod graph_edit;
 pub mod graph_grid;
+mod graph_grid_commands;
 pub mod graph_pixels;
 pub mod inspect;
 pub mod material_bake;

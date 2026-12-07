@@ -7,9 +7,9 @@ fn exercise_clipboard<G: EditableGraph>(mut graph: G, chain: [u32; 3]) {
     let mut selection = vec![chain[1], chain[2]];
     let mut clipboard = Vec::new();
     let before = graph.nodes().len();
-    graph_edit::run(&mut graph, &mut selection, &mut clipboard, "edit.copy", [0.0; 2], true).unwrap();
+    graph_edit::run(&mut graph, &mut selection, &mut clipboard, "edit.copy", [0.0; 2], Some(materialcraft_engine::graph_grid::GRID_SPACING)).unwrap();
     for command in ["edit.paste", "edit.pasteWithoutLinks"] {
-        graph_edit::run(&mut graph, &mut selection, &mut clipboard, command, [19.0, 19.0], true).unwrap();
+        graph_edit::run(&mut graph, &mut selection, &mut clipboard, command, [19.0, 19.0], Some(materialcraft_engine::graph_grid::GRID_SPACING)).unwrap();
         assert_eq!(selection.len(), 2);
         let first = graph.nodes().iter().find(|node| G::id(node) == selection[0]).unwrap();
         let second = graph.nodes().iter().find(|node| G::id(node) == selection[1]).unwrap();
@@ -21,7 +21,7 @@ fn exercise_clipboard<G: EditableGraph>(mut graph: G, chain: [u32; 3]) {
 
     for command in ["graph.selectUpstream", "graph.selectDownstream"] {
         selection = vec![chain[1]];
-        graph_edit::run(&mut graph, &mut selection, &mut clipboard, command, [0.0; 2], false).unwrap();
+        graph_edit::run(&mut graph, &mut selection, &mut clipboard, command, [0.0; 2], None).unwrap();
         let follow_links = (command == "graph.selectUpstream") == G::LINKS_ARE_INPUTS;
         let mut expected = if follow_links { vec![chain[0], chain[1]] } else { vec![chain[1], chain[2]] };
         expected.sort();
@@ -54,7 +54,7 @@ fn pattern_paste_capacity_failure_is_atomic_and_root_is_preserved() {
     let before = graph.clone();
     let mut clipboard = vec![node.clone(), node];
     let mut selection = vec![1];
-    assert!(graph_edit::run(&mut graph, &mut selection, &mut clipboard, "edit.paste", [0.0; 2], true).is_err());
+    assert!(graph_edit::run(&mut graph, &mut selection, &mut clipboard, "edit.paste", [0.0; 2], Some(materialcraft_engine::graph_grid::GRID_SPACING)).is_err());
     assert_eq!(graph, before);
     assert_eq!(selection, vec![1]);
 }
@@ -85,7 +85,7 @@ fn pattern_clipboard_preserves_selection_order_when_ids_have_holes() {
     assert_eq!(id, 2);
     let mut selection = vec![2, 3];
     let mut clipboard = Vec::new();
-    graph_edit::run(&mut graph, &mut selection, &mut clipboard, "edit.duplicate", [0.0; 2], false).unwrap();
+    graph_edit::run(&mut graph, &mut selection, &mut clipboard, "edit.duplicate", [0.0; 2], None).unwrap();
     assert_eq!(selection, vec![5, 4]);
 }
 
@@ -124,7 +124,7 @@ fn connected_selection_performance() {
         before.push(start.elapsed().as_secs_f64() * 1000.0);
         let mut selection = vec![1];
         let start = Instant::now();
-        graph_edit::run(std::hint::black_box(&mut graph), &mut selection, &mut Vec::new(), "graph.selectDownstream", [0.0; 2], false).unwrap();
+        graph_edit::run(std::hint::black_box(&mut graph), &mut selection, &mut Vec::new(), "graph.selectDownstream", [0.0; 2], None).unwrap();
         after.push(start.elapsed().as_secs_f64() * 1000.0);
         assert_eq!(selection, expected);
     }

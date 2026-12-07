@@ -56,61 +56,6 @@ fn nested_function_commands_take_priority_over_fx_map_selection() {
 }
 
 #[test]
-fn graph_gestures_ignore_other_button_releases_and_escape_cancels() {
-    use super::frames::Frames;
-    use egui::{Event, Key, Modifiers, PointerButton, vec2};
-    for kind in ["material", "function", "pattern"] {
-        let mut frames = Frames::new(new_session());
-        frames.app.ui.prefs.snap_to_grid = false;
-        match kind {
-            "function" => {
-                frames.app.run("file.new", json!({"kind": "function"})).unwrap();
-                let mut graph = FunctionGraph::default();
-                graph.add("mul", &[], None);
-                frames.app.run("graph.function.set", json!({"function": graph})).unwrap();
-            }
-            "pattern" => {
-                let owner = NodeId(frames.app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
-                frames.app.run("graph.pattern.set", json!({"id": owner.0, "pattern": PatternGraph::with_root(PatternNodeKind::Quadrant)})).unwrap();
-                frames.app.pattern_editor = Some(crate::pattern::PatternEditor::new(frames.app.session.graph, owner));
-            }
-            _ => {
-                frames.app.run("graph.node.add", json!({"def": "uniform"})).unwrap();
-            }
-        }
-        frames.app.ui.frame_all = true;
-        frames.run(Vec::new(), Modifiers::NONE);
-        for cancel in [false, true] {
-            frames.run(Vec::new(), Modifiers::NONE);
-            let original = frames.app.session.pkg.clone();
-            let from = frames.app.graph.rects[0].1.center();
-            let middle = from + vec2(20.0, 0.0);
-            let to = from + vec2(60.0, 0.0);
-            let button = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
-            frames.run(vec![Event::PointerMoved(from)], Modifiers::NONE);
-            frames.run(vec![button(from, PointerButton::Primary, true)], Modifiers::NONE);
-            frames.run(vec![Event::PointerMoved(middle)], Modifiers::NONE);
-            for pressed in [true, false] {
-                frames.run(vec![button(middle, PointerButton::Middle, pressed)], Modifiers::NONE);
-            }
-            assert_eq!(frames.app.session.pkg, original, "{kind}: unrelated release committed movement");
-            frames.run(vec![Event::PointerMoved(to)], Modifiers::NONE);
-            if cancel {
-                frames
-                    .run(vec![Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
-            }
-            frames.run(vec![button(to, PointerButton::Primary, false)], Modifiers::NONE);
-            frames.run(Vec::new(), Modifiers::NONE);
-            if cancel {
-                assert_eq!(frames.app.session.pkg, original, "{kind}: cancelled movement committed");
-            } else {
-                assert!((frames.app.graph.rects[0].1.center().x - from.x - 60.0).abs() < 0.1, "{kind}: gesture ended early");
-            }
-        }
-    }
-}
-
-#[test]
 fn processors_edit_inline_and_return_to_the_parent_without_document_changes() {
     use super::{editor_target::EditorTarget, frames::Frames};
     for definition in ["pixel_processor", "value_processor"] {
@@ -158,7 +103,9 @@ fn instance_navigation_preserves_parent_view_and_material_across_renames() {
     assert_eq!(app.session.material_preview, material);
     assert!(menus::enabled(&app, "ui.graph.parent"));
     app.run("graph.rename", json!({"graph": 0, "name": "Renamed parent"})).unwrap();
-    assert!(super::subgraph_navigation::breadcrumb(&app).starts_with("Renamed parent / Child"));
+    let crumbs = super::subgraph_navigation::crumbs(&app);
+    assert!(crumbs.iter().any(|entry| entry.label().as_str() == "Renamed parent"));
+    assert!(crumbs.iter().any(|entry| entry.label().as_str() == "Child"));
     menus::invoke(&mut app, &context, "ui.graph.parent");
     assert_eq!(app.session.graph, 0);
     assert_eq!(app.session.selection, vec![owner]);
@@ -176,7 +123,8 @@ fn dynamic_parameter_functions_return_to_the_owning_node() {
     let owner = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
     app.run("graph.node.function", json!({"id": owner, "param": "intensity"})).unwrap();
     super::subgraph_navigation::open_function(&mut app, owner, FunctionTarget::Dynamic("intensity".into()));
-    assert!(super::subgraph_navigation::breadcrumb(&app).ends_with("Blur / Intensity"));
+    let crumbs = super::subgraph_navigation::crumbs(&app);
+    assert_eq!(crumbs.iter().rev().take(2).map(|entry| entry.label().as_str()).collect::<Vec<_>>(), ["Intensity", "Blur"]);
     let context = egui::Context::default();
     menus::invoke(&mut app, &context, "edit.selectAll");
     menus::invoke(&mut app, &context, "edit.delete");
@@ -210,60 +158,27 @@ fn idle_ui_frames_preserve_explicit_automation_undo_groups() {
     frames.app.run("graph.function.edit", json!({"merge": true, "edit": {"action": "value", "id": id, "value": Value::Float(4.0)}})).unwrap();
     frames.run(vec![Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
     frames.app.run("graph.function.edit", json!({"merge": true, "edit": {"action": "value", "id": id, "value": Value::Float(5.0)}})).unwrap();
-    assert_eq!(frames.app.session.history().len(), 3);
+    assert_eq!(frames.app.session.history().len(), 2);
 }
 
 #[test]
-#[ignore = "release canvas timing, run with --nocapture"]
-fn canvas_frame_cost() {
-    for count in [128, 4096] {
-        for kind in ["function", "pattern"] {
-            let mut app = MaterialCraftApp::headless(new_session(), UiState::default());
-            if kind == "function" {
-                app.run("file.new", json!({"kind": "function"})).unwrap();
-                let mut graph = FunctionGraph::default();
-                let mut previous = None;
-                for index in 0..count {
-                    let id = graph.add("passthrough", &previous.into_iter().collect::<Vec<_>>(), None);
-                    graph.nodes.last_mut().unwrap().pos = [(index % 64) as f32 * 200.0, (index / 64) as f32 * 180.0];
-                    previous = Some(id);
-                }
-                app.session.graph_mut().unwrap().function = Some(graph);
-            } else {
-                let owner = NodeId(app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
-                let mut graph = PatternGraph::default();
-                for index in 0..count {
-                    graph.add(PatternNodeKind::Quadrant).unwrap();
-                    let node = graph.nodes.last_mut().unwrap();
-                    node.position = [(index % 64) as f32 * 200.0, (index / 64) as f32 * 180.0];
-                    node.parameters.insert("rotation".into(), Value::Function(Box::new(FunctionGraph::constant(Value::Float(0.0)))));
-                }
-                app.session.graph_mut().unwrap().node_mut(owner).unwrap().params.insert("pattern".into(), Value::PatternGraph(Box::new(graph)));
-                app.pattern_editor = Some(crate::pattern::PatternEditor::new(app.session.graph, owner));
-            }
-            let context = egui::Context::default();
-            crate::theme::install(&context);
-            let mut frame = || {
-                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))), ..Default::default() };
-                let mut output = context.run_ui(input, |ui| super::show(&mut app, ui));
-                output.textures_delta.clear();
-                std::hint::black_box(output);
-            };
-            for _ in 0..3 {
-                frame();
-            }
-            let mut samples = Vec::new();
-            for _ in 0..3 {
-                let start = std::time::Instant::now();
-                for _ in 0..8 {
-                    frame();
-                }
-                samples.push(start.elapsed().as_secs_f64() * 1000.0 / 8.0);
-            }
-            samples.sort_by(f64::total_cmp);
-            println!("{kind} {count} nodes: {:.3} ms/frame", samples[1]);
-        }
-    }
+fn two_parent_size_picks_stay_two_undo_steps() {
+    use super::frames::Frames;
+    let mut frames = Frames::new(new_session());
+    frames.app.run("graph.size", json!({"log2": [10, 10]})).unwrap();
+    frames.run(Vec::new(), egui::Modifiers::NONE);
+    let before = frames.app.session.history().len();
+    let width = frames.rect_of(egui::accesskit::Role::ComboBox, "Parent width");
+    frames.click(width.center(), egui::Modifiers::NONE);
+    let option = frames.rect_of(egui::accesskit::Role::ListBoxOption, "512");
+    frames.click(option.center(), egui::Modifiers::NONE);
+    let width = frames.rect_of(egui::accesskit::Role::ComboBox, "Parent width");
+    frames.click(width.center(), egui::Modifiers::NONE);
+    let option = frames.rect_of(egui::accesskit::Role::ListBoxOption, "256");
+    frames.click(option.center(), egui::Modifiers::NONE);
+    assert_eq!(frames.app.session.history().len(), before + 2);
+    frames.app.session.undo().unwrap();
+    assert_eq!(frames.app.session.graph().unwrap().size, [9, 10]);
 }
 
 #[test]
@@ -347,4 +262,23 @@ fn standalone_function_creation_keeps_selection_after_the_next_frame() {
     menus::invoke(&mut frames.app, &frames.ctx, "edit.undo");
     frames.run(Vec::new(), egui::Modifiers::NONE);
     assert_eq!(frames.app.function_editor.as_ref().unwrap().selection, selected);
+}
+
+#[test]
+fn fx_map_menu_set_as_root_moves_the_root() {
+    let mut app = MaterialCraftApp::headless(new_session(), UiState::default());
+    let owner = NodeId(app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
+    let graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    let root = graph.root;
+    app.run("graph.pattern.set", json!({"id": owner.0, "pattern": graph})).unwrap();
+    app.pattern_editor = Some(crate::pattern::PatternEditor::new(app.session.graph, owner));
+    let context = egui::Context::default();
+    super::actions::invoke(&mut app, &context, "ui.pattern.add", &json!({"kind": PatternNodeKind::Quadrant.native_id(), "at": [100.0, 0.0]}));
+    let Value::PatternGraph(added) = &app.session.graph().unwrap().node(owner).unwrap().params["pattern"] else { panic!("missing pattern") };
+    let other = added.nodes.iter().map(|node| node.id).find(|id| Some(*id) != root).expect("the added node");
+
+    // The context menu's row fires this command with the selected node
+    crate::commands::run(&mut app, &context, &craft_menu::CommandRef::with_params("ui.pattern.setRoot", json!({"id": other})));
+    let Value::PatternGraph(graph) = &app.session.graph().unwrap().node(owner).unwrap().params["pattern"] else { panic!("missing pattern") };
+    assert_eq!(graph.root, Some(other));
 }

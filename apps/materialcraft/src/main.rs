@@ -216,6 +216,48 @@ fn persistence_path() -> Option<std::path::PathBuf> {
         .or_else(|| std::env::var_os("MATERIALCRAFT_DATA_DIR").filter(|v| !v.is_empty()).map(|dir| std::path::PathBuf::from(dir).join("app.ron")))
 }
 
+/// Where this launch keeps its settings document, by the same rules as [`persistence_path`]: the private profile for
+/// a Nightly, memory for a scripted run, the redirected data folder, else the platform's settings folder.
+fn settings_location() -> craft_settings::Location {
+    use craft_settings::Location;
+    if launch_profile::current().is_nightly() {
+        return materialcraft_ui_egui::data_root::sub("settings").map_or(Location::Memory, Location::Dir);
+    }
+    if std::env::var_os("MATERIALCRAFT_NO_PREFS").is_some() {
+        return Location::Memory;
+    }
+    std::env::var_os("MATERIALCRAFT_DATA_DIR")
+        .filter(|v| !v.is_empty())
+        .map_or(Location::Auto, |dir| Location::Dir(std::path::PathBuf::from(dir).join("settings")))
+}
+
+/// Agents in the open window: while agents may use MaterialCraft (with the suite's `AI-MCP` flag the
+/// ArtCraft Launcher's switch, Settings › AI agents; without it Edit › Preferences › AI Agents › Let AI agents use this window),
+/// the agent link serves the control channel for `materialcraft-cli mcp` and publishes
+/// `agent-connection.json` in the settings folder `dir` (`materialcraft_ui_egui::agents`), with the
+/// agent settings Edit › Preferences › AI Agents saves there. `--control` manages its own server for
+/// the whole run instead.
+fn agents(ctx: &egui::Context, dir: Option<std::path::PathBuf>, control: Option<u16>) -> materialcraft_ui_egui::agents::Agents {
+    use materialcraft_automation::agents::{LAUNCHER_APP_ID, read_settings, write_settings};
+    // A file a crashed (or, on macOS, quit) launch left behind names a port nothing serves.
+    if let Some(dir) = &dir {
+        craft_control::agents::remove_stale_connection(dir);
+    }
+    let wake = ctx.clone();
+    let switch = craft_control::agents::AgentSwitch::watch(LAUNCHER_APP_ID, move || wake.request_repaint());
+    let settings = dir.as_deref().map(read_settings).unwrap_or_default();
+    let save_dir = dir.clone();
+    let save: materialcraft_ui_egui::agents::SaveFn = Box::new(move |settings| match &save_dir {
+        Some(dir) => write_settings(dir, settings),
+        None => Err("MaterialCraft has no settings folder, so the agent settings can't be saved".into()),
+    });
+    let agents = materialcraft_ui_egui::agents::Agents::new(dir, version(), switch, settings, save);
+    match control {
+        Some(port) => agents.launched_with_control(port),
+        None => agents,
+    }
+}
+
 fn main() {
     let Some(arguments) = prepare_launch() else { return };
     let nightly = launch_profile::current().is_nightly();
@@ -241,8 +283,9 @@ fn main() {
         prev(info);
     }));
     let session = initial_session(&args);
-    let window_frame = materialcraft_ui_egui::framework::decide_frame();
-    let mut viewport = craft_window::policy::apply(
+    use craft_window::policy;
+    let window_frame = policy::decide_for(craft_window::Prefix::new("MATERIALCRAFT"), policy::Backend::from_env(), policy::TitleBarPref::Integrated);
+    let mut viewport = policy::apply(
         egui::ViewportBuilder::default().with_title(os_window::name_for(os_window::identity())).with_inner_size(DEFAULT_SIZE).with_min_inner_size(MIN_SIZE),
         &window_frame.frame,
     );
@@ -256,11 +299,17 @@ fn main() {
     }
     // Scripted runs (agents, tests) set MATERIALCRAFT_NO_PREFS so they neither read nor overwrite the user's saved layout and settings: state goes to a throwaway file
     let persistence_path = persistence_path();
+    // Without a persistence path eframe wrote `app.ron` in its own folder for the window's name.
+    let legacy_settings = persistence_path.clone().or_else(|| eframe::storage_dir(os_window::name_for(os_window::identity())).map(|dir| dir.join("app.ron")));
+    let start = materialcraft_ui_egui::StartOptions { frame: Some(window_frame), settings: settings_location(), legacy_settings };
     let control = args.control;
     // Throwaway preferences are MATERIALCRAFT_NO_PREFS, not "a persistence path exists": a stable
     // run that only redirects MATERIALCRAFT_DATA_DIR keeps its storage and its update prompt.
     let throwaway_prefs = std::env::var_os("MATERIALCRAFT_NO_PREFS").is_some();
     let startup_update_check = !nightly && checks_for_updates_at_start(control, throwaway_prefs);
+    // A Nightly profile is not the app the launcher's switch names, and a scripted run keeps no
+    // settings: neither takes agents.
+    let agents_dir = (!nightly && !throwaway_prefs).then(materialcraft_automation::agents::settings_dir);
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, persistence_path, ..Default::default() };
 
     // After the primary claim, before entering the window loop. No document names, paths or
@@ -284,8 +333,7 @@ fn main() {
         os_window::name_for(os_window::identity()),
         options,
         Box::new(move |cc| {
-            materialcraft_ui_egui::framework::install(&cc.egui_ctx, window_frame)?;
-            let mut app = MaterialCraftApp::new(cc, session);
+            let mut app = MaterialCraftApp::new(cc, session, start);
             app.build_version = BUILT_VERSION.to_owned();
             app.build_commit = BUILD_SHA.to_owned();
             // macOS quits inside AppKit's terminate, so the record is finished from the exit hook.
@@ -294,14 +342,13 @@ fn main() {
             app.at_exit = Some(Box::new(move || {
                 nightly_session::finish_once(&hook_session, hook_notice.load(std::sync::atomic::Ordering::Relaxed));
             }));
-            // Called from the creator: winit installs its default menu before this runs. On error winit's menu stays, whose Quit does not ask
-            #[cfg(target_os = "macos")]
-            if let Err(error) = craft_menu::mac::install_app_menu(&cc.egui_ctx, os_window::name_for(os_window::identity())) {
-                log::warn!("could not install the app menu: {error}");
-            }
             app.set_startup_update_check(startup_update_check);
-            if let Some(port) = control {
-                app.control = Some(control_server::start(port, cc.egui_ctx.clone()));
+            if let Some((requests, listening)) = control.and_then(|port| control_server::start(port, cc.egui_ctx.clone())) {
+                app.control = Some(craft_automation::ControlChannel::new(requests));
+                app.control_listener = Some(listening);
+            }
+            if let Some(dir) = agents_dir {
+                app.agents = Some(agents(&cc.egui_ctx, dir, control));
             }
             if previous_nightly_unclean || session_health_warning {
                 let message = if previous_nightly_unclean {
@@ -329,6 +376,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `materialcraft-cli mcp` finds the window's connection file in the folder the app keeps its
+    /// settings in; it looks it up without eframe, so the two must name the same folder.
+    #[test]
+    fn the_cli_looks_for_agents_in_the_apps_settings_folder() {
+        assert_eq!(materialcraft_automation::agents::stable_settings_dir(), eframe::storage_dir(os_window::name_for(os_window::LaunchIdentity::Stable)));
+    }
 
     /// A caller-written `--` separates files; it never becomes one, however many arrive.
     #[test]

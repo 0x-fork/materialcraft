@@ -13,21 +13,22 @@ fn harness(render: bool) -> (Harness<'static, MaterialCraftApp>, NodeId) {
     app.run("file.new", json!({"template":"empty"})).unwrap();
     let id = NodeId(app.run("graph.node.add", json!({"def":"transformation"})).unwrap()["id"].as_u64().unwrap());
     app.session.reset_history();
-    let builder =
-        Harness::builder().with_context_setup(materialcraft_ui_egui::framework::install_headless).with_size(vec2(1600.0, 960.0)).with_step_dt(1.0 / 60.0);
+    let builder = Harness::builder().with_size(vec2(1600.0, 960.0)).with_step_dt(1.0 / 60.0);
     let builder = if render { builder.wgpu() } else { builder };
-    let mut h = builder.build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            app.step(&ui.ctx().clone());
-            app.draw(ui);
-        },
-        app,
-    );
+    let mut h = builder.build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app
+    });
     h.run_steps(8);
     (h, id)
 }
+/// The `index`th field named X among the node's own parameters: Pixel size in Base parameters has an X field too.
 fn focus_x(h: &mut Harness<'static, MaterialCraftApp>, index: usize) {
-    h.get_all(By::new().role(egui::accesskit::Role::TextInput).label("X")).nth(index).unwrap().click();
+    let specific = || By::new().role(egui::accesskit::Role::Group).label("Specific parameters");
+    let x = || By::new().role(egui::accesskit::Role::SpinButton).label("X");
+    h.get(specific()).get_all(x()).nth(index).unwrap().scroll_to_me();
+    h.run_steps(2);
+    h.get(specific()).get_all(x()).nth(index).unwrap().click();
     h.step();
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.step();
@@ -52,15 +53,11 @@ fn graph_name_typed_across_frames_commits_on_focus_loss() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     app.run("file.new", json!({"template":"empty"})).unwrap();
     app.session.reset_history();
-    let builder =
-        Harness::builder().with_context_setup(materialcraft_ui_egui::framework::install_headless).with_size(vec2(1600.0, 960.0)).with_step_dt(1.0 / 60.0);
-    let mut h = builder.build_ui_state(
-        |ui, app: &mut MaterialCraftApp| {
-            app.step(&ui.ctx().clone());
-            app.draw(ui);
-        },
-        app,
-    );
+    let builder = Harness::builder().with_size(vec2(1600.0, 960.0)).with_step_dt(1.0 / 60.0);
+    let mut h = builder.build_eframe(|cc| {
+        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+        app
+    });
     h.run_steps(8);
     h.state_mut().run("graph.select", json!({"ids": []})).unwrap();
     h.run_steps(3);
@@ -96,18 +93,6 @@ fn offset_x_commits_on_enter_and_focus_loss_with_undo() {
         h.run_steps(3);
         assert_eq!(pair(&h, id, "offset"), [0.4, 0.0]);
     }
-}
-#[test]
-fn a_negative_decimal_can_be_typed_across_frames() {
-    let (mut h, id) = harness(false);
-    focus_x(&mut h, 0);
-    for part in ["-", ".", "5"] {
-        type_text(&mut h, part);
-    }
-    h.key_press(Key::Enter);
-    h.step();
-    h.run_steps(4);
-    assert_eq!(pair(&h, id, "offset"), [-0.5, 0.0]);
 }
 #[test]
 fn clicking_the_canvas_and_switching_nodes_keep_the_right_values() {
@@ -162,7 +147,7 @@ fn invalid_input_is_ignored_and_values_are_clamped() {
 #[test]
 fn integer_input_and_slider_track_both_update_the_node() {
     let (mut h, id) = harness(false);
-    let input = By::new().role(egui::accesskit::Role::TextInput).label("Random seed");
+    let input = By::new().role(egui::accesskit::Role::SpinButton).label("Random seed");
     h.get(input).click();
     h.step();
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
@@ -181,6 +166,19 @@ fn integer_input_and_slider_track_both_update_the_node() {
     }
     h.run_steps(4);
     assert_eq!(h.state().session.graph().unwrap().node(id).unwrap().base.seed, 500);
+}
+
+#[test]
+fn a_negative_decimal_can_be_typed_across_frames() {
+    let (mut h, id) = harness(false);
+    focus_x(&mut h, 0);
+    for part in ["-", ".", "5"] {
+        type_text(&mut h, part);
+    }
+    h.key_press(Key::Enter);
+    h.step();
+    h.run_steps(4);
+    assert_eq!(pair(&h, id, "offset"), [-0.5, 0.0]);
 }
 
 #[test]

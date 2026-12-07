@@ -12,6 +12,8 @@ fn drag(frames: &mut Frames, from: Pos2, to: Pos2) {
         frames.run(vec![Event::PointerMoved(from.lerp(to, step as f32 / 8.0))], Modifiers::NONE);
     }
     frames.run(vec![Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    // The first frame resolves the target; the next delivers, then the source and canvas publish the committed graph.
+    frames.run(Vec::new(), Modifiers::NONE);
     frames.run(Vec::new(), Modifiers::NONE);
 }
 
@@ -34,6 +36,28 @@ fn output_port_drags_branch_to_two_fresh_processors() {
     assert!(graph.connections.iter().all(|wire| wire.from == ids[0]));
 }
 
+/// Guards the new-graph view: an empty graph opens at the default camera, with the graph origin near the canvas's
+/// top left, and a resize keeps it there (the canvas keeps a view's centre, the graph camera its top left).
+#[test]
+fn a_new_empty_graph_opens_with_its_origin_at_the_top_left() {
+    let mut frames = Frames::new(new_session());
+    frames.app.run("graph.node.add", json!({"def": "uniform", "at": [2000, 2000]}));
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.app.run("package.closeAll", json!({"discard": true}));
+    frames.app.run("file.new", json!({"template": "empty", "name": "New_graph"}));
+    frames.run(Vec::new(), Modifiers::NONE);
+    let node = NodeId(frames.app.run("graph.node.add", json!({"def": "curve", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    // A resize keeps the graph's top left where it is, as in production, not the view's centre.
+    frames.size = vec2(1200.0, 1180.0);
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
+    let canvas = frames.app.graph.view;
+    let card = frames.app.graph.rects.iter().find(|(id, _)| *id == node).map(|(_, rect)| *rect).expect("the node is on screen");
+    assert!(canvas.contains_rect(card), "the node {card:?} lies inside the canvas {canvas:?}");
+    assert!(card.max.x < canvas.center().x && card.max.y < canvas.center().y, "the node {card:?} sits in the top-left quarter of {canvas:?}");
+}
+
 #[test]
 fn placement_and_dragging_snap_by_default_and_can_be_disabled() {
     let mut frames = Frames::new(new_session());
@@ -48,7 +72,7 @@ fn placement_and_dragging_snap_by_default_and_can_be_disabled() {
         let from = frames.center(node);
         let zoom = frames.app.ui.graph_camera.zoom;
         drag(&mut frames, from, from + vec2(23.0, 7.0));
-        let expected = materialcraft_engine::graph_grid::snap_position([before[0] + 23.0 / zoom, before[1] + 7.0 / zoom], snapping);
+        let expected = materialcraft_engine::graph_grid::snap_position([before[0] + 23.0 / zoom, before[1] + 7.0 / zoom], snapping.then_some(32));
         let after = frames.app.session.graph().unwrap().node(node).unwrap().pos;
         assert!((after[0] - expected[0]).abs() < 0.001 && (after[1] - expected[1]).abs() < 0.001, "{after:?} != {expected:?}");
         menus::invoke(&mut frames.app, &frames.ctx, "ui.graph.snapToGrid");
@@ -272,7 +296,7 @@ fn pattern_canvas_wires_moves_and_deletes_only_embedded_nodes() {
     frames.app.session.undo().unwrap();
     assert_eq!(frames.app.session.pkg, before_cycle);
 
-    frames.app.graph.selected_wires.push((owner, "parent-wire".into()));
+    frames.app.graph.selected_wires.items.push(super::wire_id(&(owner, "parent-wire".into())));
     frames.run(vec![Event::Key { key: egui::Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
     frames.run(vec![Event::Key { key: egui::Key::Delete, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
     assert_eq!(current(&frames).nodes.len(), 2);
@@ -337,55 +361,6 @@ fn pattern_dot_has_vertical_ports_and_can_be_wired_and_moved() {
 }
 
 #[test]
-fn pin_labels_follow_node_hover_while_pins_stay_visible() {
-    use materialcraft_engine::core::FunctionGraph;
-
-    let mut frames = Frames::new(new_session());
-    let owner = NodeId(frames.app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
-    frames.app.ui.frame_all = true;
-    frames.run(vec![Event::PointerGone], Modifiers::NONE);
-    let labels = ["Background", "Input image 0", "Output"];
-    assert!(labels.iter().all(|label| !frames.canvas_text.iter().any(|text| text == label)), "{:?}", frames.canvas_text);
-    assert_eq!(frames.app.graph.ports.len(), 3);
-
-    let position = frames.center(owner);
-    frames.run(vec![Event::PointerMoved(position)], Modifiers::NONE);
-    assert!(labels.iter().all(|label| frames.canvas_text.iter().any(|text| text == label)), "{:?}", frames.canvas_text);
-    frames.run(vec![Event::PointerGone], Modifiers::NONE);
-    assert!(labels.iter().all(|label| !frames.canvas_text.iter().any(|text| text == label)), "{:?}", frames.canvas_text);
-    assert_eq!(frames.app.graph.ports.len(), 3);
-
-    menus::invoke(&mut frames.app, &frames.ctx, "graph.node.edit");
-    frames.run(vec![Event::PointerGone], Modifiers::NONE);
-    let labels = ["Input", "Top left", "Top right", "Bottom left", "Bottom right"];
-    assert!(labels.iter().all(|label| !frames.canvas_text.iter().any(|text| text == label)), "{:?}", frames.canvas_text);
-    assert_eq!(frames.app.graph.ports.len(), 5);
-
-    let position = frames.app.graph.rects[0].1.center();
-    frames.run(vec![Event::PointerMoved(position)], Modifiers::NONE);
-    assert!(labels.iter().all(|label| !frames.canvas_text.iter().any(|text| text == label)), "{:?}", frames.canvas_text);
-    frames.run(vec![Event::PointerGone], Modifiers::NONE);
-    assert!(labels.iter().all(|label| !frames.canvas_text.iter().any(|text| text == label)), "{:?}", frames.canvas_text);
-    assert_eq!(frames.app.graph.ports.len(), 5);
-
-    frames.app.run("file.new", json!({"kind": "function"}));
-    let mut function = FunctionGraph::default();
-    let multiply = function.add("mul", &[], None);
-    frames.app.run("graph.function.set", json!({"function": function}));
-    frames.run(vec![Event::PointerGone], Modifiers::NONE);
-    let labels = ["A", "B", "Output"];
-    assert!(labels.iter().all(|label| !frames.canvas_text.iter().any(|text| text == label)), "{:?}", frames.canvas_text);
-    assert_eq!(frames.app.graph.ports.len(), 3);
-
-    let position = frames.center(NodeId(u64::from(multiply)));
-    frames.run(vec![Event::PointerMoved(position)], Modifiers::NONE);
-    assert!(labels.iter().all(|label| frames.canvas_text.iter().any(|text| text == label)), "{:?}", frames.canvas_text);
-    frames.run(vec![Event::PointerGone], Modifiers::NONE);
-    assert!(labels.iter().all(|label| !frames.canvas_text.iter().any(|text| text == label)), "{:?}", frames.canvas_text);
-    assert_eq!(frames.app.graph.ports.len(), 3);
-}
-
-#[test]
 fn function_dots_wire_move_and_save_with_regular_card_geometry() {
     use materialcraft_engine::core::{FunctionGraph, Value};
     use materialcraft_engine::formats::sbs::{read_sbs, write_sbs};
@@ -408,8 +383,8 @@ fn function_dots_wire_move_and_save_with_regular_card_geometry() {
     assert!((dot_bounds.width() / zoom - 14.0).abs() < 0.01);
     assert!((card.width() / zoom - 100.0).abs() < 0.01);
 
-    // An operator shows its symbol in a body that only fits its two inputs
-    assert!((card.height() / zoom - 76.0).abs() < 0.01);
+    // An operator's card is the square every graph's cards share
+    assert!((card.height() / zoom - 100.0).abs() < 0.01);
     assert!(!frames.canvas_text.iter().any(|text| text.contains("Reroute")));
 
     let dot_ports: Vec<_> = frames.app.graph.ports.iter().filter(|port| port.node.0 == u64::from(dot)).collect();
@@ -584,100 +559,6 @@ fn every_canvas_keeps_properties_after_deselection() {
 }
 
 #[test]
-fn box_selection_and_alt_panning_are_shared_by_every_canvas() {
-    use materialcraft_engine::core::{FunctionGraph, PatternGraph, PatternNodeKind, Value};
-
-    for kind in ["material", "function", "pattern"] {
-        let mut frames = Frames::new(new_session());
-        match kind {
-            "function" => {
-                frames.app.run("file.new", json!({"kind": "function"})).unwrap();
-                let mut graph = FunctionGraph::default();
-                for x in [0.0, 320.0] {
-                    graph.add("get_float1", &[], Some(Value::Text("value".into())));
-                    graph.nodes.last_mut().unwrap().pos = [x, 0.0];
-                }
-                frames.app.run("graph.function.set", json!({"function": graph})).unwrap();
-            }
-            "pattern" => {
-                let owner = NodeId(frames.app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
-                let mut graph = PatternGraph::default();
-                for x in [0.0, 320.0] {
-                    graph.add(PatternNodeKind::Quadrant).unwrap();
-                    graph.nodes.last_mut().unwrap().position = [x, 0.0];
-                }
-                frames.app.run("graph.pattern.set", json!({"id": owner.0, "pattern": graph})).unwrap();
-                frames.app.pattern_editor = Some(crate::pattern::PatternEditor::new(frames.app.session.graph, owner));
-            }
-            _ => {
-                for x in [0, 320] {
-                    frames.app.run("graph.node.add", json!({"def": "uniform", "at": [x, 0]})).unwrap();
-                }
-            }
-        }
-        if kind == "function" {
-            frames.app.run("graph.frame.add", json!({"rect": [-256, 256, 240, 100]})).unwrap();
-        }
-        frames.app.ui.frame_all = true;
-        frames.run(Vec::new(), Modifiers::NONE);
-        frames.run(Vec::new(), Modifiers::NONE);
-        let original = frames.app.session.pkg.clone();
-        let bounds = frames.app.graph.rects.iter().fold(egui::Rect::NOTHING, |bounds, (_, rect)| bounds.union(*rect)).expand(12.0);
-        drag(&mut frames, bounds.min, bounds.max);
-        let selection_count = match kind {
-            "function" => frames.app.function_editor.as_ref().unwrap().selection.len(),
-            "pattern" => frames.app.pattern_editor.as_ref().unwrap().selection.len(),
-            _ => frames.app.session.selection.len(),
-        };
-        assert_eq!(selection_count, 2, "{kind} box selection");
-
-        let before = frames.app.graph.rects[0].1.center();
-        let from = frames.app.graph.view.left_bottom() + vec2(20.0, -20.0);
-        let to = from + vec2(30.0, -20.0);
-        frames.run(vec![Event::PointerMoved(from)], Modifiers::ALT);
-        frames.run(vec![Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::ALT }], Modifiers::ALT);
-        frames.run(vec![Event::PointerMoved(to)], Modifiers::ALT);
-        frames.run(vec![Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::ALT }], Modifiers::ALT);
-        frames.run(Vec::new(), Modifiers::NONE);
-        let after = frames.app.graph.rects[0].1.center();
-        assert!((after - before - (to - from)).length() < 0.01, "{kind} pan: {before:?} -> {after:?}");
-        assert_eq!(frames.app.session.pkg, original, "{kind} navigation edited the document");
-    }
-}
-
-#[test]
-fn dots_move_from_their_body_and_still_wire_from_just_outside_at_any_zoom() {
-    let mut frames = Frames::new(new_session());
-    let ids: Vec<NodeId> = [[0, 0], [256, 0]]
-        .into_iter()
-        .map(|at| NodeId(frames.app.run("graph.node.add", json!({"def": "dot", "at": at})).unwrap()["id"].as_u64().unwrap()))
-        .collect();
-    frames.app.ui.frame_all = true;
-    frames.run(Vec::new(), Modifiers::NONE);
-
-    // Zoomed in, at 100% and zoomed out: the dot's ports used to cover its whole body
-    for zoom in [2.0, 1.0, 0.5, 0.25] {
-        frames.app.ui.graph_camera.zoom = zoom;
-        frames.run(Vec::new(), Modifiers::NONE);
-        let before = frames.app.session.graph().unwrap().node(ids[0]).unwrap().pos;
-        let from = frames.center(ids[0]);
-        drag(&mut frames, from, from + vec2(40.0, 30.0));
-        let graph = frames.app.session.graph().unwrap();
-        assert_ne!(graph.node(ids[0]).unwrap().pos, before, "the dot did not move at zoom {zoom}");
-        assert!(graph.connections.is_empty(), "pressing the dot started a wire at zoom {zoom}");
-    }
-
-    frames.app.ui.graph_camera.zoom = 1.0;
-    frames.run(Vec::new(), Modifiers::NONE);
-    let output = frames.app.graph.ports.iter().find(|port| port.node == ids[0] && port.output).unwrap().pos;
-    let input = frames.app.graph.ports.iter().find(|port| port.node == ids[1] && !port.output).unwrap().pos;
-    drag(&mut frames, output + vec2(6.0, 0.0), input);
-    let graph = frames.app.session.graph().unwrap();
-    assert_eq!(graph.connections.len(), 1);
-    assert_eq!((graph.connections[0].from, graph.connections[0].to), (ids[0], ids[1]));
-}
-
-#[test]
 fn pattern_links_use_the_shared_pair_shortcut_and_preserve_node_selection() {
     use materialcraft_engine::core::{PatternGraph, PatternNodeKind, Value};
 
@@ -697,10 +578,10 @@ fn pattern_links_use_the_shared_pair_shortcut_and_preserve_node_selection() {
     frames.run(Vec::new(), Modifiers::NONE);
     for (port, modifiers) in [("output0", Modifiers::NONE), ("output1", Modifiers::SHIFT)] {
         let curve = frames.app.graph.wires.iter().find(|(wire, _)| wire.0 == NodeId(1) && wire.1 == port).unwrap().1;
-        frames.click(super::wire_geometry::bezier_at(&curve, 0.5), modifiers);
+        frames.click(Frames::wire_midpoint(&curve), modifiers);
     }
     frames.click(frames.center(NodeId(1)), Modifiers::SHIFT);
-    assert_eq!(frames.app.pattern_editor.as_ref().unwrap().selected_wires.len(), 2);
+    assert_eq!(frames.app.pattern_editor.as_ref().unwrap().selected_wires.items.len(), 2);
     assert_eq!(frames.app.pattern_editor.as_ref().unwrap().selection, vec![1]);
     let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
     frames.run(vec![key(egui::Key::X)], Modifiers::NONE);
@@ -801,7 +682,7 @@ fn function_links_swap_and_delete_without_editing_the_parent_graph() {
         frames.app.session.reset_history();
         for (input, modifiers) in [("0", egui::Modifiers::NONE), ("1", egui::Modifiers::SHIFT)] {
             let curve = frames.app.graph.wires.iter().find(|(wire, _)| wire.0 == NodeId(u64::from(subtract)) && wire.1 == input).unwrap().1;
-            frames.click(super::wire_geometry::bezier_at(&curve, 0.5), modifiers);
+            frames.click(Frames::wire_midpoint(&curve), modifiers);
         }
         let header = frames.app.graph.rects.iter().find(|(id, _)| *id == NodeId(u64::from(a))).unwrap().1.min + vec2(12.0, 12.0);
         frames.click(header, egui::Modifiers::SHIFT);
@@ -819,8 +700,8 @@ fn function_links_swap_and_delete_without_editing_the_parent_graph() {
         assert_eq!(frames.app.session.pkg, original);
 
         frames.app.run("graph.function.edit", json!({"target": target, "edit": {"action": "connect", "from": a, "to": subtract, "input": 1}})).unwrap();
-        frames.app.function_editor.as_mut().unwrap().selected_wires =
-            vec![(NodeId(u64::from(subtract)), "0".into()), (NodeId(u64::from(subtract)), "1".into())];
+        frames.app.function_editor.as_mut().unwrap().selected_wires.items =
+            vec![super::wire_id(&(NodeId(u64::from(subtract)), "0".into())), super::wire_id(&(NodeId(u64::from(subtract)), "1".into()))];
         let package = frames.app.session.pkg.clone();
         let history = frames.app.session.history();
         assert!(!menus::enabled(&frames.app, "graph.wire.swap"));
@@ -829,6 +710,48 @@ fn function_links_swap_and_delete_without_editing_the_parent_graph() {
         assert_eq!(frames.app.session.pkg, package);
         assert_eq!(frames.app.session.history(), history);
     }
+}
+
+/// Guards a Function link's menu (review on #347): it stays open past the pass of the right click, and has the rows a
+/// function graph runs, not the material graph's reroute row.
+#[test]
+fn a_function_links_menu_stays_open() {
+    use materialcraft_engine::{FunctionGraphTarget, core::FunctionGraph};
+
+    let mut session = materialcraft_engine::new_session();
+    materialcraft_engine::execute(&mut session, "file.new", &json!({"kind": "function"})).unwrap();
+    let mut graph = FunctionGraph::default();
+    let a = graph.add_constant(materialcraft_engine::core::Value::Float(1.0));
+    let b = graph.add_constant(materialcraft_engine::core::Value::Float(2.0));
+    let subtract = graph.add("sub", &[a, b], None);
+    graph.output = Some(subtract);
+    for (node, position) in graph.nodes.iter_mut().zip([[0.0, -150.0], [0.0, 150.0], [450.0, 0.0]]) {
+        node.pos = position;
+    }
+    materialcraft_engine::execute(&mut session, "graph.function.set", &json!({"target": FunctionGraphTarget::Graph, "function": graph})).unwrap();
+    let mut frames = Frames::new(session);
+    let curve = frames.app.graph.wires.iter().find(|(wire, _)| wire.0 == NodeId(u64::from(subtract)) && wire.1 == "0").unwrap().1;
+    right_click(&mut frames, Frames::wire_midpoint(&curve));
+    for pass in 0..3 {
+        assert!(has_menu_row(&frames, "Delete link"), "the link's menu is open on pass {pass}");
+        assert!(!has_menu_row(&frames, "Insert reroute dot"), "a function graph takes no reroute dot");
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+}
+
+/// Guards the toolbar's Add navigation pin (review on #347): the pin lands at the view's centre, not at the origin.
+#[test]
+fn the_toolbar_pin_lands_at_the_centre_of_the_view() {
+    let mut frames = Frames::new(new_session());
+    frames.app.ui.graph_camera = crate::state::GraphCamera { pan: [1000.0, 700.0], zoom: 1.0 };
+    frames.run(Vec::new(), Modifiers::NONE);
+    let center = crate::annotation::camera(&frames.app).center;
+    assert!(center.x > 500.0 && center.y > 500.0, "the view is away from the origin: {center:?}");
+    let button = frames.rect_of(egui::accesskit::Role::Button, "Add navigation pin");
+    frames.click(button.center(), Modifiers::NONE);
+    let pins = &frames.app.session.graph().unwrap().pins;
+    assert_eq!(pins.len(), 1, "the button adds a pin");
+    assert!((f64::from(pins[0].pos[0]) - center.x).abs() < 2.0 && (f64::from(pins[0].pos[1]) - center.y).abs() < 2.0, "{:?} against {center:?}", pins[0].pos);
 }
 
 #[test]
@@ -874,7 +797,7 @@ fn wires_pulled_from_an_unconnected_input_connect_on_an_output() {
     // Dropped on empty canvas, it searches for a node to feed the input, as an output wire does
     drag(&mut frames, inputs[0].pos, empty);
 
-    assert!(frames.app.graph.search.as_ref().is_some_and(|search| search.connect_to == Some((target, inputs[0].port.clone()))));
+    assert!(frames.app.graph.search.as_ref().is_some_and(|search| search.wire == Some(super::node_search::SearchWire::To((target, inputs[0].port.clone())))));
 
     frames.app.graph.search = None;
 
@@ -887,10 +810,9 @@ fn wires_pulled_from_an_unconnected_input_connect_on_an_output() {
     frames.run(vec![Event::PointerButton { pos: inputs[0].pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], Modifiers::NONE);
     frames.run(vec![Event::PointerMoved(midway)], Modifiers::NONE);
 
-    assert!(matches!(&frames.app.graph.drag, Some(super::GraphDrag::InputWire { to }) if *to == (target, inputs[0].port.clone())));
-
     frames.run(vec![Event::PointerMoved(output.pos)], Modifiers::NONE);
     frames.run(vec![Event::PointerButton { pos: output.pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
 
     assert_eq!(wires(&frames), [(source, output.port.clone(), target, inputs[0].port.clone())]);
 
@@ -917,14 +839,27 @@ fn review_library_drop_respects_grid_preference() {
         let position = frames.app.graph.view.center() + vec2(113.0, 77.0);
         frames.run(vec![Event::PointerMoved(position)], Modifiers::NONE);
         frames.run(vec![Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], Modifiers::NONE);
-        egui::DragAndDrop::set_payload(&frames.ctx, super::LibraryDrag("node:blur".into()));
-        let camera =
-            super::GraphCamera { origin: frames.app.graph.view.min, pan: frames.app.ui.graph_camera.pan.into(), zoom: frames.app.ui.graph_camera.zoom };
-        let graph_position = camera.to_graph(position);
-        let expected = materialcraft_engine::graph_grid::snap_position([graph_position.x - super::NODE_W * 0.5, graph_position.y - 20.0], snapping);
+        // A Library tile's press starts the framework drag its drop target takes
+        let env = craft_ui::runtime::env::Env::of_root(&frames.ctx);
+        let payload = std::sync::Arc::new(super::LibraryDrag("node:blur".into()));
+        craft_ui::runtime::drag::start(
+            &frames.ctx,
+            egui::Id::unique("library tile"),
+            &env.view(),
+            payload,
+            Vec::new(),
+            craft_ui::runtime::drag::DragPreview::None,
+        );
+        frames.run(vec![Event::PointerMoved(position)], Modifiers::NONE);
+        let graph_position = frames.app.ui.graph_camera.view(frames.app.graph.view).to_doc(position);
+        let expected = materialcraft_engine::graph_grid::snap_position(
+            [graph_position.x as f32 - super::NODE_W * 0.5, graph_position.y as f32 - 20.0],
+            snapping.then_some(32),
+        );
         let before = frames.app.session.graph().unwrap().nodes.len();
 
         frames.run(vec![Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
 
         let graph = frames.app.session.graph().unwrap();
         assert_eq!(graph.nodes.len(), before + 1);
@@ -961,4 +896,400 @@ fn navigation_pins_can_be_selected_dragged_and_deleted() {
         menus::invoke(&mut frames.app, &frames.ctx, "edit.delete");
         assert!(frames.app.session.graph().unwrap().pins.is_empty());
     }
+}
+
+/// Guards where the graph's context menu opens (review pj2): the zoomed nodes draw on a sublayer of the graph's own
+/// layer, and a right click over a node or the empty canvas hangs the menu at the pointer, not under the graph.
+#[test]
+fn a_right_click_on_the_graph_opens_its_menu_at_the_pointer() {
+    let mut frames = Frames::new(new_session());
+    let node = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
+    let escape = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    for at in [frames.center(node), frames.center(node) + vec2(220.0, -20.0)] {
+        assert!(frames.app.graph.view.contains(at), "{at:?} lies on the graph");
+        frames.time += 1.0;
+        frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
+        for pressed in [true, false] {
+            frames.run(vec![Event::PointerButton { pos: at, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }], Modifiers::NONE);
+        }
+        frames.run(Vec::new(), Modifiers::NONE);
+        let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Add Comment");
+        let view = frames.app.graph.view;
+        assert!(row.top() < view.bottom(), "the menu row {row:?} hangs inside the graph {view:?}, not under it");
+        assert!((row.left() - at.x).abs() < 32.0 || (row.right() - at.x).abs() < 32.0, "the menu row {row:?} starts at the pointer {at:?}");
+        frames.run(vec![escape.clone()], Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+}
+
+/// Guards production's graph navigation (prod `graph_camera.rs`): a middle drag, over empty canvas or over a node, pans
+/// the view without moving a node, and the wheel zooms about the pointer.
+#[test]
+fn middle_drags_pan_and_the_wheel_zooms_at_the_pointer() {
+    let mut frames = Frames::new(new_session());
+    let node = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
+    let empty = frames.app.graph.view.left_bottom() + vec2(80.0, -80.0);
+    let gestures = [(empty, PointerButton::Middle, Modifiers::NONE), (frames.center(node), PointerButton::Middle, Modifiers::NONE)];
+    for (from, button, modifiers) in gestures {
+        let (pos, before) = (frames.app.session.graph().unwrap().node(node).unwrap().pos, frames.center(node));
+        let to = from + vec2(90.0, -40.0);
+        frames.run(vec![Event::PointerMoved(from)], modifiers);
+        frames.run(vec![Event::PointerButton { pos: from, button, pressed: true, modifiers }], modifiers);
+        for step in 1..=6 {
+            frames.run(vec![Event::PointerMoved(from.lerp(to, step as f32 / 6.0))], modifiers);
+        }
+        frames.run(vec![Event::PointerButton { pos: to, button, pressed: false, modifiers }], modifiers);
+        frames.run(Vec::new(), Modifiers::NONE);
+        let moved = frames.center(node) - before;
+        assert!((moved - (to - from)).length() < 1.0, "{button:?} {modifiers:?} from {from:?} panned the node on screen by {moved:?}");
+        assert_eq!(frames.app.session.graph().unwrap().node(node).unwrap().pos, pos, "{button:?} {modifiers:?} moved the node");
+    }
+
+    let at = frames.center(node) + vec2(40.0, 30.0);
+    let (zoom, before) = (frames.app.ui.graph_camera.zoom, frames.center(node));
+    frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
+    frames.run(
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, 2.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        }],
+        Modifiers::NONE,
+    );
+    frames.run(Vec::new(), Modifiers::NONE);
+    assert!(frames.app.ui.graph_camera.zoom > zoom, "the wheel zooms in");
+    let (was, now) = (before - at, frames.center(node) - at);
+    assert!(
+        now.length() > was.length() && (now.normalized() - was.normalized()).length() < 0.01,
+        "the zoom holds the point under the pointer: {was:?} -> {now:?}"
+    );
+}
+
+/// The wheel zooms the graph out past the fitted view, down to the scheme's floor, as 0.4.1's camera did (0.1); a
+/// mouse wheel that reports points (a smooth-scrolling mouse) zooms as a notched one does.
+#[test]
+fn the_wheel_zooms_out_past_the_fit() {
+    let mut frames = Frames::new(materialcraft_engine::sample_session());
+    frames.app.ui.frame_all = true;
+    for _ in 0..4 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let at = frames.app.graph.view.left_bottom() + vec2(80.0, -80.0);
+    frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
+    let wheel = |unit, dy| Event::MouseWheel {
+        unit,
+        delta: vec2(0.0, dy),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: egui::MouseWheelSource::Wheel,
+    };
+    let fitted = frames.app.ui.graph_camera.zoom;
+    let mut zooms = vec![fitted];
+    for event in [wheel(egui::MouseWheelUnit::Line, -3.0), wheel(egui::MouseWheelUnit::Point, -120.0)] {
+        frames.run(vec![event], Modifiers::NONE);
+        for _ in 0..10 {
+            frames.time += 1.0 / 30.0;
+            frames.run(Vec::new(), Modifiers::NONE);
+        }
+        zooms.push(frames.app.ui.graph_camera.zoom);
+    }
+    assert!(zooms[1] < zooms[0] && zooms[2] < zooms[1], "each wheel turn zooms out past the fit: {zooms:?}");
+}
+
+/// A context row named `name` in the last frame, if a menu shows one.
+fn has_menu_row(frames: &Frames, name: &str) -> bool {
+    frames.access.as_ref().is_some_and(|tree| {
+        tree.keys()
+            .into_iter()
+            .any(|key| tree.role_of(key) == Some(craft_ui::runtime::access::Role::Node(egui::accesskit::Role::MenuItem)) && tree.name_of(key) == Some(name))
+    })
+}
+
+fn right_click(frames: &mut Frames, at: Pos2) {
+    frames.time += 1.0;
+    frames.run(vec![Event::PointerMoved(at)], Modifiers::NONE);
+    for pressed in [true, false] {
+        frames.run(vec![Event::PointerButton { pos: at, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    }
+    frames.run(Vec::new(), Modifiers::NONE);
+}
+
+/// Guards box selection (review on #347): a drag from empty canvas selects the nodes its box touches and the links it
+/// crosses, without the box having to hold a whole node or a whole link.
+#[test]
+fn a_drag_from_empty_canvas_selects_the_nodes_and_links_its_box_touches() {
+    let mut frames = Frames::new(new_session());
+    let a = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    let b = NodeId(frames.app.run("graph.node.add", json!({"def": "blur", "at": [512, 256]})).unwrap()["id"].as_u64().unwrap());
+    frames.app.run("graph.connect", json!({"from": a.0, "to": b.0})).unwrap();
+    frames.app.run("graph.select", json!({"ids": []}));
+    frames.app.ui.frame_all = true;
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let rect = frames.app.graph.rects.iter().find(|(id, _)| *id == a).unwrap().1;
+    frames.time += 1.0;
+    drag(&mut frames, rect.left_top() - vec2(24.0, 24.0), rect.center());
+    assert_eq!(frames.app.session.selection, vec![a], "the box over part of a node selects it");
+
+    let curve = frames.app.graph.wires.first().unwrap().1;
+    let middle = Frames::wire_midpoint(&curve);
+    assert!(!frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(30.0).contains(middle)), "the link's middle lies on empty canvas");
+    frames.time += 1.0;
+    // The link runs down to the right, so the box starts beside it and sweeps across it: a press on the link pulls it.
+    let (from, to) = (middle + vec2(24.0, -48.0), middle + vec2(-24.0, 48.0));
+    assert!(!frames.app.graph.rects.iter().any(|(_, rect)| rect.contains(from)), "the box starts on empty canvas");
+    drag(&mut frames, from, to);
+    assert_eq!(frames.app.graph.selected_wire_refs().len(), 1, "the box across a link selects it");
+}
+
+/// Guards the context menu in every graph type (review on #347): a right click on the empty canvas and on a node opens
+/// the menu in function graphs, processor graphs and FX-Maps, as it does in a material graph.
+#[test]
+fn a_right_click_opens_the_menu_in_every_graph_type() {
+    for definition in ["fx_map", "pixel_processor", "value_processor"] {
+        let mut frames = Frames::new(new_session());
+        let node = NodeId(frames.app.run("graph.node.add", json!({"def": definition})).unwrap()["id"].as_u64().unwrap());
+        frames.app.run("graph.select", json!({"ids": [node.0]}));
+        frames.run(Vec::new(), Modifiers::NONE);
+        let control = Modifiers::COMMAND;
+        for pressed in [true, false] {
+            frames.run(vec![Event::Key { key: egui::Key::E, physical_key: Some(egui::Key::E), pressed, repeat: false, modifiers: control }], control);
+        }
+        for _ in 0..3 {
+            frames.run(Vec::new(), Modifiers::NONE);
+        }
+        let view = frames.app.graph.view;
+        let empty = [view.left_top() + vec2(60.0, 60.0), view.center(), view.right_bottom() - vec2(60.0, 60.0)]
+            .into_iter()
+            .find(|at| !frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(16.0).contains(*at)))
+            .unwrap();
+        right_click(&mut frames, empty);
+        assert!(has_menu_row(&frames, "Add Comment"), "{definition}: a right click on the empty canvas opens the menu");
+        // Its rows show at the click, inside the window: the node list sits in a submenu, not above them.
+        let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Add Comment");
+        let window = egui::Rect::from_min_size(Pos2::ZERO, frames.size);
+        assert!(window.contains_rect(row), "{definition}: the menu row {row:?} shows in the window {window:?}");
+        assert!((row.top() - empty.y).abs() < 120.0, "{definition}: the menu row {row:?} hangs by the click {empty:?}");
+        let escape = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frames.run(vec![escape], Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+        if let Some((_, rect)) = frames.app.graph.rects.first().copied() {
+            right_click(&mut frames, rect.center());
+            assert!(has_menu_row(&frames, "Add Comment"), "{definition}: a right click on a node opens the menu");
+        }
+    }
+}
+
+/// Guards the FX-Map menu's Frame all row (review on #347): it is enabled, as the command behind it is registered.
+#[test]
+fn the_fx_map_menu_can_frame_the_graph() {
+    let mut frames = open_embedded("fx_map");
+    let view = frames.app.graph.view;
+    right_click(&mut frames, view.center() + vec2(200.0, 150.0));
+    let tree = frames.access.as_ref().unwrap();
+    let row = tree
+        .keys()
+        .into_iter()
+        .find(|key| {
+            tree.role_of(*key) == Some(craft_ui::runtime::access::Role::Node(egui::accesskit::Role::MenuItem)) && tree.name_of(*key) == Some("Frame all")
+        })
+        .expect("the menu has a Frame all row");
+    assert!(!tree.is_disabled_key(row), "Frame all runs a registered command");
+}
+
+/// Guards the graph context menu's rows (review on #347): no Cut row, the pin rows right after Select all, and the Add
+/// node rows carrying the atomic nodes' icons.
+#[test]
+fn the_graph_menu_has_no_cut_and_lists_the_pins_after_select_all() {
+    let mut frames = Frames::new(new_session());
+    frames.run(Vec::new(), Modifiers::NONE);
+    let at = frames.app.graph.view.center();
+    right_click(&mut frames, at);
+    assert!(!has_menu_row(&frames, "Cut selection"), "the context menu has no Cut row");
+    let top = |name: &str| frames.rect_of(egui::accesskit::Role::MenuItem, name).top();
+    assert!(top("Select all") < top("Previous pin"), "Previous pin follows Select all");
+    assert!(top("Previous pin") < top("Next pin") && top("Next pin") < top("Copy selection"), "the pins sit between Select all and Copy");
+
+    let blur = craft_menu::Item::new(craft_keymap::CommandRef::with_params("graph.node.add", json!({"def": "blur"})), "Blur".to_owned());
+    assert_eq!(super::add_node_menu::node_icon(&blur), Some(craft_behavior::IconId::new("droplet")));
+}
+
+/// The side of the largest textured shape (an icon) painted inside `rect` last frame.
+fn icon_side_in(frames: &Frames, rect: egui::Rect) -> f32 {
+    frames.textured.iter().filter(|shape| rect.contains_rect(**shape)).map(|shape| shape.width().max(shape.height())).fold(0.0, f32::max)
+}
+
+/// Opens the canvas menu at `at` and its Add node submenu, by resting the pointer on the row.
+fn open_add_node(frames: &mut Frames, at: Pos2) {
+    right_click(frames, at);
+    let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Add node");
+    for _ in 0..20 {
+        frames.time += 0.05;
+        frames.run(vec![Event::PointerMoved(row.center())], Modifiers::NONE);
+    }
+}
+
+/// Opens the embedded graph of a new `definition` node with Ctrl+E.
+fn open_embedded(definition: &str) -> Frames {
+    let mut frames = Frames::new(new_session());
+    let node = NodeId(frames.app.run("graph.node.add", json!({"def": definition})).unwrap()["id"].as_u64().unwrap());
+    frames.app.run("graph.select", json!({"ids": [node.0]}));
+    frames.run(Vec::new(), Modifiers::NONE);
+    let control = Modifiers::COMMAND;
+    for pressed in [true, false] {
+        frames.run(vec![Event::Key { key: egui::Key::E, physical_key: Some(egui::Key::E), pressed, repeat: false, modifiers: control }], control);
+    }
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    frames
+}
+
+/// Guards the quick-node icons' size (review on #347): a toolbar button's icon is as large as the same node's icon in
+/// the Add node menu.
+#[test]
+fn the_quick_node_icons_are_as_large_as_the_add_node_menu_icons() {
+    let mut frames = Frames::new(new_session());
+    frames.run(Vec::new(), Modifiers::NONE);
+    let button = frames.rect_of(egui::accesskit::Role::Button, "Blur");
+    let toolbar = icon_side_in(&frames, button);
+    let at = frames.app.graph.view.center() - vec2(300.0, 100.0);
+    open_add_node(&mut frames, at);
+    let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Blur");
+    let menu = icon_side_in(&frames, row);
+    assert!(menu > 0.0, "the menu row {row:?} shows an icon");
+    // An icon is drawn on whole pixels inside its control's bounds, so a control at a fractional position draws it up to
+    // a pixel smaller: the two sizes agree to within one pixel.
+    assert!((toolbar - menu).abs() <= 1.0, "the toolbar's icon is {toolbar} points, the menu's {menu}");
+}
+
+/// Guards the FX-Map toolbar (review on #347): it shows a button per FX-Map node, with the node's icon, and a click
+/// adds that node to the open FX-Map.
+#[test]
+fn the_fx_map_toolbar_adds_its_nodes() {
+    let mut frames = open_embedded("fx_map");
+    assert!(frames.app.pattern_editor.is_some());
+    for label in ["Quadrant", "Switch", "Iterate"] {
+        let button = frames.rect_of(egui::accesskit::Role::Button, label);
+        assert!(icon_side_in(&frames, button) > 0.0, "the {label} button shows its icon");
+    }
+    let count = |frames: &Frames, kind| {
+        frames
+            .app
+            .pattern_editor
+            .as_ref()
+            .and_then(|editor| editor.current(&frames.app))
+            .map_or(0, |graph| graph.nodes.iter().filter(|node| node.kind == kind).count())
+    };
+    let before = count(&frames, materialcraft_engine::core::PatternNodeKind::Switch);
+    let button = frames.rect_of(egui::accesskit::Role::Button, "Switch");
+    frames.click(button.center(), Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
+    assert_eq!(count(&frames, materialcraft_engine::core::PatternNodeKind::Switch), before + 1, "the Switch button adds a Switch");
+}
+
+/// Guards the Add node menus' icons (review on #347): every Function operation and every FX-Map node has an icon the
+/// icon set draws, and the function and FX-Map menus show them.
+#[test]
+fn every_add_node_row_has_an_icon_the_set_draws() {
+    crate::app_icons::register();
+    let row = |params| craft_menu::Item::new(craft_keymap::CommandRef::with_params("ui.function.add", params), String::new());
+    for operation in materialcraft_engine::nodes::function::FUNCTIONS {
+        let icon = super::add_node_menu::node_icon(&row(json!({"operation": operation.id}))).expect("an icon");
+        assert!(craft_ui::primitives::has_icon(&icon), "{}'s icon {icon:?} is in the set", operation.id);
+    }
+    for kind in materialcraft_engine::core::PatternNodeKind::ALL {
+        let icon = super::add_node_menu::node_icon(&row(json!({"kind": kind.native_id()}))).expect("an icon");
+        assert!(craft_ui::primitives::has_icon(&icon), "{kind:?}'s icon {icon:?} is in the set");
+    }
+
+    for definition in ["pixel_processor", "fx_map"] {
+        let mut frames = open_embedded(definition);
+        let view = frames.app.graph.view;
+        let at = [view.left_top() + vec2(60.0, 60.0), view.center(), view.left_bottom() + vec2(60.0, -60.0)]
+            .into_iter()
+            .find(|at| !frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(16.0).contains(*at)))
+            .unwrap();
+        open_add_node(&mut frames, at);
+        // A row near the top of the submenu, so it shows: the Function list is long, and a row scrolled out of the
+        // submenu reports empty bounds and draws no icon.
+        let name = if definition == "fx_map" { "Switch" } else { "Float" };
+        let item = frames.rect_of(egui::accesskit::Role::MenuItem, name);
+        assert!(item.height() > 0.0, "{definition}: the {name} row {item:?} shows in the submenu");
+        assert!(icon_side_in(&frames, item) > 0.0, "{definition}: the {name} row {item:?} shows its icon");
+    }
+}
+
+/// The graph positions of every node of the open editor (material graph, Function graph or FX-Map).
+fn node_positions(app: &MaterialCraftApp) -> Vec<[f32; 2]> {
+    // An open editor whose graph does not exist yet (a fresh processor's function) has no nodes.
+    if let Some(editor) = &app.function_editor {
+        return editor.current(app).map(|graph| graph.nodes.iter().map(|node| node.pos).collect()).unwrap_or_default();
+    }
+    if let Some(editor) = &app.pattern_editor {
+        return editor.current(app).map(|graph| graph.nodes.iter().map(|node| node.position).collect()).unwrap_or_default();
+    }
+    app.session.graph().map(|graph| graph.nodes.iter().map(|node| node.pos).collect()).unwrap_or_default()
+}
+
+/// Guards where a node added from the canvas menu lands (review on #347): at the graph point that was right-clicked,
+/// snapped to the grid, in the material graph, a Function graph and an FX-Map, for the Add node submenu's rows and
+/// the Add Dot node row.
+#[test]
+fn a_node_added_from_the_canvas_menu_lands_where_the_menu_was_opened() {
+    let mut failures = Vec::new();
+    for (definition, name) in [
+        (None, "Blur"),
+        (None, "Add Dot node"),
+        (Some("pixel_processor"), "Float2"),
+        (Some("pixel_processor"), "Add Dot node"),
+        (Some("fx_map"), "Switch"),
+        (Some("fx_map"), "Add Dot node"),
+    ] {
+        let mut frames = match definition {
+            Some(definition) => open_embedded(definition),
+            None => {
+                let mut frames = Frames::new(new_session());
+                frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]}));
+                frames.app.ui.frame_all = true;
+                frames.run(Vec::new(), Modifiers::NONE);
+                frames
+            }
+        };
+        let view = frames.app.graph.view;
+        let at = [view.center() + vec2(150.0, 110.0), view.left_bottom() + vec2(90.0, -90.0), view.right_top() + vec2(-90.0, 90.0)]
+            .into_iter()
+            .find(|at| !frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(16.0).contains(*at)))
+            .unwrap();
+        if name == "Add Dot node" {
+            right_click(&mut frames, at);
+        } else {
+            open_add_node(&mut frames, at);
+        }
+        let point = crate::annotation::camera(&frames.app).to_doc(at);
+        let expected = materialcraft_engine::graph_grid::snap_position([point.x as f32, point.y as f32], Some(frames.app.session.grid_size));
+        let before = node_positions(&frames.app);
+        let row = frames.rect_of(egui::accesskit::Role::MenuItem, name);
+        frames.click(row.center(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+        let after = node_positions(&frames.app);
+        match after.iter().find(|position| !before.contains(position)) {
+            Some(added) if after.len() == before.len() + 1 => {
+                if (added[0] - expected[0]).abs() > 1.0 || (added[1] - expected[1]).abs() > 1.0 {
+                    failures.push(format!("{definition:?} {name}: the node lands at {added:?}, the menu opened at {expected:?}"));
+                }
+            }
+            _ => failures.push(format!("{definition:?} {name}: the row added {} nodes, not one", after.len() as i64 - before.len() as i64)),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

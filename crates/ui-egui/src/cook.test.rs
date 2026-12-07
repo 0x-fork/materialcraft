@@ -7,7 +7,8 @@ mod cook_tests {
     use serde_json::json;
 
     fn wait_and_drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
-        for _ in 0..2000 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while std::time::Instant::now() < deadline {
             drive(app, ctx);
             if !app.cooker.busy() {
                 return;

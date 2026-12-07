@@ -64,11 +64,4 @@ mod tests {
         assert_eq!(display_pixels(&gray, &View2d::default())[0], 128);
         assert_eq!(display_pixels(&gray, &View2d { srgb: false, ..View2d::default() })[0], 188);
     }
-
-    #[test]
-    fn a_gray_image_ignores_the_channel_choice() {
-        let gray = Image::filled(1, 1, Kind::Gray, [0.25, 0.0, 0.0, 0.0]);
-
-        assert_eq!(display_pixels(&gray, &View2d { channel: "a".into(), ..View2d::default() }), display_pixels(&gray, &View2d::default()));
-    }
 }

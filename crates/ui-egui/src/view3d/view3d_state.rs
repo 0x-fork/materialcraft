@@ -50,6 +50,8 @@ pub struct View3dState {
     pub selected: bool,
     /// The lines drawn over the frame, with the key of what they were made for
     pub(super) overlay: Option<(u64, Arc<Overlay>)>,
+    /// The 3D tool's running press (b2-8: gesture state lives in app state)
+    pub(super) press: super::navigation::Press,
 }
 
 impl View3dState {
