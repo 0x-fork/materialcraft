@@ -133,14 +133,9 @@ pub(super) fn plan<'a>(
             let source = if name == "opacity" {
                 match kind {
                     Float => format!("vec4f(1.0, 1.0, 1.0, {expression})"),
-                    Float4 if grayscale => {
+                    Float4 if grayscale && function.is_none() => {
                         writeln!(body, "            let tint = {expression};").ok()?;
-                        if computed {
-                            writeln!(body, "            if any((bitcast<vec4u>(tint) & vec4u(0x7fffffffu)) == vec4u(0x7f800000u)) {{ invalid = true; }}")
-                                .ok()?;
-                        }
-                        let value = if function.is_some() { "tint.w" } else { "((tint.x + tint.y) + tint.z) / 3.0" };
-                        format!("vec4f(1.0, 1.0, 1.0, {value})")
+                        "vec4f(1.0, 1.0, 1.0, ((tint.x + tint.y) + tint.z) / 3.0)".into()
                     }
                     Float4 => expression,
                     _ => return None,
@@ -169,17 +164,14 @@ pub(super) fn plan<'a>(
                 writeln!(body, "            shared_random = random_state;").ok()?;
             }
             let width = match name {
-                "opacity" => 4,
+                "opacity" => 0,
                 _ => match kind {
                     Float => 1,
                     Float2 => 2,
                     _ => 0,
                 },
             };
-            if name == "opacity" && function.is_some() {
-                // Computed NaN opacity can represent an undefined local. Raster rules discard its stamp.
-                writeln!(body, "            if any((bitcast<vec4u>(opacity) & vec4u(0x7fffffffu)) == vec4u(0x7f800000u)) {{ invalid = true; }}").ok()?;
-            } else if width > 0 {
+            if width > 0 {
                 writeln!(body, "            if !finite{width}({name}) {{ invalid = true; }}").ok()?;
             }
             Some(())
@@ -251,7 +243,19 @@ pub(super) fn plan<'a>(
                     writeln!(bodies, "            }}").ok()?;
                 }
                 writeln!(bodies, "            filtering = imagefiltering;\n            premul = imagepremul;\n            }}").ok()?;
-                writeln!(bodies, "            if shape != 0 {{\n                stamp(visit.center + branchoffset + frameoffset, patternsize * visit.extent, patternrotation, draw_color, shape, patternsuppl, blendingmode, filtering, premul, {literal_geometry});\n            }}\n            }}").ok()?;
+                writeln!(bodies, "            if shape != 0 {{").ok()?;
+                if functions.contains_key(&(node.id, "opacity")) {
+                    // Validate all computed lanes before discarding RGB, but only for an emitted stamp
+                    // Computed NaN opacity can represent an undefined local. Raster rules discard its stamp.
+                    writeln!(bodies, "                if any((bitcast<vec4u>(draw_color) & vec4u(0x7fffffffu)) == vec4u(0x7f800000u)) {{ invalid = true; }}")
+                        .ok()?;
+                    if grayscale {
+                        writeln!(bodies, "                draw_color = vec4f(1.0, 1.0, 1.0, draw_color.w);").ok()?;
+                    }
+                } else {
+                    writeln!(bodies, "                if !finite4(draw_color) {{ invalid = true; }}").ok()?;
+                }
+                writeln!(bodies, "                stamp(visit.center + branchoffset + frameoffset, patternsize * visit.extent, patternrotation, draw_color, shape, patternsuppl, blendingmode, filtering, premul, {literal_geometry});\n            }}\n            }}").ok()?;
                 writeln!(
                     bodies,
                     "            visit.center += branchoffset;\n            quadrants(vec4u({}u, {}u, {}u, {}u));",

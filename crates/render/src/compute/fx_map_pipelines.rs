@@ -38,7 +38,7 @@ impl FxMapPipelines {
             "
             struct Stamps { items: array<u32>, }
             @group(0) @binding(1) var<storage, read> metadata: Stamps;
-            fn check_accumulator(value: vec4f, channels: u32) {}
+            fn check_accumulator(previous: vec4f, value: vec4f, channels: u32) -> vec4f { return value; }
         ",
         ]
         .concat();

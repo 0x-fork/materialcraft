@@ -91,6 +91,7 @@ impl Options<'_> {
             && let Some(source) = &old.preview_source
             && source.graph == graph
             && source.environment == self.environment
+            && source.sampling.is_some() == self.previous_sampling.is_some()
             && source.overrides == self.overrides
             && source.inputs.len() == self.inputs.len()
             && source
@@ -154,7 +155,16 @@ impl Options<'_> {
             executor,
             cache: Arc::downgrade(cache),
             generation,
-            sampling: previous.as_ref().and_then(|p| p.preview_sampling.clone()),
+            // None disables instance-key normalization. An empty history enables
+            // it, even when the previous cook produced no sampling records.
+            sampling: self.previous_sampling.map(|state| {
+                previous
+                    .as_ref()
+                    .and_then(|p| p.preview_sampling.as_ref())
+                    .filter(|old| std::ptr::eq(old.as_ref(), state))
+                    .cloned()
+                    .unwrap_or_else(|| Arc::new(state.clone()))
+            }),
         });
         self.editor = Some(Arc::new(EditorPreview { source, previous, reuse, pinned, candidates, budget }));
     }
@@ -252,14 +262,13 @@ impl NodeOutput {
 impl PreviewSource {
     fn replay(&self, roots: Vec<NodeId>, observer: Option<&crate::CookObserver<'_>>) -> Cooked {
         let cache = self.cache.upgrade().unwrap_or_else(|| Arc::new(Mutex::new(Cache::new(0))));
-        let empty = PreviewSampling::default();
         let mut options = Options::new(self.decoder.as_ref());
         options.blur_executor = Some(self.executor.as_ref());
         options.keep_device_outputs = true;
         options.environment = self.environment;
         options.inputs.clone_from(&self.inputs);
         options.overrides.clone_from(&self.overrides);
-        options.previous_sampling = Some(self.sampling.as_deref().unwrap_or(&empty));
+        options.previous_sampling = self.sampling.as_deref();
         options.only = Some(roots);
         options.observer = observer;
         options.replay = true;

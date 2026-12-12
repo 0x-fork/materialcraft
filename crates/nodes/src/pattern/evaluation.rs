@@ -217,16 +217,13 @@ fn has_bound_draw(
                         tile: context.tile,
                         variables: modes,
                     };
-                    program
-                        .evaluate_pattern(&evaluation, &mut state, &mut FunctionRandom::image(context.seed), sample)
-                        .ok()
-                        .and_then(|v| v.as_i32())
-                        .unwrap_or(0)
+                    program.evaluate_pattern(&evaluation, &mut state, &mut FunctionRandom::image(context.seed), sample).ok().and_then(|v| v.as_i32())
                 } else {
-                    node.parameters.get("patterntype").and_then(Value::as_i32).unwrap_or(0)
+                    Some(node.parameters.get("patterntype").and_then(Value::as_i32).unwrap_or(0))
                 }
             });
-            if uses_property(node.kind, field.id, *shape) {
+            // A failed probe cannot rule out a draw that reads this property
+            if shape.is_none_or(|shape| uses_property(node.kind, field.id, shape)) {
                 return true;
             }
         }
@@ -564,21 +561,30 @@ fn evaluate(
 
     let mut variables = PatternVariables::new(context.vars.graph_values());
     // A connected image can select a slot without ever being sampled
-    let sample = |slot: usize, uv, bilinear, repeat| {
+    let probe_bytes = std::cell::Cell::new(0_u64);
+    let sample_input = |slot: usize, uv, bilinear, repeat, probe: bool| {
         let Some(index) = slot.checked_add(1) else { return Ok(None) };
+        let format = context.input_formats.get(index).copied().unwrap_or(OutputFormat::F32);
         let image = if let Some(image) = context.input(index) {
             image
         } else if let Some(Some(image)) = device_inputs.get(index) {
+            if probe {
+                let (pixel, bytes) = image.sample_uniform(uv, format, bilinear, repeat, cancel).ok_or("pattern input could not be sampled")?;
+                probe_bytes.set(probe_bytes.get().saturating_add(bytes));
+                return Ok(Some((pixel, image.kind)));
+            }
+
             image.host().ok_or("pattern input could not be read")?
         } else {
             return Ok(None);
         };
-        let format = context.input_formats.get(index).copied().unwrap_or(OutputFormat::F32);
         Ok(Some((crate::texture_sampler::sample_uniform(image, uv, format, bilinear, repeat), image.kind())))
     };
+    let probe = |slot, uv, bilinear, repeat| sample_input(slot, uv, bilinear, repeat, true);
+    let sample = |slot, uv, bilinear, repeat| sample_input(slot, uv, bilinear, repeat, false);
     let has_locals = functions.values().any(|(_, names)| !names.is_empty());
     variables.bound_draw = bound_property
-        || (context.vars.keys().any(|name| !name.starts_with('$')) && has_bound_draw(graph.root, &nodes, &functions, context, &variables.modes, &sample));
+        || (context.vars.keys().any(|name| !name.starts_with('$')) && has_bound_draw(graph.root, &nodes, &functions, context, &variables.modes, &probe));
     let separate_child_variables = opacity_depth == 6 && has_locals && graph.root.is_some_and(|root| has_uniform_quadrant_leaves(root, opacity_depth, &nodes));
     let mut traversal_stats = None;
     // A single literal leaf already is an immutable draw description. It has no graph program.
@@ -596,7 +602,7 @@ fn evaluate(
             device_inputs,
         )
         .ok_or("FX-Map GPU property compilation failed")?;
-        let (records, execution) = executor.fx_map_traversal(&job, cancel).ok_or_else(|| {
+        let (records, mut execution) = executor.fx_map_traversal(&job, cancel).ok_or_else(|| {
             if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                 "cook cancelled"
             } else {
@@ -609,6 +615,7 @@ fn evaluate(
             return Err("incomplete FX-Map GPU traversal".into());
         }
         runtime_image_selector = header[2] != 0;
+        execution.readback_bytes = execution.readback_bytes.saturating_add(probe_bytes.get());
         traversal_stats = Some(execution);
         pending.clear();
         Some(records)

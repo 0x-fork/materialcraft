@@ -158,10 +158,16 @@ pub(super) fn render(
         && context.input(0).is_none()
         && let Some(background) = background.or_else(|| device_inputs.first().copied().flatten())
     {
-        if inputs.is_empty() {
-            inputs.push(None);
+        let kind = if context.b("color_mode") { Kind::Color } else { Kind::Gray };
+        if background.kind == kind {
+            if inputs.is_empty() {
+                inputs.push(None);
+            }
+            inputs[0] = Some(background.host().ok_or("pattern background could not be read")?.clone());
+        } else {
+            let (width, height) = craft_texture::clamp_size(context.w, context.h);
+            work.background = Some(Image::filled(width, height, kind, [0.0; 4]));
         }
-        inputs[0] = Some(background.host().ok_or("pattern background could not be read")?.clone());
     }
     let host_context = CookContext { inputs: &inputs, ..*context };
     draw(&host_context, groups, opacities, nonfinite_gray_opacity, base_level_only, runtime_image_selector, work, None, device_inputs)?

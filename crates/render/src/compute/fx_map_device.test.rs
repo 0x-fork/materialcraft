@@ -570,3 +570,95 @@ fn fx_map_rejects_an_overflow_before_output_quantization() {
     let result = materialcraft_nodes::pattern::cook_with_executor(&context, &[], false, format, None, Some(&executor), None);
     assert!(result.is_err());
 }
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn fx_map_preserves_undefined_background_channels() {
+    logs();
+    let executor = NativeFilters::new(true, None);
+    let definition = find("fx_map").unwrap();
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    pattern.nodes[0].parameters =
+        BTreeMap::from([("patterntype".into(), Value::Int(17)), ("opacity".into(), Value::Float(0.0)), ("patternsuppl".into(), Value::Float(0.0))]);
+    let params =
+        resolve_params(definition, &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern))), ("color_mode".into(), Value::Bool(false))]));
+    let vars = BTreeMap::new();
+    let format = OutputFormat::F32;
+    let inputs = [Some(Image::gray(4, 4, |x, _| if x == 2 { f32::NAN } else { 0.25 }))];
+    let context =
+        CookContext { w: 4, h: 4, seed: 1, format, tile: false, inputs: &inputs, input_formats: &[format], params: &params, vars: &vars, resource: &|_| None };
+
+    let expected = (definition.cook)(&context).unwrap().remove(0);
+    let (actual, _, stats) = materialcraft_nodes::pattern::cook_with_material_inputs(&context, &[], false, format, &[], Some(&executor), None).unwrap();
+    let actual = actual.into_host().unwrap();
+
+    assert!(stats.unwrap().readback_bytes > 0);
+    assert!(expected.data().iter().any(|v| v.is_nan()));
+    assert!(actual.data().iter().zip(expected.data()).all(|(a, b)| a.to_bits() == b.to_bits()));
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn fx_map_validates_grayscale_tint_only_for_a_selected_image() {
+    use materialcraft_core::ValueType;
+
+    logs();
+    let executor = NativeFilters::new(true, None);
+    let definition = find("fx_map").unwrap();
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    pattern.nodes[0].parameters = BTreeMap::from([
+        ("patterntype".into(), Value::Int(1)),
+        ("imageindex".into(), Value::Function(Box::new(FunctionGraph::input("slot", ValueType::Integer)))),
+        ("opacity".into(), Value::Function(Box::new(FunctionGraph::input("tint", ValueType::Float4)))),
+    ]);
+    let params =
+        resolve_params(definition, &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern))), ("color_mode".into(), Value::Bool(false))]));
+    let vars = BTreeMap::from([("slot".into(), Value::Int(0)), ("tint".into(), Value::Float4([f32::INFINITY, 0.0, 0.0, 1.0]))]);
+    let format = OutputFormat::F32;
+    let context = CookContext { w: 4, h: 4, seed: 1, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
+    let cook = |context: &CookContext| materialcraft_nodes::pattern::cook_with_material_inputs(context, &[], false, format, &[], Some(&executor), None);
+
+    let expected = (definition.cook)(&context).unwrap().remove(0);
+    let (actual, _, stats) = cook(&context).unwrap();
+    assert!(stats.is_some());
+    compare(&actual.into_host().unwrap(), &expected, format, "no image selected");
+
+    let wired = CookContext { inputs: &[None, Some(Image::gray(4, 4, |_, _| 1.0))], ..context };
+    assert!((definition.cook)(&wired).is_err());
+    assert!(cook(&wired).is_err());
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn fx_map_bounded_bells_stay_asynchronous_across_float_batches() {
+    logs();
+    let executor = NativeFilters::new(true, None);
+    let definition = find("fx_map").unwrap();
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Iterate);
+    pattern.nodes[0].children[1] = Some(pattern.add(PatternNodeKind::Quadrant).unwrap());
+    pattern.nodes[0].parameters.insert("numberadded".into(), Value::Int(64));
+    pattern.nodes[1].parameters =
+        BTreeMap::from([("patterntype".into(), Value::Int(5)), ("blendingmode".into(), Value::Int(0)), ("opacity".into(), Value::Float4([1.0; 4]))]);
+    let params = resolve_params(
+        definition,
+        &BTreeMap::from([
+            ("pattern".into(), Value::PatternGraph(Box::new(pattern))),
+            ("color_mode".into(), Value::Bool(true)),
+            ("roughness".into(), Value::Float(0.0)),
+        ]),
+    );
+    let vars = BTreeMap::new();
+    let format = OutputFormat::F32;
+    let context = CookContext { w: 4, h: 4, seed: 1, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
+    let mut previous = None;
+    for _ in 0..2 {
+        let (actual, _, stats) =
+            materialcraft_nodes::pattern::cook_with_executor(&context, &[], false, format, previous.as_ref(), Some(&executor), None).unwrap();
+        let ComputedImage::Device(plane) = actual else { panic!("expected resident result") };
+        assert_eq!(stats.unwrap().readback_bytes, 0);
+        previous = Some(MaterialImage::new([4, 4], Kind::Color, format, plane, || None));
+    }
+
+    let result = previous.unwrap();
+    assert!(result.host().unwrap().data().iter().any(|&v| v > 1.0));
+}

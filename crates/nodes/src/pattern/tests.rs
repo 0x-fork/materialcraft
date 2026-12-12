@@ -4035,4 +4035,63 @@ fn unused_device_inputs_do_not_block_cpu_rendering() {
     assert!(unused.host_pending());
     assert_eq!(analytic.into_host().unwrap().data(), expected.data());
     assert_eq!(background.into_host().unwrap().data(), expected.data());
+
+    let context = CookContext { inputs: &[], ..context };
+    let wrong_kind = MaterialImage::new([8, 8], Kind::Color, format, std::sync::Arc::new(Unreadable), || None);
+    let host = CookContext { inputs: &[Some(Image::filled(8, 8, Kind::Color, [1.0; 4]))], ..context };
+    let expected = super::cook(&host).unwrap().remove(0);
+    let (result, _, _) = super::cook_with_material_inputs(&context, &[], false, format, &[Some(&wrong_kind)], None, None).unwrap();
+
+    assert!(wrong_kind.host_pending());
+    assert_eq!(result.into_host().unwrap().data(), expected.data());
+    assert!(super::cook_with_material_inputs(&context, &[], false, format, &[Some(&unused)], None, None).is_err());
+}
+
+#[test]
+fn bound_draw_analysis_only_probes_texels_and_keeps_unknown_dependencies() {
+    use crate::atomic::{MaterialImage, MaterialPlane};
+    use craft_texture::{Image, Kind};
+    use materialcraft_core::{OutputFormat, ValueType};
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    struct Probe(Option<f32>);
+    impl MaterialPlane for Probe {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn download(&self) -> Option<Image> {
+            panic!("dependency analysis downloaded a plane");
+        }
+        fn read_texels(&self, texels: &[[u32; 2]], pixels: &mut [[f32; 4]], _: Option<&AtomicBool>) -> Option<u64> {
+            assert!((1..=4).contains(&texels.len()));
+            pixels.fill([self.0?; 4]);
+            Some(texels.len() as u64 * 4)
+        }
+        fn bytes(&self) -> u64 {
+            8 * 8 * 4
+        }
+    }
+
+    // Both branches affect dependencies, but this one never draws
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Switch);
+    pattern.nodes[0].children[1] = Some(pattern.add(PatternNodeKind::Quadrant).unwrap());
+    pattern.nodes[0].parameters.insert("switch".into(), Value::Bool(false));
+    let mut shape = FunctionGraph::default();
+    let uv = shape.add_constant(Value::Float2([0.5; 2]));
+    let sample = shape.add("samplelum", &[uv], Some(Value::Int2([0, 1])));
+    shape.output = Some(shape.add("toint1", &[sample], None));
+    pattern.nodes[1].parameters.insert("patterntype".into(), Value::Function(Box::new(shape)));
+    pattern.nodes[1].parameters.insert("opacity".into(), Value::Function(Box::new(FunctionGraph::input("amount", ValueType::Float))));
+    let params = resolve_params(find("fx_map").unwrap(), &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern)))]));
+    let vars = BTreeMap::from([("amount".into(), Value::Float(1.0))]);
+    let format = OutputFormat::F32;
+    let context = CookContext { w: 8, h: 8, seed: 1, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
+
+    for (value, expected) in [(Some(0.0), false), (Some(2.0), true), (None, true)] {
+        let image = MaterialImage::new([8, 8], Kind::Gray, format, Arc::new(Probe(value)), || None);
+        let (_, bound, _) = super::cook_with_material_inputs(&context, &[], false, format, &[None, Some(&image)], None, None).unwrap();
+
+        assert_eq!(bound, expected, "{value:?}");
+        assert!(image.host_pending());
+    }
 }

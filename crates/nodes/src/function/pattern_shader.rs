@@ -462,11 +462,6 @@ fn arithmetic(op: &super::instruction::Instruction, kind: ValueType, args: &[Val
         ("add" | "sub" | "mul" | "div" | "mod", [a, b]) if integer(kind) && *a == kind && *b == kind => components(&|a, b| format!("checked_{id}({a}, {b})")),
         ("neg" | "abs", [a]) if integer(kind) && *a == kind => components(&|a, _| format!("checked_{id}({a})")),
         ("add" | "sub" | "mul" | "mulscalar" | "div", [a, b]) if floating && *a == kind && (*b == kind || id == "mulscalar" && *b == Float) => {
-            // Interned strings support equality only. Their IDs carry no lexical order
-            if *a == ValueType::String && !matches!(id, "eq" | "noteq") {
-                return None;
-            }
-
             let operator = match id {
                 "add" => "+",
                 "sub" => "-",
@@ -488,7 +483,7 @@ fn arithmetic(op: &super::instruction::Instruction, kind: ValueType, args: &[Val
         }
         ("neg", [a]) if *a == kind && floating => "-a0".into(),
         ("abs" | "floor" | "ceil", [a]) if *a == kind && floating => format!("{id}(a0)"),
-        ("min" | "max", [a, b]) if *a == kind && *b == kind && kind != Boolean => format!("{id}(a0, a1)"),
+        ("min" | "max", [a, b]) if *a == kind && *b == kind && (floating || integer(kind)) => format!("{id}(a0, a1)"),
         ("sqrt", [a]) if floating && *a == kind => components(&|a, _| format!("pattern_sqrt({a}, {})", op.literal)),
         ("sin" | "cos" | "tan", [a]) if floating && *a == kind && op.literal => format!("{id}(a0)"),
         ("sin" | "cos", [a]) if floating && *a == kind => components(&|a, _| format!("pattern_trig({a}, {})", id == "cos")),
@@ -505,6 +500,11 @@ fn arithmetic(op: &super::instruction::Instruction, kind: ValueType, args: &[Val
         ("and" | "or", [Boolean, Boolean]) if kind == Boolean => format!("a0 {} a1", if id == "and" { "&&" } else { "||" }),
         ("not", [Boolean]) if kind == Boolean => "!a0".into(),
         ("eq" | "noteq" | "gt" | "gteq" | "lr" | "lreq", [a, b]) if *a == *b && lanes(*a) == 1 && kind == Boolean => {
+            // Interned strings support equality only. Their IDs carry no lexical order
+            if *a == ValueType::String && !matches!(id, "eq" | "noteq") {
+                return None;
+            }
+
             let operator = match id {
                 "eq" => "==",
                 "noteq" => "!=",

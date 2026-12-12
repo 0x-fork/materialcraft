@@ -177,7 +177,7 @@ impl BlurDevice {
             encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_bytes);
             stats.dispatches += 1;
             stats.readback_bytes += output_bytes;
-            let finished = map_readback(device, &self.opened.queue, &self.opened.health, encoder, &readback, cancel, |bytes| {
+            let finished = map_readback(device, &self.opened.queue, &self.opened.health, encoder, &readback, cancelled, |bytes| {
                 let block: &[DrawRecord] = bytemuck::try_cast_slice(bytes).ok()?;
                 let header = block.first()?;
                 let n = header[0] as usize;

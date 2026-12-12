@@ -357,6 +357,7 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let thread_flag = flag.clone();
     use materialcraft_engine::eval::Options;
     let spawned = std::thread::Builder::new().name("materialcraft-cook".into()).spawn(move || {
+        let empty = materialcraft_engine::eval::PreviewSampling::default();
         let mut opts = Options::new(dec.as_ref());
         let finished = |id, result: &NodeResult| {
             if thread_flag.load(std::sync::atomic::Ordering::Relaxed) {
@@ -389,6 +390,8 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
                 wake.request_repaint();
             }
             if selective && let Some(executor) = &blur_executor {
+                // Capture the same sampling mode that PreviewCook supplies to the root graph.
+                opts.previous_sampling = Some(sampling.get(&gi).map_or(&empty, std::sync::Arc::as_ref));
                 opts.enable_editor_preview(&pkg, gi, dec.clone(), executor.clone(), &cache, previous, pinned.clone());
             }
             Ok(PreviewCook::with_previous(&pkg, gi, &materials, &opts, &cache, &sampling))

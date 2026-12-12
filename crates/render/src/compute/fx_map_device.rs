@@ -50,30 +50,65 @@ fn accumulation_bound(batch: &GpuRaster<'_>, inputs: &[Option<MaterialInput<'_>>
             }
         })
         .collect();
-    let mut bound = if descriptors[0][3] != 0 { bounds[0] } else { batch.background.into_iter().map(magnitude).fold(0.0, f64::max) };
+    let mut rgb = if descriptors[0][3] != 0 { bounds[0].max(1.0) } else { batch.background.into_iter().map(magnitude).fold(0.0, f64::max) };
+    let mut alpha = rgb;
+    let limit = f64::from(f32::MAX) / 4.0;
+    // The quartic bell and ring have coefficient sums of 16 and 27 and at most
+    // seven rounded operations on [0,1]. Include the fade and a signed skirt
+    let skirt = 256.0 * f64::from(f32::EPSILON);
+    let rounding = 1.0 + 8.0 * f64::from(f32::EPSILON);
     for stamp in &batch.stamps {
-        let tint = stamp[16..20].iter().map(|&word| magnitude(f32::from_bits(word))).fold(0.0, f64::max);
-        let variation = magnitude(f32::from_bits(stamp[13]));
-        let shape = stamp[12];
-        let image = bounds.get(stamp[20] as usize).copied().unwrap_or(f64::INFINITY);
-        // Allow both image and alpha factors, the offset ramps and coverage rounding
-        let scale = match shape {
-            10 | 17 | 18 => 1.0 + variation,
-            256.. => (image + 2.0).powi(2),
-            _ => 2.0,
+        let tint = stamp[16..19].iter().map(|&word| magnitude(f32::from_bits(word))).fold(0.0, f64::max);
+        let opacity = f64::from(f32::from_bits(stamp[19]));
+        let variation = f64::from(f32::from_bits(stamp[13]));
+        let additive = stamp[11] == 0;
+        // Bound signed coverage separately from the RGB scale. An image may
+        // contribute its alpha twice to RGB, but only once to stamp alpha
+        let (low, high, scale, offset) = match stamp[12] {
+            10 => {
+                let end = 1.0 - variation.max(0.0);
+                (end.min(0.0), end.max(0.0), end.abs(), 0.0)
+            }
+            17 | 18 => (0.0, 1.0 + skirt, 1.0 + skirt, variation),
+            256.. => {
+                let image = bounds.get(stamp[20] as usize).copied().unwrap_or(f64::INFINITY).max(1.0);
+                if !image.is_finite() {
+                    return f64::INFINITY;
+                }
+
+                let scale = if batch.kind == Kind::Gray {
+                    image + 2.0
+                } else if stamp[22] != 0 {
+                    image
+                } else {
+                    image * (image + 2.0)
+                };
+                // The shader premultiplies before a small tint can reduce the product
+                if scale > limit {
+                    return f64::INFINITY;
+                }
+
+                (-image, image, scale, 0.0)
+            }
+            _ => (-skirt, 1.0 + skirt, 1.0 + skirt, 0.0),
         };
-        let foreground = scale * (1.0 + tint);
-        // A nonnegative alpha up to two cannot amplify the background
-        let bounded_alpha = matches!(shape, 2..=4 | 6..=8 | 15 | 16) && (0.0..=2.0).contains(&f32::from_bits(stamp[19]));
-        if batch.kind == Kind::Color && !bounded_alpha {
-            bound *= 1.0 + foreground;
+        let foreground = (scale * tint + offset.abs()) * rounding;
+        if batch.kind == Kind::Gray {
+            rgb = if additive { (rgb + foreground) * rounding } else { rgb.max(foreground) };
+        } else {
+            // Both alpha blends are a + background * (1 - a). Include rounding
+            // of the additive form a * (1 - background) + background and missed pixels
+            let peak = low.abs().max(high.abs()) * opacity.abs() + offset.abs();
+            let remaining = |coverage: f64| (1.0 - (coverage * opacity + offset)).abs();
+            let gain = remaining(low).max(remaining(high)).max(1.0) + peak * (rounding - 1.0);
+            alpha = (alpha * gain + peak) * rounding;
+            rgb = (rgb * if additive { 1.0 } else { gain } + foreground) * rounding;
         }
-        bound = (bound + foreground) * (1.0 + 4.0 * f64::from(f32::EPSILON));
-        if !bound.is_finite() || bound > f64::from(f32::MAX) / 4.0 {
+        if !rgb.is_finite() || !alpha.is_finite() || rgb.max(alpha) > limit {
             return f64::INFINITY;
         }
     }
-    bound
+    rgb.max(alpha)
 }
 
 impl BlurDevice {
@@ -311,7 +346,7 @@ impl BlurDevice {
                 mapped_at_creation: false,
             });
             encoder.copy_buffer_to_buffer(&metadata, 0, &readback, 0, 4);
-            super::material_device::map_readback(device, &self.opened.queue, &self.opened.health, encoder, &readback, None, |bytes| {
+            super::material_device::map_readback(device, &self.opened.queue, &self.opened.health, encoder, &readback, cancelled, |bytes| {
                 (bytes == [0; 4] && !cancelled()).then_some(())
             })?;
         } else {

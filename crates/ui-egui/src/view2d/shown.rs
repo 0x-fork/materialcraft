@@ -97,14 +97,15 @@ impl Shown {
         let (result, source) = picture(app, node, port)?;
         // A device image the window draws on its own device is shown without waiting for its host pixels
         let port = Self::image_port(&result.outputs, port);
-        let image = match result.outputs.get(port)? {
-            NodeOutput::Device(image) if app.view2d.device_shows(image) => ShownImage::Device(Arc::clone(image)),
+        let (image, thumbnail) = match result.outputs.get(port)? {
+            NodeOutput::Device(image) if app.view2d.device_shows(image) => (ShownImage::Device(Arc::clone(image)), false),
             #[cfg(not(target_arch = "wasm32"))]
             NodeOutput::Device(image) if app.cooker.suspended && image.ready_host().is_none() => {
                 let held = app.view2d.suspended_preview.as_ref().filter(|held| held.source.ptr_eq(&Arc::downgrade(image)))?;
-                ShownImage::Host(held.pixels.get()?.clone()?)
+                // Even a same-size card has lost precision in the RGBA8 conversion.
+                (ShownImage::Host(held.pixels.get()?.clone()?), true)
             }
-            output => ShownImage::Host(output.ready_image()?.clone()),
+            output => (ShownImage::Host(output.ready_image()?.clone()), false),
         };
         let pixels = image.size();
         let base = result.output_base(port)?;
@@ -114,12 +115,15 @@ impl Shown {
             OutputFormat::Inherit | OutputFormat::U16 => Some(u32::from(u16::MAX)),
             OutputFormat::F16 | OutputFormat::F32 => None,
         };
-        // The cooked key alone does not name the size or the port
-        let key = result.key ^ u64::from(pixels[0]).rotate_left(16) ^ u64::from(pixels[1]) ^ (port as u64).wrapping_mul(0x9e37);
+        // A full-precision image can replace a same-size card on the same port.
+        let key = result.key ^ u64::from(pixels[0]).rotate_left(16) ^ u64::from(pixels[1]) ^ (port as u64).wrapping_mul(0x9e37) ^ (u64::from(thumbnail) << 63);
 
         let parent = app.session.graph().ok()?.parent_size_px();
-        let thumbnail = app.cooker.suspended && result.outputs.get(port)?.is_thumbnail() && pixels != base.size;
-        let (size, refining_to) = if thumbnail || source == PictureSource::Draft {
+        let (size, refining_to) = if thumbnail {
+            let changed = app.session.cooked.parent_size.is_some_and(|previous| previous != parent);
+            let extent = if changed && base.scales_with_parent { base.parent_extent.at(parent) } else { base.size };
+            (extent, Some(parent))
+        } else if source == PictureSource::Draft {
             (base.size, Some(parent))
         } else if source == PictureSource::Exact {
             (pixels, None)
@@ -148,6 +152,58 @@ impl Shown {
 mod tests {
     use super::*;
     use materialcraft_engine::core::{Graph, Package, ParameterInheritance, Value};
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn suspended_card_stays_provisional_at_native_size_and_tracks_parent() {
+        use materialcraft_engine::{
+            core::SizeMode,
+            image::{Image, Kind},
+            nodes::atomic::{MaterialImage, MaterialPlane},
+        };
+        struct Card;
+        impl MaterialPlane for Card {
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+            fn download(&self) -> Option<Image> {
+                Some(Image::filled(64, 64, Kind::Color, [1.5; 4]))
+            }
+            fn bytes(&self) -> u64 {
+                64 * 64 * 4
+            }
+        }
+        let mut graph = Graph::new("Preview");
+        graph.size = [6; 2];
+        graph.format = OutputFormat::F32;
+        let node = graph.add_node("uniform", [0.0; 2]);
+        graph.node_mut(node).unwrap().base.size_mode = SizeMode::RelativeToParent;
+        let mut package = Package::new("Preview");
+        package.graphs.push(graph);
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::Session::new(package), crate::UiState::default());
+        app.session.view2d.node = Some(node);
+        app.session.cook();
+        let image = Arc::new(MaterialImage::new([64; 2], Kind::Color, OutputFormat::F32, Arc::new(Card), || None));
+        let result = app.session.cooked.nodes.get_mut(&node).unwrap();
+        result.outputs = Arc::new(vec![NodeOutput::Device(image.clone())]);
+        app.cooker.suspended = true;
+        app.view2d.suspended_preview = Some(SuspendedPreview {
+            source: Arc::downgrade(&image),
+            pixels: Arc::new(std::sync::OnceLock::from(Some(Image::filled(64, 64, Kind::Color, [1.0; 4])))),
+        });
+        let card = Shown::current(&app).unwrap();
+        assert_eq!(card.size, card.image.size());
+        assert!(card.draft && card.refining_to.is_some());
+        app.session.graph_mut().unwrap().size = [7, 8];
+        let resized = Shown::current(&app).unwrap();
+        assert_eq!(resized.size, app.session.graph().unwrap().parent_size_px());
+        assert_eq!(resized.image.size(), card.image.size());
+        app.session.graph_mut().unwrap().size = [6; 2];
+        image.host().unwrap();
+        let exact = Shown::current(&app).unwrap();
+        assert_ne!(card.key, exact.key);
+        assert!(!exact.draft && exact.refining_to.is_none());
+    }
 
     #[test]
     fn a_resized_instance_previews_each_port_at_its_own_extent() {

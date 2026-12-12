@@ -20,6 +20,28 @@ pub(super) struct GpuView {
     retry: Option<(u64, Instant)>,
 }
 
+/// Only bypass a finished CPU frame if a retry can actually replace it.
+/// Ambient occlusion, for example, is only restored when the camera rests.
+fn retry_frame(retry: &mut Option<(u64, Instant)>, key: u64, ctx: &egui::Context, view: &materialcraft_engine::View3d, moving: bool) -> bool {
+    if retry.is_none_or(|(pose, _)| pose != key) {
+        return false;
+    }
+    if !GpuViewport::supports(&super::frame::frame_settings(view, 1, !moving)) {
+        *retry = None;
+        return false;
+    }
+    deadline_reached(*retry, key, ctx)
+}
+
+fn deadline_reached(retry: Option<(u64, Instant)>, key: u64, ctx: &egui::Context) -> bool {
+    let Some((_, deadline)) = retry.filter(|(pose, _)| *pose == key) else { return false };
+    if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+        ctx.request_repaint_after(wait);
+        return false;
+    }
+    true
+}
+
 struct Pending {
     key: u64,
     full: bool,
@@ -80,18 +102,12 @@ impl GpuView {
         }
     }
 
-    /// Allow one retry per timed-out pose, even after a CPU frame fills the cache.
-    pub fn retry_due(&self, key: u64, ctx: &egui::Context) -> bool {
-        let Some((_, deadline)) = self.retry.filter(|(pose, _)| *pose == key) else { return false };
-        if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
-            ctx.request_repaint_after(wait);
-            return false;
-        }
-        true
+    pub fn retry_due(&mut self, key: u64, ctx: &egui::Context, view: &materialcraft_engine::View3d, moving: bool) -> bool {
+        retry_frame(&mut self.retry, key, ctx, view, moving)
     }
 
     pub fn can_draw(&self, key: u64, ctx: &egui::Context) -> bool {
-        self.available() && (self.declined != Some(key) || self.retry_due(key, ctx))
+        self.available() && (self.declined != Some(key) || deadline_reached(self.retry, key, ctx))
     }
 
     pub fn collect(app: &mut MaterialCraftApp, wanted: u64, moving_content: Option<u64>) {
@@ -196,4 +212,14 @@ pub(super) struct ViewportJob {
     pub light: std::sync::Arc<Lighting>,
     pub settings: Settings,
     pub maps: [Option<NodeOutput>; 8],
+}
+
+#[test]
+fn resting_ao_retires_a_timed_out_moving_frame_retry() {
+    let view = materialcraft_engine::View3d { ambient_occlusion: 1, shadows: false, ..Default::default() };
+    let ctx = egui::Context::default();
+    let mut retry = Some((1, Instant::now()));
+    assert!(retry_frame(&mut retry, 1, &ctx, &view, true));
+    assert!(!retry_frame(&mut retry, 1, &ctx, &view, false));
+    assert!(retry.is_none());
 }

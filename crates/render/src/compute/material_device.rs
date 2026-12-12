@@ -122,7 +122,7 @@ impl MaterialPlane for ThumbnailPlane {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let readback = buffer(&self.device, "Thumbnail readback", self.bytes(), Usage::COPY_DST | Usage::MAP_READ);
         encoder.copy_buffer_to_buffer(&self.pixels, 0, &readback, 0, self.bytes());
-        map_readback(&self.device, &self.queue, &self.health, encoder, &readback, None, |bytes| Some(bytes.to_vec()))
+        map_readback(&self.device, &self.queue, &self.health, encoder, &readback, || false, |bytes| Some(bytes.to_vec()))
     }
 }
 
@@ -389,7 +389,7 @@ impl BufferPlane {
         cancel: Option<&AtomicBool>,
         decode: impl FnOnce(&[u8]) -> Option<T>,
     ) -> Option<T> {
-        map_readback(&self.device, &self.queue, &self.health, encoder, readback, cancel, decode)
+        map_readback(&self.device, &self.queue, &self.health, encoder, readback, || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)), decode)
     }
 }
 
@@ -399,10 +399,9 @@ pub(super) fn map_readback<T>(
     health: &DeviceHealth,
     encoder: wgpu::CommandEncoder,
     readback: &wgpu::Buffer,
-    cancel: Option<&AtomicBool>,
+    cancelled: impl Fn() -> bool,
     decode: impl FnOnce(&[u8]) -> Option<T>,
 ) -> Option<T> {
-    let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
     if cancelled() || health.fault().is_some() {
         return None;
     }

@@ -5,10 +5,16 @@ struct CheckedStamps {
 }
 @group(0) @binding(1) var<storage, read_write> metadata: CheckedStamps;
 
-fn check_accumulator(value: vec4f, channels: u32) {
+fn check_accumulator(previous: vec4f, value: vec4f, channels: u32) -> vec4f {
+    var stored = value;
     for (var channel = 0u; channel < channels; channel++) {
-        if (bitcast<u32>(value[channel]) & 0x7fffffffu) >= 0x7f800000u {
+        let magnitude = bitcast<u32>(value[channel]) & 0x7fffffffu;
+        // The CPU preserves an undefined background channel as a canonical NaN
+        if magnitude > 0x7f800000u && (bitcast<u32>(previous[channel]) & 0x7fffffffu) > 0x7f800000u {
+            stored[channel] = bitcast<f32>(0x7fffffffu);
+        } else if magnitude >= 0x7f800000u {
             atomicStore(&metadata.overflow, 1u);
         }
     }
+    return stored;
 }

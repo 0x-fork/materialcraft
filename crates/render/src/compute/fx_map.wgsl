@@ -171,6 +171,7 @@ fn cook_fx_map(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_
             if pattern == 17u || pattern == 18u { foreground = fma(vec4<f32>(coverage), stamp.tint, vec4<f32>(variation)); }
         }
         let mode = bitcast<u32>(stamp.v.w);
+        let previous = result;
         if settings.size.w == 1u {
             if mode == 0u { if foreground.x != 0.0 { result.x += foreground.x; } }
             else { result.x = max(result.x, foreground.x); }
@@ -179,7 +180,7 @@ fn cook_fx_map(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_
         } else {
             result = fma(result, vec4<f32>(1.0 - foreground.a), foreground);
         }
-        check_accumulator(result, settings.size.w);
+        result = check_accumulator(previous, result, settings.size.w);
     }
     let pixel = id.y * settings.size.x + id.x;
     let maximum = settings.size.z;

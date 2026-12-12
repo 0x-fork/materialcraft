@@ -180,7 +180,7 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     #[cfg(target_arch = "wasm32")]
     let _ = content;
     #[cfg(not(target_arch = "wasm32"))]
-    let retry = app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.retry_due(key, ctx)) && app.viewport_gpu_available();
+    let retry = app.viewport_gpu_available() && app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.retry_due(key, ctx, &app.session.view3d, moving));
     #[cfg(target_arch = "wasm32")]
     let retry = false;
     if !retry && (app.view3d.key == Some((key, true)) || (moving && app.view3d.key == Some((key, false)))) {
@@ -396,12 +396,38 @@ fn scene_inputs(app: &mut MaterialCraftApp, supersample: u32, resting: bool) -> 
         app.view3d.light = Some(Arc::new(Lighting::new(&view.environment)));
     }
 
-    let mut settings = Settings { supersample, ..Settings::for_view(&view) };
+    let settings = frame_settings(&view, supersample, resting);
+    let light = app.view3d.light.clone()?;
+    Some((FrameScene { scene, view, label: super::scene_label(app) }, light, settings))
+}
+
+pub(super) fn frame_settings(view: &View3d, supersample: u32, resting: bool) -> Settings {
+    let mut settings = Settings { supersample, ..Settings::for_view(view) };
     if !resting {
         settings.ao_rays = 0;
     }
-    let light = app.view3d.light.clone()?;
-    Some((FrameScene { scene, view, label: super::scene_label(app) }, light, settings))
+    settings
+}
+
+// Channel order matches the GPU viewport bindings. Displacement geometry
+// consumes its height map separately in update_relief.
+fn frame_maps(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> [(&'static str, bool); 8] {
+    use materialcraft_engine::geom::view::Shader;
+    let look = settings.look;
+    let surface = !settings.alpha_view && look.shader != Shader::MeshInfo;
+    let lit = surface && look.shader != Shader::Unlit;
+    let alpha = settings.alpha_view || (surface && settings.transparency);
+    let opacity = alpha && look.opacity_map && outputs.iter().any(|(usage, _)| *usage == "opacity");
+    [
+        ("baseColor", look.base_color_map && (surface || (alpha && !opacity))),
+        ("normal", look.normal_map && lit),
+        ("roughness", look.roughness_map && lit),
+        ("metallic", look.metalness_map && lit),
+        ("ambientOcclusion", look.ambient_occlusion_map && lit),
+        ("emissive", look.emission_map && surface),
+        ("opacity", opacity),
+        ("height", look.parallax),
+    ]
 }
 
 fn request_host(output: &NodeOutput, ctx: &egui::Context) -> bool {
@@ -418,7 +444,10 @@ fn request_host(output: &NodeOutput, ctx: &egui::Context) -> bool {
 /// The CPU renderer requests host copies without waiting for any GPU queue on the UI thread.
 fn inputs(app: &mut MaterialCraftApp, ctx: &egui::Context, supersample: u32, resting: bool) -> Option<(FrameScene, Arc<Lighting>, Maps, Settings)> {
     let (scene, light, settings) = scene_inputs(app, supersample, resting)?;
-    let outputs = app.session.material_outputs();
+    let mut outputs = app.session.material_outputs();
+    let channels = frame_maps(&settings, &outputs);
+    let relief = materialcraft_render::relief_of(&scene.view).is_some_and(|value| value.depth > 0.0);
+    outputs.retain(|(usage, _)| (*usage == "height" && relief) || channels.contains(&(*usage, true)));
     let mut ready = true;
     for (_, output) in &outputs {
         ready &= request_host(output, ctx);
@@ -457,21 +486,12 @@ fn start_gpu(
     }
 
     let outputs = app.session.material_outputs();
-    let usages = ["baseColor", "normal", "roughness", "metallic", "ambientOcclusion", "emissive", "opacity", "height"];
-    let look = settings.look;
-    // Tessellation applies height to geometry before shading. Only parallax needs the height texture here.
-    let enabled = [
-        look.base_color_map,
-        look.normal_map,
-        look.roughness_map,
-        look.metalness_map,
-        look.ambient_occlusion_map,
-        look.emission_map,
-        look.opacity_map,
-        look.parallax,
-    ];
-    let maps =
-        std::array::from_fn(|i| enabled[i].then(|| outputs.iter().find(|(usage, _)| *usage == usages[i]).map(|(_, output)| (*output).clone())).flatten());
+    let maps = frame_maps(&settings, &outputs).map(|(channel, enabled)| {
+        if !enabled {
+            return None;
+        }
+        outputs.iter().find(|(usage, _)| *usage == channel).map(|(_, output)| (*output).clone())
+    });
     let job = super::gpu::ViewportJob { key, content, full, area, pixels: [pixels.0, pixels.1], scene, light, settings, maps };
     app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.start(ctx, job))
 }
@@ -582,24 +602,34 @@ mod tests {
                 0
             }
         }
-        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
-        app.session.graph_mut().unwrap().size = [4; 2];
-        app.session.cook();
-        let ctx = egui::Context::default();
-        assert!(inputs(&mut app, &ctx, 1, true).is_some());
-        let target = app.session.material_outputs()[0].1;
-        let (node, port) = app
-            .session
-            .cooked
-            .nodes
-            .iter()
-            .find_map(|(id, result)| result.outputs.iter().position(|output| std::ptr::eq(output, target)).map(|port| (*id, port)))
-            .unwrap();
-        let image = Arc::new(MaterialImage::new([16; 2], Kind::Color, OutputFormat::F32, Arc::new(Lost), || None));
-        assert!(image.host().is_none());
-        Arc::make_mut(&mut app.session.cooked.nodes.get_mut(&node).unwrap().outputs)[port] = NodeOutput::Device(image);
-        assert!(inputs(&mut app, &ctx, 1, true).is_none());
-        assert!(app.view3d.map_error);
+        for height in [false, true] {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+            app.session.graph_mut().unwrap().size = [4; 2];
+            app.session.cook();
+            let ctx = egui::Context::default();
+            assert!(inputs(&mut app, &ctx, 1, true).is_some());
+            let outputs = app.session.material_outputs();
+            let target = if height { outputs.iter().find(|(usage, _)| *usage == "height").unwrap().1 } else { outputs[0].1 };
+            let (node, port) = app
+                .session
+                .cooked
+                .nodes
+                .iter()
+                .find_map(|(id, result)| result.outputs.iter().position(|output| std::ptr::eq(output, target)).map(|port| (*id, port)))
+                .unwrap();
+            let image = Arc::new(MaterialImage::new([16; 2], Kind::Color, OutputFormat::F32, Arc::new(Lost), || None));
+            assert!(image.host().is_none());
+            Arc::make_mut(&mut app.session.cooked.nodes.get_mut(&node).unwrap().outputs)[port] = NodeOutput::Device(image);
+            assert!(inputs(&mut app, &ctx, 1, true).is_none());
+            assert!(app.view3d.map_error);
+            if !height {
+                continue;
+            }
+            app.session.view3d.displacement = false;
+            app.session.view3d.wireframe = true;
+            assert!(inputs(&mut app, &ctx, 1, true).is_some());
+            assert!(!app.view3d.map_error);
+        }
     }
 
     #[test]

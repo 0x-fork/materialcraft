@@ -340,6 +340,40 @@ fn desktop_material_output_keeps_the_device_plane_when_headless_uses_the_same_ca
 }
 
 #[test]
+fn compact_instance_replays_with_and_without_editor_sampling() {
+    let mut parent = Graph::new("Material");
+    parent.size = [7; 2];
+    let instance = parent.add_node("graph_instance", [0.0; 2]);
+    parent.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text("Nested".into()));
+    let mut child = Graph::new("Nested");
+    child.size = parent.size;
+    let uniform = child.add_node("uniform", [0.0; 2]);
+    let output = child.add_node("output", [0.0; 2]);
+    child.connect(uniform, "output", output, "input").unwrap();
+    let mut package = Package::new("Material");
+    package.graphs.extend([parent, child]);
+
+    let executor = Arc::new(TestExecutor { pressure: AtomicBool::new(true), ..Default::default() });
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let sampling = crate::PreviewSampling::default();
+    let mut previous = None;
+    for history in [None, Some(&sampling), None] {
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(executor.as_ref());
+        options.keep_device_outputs = true;
+        options.previous_sampling = history;
+        let reference = cook(&package, 0, &options, &Mutex::new(Cache::new(0)));
+        let expected = reference.image(instance, 0).unwrap();
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, Default::default());
+        let cooked = cook(&package, 0, &options, &cache);
+        assert!(cooked.nodes[&instance].outputs[0].is_thumbnail());
+        assert_eq!(cooked.nodes[&instance].key, reference.nodes[&instance].key);
+        assert_eq!(cooked.image(instance, 0).unwrap(), expected);
+        previous = Some(cooked);
+    }
+}
+
+#[test]
 fn graph_instances_preserve_a_matching_device_input_and_its_cache_key() {
     let (mut parent, instance) = super::instancing("Material", "Nested");
     let source = parent.add_node("uniform", [0.0; 2]);
