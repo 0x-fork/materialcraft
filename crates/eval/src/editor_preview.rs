@@ -93,7 +93,11 @@ impl Options<'_> {
         }
         let index = materialcraft_core::GraphIndex::new(document);
         let mut readers = BTreeMap::<NodeId, BTreeSet<NodeId>>::new();
-        let budget = crate::preview_cache::Budget::new(executor.as_ref(), document.parent_size_px(), enabled);
+        let measured_before = previous.as_ref().is_some_and(|old| {
+            let same_executor = old.preview_source.as_ref().is_some_and(|source| Arc::ptr_eq(&source.executor, &executor));
+            !old.cancelled && same_executor && old.preview_cache.had_measurement()
+        });
+        let budget = crate::preview_cache::Budget::new(executor.as_ref(), document.parent_size_px(), enabled, measured_before);
         let mut candidates = BTreeMap::<NodeId, f64>::new();
         for edge in &document.connections {
             readers.entry(edge.from).or_default().insert(edge.to);

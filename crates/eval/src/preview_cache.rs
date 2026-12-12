@@ -17,6 +17,7 @@ pub struct PreviewCache {
     budget: u64,
     admission: Option<u64>,
     last_measured: Option<u64>,
+    had_measurement: bool,
     missing_samples: usize,
     bytes: u64,
     planes: BTreeMap<usize, Entry>,
@@ -27,6 +28,10 @@ impl PreviewCache {
     pub fn budget(&self) -> u64 {
         self.budget
     }
+    pub(crate) fn had_measurement(&self) -> bool {
+        self.had_measurement
+    }
+
     /// Number of retirement decisions made without a current adapter reading
     pub fn missing_samples(&self) -> usize {
         self.missing_samples
@@ -95,7 +100,9 @@ impl PreviewCache {
 
     fn refresh(&mut self, editor: &EditorPreview) {
         let executor = editor.source.executor.as_ref();
+        self.had_measurement |= editor.budget.had_measurement;
         let admission = if let Some(measured) = editor.budget.measured(executor) {
+            self.had_measurement = true;
             self.last_measured = Some(measured);
             self.budget = measured;
             measured
@@ -105,7 +112,7 @@ impl PreviewCache {
             self.missing_samples += 1;
             let previous = editor.previous_cache().map_or(0, |cache| cache.bytes.min(cache.budget));
             let limit = self.last_measured.or(editor.budget.initial).unwrap_or(editor.budget.ceiling);
-            let fallback = if self.last_measured.is_some() { 0 } else { editor.budget.fallback };
+            let fallback = if self.had_measurement { 0 } else { editor.budget.fallback };
             self.budget = self.bytes.max(previous).max(fallback).min(limit);
             fallback.min(limit)
         };
@@ -180,6 +187,7 @@ impl Cooked {
         }
         let Some((total, free)) = source.executor.preview_memory() else { return };
         let Some(size) = self.parent_size else { return };
+        self.preview_cache.had_measurement = true;
         let budget = allowance(total, free, size);
         if budget < self.preview_cache.budget || self.preview_cache.bytes > self.preview_cache.budget {
             let budget = budget.min(self.preview_cache.budget);

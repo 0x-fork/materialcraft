@@ -20,13 +20,14 @@ pub(super) fn allowance(total: u64, free: u64, size: [u32; 2]) -> u64 {
 #[derive(Clone)]
 pub(crate) struct Budget {
     pub(super) initial: Option<u64>,
+    pub(super) had_measurement: bool,
     pub(super) fallback: u64,
     pub(super) ceiling: u64,
     size: [u32; 2],
 }
 
 impl Budget {
-    pub fn new(executor: &dyn BlurExecutor, size: [u32; 2], enabled: bool) -> Self {
+    pub fn new(executor: &dyn BlurExecutor, size: [u32; 2], enabled: bool, measured_before: bool) -> Self {
         let ceiling = if enabled {
             std::env::var("MATERIALCRAFT_GPU_CACHE_MIB").ok().and_then(|v| v.parse::<u64>().ok()).map_or(u64::MAX, |mib| mib.saturating_mul(MIB))
         } else {
@@ -36,7 +37,8 @@ impl Budget {
 
         // Without any measurement assume a small adapter and reserve 1 GiB for other users
         // If a valid measurement later expires, suspend growth until the next sample
-        let fallback = if initial.is_none() {
+        let had_measurement = measured_before || initial.is_some();
+        let fallback = if !had_measurement {
             const ASSUMED_TOTAL: u64 = 4 * GIB;
             const UNKNOWN_MEMORY_LIMIT: u64 = 128 * MIB;
             let reserved = executor.preview_reserved_bytes().unwrap_or(GIB);
@@ -45,7 +47,7 @@ impl Budget {
             0
         };
         executor.set_preview_storage_limit(initial.unwrap_or(fallback) / 8);
-        Self { initial, fallback, ceiling, size }
+        Self { initial, had_measurement, fallback, ceiling, size }
     }
 
     pub(super) fn measured(&self, executor: &dyn BlurExecutor) -> Option<u64> {

@@ -445,7 +445,7 @@ fn missing_memory_samples_preserve_reused_planes_without_funding_replacements() 
 
     let mut package = Package::new("Preview");
     package.graphs.push(graph);
-    let executor = Arc::new(TestExecutor { reserved: Some(3 << 30), ..Default::default() });
+    let executor = Arc::new(TestExecutor { reserved: Some(1 << 30), ..Default::default() });
     let cache = Arc::new(Mutex::new(Cache::default()));
     let preview = |package: &Package, previous| {
         let mut options = Options::new(&|_| None);
@@ -464,6 +464,7 @@ fn missing_memory_samples_preserve_reused_planes_without_funding_replacements() 
         package.graphs[0].node_mut(filter).unwrap().params.insert("filtering".into(), Value::Enum(mode));
         result = preview(&package, Some(result));
         assert!(result.nodes[&input].cached);
+        assert_eq!(result.preview_cache.admission(), 0, "a missing reading cannot fund replacements after a measured cook");
         assert!(!result.nodes[&input].outputs[0].is_thumbnail());
         assert!(result.nodes[&filter].outputs[0].is_thumbnail());
         assert!(!result.nodes[&right].outputs[0].is_thumbnail());
