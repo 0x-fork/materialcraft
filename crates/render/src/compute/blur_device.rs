@@ -68,6 +68,7 @@ pub(super) struct BlurDevice {
     pub(super) material_histogram: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     last: Option<(ImageBacking, wgpu::Buffer)>,
     warp_inputs: Vec<(ImageBacking, wgpu::Buffer)>,
+    pub(super) scratch: super::scratch_planes::ScratchPlanes,
     queued_bytes: u64,
 }
 
@@ -174,6 +175,7 @@ impl BlurDevice {
             material_histogram: Default::default(),
             last: None,
             warp_inputs: Vec::new(),
+            scratch: Default::default(),
             queued_bytes: 0,
         })
     }
@@ -209,6 +211,25 @@ impl BlurDevice {
             if self.warp_inputs.iter().all(|(owner, _)| !owner.matches(image)) {
                 self.warp_inputs.push((image.backing(), buffer));
             }
+        }
+    }
+
+    pub(super) fn trim_storage(&mut self, mut available: u64) {
+        self.release_expired_inputs();
+        let mut keep = |buffer: &wgpu::Buffer| {
+            let Some(left) = available.checked_sub(buffer.size()) else { return false };
+            available = left;
+            true
+        };
+        if self.last.as_ref().is_some_and(|(_, buffer)| !keep(buffer)) {
+            self.last = None;
+        }
+        self.warp_inputs.retain(|(_, buffer)| keep(buffer));
+        if let Some(material) = &mut self.material_device {
+            material.trim_uploads(available);
+        }
+        if available == 0 {
+            self.scratch = Default::default();
         }
     }
 
@@ -318,8 +339,9 @@ impl BlurDevice {
         // Bindings start at offset zero, and the scratch binding is never empty
         let bound = self.bound_base;
         let level_zero = if bound { bytes } else { 0 };
-        let pyramid = buffer("Blur pyramid", (pyramid_bytes - level_zero).max(4).next_multiple_of(4), Usage::STORAGE | Usage::COPY_DST);
-        let plane = |label| buffer(label, bytes, Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST);
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let pyramid = scratch.take(device, "Blur pyramid", (pyramid_bytes - level_zero).max(4).next_multiple_of(4));
+        let mut plane = |label| scratch.take(device, label, bytes);
         let mut output = plane("Blur output");
         let timestamps_fit = bytes + 2 * wgpu::QUERY_SIZE as u64 <= limits.max_buffer_size;
         let uv_slope = match source {
@@ -468,7 +490,7 @@ impl BlurDevice {
             }
         }
 
-        let output = if let Some(slope) = uv_slope {
+        let (output, spare) = if let Some(slope) = uv_slope {
             // A level zero plane this job filled itself is no longer read, so the final shear writes into it
             let final_plane = if base_owned { base } else { buffer("Directional blur output", bytes, Usage::STORAGE | Usage::COPY_SRC) };
             Self::encode_shear(
@@ -485,9 +507,9 @@ impl BlurDevice {
                 false,
             )?;
             dispatches += 1;
-            final_plane
+            (final_plane, Some(output))
         } else {
-            output
+            (output, base_owned.then_some(base))
         };
         if let Some(readback) = &readback {
             encoder.copy_buffer_to_buffer(&output, 0, readback, 0, bytes);
@@ -502,6 +524,11 @@ impl BlurDevice {
         }
         let submitted = Instant::now();
         let index = self.submit_plane(encoder, bytes + pyramid_bytes, cancelled)?;
+        if let Some(spare) = spare {
+            self.scratch.recycle(spare);
+        }
+        self.scratch.recycle(pyramid);
+
         Some(BlurSubmission {
             index,
             readback,

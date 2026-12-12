@@ -105,11 +105,12 @@ impl BlurDevice {
         let queries = (timestamps_fit && device.features().contains(wgpu::Features::TIMESTAMP_QUERY))
             .then(|| device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("Filter timestamps"), ty: wgpu::QueryType::Timestamp, count: 2 }));
         let mut encoder = device.create_command_encoder(&Default::default());
+        let mut scratch = std::mem::take(&mut self.scratch);
         for _ in 0..plan.working_planes() {
             if cancelled() {
                 return None;
             }
-            buffers.push(Some(buffer("Grayscale filter plane", plane_bytes, Usage::STORAGE | Usage::COPY_SRC)));
+            buffers.push(Some(scratch.take(device, "Grayscale filter plane", plane_bytes)));
         }
         for (index, pass) in plan.passes().iter().enumerate() {
             if cancelled() {
@@ -168,7 +169,7 @@ impl BlurDevice {
                 pass.dispatch_workgroups(grid.width().div_ceil(WORKGROUP_SIDE), grid.height().div_ceil(WORKGROUP_SIDE), 1);
             }
         }
-        let output = buffers.get(plan.output())?.as_ref()?.clone();
+        let output = buffers.get_mut(plan.output())?.take()?;
         let timestamp_bytes = if queries.is_some() { 2 * wgpu::QUERY_SIZE as u64 } else { 0 };
         let readback = buffer("Grayscale filter readback", plane_bytes + timestamp_bytes, Usage::MAP_READ | Usage::COPY_DST);
         encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, plane_bytes);
@@ -196,6 +197,10 @@ impl BlurDevice {
             output,
         };
         let result = self.finish(job, start, [grid.width(), grid.height()], grid.kind(), cancelled)?;
+        for plane in buffers.drain(inputs.len()..).flatten() {
+            self.scratch.recycle(plane);
+        }
+
         if let [first, second] = inputs
             && let (Some(a), Some(b)) = (buffers[0].take(), buffers[1].take())
         {

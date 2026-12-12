@@ -17,7 +17,7 @@ pub struct PreviewSource {
     graph: usize,
     environment: EvaluationEnvironment,
     decoder: Arc<Decoder>,
-    executor: Arc<dyn BlurExecutor>,
+    pub(crate) executor: Arc<dyn BlurExecutor>,
     cache: Weak<Mutex<Cache>>,
     generation: u64,
     sampling: Option<Arc<PreviewSampling>>,
@@ -34,7 +34,8 @@ pub(crate) struct EditorPreview {
     previous: Option<Cooked>,
     reuse: BTreeSet<NodeId>,
     pub pinned: BTreeSet<NodeId>,
-    pub candidates: BTreeSet<NodeId>,
+    pub candidates: BTreeMap<NodeId, f64>,
+    pub budget: crate::preview_cache::Budget,
 }
 
 impl Options<'_> {
@@ -76,22 +77,29 @@ impl Options<'_> {
         }
         let index = materialcraft_core::GraphIndex::new(document);
         let mut readers = BTreeMap::<NodeId, BTreeSet<NodeId>>::new();
-        let mut candidates = BTreeSet::new();
+        let budget = crate::preview_cache::Budget::new(executor.as_ref(), document.parent_size_px(), enabled);
+        let mut candidates = BTreeMap::<NodeId, f64>::new();
         for edge in &document.connections {
             readers.entry(edge.from).or_default().insert(edge.to);
         }
+        let mut active = BTreeSet::new();
         for node in &document.nodes {
             let id = node.id;
             let fanout = readers.get(&id).map_or(0, BTreeSet::len);
             if node.def == "output" {
                 pinned.insert(id);
-            } else if enabled && (fanout >= 2 || matches!(node.def.as_str(), "graph_instance" | "input_color" | "input_grayscale" | "bitmap")) {
-                candidates.insert(id);
+            } else if fanout >= 2 || matches!(node.def.as_str(), "graph_instance" | "input_color" | "input_grayscale" | "bitmap") {
+                // A branch with many readers remains useful across local edits.
+                candidates.insert(id, 1.0 + (fanout as f64).ln_1p());
             }
-            // Repeated slider edits need the same inputs even on a single-use chain.
-            if enabled && (pinned.contains(&id) || (!clean.contains(&id) && index.incoming(id).iter().all(|e| clean.contains(&e.from)))) {
-                candidates.extend(index.incoming(id).iter().map(|e| e.from));
+            let incoming = index.incoming(id);
+            if pinned.contains(&id) || (!clean.contains(&id) && incoming.iter().all(|e| clean.contains(&e.from))) {
+                active.extend(incoming.iter().map(|e| e.from));
             }
+        }
+        // Give the current slider's inputs a head start, but never pin them.
+        for id in active {
+            *candidates.entry(id).or_insert(1.0) *= 8.0;
         }
         // Walk back from edits and newly selected ports, stopping at an unchanged
         // full image. Clean thumbnail-only branches need no execution until requested.
@@ -117,7 +125,7 @@ impl Options<'_> {
             generation,
             sampling: previous.as_ref().and_then(|p| p.preview_sampling.clone()),
         });
-        self.editor = Some(Arc::new(EditorPreview { source, previous, reuse, pinned, candidates }));
+        self.editor = Some(Arc::new(EditorPreview { source, previous, reuse, pinned, candidates, budget }));
     }
 }
 
@@ -145,18 +153,18 @@ impl EditorPreview {
         result.ms = 0.0;
         Some(result)
     }
+}
 
-    pub fn retire(&self, id: NodeId, result: &mut NodeResult) -> bool {
-        if self.pinned.contains(&id) || self.candidates.contains(&id) || result.error.is_some() {
-            return false;
-        }
-        let [NodeOutput::Device(image)] = result.outputs.as_slice() else { return false };
-        if result.outputs[0].is_thumbnail() || image.plane.bytes() <= u64::from(NODE_FACE_SIDE).pow(2) * 4 {
+impl PreviewSource {
+    pub(crate) fn compact(self: &Arc<Self>, id: NodeId, port: usize, result: &mut NodeResult) -> bool {
+        let Some(output @ NodeOutput::Device(image)) = result.outputs.get(port) else { return false };
+        if output.is_thumbnail() || image.plane.bytes() <= u64::from(NODE_FACE_SIDE).pow(2) * 4 {
             return false;
         }
         let Some(icon) = image.plane.compact_thumbnail(NODE_FACE_SIDE) else { return false };
-        let picture = NodePicture { icon, source: self.source.clone(), id, key: result.key, mean: Arc::default() };
-        result.outputs = Arc::new(vec![NodeOutput::Device(picture.image(image))]);
+        let picture = NodePicture { icon, source: self.clone(), id, port, key: result.key, mean: Arc::default() };
+        let replacement = NodeOutput::Device(picture.image(image));
+        Arc::make_mut(&mut result.outputs)[port] = replacement;
         true
     }
 }
@@ -166,6 +174,7 @@ struct NodePicture {
     icon: Arc<dyn MaterialPlane>,
     source: Arc<PreviewSource>,
     id: NodeId,
+    port: usize,
     key: u64,
     mean: Arc<OnceLock<[f32; 4]>>,
 }
@@ -192,7 +201,7 @@ impl MaterialPlane for NodePicture {
         if node.key != self.key {
             return None;
         }
-        result.image(self.id, 0).cloned()
+        result.image(self.id, self.port).cloned()
     }
 }
 

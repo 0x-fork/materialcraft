@@ -10,6 +10,8 @@ mod fx_map_pipelines;
 mod fx_map_traversal_device;
 pub(crate) mod material_device;
 mod pixel_device;
+mod preview_memory;
+mod scratch_planes;
 mod warp_device;
 mod window_buffer;
 
@@ -28,7 +30,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-// A packed host allocation still uses four bytes per channel on this compute device
+// Blur, warp and the FX-Map atlas read float channels even from packed host allocations
 fn plane_bytes(image: &Image) -> usize {
     image.width() as usize * image.height() as usize * image.kind().channels() * size_of::<f32>()
 }
@@ -93,10 +95,32 @@ struct NativeFilters {
     device: Arc<Mutex<FilterDeviceState>>,
     pool: Option<&'static filter_device_state::DevicePool>,
     functions: Mutex<FunctionDevice>,
+    memory: Arc<Mutex<preview_memory::PreviewMemory>>,
+    // Zero leaves non-editor executors alone. Other values encode limit + 1.
+    storage_limit: std::sync::atomic::AtomicUsize,
     gpu: Option<FilterGpu>,
 }
 
 impl BlurExecutor for NativeFilters {
+    fn preview_memory(&self) -> Option<(u64, u64)> {
+        let gpu = self.gpu.as_ref()?;
+        preview_memory::PreviewMemory::sample(&self.memory, &gpu.info)
+    }
+
+    fn set_preview_storage_limit(&self, bytes: u64) {
+        let limit = bytes.min(4 * MAX_PLANE_BYTES as u64);
+        self.storage_limit.store(limit as usize + 1, Ordering::Relaxed);
+        if let Ok(mut slot) = self.device.try_lock()
+            && let FilterDeviceState::Ready(device) = &mut *slot
+        {
+            device.trim_storage(limit);
+        }
+    }
+
+    fn preview_reserved_bytes(&self) -> Option<u64> {
+        Some(self.gpu.as_ref()?.device.generate_allocator_report()?.total_reserved_bytes)
+    }
+
     fn execute(&self, image: &Image, passes: &[BlurAxis], format: OutputFormat, cancel: Option<&AtomicBool>) -> Option<(Image, BlurExecution)> {
         let maximum = maximum_level(format)?;
         let (w, h) = (image.width(), image.height());
@@ -233,10 +257,11 @@ impl BlurExecutor for NativeFilters {
     }
 }
 
-// All filter tables, image samples and uniforms are whole 32-bit words
+// Packed grayscale inputs may end in a partial storage word
 fn initialized_buffer(device: &wgpu::Device, label: &str, usage: wgpu::BufferUsages, bytes: &[u8]) -> Option<wgpu::Buffer> {
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes.len() as u64, usage, mapped_at_creation: true });
-    buffer.slice(..).get_mapped_range_mut().ok()?.copy_from_slice(bytes);
+    let size = (bytes.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: true });
+    buffer.slice(..).get_mapped_range_mut().ok()?.slice(..bytes.len()).copy_from_slice(bytes);
     buffer.unmap();
     Some(buffer)
 }
@@ -251,7 +276,11 @@ fn maximum_level(format: OutputFormat) -> Option<u32> {
 
 impl NativeFilters {
     fn new(force: bool, gpu: Option<FilterGpu>) -> Self {
-        Self { force, gpu, ..Default::default() }
+        let filters = Self { force, gpu, ..Default::default() };
+        if force {
+            let _ = filters.preview_memory();
+        }
+        filters
     }
 
     fn run<T>(
@@ -303,6 +332,9 @@ impl NativeFilters {
         }
         let (device, setup_ms) = slot.acquire(self.force, warp, self.gpu.as_ref())?;
         let mut result = submit(device, &cancelled);
+        if let Some(limit) = self.storage_limit.load(Ordering::Relaxed).checked_sub(1) {
+            device.trim_storage(limit as u64);
+        }
         if let Some(fault) = device.opened.health.fault() {
             log::warn!("Material filter compute failed: {fault}");
             // A new device gets fresh pipelines and no images from the lost device

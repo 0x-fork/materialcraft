@@ -24,9 +24,9 @@ fn shuffle_pixel(i: u32) -> vec4<f32> {
     var result: vec4<f32>;
     for (var channel = 0u; channel < 4u; channel++) {
         let selector = settings.parameters[channel];
-        if selector < 4u && settings.inputs.x == 1u {
+        if selector < 4u && (settings.inputs.x == 1u || settings.inputs.x >= 5u) {
             result[channel] = left.x;
-        } else if selector >= 4u && settings.inputs.y == 1u {
+        } else if selector >= 4u && (settings.inputs.y == 1u || settings.inputs.y >= 5u) {
             result[channel] = right.x;
         } else if (selector & 4u) == 0u {
             result[channel] = left[selector & 3u];
@@ -57,9 +57,9 @@ fn sharpen_pixel(pos: vec2<u32>, i: u32) -> vec4<f32> {
 fn emboss_pixel(pos: vec2<u32>, i: u32) -> vec4<f32> {
     let repeat = (vec2<u32>(settings.parameters.w) & vec2<u32>(1u, 2u)) != vec2<u32>(0u);
     let previous = select(pos - 1u, select(vec2<u32>(0u), settings.size.xy - 1u, repeat), pos == vec2<u32>(0u));
-    let center = bitcast<f32>(b[i]);
-    let dx = center - bitcast<f32>(b[pos.y * settings.size.x + previous.x]);
-    let dy = center - bitcast<f32>(b[previous.y * settings.size.x + pos.x]);
+    let center = second_gray(i);
+    let dx = center - second_gray(pos.y * settings.size.x + previous.x);
+    let dy = center - second_gray(previous.y * settings.size.x + pos.x);
     let direction = bitcast<vec2<f32>>(settings.inputs.zw);
     let light = fma(direction.y, dy, direction.x * dx);
     let weights = bitcast<vec3<f32>>(select(settings.parameters.xyz, settings.operation.yzw, light >= 0.0));
@@ -148,7 +148,7 @@ fn nearest_warp_coordinate(uv: f32, extent: u32, tile: bool) -> u32 {
 }
 
 fn gradient_level(i: u32) -> u32 {
-    let v = bitcast<f32>(b[i]) * 65535.0;
+    let v = second_gray(i) * 65535.0;
     return u32(v) + u32(v - trunc(v) >= 0.5);
 }
 
@@ -169,12 +169,12 @@ fn material_warp_pixel(pos: vec2<u32>, i: u32) -> vec4<f32> {
     let gradient_size = settings.inputs.zw;
     var amount: vec2<f32>;
     if all(gradient_size == size) {
-        let center = bitcast<f32>(b[i]);
+        let center = second_gray(i);
         amount = vec2<f32>(center);
         if settings.operation.z == 0u {
             let left = address(i32(pos.x) - 1, size.x, repeat.x);
             let above = address(i32(pos.y) - 1, size.y, repeat.y);
-            amount = vec2<f32>(center - bitcast<f32>(b[pos.y * size.x + left]), center - bitcast<f32>(b[above * size.x + pos.x]));
+            amount = vec2<f32>(center - second_gray(pos.y * size.x + left), center - second_gray(above * size.x + pos.x));
         }
     } else {
         // A slope spans a texel of the original gradient, even on a coarser output grid.

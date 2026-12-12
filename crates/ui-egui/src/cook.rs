@@ -64,6 +64,8 @@ pub struct Cooker {
     /// Stops the running cook between nodes once its result is stale
     #[cfg(not(target_arch = "wasm32"))]
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_pressure_check: Option<std::time::Instant>,
     /// When the running cook started (app seconds)
     pub started: Option<f64>,
     /// `Session::cook_epoch` when the running cook started
@@ -266,6 +268,18 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         }
     }
 
+    // Also react to memory used by another application between edits.
+    // Only check on existing UI frames. Do not wake an idle editor to poll.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !app.cooker.running()
+        && !app.session.dirty
+        && !app.session.cooked.preview_cache.is_empty()
+        && app.cooker.last_pressure_check.is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(2))
+    {
+        app.cooker.last_pressure_check = Some(std::time::Instant::now());
+        app.session.cooked.trim_preview_cache();
+    }
+
     // A card can outlive its full image. Rebuild newly pinned ports on the
     // normal revision-checked worker, never on the window thread.
     if !app.session.dirty
@@ -315,6 +329,9 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     }
     let previous_ms = s.cooked.node_times();
     let selective = keep_device_outputs && blur_executor.as_ref().is_some_and(|executor| !executor.retain_host_fallback());
+    if selective {
+        s.cooked.trim_preview_cache();
+    }
     let previous = (selective && s.cooked.preview_source.is_some()).then(|| s.cooked.clone());
     let mut pinned: std::collections::BTreeSet<_> = s.selection.iter().copied().chain(focus).collect();
     pinned.extend(s.material_preview.channels.values().filter(|source| source.graph == gi).map(|source| source.node));

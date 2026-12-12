@@ -33,6 +33,8 @@ mod options;
 mod weak_outputs;
 use materialcraft_nodes::output_precision;
 mod editor_preview;
+mod preview_cache;
+pub use preview_cache::PreviewCache;
 mod parameter;
 mod parameter_function;
 mod port;

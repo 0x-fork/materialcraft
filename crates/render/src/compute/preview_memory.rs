@@ -1,0 +1,172 @@
+//! On-demand VRAM readings for the presentation adapter. Never wait for a driver query on the UI thread.
+use std::{
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const NVIDIA: u32 = 0x10de;
+const AMD: u32 = 0x1002;
+const REFRESH: Duration = Duration::from_secs(1);
+// Expire stale readings even when the driver takes longer to respond
+const MAX_AGE: Duration = Duration::from_secs(5);
+const QUERY_TIMEOUT: Duration = Duration::from_secs(3);
+type Memory = (u64, u64);
+
+#[derive(Default)]
+pub(super) struct PreviewMemory {
+    requested: Option<Instant>,
+    running: bool,
+    reading: Option<(Instant, Memory)>,
+}
+
+impl PreviewMemory {
+    pub(super) fn sample(shared: &Arc<Mutex<Self>>, info: &wgpu::AdapterInfo) -> Option<Memory> {
+        let (vendor, device) = (info.vendor, info.device);
+        match vendor {
+            NVIDIA if cfg!(any(windows, target_os = "linux")) => {}
+            AMD if cfg!(target_os = "linux") => {}
+            _ => return None,
+        }
+
+        let mut state = shared.try_lock().ok()?;
+        let now = Instant::now();
+        if !state.running && state.requested.is_none_or(|last| now.duration_since(last) >= REFRESH) {
+            state.requested = Some(now);
+            let shared = Arc::clone(shared);
+            state.running = std::thread::Builder::new()
+                .name("preview-memory".into())
+                .spawn(move || {
+                    let result = match vendor {
+                        NVIDIA => nvidia_memory(device),
+                        #[cfg(target_os = "linux")]
+                        AMD => amd_memory(device),
+                        _ => None,
+                    };
+                    if let Ok(mut state) = shared.lock() {
+                        state.reading = result.map(|reading| (Instant::now(), reading));
+                        state.running = false;
+                    }
+                })
+                .is_ok();
+        }
+
+        let (started, reading) = state.reading?;
+        (now.duration_since(started) < MAX_AGE).then_some(reading)
+    }
+}
+
+fn nvidia_memory(device: u32) -> Option<Memory> {
+    #[cfg(windows)]
+    let mut command = Command::new(r"C:\Windows\System32\nvidia-smi.exe");
+    #[cfg(not(windows))]
+    let mut command = Command::new("/usr/bin/nvidia-smi");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = command
+        .args(["--query-gpu=pci.device_id,memory.total,memory.free", "--format=csv,noheader,nounits"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if started.elapsed() < QUERY_TIMEOUT => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+
+    let output = child.wait_with_output().ok()?;
+    parse_nvidia(std::str::from_utf8(&output.stdout).ok()?, device)
+}
+
+// wgpu exposes the PCI model but may not distinguish identical cards
+fn include(reading: Option<Memory>, total: u64, free: u64) -> Option<Memory> {
+    if total == 0 || free > total {
+        return None;
+    }
+
+    let (other_total, other_free) = reading.unwrap_or((total, free));
+    Some((total.min(other_total), free.min(other_free)))
+}
+
+fn parse_nvidia(csv: &str, device: u32) -> Option<Memory> {
+    const MIB: u64 = 1 << 20;
+    let mut reading = None;
+    for row in csv.lines() {
+        let mut fields = row.split(',').map(str::trim);
+        let id = fields.next()?;
+        let pci = u32::from_str_radix(id.strip_prefix("0x").unwrap_or(id), 16).ok()?;
+        if pci >> 16 != device || pci & 0xffff != NVIDIA {
+            continue;
+        }
+
+        let total = fields.next()?.parse::<u64>().ok()?.checked_mul(MIB)?;
+        let free = fields.next()?.parse::<u64>().ok()?.checked_mul(MIB)?;
+        reading = Some(include(reading, total, free)?);
+    }
+    reading
+}
+
+#[cfg(target_os = "linux")]
+fn amd_memory(device: u32) -> Option<Memory> {
+    use std::fs;
+
+    let mut reading = None;
+    for entry in fs::read_dir("/sys/class/drm").ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        if !name.to_str()?.strip_prefix("card").is_some_and(|index| index.parse::<u32>().is_ok()) {
+            continue;
+        }
+
+        let path = entry.path().join("device");
+        let pci = |key| {
+            let value = fs::read_to_string(path.join(key)).ok()?;
+            u32::from_str_radix(value.trim().strip_prefix("0x")?, 16).ok()
+        };
+        if pci("vendor") != Some(AMD) || pci("device") != Some(device) {
+            continue;
+        }
+
+        let bytes = |key| fs::read_to_string(path.join(key)).ok()?.trim().parse::<u64>().ok();
+        let total = bytes("mem_info_vram_total")?;
+        let used = bytes("mem_info_vram_used")?;
+        reading = Some(include(reading, total, total.checked_sub(used)?)?);
+    }
+    reading
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matching_cards_bound_free_memory_in_bytes() {
+        let rows = "0x123410DE, 1024, 1\r\n0x2B8510DE, 32768, 4400\r\n0x2B8510DE, 32768, 22000\r\n";
+
+        assert_eq!(parse_nvidia(rows, 0x2b85), Some((32768 << 20, 4400 << 20)));
+        assert_eq!(parse_nvidia(rows, 0x9876), None);
+    }
+
+    #[test]
+    fn invalid_readings_cannot_grant_a_larger_budget() {
+        for bad in ["0, 0", "512, 513", "512, N/A", "18446744073709551615, 5"] {
+            let rows = format!("0x2B8510DE, 512, 400\n0x2B8510DE, {bad}");
+            assert_eq!(parse_nvidia(&rows, 0x2b85), None);
+        }
+    }
+}

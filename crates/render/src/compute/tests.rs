@@ -738,6 +738,35 @@ fn resident_blur_reads_its_shared_input_in_place_and_matches_the_cpu() {
 
 #[test]
 #[ignore = "requires an admitted compute adapter"]
+fn packed_material_uploads_preserve_channels_and_reuse_native_storage() {
+    let executor = NativeFilters::new(true, None);
+    let limits = craft_texture::Limits::default();
+    let pass = MaterialPass::Shuffle { selectors: [0, 1, 2, 3] };
+
+    for kind in [Kind::Gray, Kind::Color] {
+        let width = 256;
+        let height = 256 / kind.channels() as u32;
+        for image in [
+            Image::from_unorm8(width, height, kind, (0..=u16::MAX).map(|i| i as u8).collect(), &limits).unwrap(),
+            Image::from_unorm16(width, height, kind, (0..=u16::MAX).collect(), &limits).unwrap(),
+        ] {
+            let inputs = [Some(MaterialInput::Host(&image))];
+            let run = || executor.material_pass(&pass, &inputs, [width, height], kind, OutputFormat::U16, None).unwrap();
+            let (first, cold) = run();
+            let (second, warm) = run();
+
+            assert!(cold.input_upload_bytes < plane_bytes(&image) as u64);
+            assert_eq!(warm.input_upload_bytes, 0);
+            assert_eq!(warm.reused_input_bytes, cold.input_upload_bytes);
+            assert_eq!(first.download().unwrap(), image);
+            assert_eq!(second.download().unwrap(), image);
+            assert!(image.pixel_allocation().2, "upload should leave packed host storage intact");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
 fn pixel_filters_keep_normalized_color_and_grayscale_on_device() {
     use materialcraft_core::Value;
 

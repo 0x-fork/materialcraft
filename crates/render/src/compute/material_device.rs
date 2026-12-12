@@ -1,6 +1,6 @@
 use super::blur_device::{BlurDevice, WORKGROUP_SIDE};
 use craft_gpu_device::DeviceHealth;
-use craft_texture::{Image, ImageBacking, Kind, Limits};
+use craft_texture::{Image, ImageBacking, Kind, Limits, StoredSamples};
 use materialcraft_nodes::{
     atomic::{BlurExecution, MaterialInput, MaterialPass, MaterialPlane},
     function::GpuFunctionBinding,
@@ -18,6 +18,19 @@ use wgpu::{BufferUsages as Usage, util::DeviceExt};
 const GRAY_FLOAT: u32 = 1;
 const RGBA_FLOAT: u32 = 2;
 const RGBA_WORDS: u32 = 3;
+const RGBA_BYTES: u32 = 4;
+const GRAY_WORDS: u32 = 5;
+const GRAY_BYTES: u32 = 6;
+
+// Each storage word carries four bytes or two short codes in sample order
+fn material_samples(image: &Image) -> (u32, &[u8]) {
+    let gray = image.is_gray();
+    match image.stored_samples() {
+        StoredSamples::U8(codes) => (if gray { GRAY_BYTES } else { RGBA_BYTES }, codes),
+        StoredSamples::U16(codes) => (if gray { GRAY_WORDS } else { RGBA_WORDS }, bytemuck::cast_slice(codes)),
+        _ => (if gray { GRAY_FLOAT } else { RGBA_FLOAT }, bytemuck::cast_slice(image.data())),
+    }
+}
 
 pub(super) struct MaterialDevice {
     pipeline: wgpu::ComputePipeline,
@@ -364,6 +377,13 @@ pub(super) fn map_readback<T>(
 }
 
 impl MaterialDevice {
+    pub(super) fn trim_uploads(&mut self, limit: u64) {
+        let mut bytes = self.uploads.iter().map(|(_, buffer)| buffer.size()).sum::<u64>();
+        while bytes > limit {
+            bytes -= self.uploads.remove(0).1.size();
+        }
+    }
+
     fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Material blend, gradient and normal"),
@@ -407,26 +427,30 @@ impl MaterialDevice {
             }
             MaterialInput::Host(host) => host,
         };
-        let encoding = if host.is_gray() { GRAY_FLOAT } else { RGBA_FLOAT };
-        let live = previous.or_else(|| self.uploads.iter().rev().find(|(backing, _)| backing.matches(host)).map(|(_, buffer)| buffer.clone()));
-        if let Some(live) = live {
+        // Legacy blur and warp slots always contain floats, even for packed host images
+        if let Some(live) = previous {
             *reused += live.size();
-            return Some((encoding, live));
+            return Some((if host.is_gray() { GRAY_FLOAT } else { RGBA_FLOAT }, live));
+        }
+
+        let (encoding, samples) = material_samples(host);
+        if let Some((_, live)) = self.uploads.iter().rev().find(|(backing, _)| backing.matches(host)) {
+            *reused += live.size();
+            return Some((encoding, live.clone()));
         }
 
         let limit = device.limits().max_buffer_size.min(device.limits().max_storage_buffer_binding_size);
-        let bytes = super::plane_bytes(host) as u64;
+        // Include the final storage word in the device limit and upload budget
+        let bytes = (samples.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
         if bytes > limit || !host.integer_sampling() || !host.is_portable_unorm() {
             return None;
         }
-        let buffer = super::upload_plane(device, "Material input", host)?;
+        let buffer = super::initialized_buffer(device, "Material input", Usage::STORAGE, samples)?;
         *uploaded += bytes;
         // Reuse recent host boundaries without growing the device working set with the document.
         const CACHE_BYTES: u64 = 4 * super::MAX_PLANE_BYTES as u64;
         if bytes <= CACHE_BYTES {
-            while self.uploads.iter().map(|(_, buffer)| buffer.size()).sum::<u64>() + bytes > CACHE_BYTES {
-                self.uploads.remove(0);
-            }
+            self.trim_uploads(CACHE_BYTES - bytes);
             self.uploads.push((host.backing(), buffer.clone()));
         }
         Some((encoding, buffer))

@@ -5,11 +5,18 @@ use materialcraft_nodes::atomic::{BlurAxis, BlurExecution, BlurExecutor, Materia
 use std::any::Any;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
+#[derive(Default)]
 struct TestExecutor {
     functions: bool,
+    pressure: AtomicBool,
 }
 
 impl BlurExecutor for TestExecutor {
+    fn preview_memory(&self) -> Option<(u64, u64)> {
+        let free = if self.pressure.load(std::sync::atomic::Ordering::Relaxed) { 0 } else { 3 << 30 };
+        Some((4 << 30, free))
+    }
+
     fn retain_host_fallback(&self) -> bool {
         false
     }
@@ -148,6 +155,35 @@ impl MaterialPlane for TestPlane {
 }
 
 #[test]
+fn memory_pressure_evicts_shared_images_and_keeps_the_selected_output() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [8; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    let first = graph.add_node("transformation", [0.0; 2]);
+    let second = graph.add_node("transformation", [0.0; 2]);
+    for target in [first, second] {
+        graph.connect(source, "output", target, "input").unwrap();
+    }
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let executor = Arc::new(TestExecutor::default());
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let mut options = Options::new(&|_| None);
+    options.blur_executor = Some(executor.as_ref());
+    options.keep_device_outputs = true;
+    options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, None, [first].into());
+    let mut result = cook(&package, 0, &options, &cache);
+    assert!(result.preview_cache.bytes() > 0);
+    assert!(!result.nodes[&source].outputs[0].is_thumbnail());
+    executor.pressure.store(true, std::sync::atomic::Ordering::Relaxed);
+    result.trim_preview_cache();
+    assert!(result.preview_cache.is_empty());
+    assert!(result.nodes[&source].outputs[0].is_thumbnail());
+    assert!(!result.nodes[&first].outputs[0].is_thumbnail());
+    assert_eq!(result.image(first, 0).unwrap(), result.image(source, 0).unwrap());
+}
+
+#[test]
 fn editor_reuses_compact_intermediates_and_restores_full_pixels_on_selection() {
     let mut graph = Graph::new("Preview");
     graph.size = [8; 2];
@@ -162,7 +198,7 @@ fn editor_reuses_compact_intermediates_and_restores_full_pixels_on_selection() {
     }
     let mut package = Package::new("Preview");
     package.graphs.push(graph);
-    let executor: Arc<dyn BlurExecutor> = Arc::new(TestExecutor { functions: false });
+    let executor: Arc<dyn BlurExecutor> = Arc::new(TestExecutor::default());
     let cache = Arc::new(Mutex::new(Cache::default()));
     let preview = |package: &Package, previous, pinned| {
         let mut options = Options::new(&|_| None);
@@ -209,7 +245,8 @@ fn desktop_material_output_keeps_the_device_plane_when_headless_uses_the_same_ca
     let mut package = Package::new("Material");
     package.graphs.push(graph);
     let mut options = Options::new(&|_| None);
-    options.blur_executor = Some(&TestExecutor { functions: false });
+    let executor = TestExecutor::default();
+    options.blur_executor = Some(&executor);
     let cache = Mutex::new(Cache::default());
 
     options.keep_device_outputs = true;
@@ -248,7 +285,8 @@ fn graph_instances_preserve_a_matching_device_input_and_its_cache_key() {
     package.graphs.extend([parent, child]);
 
     let mut options = Options::new(&|_| None);
-    options.blur_executor = Some(&TestExecutor { functions: false });
+    let executor = TestExecutor::default();
+    options.blur_executor = Some(&executor);
     options.keep_device_outputs = true;
     let cache = Mutex::new(Cache::default());
     let mut previous = None;
@@ -279,7 +317,8 @@ fn value_processor_reads_only_texels_reached_by_its_function() {
     let mut package = Package::new("Material");
     package.graphs.push(graph);
     let mut options = Options::new(&|_| None);
-    options.blur_executor = Some(&TestExecutor { functions: false });
+    let executor = TestExecutor::default();
+    options.blur_executor = Some(&executor);
     let cache = Mutex::new(Cache::default());
 
     let position = Value::Float2([-0.25, 0.6]);
@@ -319,7 +358,8 @@ fn value_processor_passes_a_device_value_to_a_pixel_processor_without_mapping_it
     let mut package = Package::new("Material");
     package.graphs.push(graph);
     let mut options = Options::new(&|_| None);
-    options.blur_executor = Some(&TestExecutor { functions: true });
+    let executor = TestExecutor { functions: true, ..Default::default() };
+    options.blur_executor = Some(&executor);
     let result = cook(&package, 0, &options, &Mutex::new(Cache::default()));
 
     let NodeOutput::DeviceValue(device_value) = &result.nodes[&value].outputs[0] else { panic!("value was not on the device") };
@@ -367,7 +407,8 @@ fn nested_pattern_samples_original_argument_when_the_bridge_resizes_on_device() 
     options.inputs.insert("input".into(), source.clone());
     let reference = cook(&package, 0, &options, &Mutex::new(Cache::default()));
     options.inputs.clear();
-    options.blur_executor = Some(&TestExecutor { functions: false });
+    let executor = TestExecutor::default();
+    options.blur_executor = Some(&executor);
     let device = MaterialImage::new([32, 16], Kind::Gray, OutputFormat::U8, Arc::new(TestPlane(source)), || None);
     options.device_inputs.insert("input".into(), (NodeOutput::Device(Arc::new(device)), 13));
     let actual = cook(&package, 0, &options, &Mutex::new(Cache::default()));
@@ -391,7 +432,8 @@ fn nested_device_source_survives_both_consumers_and_retires_from_the_result() {
     let mut options = Options::new(&|_| None);
     options.depth = 1;
     options.only = Some(outputs.to_vec());
-    options.blur_executor = Some(&TestExecutor { functions: false });
+    let executor = TestExecutor::default();
+    options.blur_executor = Some(&executor);
     options.keep_device_outputs = true;
     let cache = Mutex::new(Cache::default());
     let nested = cook(&package, 0, &options, &cache);

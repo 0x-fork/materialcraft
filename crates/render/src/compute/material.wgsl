@@ -1,6 +1,6 @@
 struct Settings {
     size: vec4<u32>, // Width, height, output precision, output channels
-    inputs: vec4<u32>, // Gray float = 1, RGBA float = 2, packed RGBA = 3
+    inputs: vec4<u32>, // Gray float = 1, RGBA float = 2, RGBA16 = 3, RGBA8 = 4, gray16 = 5, gray8 = 6
     operation: vec4<u32>,
     parameters: vec4<u32>,
 };
@@ -16,11 +16,39 @@ fn unpack_words(lo: u32, hi: u32) -> vec4<f32> {
     return vec4<f32>(unorm16[lo & 65535u], unorm16[lo >> 16u], unorm16[hi & 65535u], unorm16[hi >> 16u]);
 }
 
+// Replicating both bytes gives the exact U16 equivalent of an eight-bit code
+fn unpack_byte(word: u32, index: u32) -> f32 {
+    return unorm16[((word >> ((index & 3u) * 8u)) & 255u) * 257u];
+}
+
+fn unpack_bytes(word: u32) -> vec4<f32> {
+    return vec4<f32>(unpack_byte(word, 0u), unpack_byte(word, 1u), unpack_byte(word, 2u), unpack_byte(word, 3u));
+}
+
+fn unpack_gray(word: u32, index: u32, mode: u32) -> f32 {
+    if mode == 6u { return unpack_byte(word, index); }
+    if mode == 5u { return unorm16[(word >> ((index & 1u) * 16u)) & 65535u]; }
+    return bitcast<f32>(word);
+}
+
+fn gray_index(i: u32, mode: u32) -> u32 {
+    return i >> (u32(mode >= 5u) + u32(mode == 6u));
+}
+
+fn first_gray(i: u32) -> f32 {
+    return unpack_gray(a[gray_index(i, settings.inputs.x)], i, settings.inputs.x);
+}
+
+fn second_gray(i: u32) -> f32 {
+    return unpack_gray(b[gray_index(i, settings.inputs.y)], i, settings.inputs.y);
+}
+
 fn first(i: u32) -> vec4<f32> {
     switch settings.inputs.x {
         case 0u: { return vec4<f32>(0.0); }
-        case 1u: { return vec4<f32>(vec3<f32>(bitcast<f32>(a[i])), 1.0); }
+        case 1u, 5u, 6u: { return vec4<f32>(vec3<f32>(first_gray(i)), 1.0); }
         case 3u: { return unpack_words(a[2u * i], a[2u * i + 1u]); }
+        case 4u: { return unpack_bytes(a[i]); }
         default: { return bitcast<vec4<f32>>(vec4<u32>(a[4u * i], a[4u * i + 1u], a[4u * i + 2u], a[4u * i + 3u])); }
     }
 }
@@ -28,8 +56,9 @@ fn first(i: u32) -> vec4<f32> {
 fn second(i: u32) -> vec4<f32> {
     switch settings.inputs.y {
         case 0u: { return vec4<f32>(0.0); }
-        case 1u: { return vec4<f32>(vec3<f32>(bitcast<f32>(b[i])), 1.0); }
+        case 1u, 5u, 6u: { return vec4<f32>(vec3<f32>(second_gray(i)), 1.0); }
         case 3u: { return unpack_words(b[2u * i], b[2u * i + 1u]); }
+        case 4u: { return unpack_bytes(b[i]); }
         default: { return bitcast<vec4<f32>>(vec4<u32>(b[4u * i], b[4u * i + 1u], b[4u * i + 2u], b[4u * i + 3u])); }
     }
 }
@@ -41,7 +70,7 @@ fn blend_pixel(i: u32) -> vec4<f32> {
     let fg = first(i);
     let bg = second(i);
     var coverage = 1.0;
-    if settings.inputs.z != 0u { coverage = bitcast<f32>(mask[i]); }
+    if settings.inputs.z != 0u { coverage = unpack_gray(mask[gray_index(i, settings.inputs.z)], i, settings.inputs.z); }
     // Round the transparency before converting it back to coverage. A driver
     // can otherwise cancel the two subtractions across a U16 rounding boundary.
     if mode >= 3u || !ignore_source_alpha { coverage = 1.0 - max(0.0, 1.0 - coverage); }
@@ -74,7 +103,7 @@ fn blend_pixel(i: u32) -> vec4<f32> {
 
 fn gradient_pixel(i: u32) -> vec4<f32> {
     let width = settings.parameters.x;
-    let gray = bitcast<f32>(a[i]);
+    let gray = first_gray(i);
     let uv = (clamp(gray, 0.0, 1.0) * f32(width - 1u) + 0.5) / f32(width);
     let tap = axis(uv, width, false);
     let left = vec4<u32>(second(tap.x) * 65535.0 + 0.5);
@@ -89,10 +118,10 @@ fn normal_pixel(pos: vec2<u32>, i: u32) -> vec4<f32> {
     let tile = settings.operation.z != 0u;
     let previous_x = select(pos.x - 1u, select(0u, w - 1u, tile), pos.x == 0u);
     let previous_y = select(pos.y - 1u, select(0u, h - 1u, tile), pos.y == 0u);
-    let height = bitcast<f32>(a[i]);
+    let height = first_gray(i);
     let intensity = bitcast<f32>(settings.parameters.x);
-    let nx = -(height - bitcast<f32>(a[pos.y * w + previous_x])) * intensity;
-    let ny = (height - bitcast<f32>(a[previous_y * w + pos.x])) * intensity;
+    let nx = -(height - first_gray(pos.y * w + previous_x)) * intensity;
+    let ny = (height - first_gray(previous_y * w + pos.x)) * intensity;
     let length = sqrt(nx * nx + ny * ny + 1.0);
     let y = select(ny, -ny, settings.operation.y != 0u);
     return vec4<f32>(vec3<f32>(nx, y, 1.0) / length * 0.5 + 0.5, select(1.0, height, settings.operation.w != 0u));

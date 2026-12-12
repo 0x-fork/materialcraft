@@ -59,6 +59,19 @@ impl BlurAxis {
 
 /// A device may decline a job. A successful image must already carry the destination precision and sampler flag.
 pub trait BlurExecutor: Send + Sync {
+    /// Latest total and free bytes for the active adapter, when available.
+    fn preview_memory(&self) -> Option<(u64, u64)> {
+        None
+    }
+
+    /// Constrain optional upload reuse between preview submissions.
+    fn set_preview_storage_limit(&self, _bytes: u64) {}
+
+    /// Device allocator reservation, independent of the adapter capacity.
+    fn preview_reserved_bytes(&self) -> Option<u64> {
+        None
+    }
+
     fn execute(&self, image: &Image, passes: &[BlurAxis], destination: OutputFormat, cancel: Option<&AtomicBool>) -> Option<(Image, super::BlurExecution)>;
 
     fn directional_warp(

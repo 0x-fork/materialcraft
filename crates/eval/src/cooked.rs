@@ -11,6 +11,7 @@ pub struct Cooked {
     pub parent_size: Option<[u32; 2]>,
     /// Completed device operations across this graph and its instances, excluding cache hits.
     pub gpu_work: crate::GpuWork,
+    pub preview_cache: crate::PreviewCache,
     pub preview_source: Option<std::sync::Arc<crate::PreviewSource>>,
     pub preview_sampling: Option<std::sync::Arc<crate::PreviewSampling>>,
     /// Total wall time of the cook in milliseconds

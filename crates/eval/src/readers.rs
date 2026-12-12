@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(crate) struct Readers {
     counts: BTreeMap<NodeId, usize>,
+    // Estimated cost of rebuilding the input chain up to the nearest retained cut.
+    cost: BTreeMap<NodeId, f64>,
+    consumers: BTreeMap<NodeId, usize>,
 }
 
 impl Readers {
@@ -27,7 +30,8 @@ impl Readers {
                 }
             }
         }
-        Self { counts }
+        let consumers = if options.editor.is_some() { counts.clone() } else { BTreeMap::new() };
+        Self { counts, consumers, cost: BTreeMap::new() }
     }
     pub fn finish(&mut self, graph: &PreparedGraph<'_>, options: &Options<'_>, id: NodeId, cooked: &mut Cooked, reuse: &CookReuse) {
         if self.counts.is_empty() {
@@ -37,22 +41,40 @@ impl Readers {
             let Some(left) = self.counts.get_mut(&edge.from) else { continue };
             *left -= 1;
             if *left == 0 {
-                Self::retire(options, edge.from, cooked, reuse);
+                Self::retire(options, edge.from, cooked, reuse, &self.cost);
             }
         }
+        if options.editor.is_some() {
+            let measured = cooked.nodes.get(&id).map_or(0.0, |node| node.gpu.as_ref().and_then(|stats| stats.device_pass_ms).map_or(node.ms, |ms| ms as f32));
+            let previous = options.observer.and_then(|o| o.previous_ms.get(&id)).copied().unwrap_or_default();
+            let own = if measured > 0.0 { measured } else { previous };
+            // Share the cost of a common input among its active edges. A full
+            // result that has already been retained stops propagation.
+            let upstream = graph
+                .dependencies(id)
+                .map(|edge| {
+                    if self.counts.get(&edge.from) == Some(&0)
+                        && cooked.nodes.get(&edge.from).is_some_and(|node| !node.outputs.iter().any(NodeOutput::is_thumbnail))
+                    {
+                        return 0.0;
+                    }
+                    let split = self.consumers.get(&edge.from).copied().unwrap_or(1).max(1);
+                    self.cost.get(&edge.from).copied().unwrap_or_default() / split as f64
+                })
+                .sum::<f64>();
+            self.cost.insert(id, f64::from(own.max(0.01)) + upstream);
+        }
         if self.counts.get(&id) == Some(&0) {
-            Self::retire(options, id, cooked, reuse);
+            Self::retire(options, id, cooked, reuse, &self.cost);
         }
     }
-    fn retire(options: &Options<'_>, id: NodeId, cooked: &mut Cooked, reuse: &CookReuse) {
+    fn retire(options: &Options<'_>, id: NodeId, cooked: &mut Cooked, reuse: &CookReuse, cost: &BTreeMap<NodeId, f64>) {
         let Some(result) = cooked.nodes.get_mut(&id) else { return };
         if result.error.is_some() {
             return;
         }
         if let Some(editor) = &options.editor {
-            if editor.retire(id, result) {
-                reuse.release(result.key);
-            }
+            crate::PreviewCache::retire(cooked, editor, id, cost.get(&id).copied().unwrap_or_default(), reuse);
         } else if result.outputs.iter().any(|port| matches!(port, NodeOutput::Device(_) | NodeOutput::DeviceValue(_))) {
             reuse.release(result.key);
             cooked.nodes.remove(&id);
