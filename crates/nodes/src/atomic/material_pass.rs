@@ -333,8 +333,16 @@ impl MaterialPass {
                 let fits_address = scale.into_iter().zip(size).all(|(step, side)| step.abs() * (side as f32) < i32::MAX as f32 * 0.5);
                 fits_address.then_some((Self::Warp { scale, tile, directional, nearest: !directional && context.b("nearest") }, kind))
             }
-            "uniform" => {
-                let (kind, color) = super::uniform::resolved_color(context);
+            "dot" | "output" if input(0).is_none() => {
+                let kind = if definition == "dot" { Kind::Gray } else { Kind::Color };
+                Some((Self::Uniform { color: [0.0; 4] }, kind))
+            }
+            "input_grayscale" | "input_color" | "uniform" => {
+                let (kind, color) = match definition {
+                    "input_grayscale" => (Kind::Gray, [context.v4("default")[0]; 4]),
+                    "input_color" => (Kind::Color, context.v4("default")),
+                    _ => super::uniform::resolved_color(context),
+                };
                 color.into_iter().all(f32::is_finite).then_some((Self::Uniform { color }, kind))
             }
             "normal" if input(0)?.kind() == Kind::Gray => {

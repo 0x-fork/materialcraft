@@ -309,6 +309,34 @@ fn editor_reuses_compact_intermediates_and_restores_full_pixels_on_selection() {
 }
 
 #[test]
+fn unwired_image_bridges_stay_resident_and_keep_their_declared_defaults() {
+    let mut graph = Graph::new("Defaults");
+    graph.size = [4; 2];
+    let color = graph.add_node("input_color", [0.0; 2]);
+    let gray = graph.add_node("input_grayscale", [0.0; 2]);
+    let dot = graph.add_node("dot", [0.0; 2]);
+    let output = graph.add_node("output", [0.0; 2]);
+    for (node, id) in [(color, "paint"), (gray, "height")] {
+        let params = &mut graph.node_mut(node).unwrap().params;
+        params.insert("identifier".into(), Value::Text(id.into()));
+        params.insert("default".into(), Value::Color([0.3, 0.6, 0.9, 0.75]));
+    }
+    let mut package = Package::new("Defaults");
+    package.graphs.push(graph);
+    let mut options = Options::new(&|_| None);
+    let oracle = cook(&package, 0, &options, &Mutex::new(Cache::default()));
+    let executor = TestExecutor::default();
+    options.blur_executor = Some(&executor);
+    options.keep_device_outputs = true;
+    let device = cook(&package, 0, &options, &Mutex::new(Cache::default()));
+    for id in [color, gray, dot, output] {
+        let NodeOutput::Device(plane) = &device.nodes[&id].outputs[0] else { panic!("host allocation for {id:?}") };
+        assert!(plane.ready_host().is_none());
+        assert_eq!(device.image(id, 0), oracle.image(id, 0));
+    }
+}
+
+#[test]
 fn desktop_material_output_keeps_the_device_plane_when_headless_uses_the_same_cache() {
     let mut graph = Graph::new("Material");
     graph.size = [4; 2];

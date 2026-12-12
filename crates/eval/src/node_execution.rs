@@ -377,27 +377,35 @@ pub(crate) async fn cook_node<'a>(
     }
 
     let started_ms = now_ms();
+    // Only the unwired case needs pixels. Connected bridges below preserve the caller's
+    // device plane, value or bitmap sampling metadata without a redundant dispatch.
+    let default_image = match node.def.as_str() {
+        "input_color" | "input_grayscale" => device_input.is_none() && input_image.is_none(),
+        "output" | "dot" => keep_device_output && incoming.first().is_none_or(Option::is_none),
+        _ => false,
+    };
     if !node.disabled
-        && matches!(
-            node.def.as_str(),
-            "blend"
-                | "emboss"
-                | "transformation"
-                | "gradient_map"
-                | "curve"
-                | "gradient_dynamic"
-                | "normal"
-                | "blur"
-                | "directional_blur"
-                | "directional_warp"
-                | "warp"
-                | "levels"
-                | "uniform"
-                | "grayscale_conversion"
-                | "channels_shuffle"
-                | "sharpen"
-                | "hsl"
-        )
+        && (default_image
+            || matches!(
+                node.def.as_str(),
+                "blend"
+                    | "emboss"
+                    | "transformation"
+                    | "gradient_map"
+                    | "curve"
+                    | "gradient_dynamic"
+                    | "normal"
+                    | "blur"
+                    | "directional_blur"
+                    | "directional_warp"
+                    | "warp"
+                    | "levels"
+                    | "uniform"
+                    | "grayscale_conversion"
+                    | "channels_shuffle"
+                    | "sharpen"
+                    | "hsl"
+            ))
         && let Some(executor) = options.blur_executor
         && let Some(definition) = definition
     {
@@ -440,6 +448,7 @@ pub(crate) async fn cook_node<'a>(
                 })
                 .collect();
             let fallback_parameters = parameters.clone();
+            let blank_bridge = default_image && matches!(node.def.as_str(), "dot" | "output");
             let opacity_can_change = dynamic_blend_opacity && node.def == "blend";
             let format = base.format;
             let fallback_variables: BTreeMap<String, Value> =
@@ -462,8 +471,9 @@ pub(crate) async fn cook_node<'a>(
                     vars: &fallback_variables,
                 };
                 let result = if opacity_can_change { materialcraft_nodes::atomic::blend_with_opacity(&context, true) } else { (definition.cook)(&context) };
-                result.ok()?.into_iter().next().map(|image| crate::output_precision::apply(image, format))
+                result.ok()?.into_iter().next().map(|image| if blank_bridge { image } else { crate::output_precision::apply(image, format) })
             });
+            let image = if blank_bridge { image.unstored_bridge() } else { image };
             inspection_parameters(node, &mut parameters);
             let result = NodeResult {
                 base,

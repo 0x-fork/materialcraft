@@ -86,6 +86,7 @@ pub struct MaterialImage {
     pub format: OutputFormat,
     pub plane: Arc<dyn MaterialPlane>,
     host: OnceLock<Option<Image>>,
+    unstored: bool,
     download_unreported: AtomicBool,
     #[cfg(not(target_arch = "wasm32"))]
     host_requested: Waiters,
@@ -129,6 +130,7 @@ impl MaterialImage {
             format,
             plane,
             host: OnceLock::new(),
+            unstored: false,
             download_unreported: AtomicBool::new(false),
             #[cfg(not(target_arch = "wasm32"))]
             host_requested: Waiters::default(),
@@ -139,13 +141,20 @@ impl MaterialImage {
         }
     }
 
+    /// A blank reroute or output has no upstream storage precision. Preserve the
+    /// sampling tag of its zero-filled CPU image if a host consumer requests it.
+    pub fn unstored_bridge(mut self) -> Self {
+        self.unstored = true;
+        self
+    }
+
     pub fn host(&self) -> Option<&Image> {
         self.host
             .get_or_init(|| {
                 let fallback = self.fallback.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
                 if let Some(image) = self.plane.download() {
                     self.download_unreported.store(true, Ordering::Release);
-                    Some(image)
+                    Some(if self.unstored { image.with_integer_sampling(false) } else { image })
                 } else {
                     fallback.and_then(|retry| retry())
                 }
