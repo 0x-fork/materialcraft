@@ -1,0 +1,255 @@
+//! Only editor cooks can trade full intermediates for small node pictures. A compact
+//! picture is never a kernel input or a cache hit for a full-resolution request.
+use crate::{Cache, Cooked, NodeOutput, NodeResult, Options, PreviewSampling};
+use craft_texture::Image;
+use materialcraft_core::{EvaluationEnvironment, NodeId, Package};
+use materialcraft_nodes::atomic::{BlurExecutor, MaterialImage, MaterialPlane};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+pub const NODE_FACE_SIDE: u32 = 96;
+type Decoder = dyn Fn(&str) -> Option<Image> + Send + Sync;
+
+// No reference to an earlier Cooked. Even after many edits, replay only needs one
+// immutable document revision, its resource resolver and its original sampling state.
+pub struct PreviewSource {
+    package: Package,
+    graph: usize,
+    environment: EvaluationEnvironment,
+    decoder: Arc<Decoder>,
+    executor: Arc<dyn BlurExecutor>,
+    cache: Weak<Mutex<Cache>>,
+    generation: u64,
+    sampling: Option<Arc<PreviewSampling>>,
+}
+
+impl std::fmt::Debug for PreviewSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreviewSource").field("graph", &self.graph).finish_non_exhaustive()
+    }
+}
+
+pub(crate) struct EditorPreview {
+    pub source: Arc<PreviewSource>,
+    previous: Option<Cooked>,
+    reuse: BTreeSet<NodeId>,
+    pub pinned: BTreeSet<NodeId>,
+    pub candidates: BTreeSet<NodeId>,
+}
+
+impl Options<'_> {
+    pub fn disable_editor_preview(&mut self) {
+        self.editor = None;
+    }
+    /// Enable selective retention for a native editor with an owned, replayable document.
+    pub fn enable_editor_preview(
+        &mut self,
+        package: &Package,
+        graph: usize,
+        decoder: Arc<Decoder>,
+        executor: Arc<dyn BlurExecutor>,
+        cache: &Arc<Mutex<Cache>>,
+        previous: Option<Cooked>,
+        mut pinned: BTreeSet<NodeId>,
+    ) {
+        let Some(document) = package.graphs.get(graph) else { return };
+        if !self.keep_device_outputs || executor.retain_host_fallback() || self.max_size.is_some() || self.only.is_some() {
+            return;
+        }
+        let (enabled, generation) = {
+            let history = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            (history.enabled(), history.generation)
+        };
+        let mut clean = BTreeSet::new();
+        if enabled
+            && let Some(old) = &previous
+            && !old.cancelled
+            && let Some(source) = &old.preview_source
+            && source.graph == graph
+            && source.environment == self.environment
+            && source.generation == generation
+            && source.cache.ptr_eq(&Arc::downgrade(cache))
+            && Arc::ptr_eq(&source.executor, &executor)
+            && old.nodes.values().all(|result| result.error.is_none() && !result.outputs.is_empty())
+        {
+            clean = crate::preview_delta::unchanged(&source.package, package, graph);
+        }
+        let index = materialcraft_core::GraphIndex::new(document);
+        let mut readers = BTreeMap::<NodeId, BTreeSet<NodeId>>::new();
+        let mut candidates = BTreeSet::new();
+        for edge in &document.connections {
+            readers.entry(edge.from).or_default().insert(edge.to);
+        }
+        for node in &document.nodes {
+            let id = node.id;
+            let fanout = readers.get(&id).map_or(0, BTreeSet::len);
+            if node.def == "output" {
+                pinned.insert(id);
+            } else if enabled && (fanout >= 2 || matches!(node.def.as_str(), "graph_instance" | "input_color" | "input_grayscale" | "bitmap")) {
+                candidates.insert(id);
+            }
+            // Repeated slider edits need the same inputs even on a single-use chain.
+            if enabled && (pinned.contains(&id) || (!clean.contains(&id) && index.incoming(id).iter().all(|e| clean.contains(&e.from)))) {
+                candidates.extend(index.incoming(id).iter().map(|e| e.from));
+            }
+        }
+        // Walk back from edits and newly selected ports, stopping at an unchanged
+        // full image. Clean thumbnail-only branches need no execution until requested.
+        let mut need = pinned.clone();
+        let mut reuse = BTreeSet::new();
+        for id in index.topo_order().into_iter().rev() {
+            if clean.contains(&id)
+                && let Some(result) = previous.as_ref().and_then(|c| c.nodes.get(&id))
+                && (!need.contains(&id) || !result.outputs.iter().any(NodeOutput::is_thumbnail))
+            {
+                reuse.insert(id);
+            } else {
+                need.extend(index.incoming(id).iter().map(|edge| edge.from));
+            }
+        }
+        let source = Arc::new(PreviewSource {
+            package: package.clone(),
+            graph,
+            environment: self.environment,
+            decoder,
+            executor,
+            cache: Arc::downgrade(cache),
+            generation,
+            sampling: previous.as_ref().and_then(|p| p.preview_sampling.clone()),
+        });
+        self.editor = Some(Arc::new(EditorPreview { source, previous, reuse, pinned, candidates }));
+    }
+}
+
+impl EditorPreview {
+    pub fn reused(&self, id: NodeId, sampling: &mut PreviewSampling) -> Option<NodeResult> {
+        if !self.reuse.contains(&id) {
+            return None;
+        }
+        let previous = self.previous.as_ref()?;
+        let mut result = previous.nodes.get(&id)?.clone();
+        if let Some(state) = &previous.preview_sampling {
+            sampling.copy_node(id, state);
+        }
+        if result.outputs.iter().any(NodeOutput::is_thumbnail) {
+            for port in Arc::make_mut(&mut result.outputs) {
+                if let NodeOutput::Device(image) = port
+                    && let Some(old) = image.plane.as_any().downcast_ref::<NodePicture>()
+                {
+                    *image = NodePicture { source: self.source.clone(), ..old.clone() }.image(image);
+                }
+            }
+        }
+        result.cached = true;
+        result.gpu = None;
+        result.ms = 0.0;
+        Some(result)
+    }
+
+    pub fn retire(&self, id: NodeId, result: &mut NodeResult) -> bool {
+        if self.pinned.contains(&id) || self.candidates.contains(&id) || result.error.is_some() {
+            return false;
+        }
+        let [NodeOutput::Device(image)] = result.outputs.as_slice() else { return false };
+        if result.outputs[0].is_thumbnail() || image.plane.bytes() <= u64::from(NODE_FACE_SIDE).pow(2) * 4 {
+            return false;
+        }
+        let Some(icon) = image.plane.compact_thumbnail(NODE_FACE_SIDE) else { return false };
+        let picture = NodePicture { icon, source: self.source.clone(), id, key: result.key, mean: Arc::default() };
+        result.outputs = Arc::new(vec![NodeOutput::Device(picture.image(image))]);
+        true
+    }
+}
+
+#[derive(Clone)]
+struct NodePicture {
+    icon: Arc<dyn MaterialPlane>,
+    source: Arc<PreviewSource>,
+    id: NodeId,
+    key: u64,
+    mean: Arc<OnceLock<[f32; 4]>>,
+}
+
+impl NodePicture {
+    fn image(self, original: &MaterialImage) -> Arc<MaterialImage> {
+        Arc::new(MaterialImage::new(original.size, original.kind, original.format, Arc::new(self), || None))
+    }
+}
+
+impl MaterialPlane for NodePicture {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn thumbnail(&self, side: u32) -> Option<Vec<u8>> {
+        self.icon.thumbnail(side)
+    }
+    fn bytes(&self) -> u64 {
+        self.icon.bytes()
+    }
+    fn download(&self) -> Option<Image> {
+        let result = self.source.replay(vec![self.id], None);
+        let node = result.nodes.get(&self.id)?;
+        if node.key != self.key {
+            return None;
+        }
+        result.image(self.id, 0).cloned()
+    }
+}
+
+impl NodeOutput {
+    fn picture(&self) -> Option<&NodePicture> {
+        let Self::Device(image) = self else { return None };
+        image.plane.as_any().downcast_ref()
+    }
+    pub fn is_thumbnail(&self) -> bool {
+        self.picture().is_some()
+    }
+    pub fn preview_mean(&self) -> Option<[f32; 4]> {
+        self.picture()?.mean.get().copied()
+    }
+}
+
+impl PreviewSource {
+    fn replay(&self, roots: Vec<NodeId>, observer: Option<&crate::CookObserver<'_>>) -> Cooked {
+        let cache = self.cache.upgrade().unwrap_or_else(|| Arc::new(Mutex::new(Cache::new(0))));
+        let empty = PreviewSampling::default();
+        let mut options = Options::new(self.decoder.as_ref());
+        options.blur_executor = Some(self.executor.as_ref());
+        options.keep_device_outputs = true;
+        options.environment = self.environment;
+        options.previous_sampling = Some(self.sampling.as_deref().unwrap_or(&empty));
+        options.only = Some(roots);
+        options.observer = observer;
+        options.replay = true;
+        crate::cook(&self.package, self.graph, &options, &cache)
+    }
+}
+
+impl Cooked {
+    /// Exact inspection is opt-in. Recover missing means together in one traversal,
+    /// releasing each replayed plane as soon as its last consumer has run.
+    pub fn prepare_preview_means(&self) {
+        let Some(source) = &self.preview_source else { return };
+        let missing: BTreeMap<_, _> = self
+            .nodes
+            .iter()
+            .filter_map(|(&id, result)| {
+                let picture = result.outputs.first()?.picture()?;
+                picture.mean.get().is_none().then_some((id, picture))
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let finished = |id: NodeId, result: &NodeResult| {
+            if let Some(picture) = missing.get(&id)
+                && picture.key == result.key
+                && let Some(image) = result.outputs.first().and_then(NodeOutput::as_image)
+            {
+                let _ = picture.mean.set(image.mean());
+            }
+        };
+        let observer = crate::CookObserver { focus: None, previous_ms: Default::default(), finished: &finished };
+        source.replay(missing.keys().copied().collect(), Some(&observer));
+    }
+}

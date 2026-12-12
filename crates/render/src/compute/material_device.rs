@@ -67,6 +67,39 @@ pub(crate) fn gray_plane(device: &wgpu::Device, queue: &wgpu::Queue, health: Dev
 
 struct ValueBuffer(BufferPlane);
 
+/// Packed RGBA8 is only suitable for display. Keep it separate from shader inputs.
+struct ThumbnailPlane {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    health: DeviceHealth,
+    pixels: wgpu::Buffer,
+    side: u32,
+}
+
+impl MaterialPlane for ThumbnailPlane {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn bytes(&self) -> u64 {
+        self.pixels.size()
+    }
+
+    fn download(&self) -> Option<Image> {
+        None
+    }
+
+    fn thumbnail(&self, side: u32) -> Option<Vec<u8>> {
+        if side != self.side || self.health.fault().is_some() {
+            return None;
+        }
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let readback = buffer(&self.device, "Thumbnail readback", self.bytes(), Usage::COPY_DST | Usage::MAP_READ);
+        encoder.copy_buffer_to_buffer(&self.pixels, 0, &readback, 0, self.bytes());
+        map_readback(&self.device, &self.queue, &self.health, encoder, &readback, None, |bytes| Some(bytes.to_vec()))
+    }
+}
+
 impl MaterialPlane for ValueBuffer {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -196,6 +229,19 @@ impl MaterialPlane for BufferPlane {
     }
 
     fn thumbnail(&self, side: u32) -> Option<Vec<u8>> {
+        let (encoder, output) = self.encode_thumbnail(side)?;
+        self.read(encoder, &output, |bytes| Some(bytes.to_vec()))
+    }
+
+    fn compact_thumbnail(&self, side: u32) -> Option<Arc<dyn MaterialPlane>> {
+        let (encoder, pixels) = self.encode_thumbnail(side)?;
+        self.queue.submit([encoder.finish()]);
+        Some(Arc::new(ThumbnailPlane { device: self.device.clone(), queue: self.queue.clone(), health: self.health.clone(), pixels, side }))
+    }
+}
+
+impl BufferPlane {
+    fn encode_thumbnail(&self, side: u32) -> Option<(wgpu::CommandEncoder, wgpu::Buffer)> {
         let [width, height] = self.size.map(|length| length.min(side));
         let groups = [width, height].map(|length| length.div_ceil(WORKGROUP_SIDE));
         let bytes = u64::from(width) * u64::from(height) * 4;
@@ -242,11 +288,9 @@ impl MaterialPlane for BufferPlane {
             compute.set_bind_group(0, &binding, &[]);
             compute.dispatch_workgroups(groups[0], groups[1], 1);
         }
-        self.read(encoder, &output, |bytes| Some(bytes.to_vec()))
+        Some((encoder, output))
     }
-}
 
-impl BufferPlane {
     pub(super) fn function_output(&self, buffer: wgpu::Buffer, size: [u32; 2], kind: Option<Kind>) -> Arc<dyn MaterialPlane> {
         let plane = BufferPlane {
             buffer,

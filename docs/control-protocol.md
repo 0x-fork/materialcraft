@@ -262,7 +262,14 @@ the read).
 
 `session.inspect.previewDeviceImages` counts the distinct GPU image planes in the published
 editor and material graph outputs (`planes`) and their storage size (`bytes`). Shared planes count
-once. This excludes temporary buffers, viewport textures, allocator overhead and other processes.
+once. This includes compact GPU thumbnails and excludes temporary buffers, viewport textures,
+allocator overhead and other processes.
+
+In the native GPU editor, `node.cooked.thumbnailOnly` indicates that the first output keeps a
+small image for the node card. Its `size` and `kind` still describe the full output. Selecting
+the node for display recovers the full image on the cook worker. Inspection can take extra time
+because `mean` is calculated from full pixels, which can require recomputing discarded intermediates.
+A `cache` result can mean that an unchanged card was reused without needing its full image.
 
 `graph.cook` reports each node’s `backend` directly. In `session.inspect`, read `node.cooked.backend` when `cooked` is present. It can be null for an inactive or unevaluated graph. The reported routes are `cpu`, `gpu` and `cache`.
 The editor status bar shows that route for the selected node. While an updated result is pending,

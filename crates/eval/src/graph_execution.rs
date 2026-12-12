@@ -72,9 +72,12 @@ pub(crate) async fn cook_graph<'a>(
             let digests = &calls.digests;
             let properties = &calls.properties;
             let execute = |id, parents: &Cooked| {
+                let mut partial_sampling = crate::PreviewSampling::default();
+                if let Some(result) = options.editor.as_ref().and_then(|e| e.reused(id, &mut partial_sampling)) {
+                    return Some((result, partial_sampling));
+                }
                 let node = prepared.index.node(id)?;
                 let input = input_image(graph, node, options, &mut input_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).cloned();
-                let mut partial_sampling = crate::PreviewSampling::default();
                 partial_sampling.caller_format = options.parent_base.map(|base| base.format);
                 let calls = crate::graph_calls::GraphCalls::for_graph(graph, &options.graph_stack, digests.clone(), properties.clone());
                 let _ = calls.history_generation.set(generation);
@@ -98,7 +101,7 @@ pub(crate) async fn cook_graph<'a>(
                 )?;
                 Some((result, partial_sampling))
             };
-            cooked = crate::branch_schedule::run(&prepared, options, workers, execute, &mut sampling);
+            cooked = crate::branch_schedule::run(&prepared, options, workers, &reuse, execute, &mut sampling);
         }
     } else {
         if device_graph.is_some() {
@@ -107,22 +110,7 @@ pub(crate) async fn cook_graph<'a>(
             let wanted = prepared.required_nodes(&[focus]);
             prepared.order.sort_by_key(|id| !wanted.contains(id));
         }
-        // An instance returns only its requested ports. Editor cooks still expose every node.
-        // Count actual consumers after switch pruning, including repeated uses by one node.
-        let mut remaining = BTreeMap::new();
-        if options.depth > 0
-            && options.blur_executor.is_some()
-            && let Some(roots) = &options.only
-        {
-            for &id in &prepared.order {
-                for edge in prepared.dependencies(id) {
-                    *remaining.entry(edge.from).or_insert(0usize) += 1;
-                }
-            }
-            for root in roots {
-                remaining.remove(root);
-            }
-        }
+        let mut readers = crate::readers::Readers::new(&prepared, options);
         let mut previews = BTreeMap::new();
         for &id in &prepared.order {
             calls.checkpoint().await;
@@ -141,9 +129,12 @@ pub(crate) async fn cook_graph<'a>(
                 }
                 break;
             }
-            let input = input_image(graph, node, options, &mut previews);
-            let result =
-                cook_node(package, graph_index, calls, &prepared, node, &cooked, &reuse, &variables, options, input, cache, previous, &mut sampling).await;
+            let result = if let Some(hit) = options.editor.as_ref().and_then(|e| e.reused(id, &mut sampling)) {
+                hit
+            } else {
+                let input = input_image(graph, node, options, &mut previews);
+                cook_node(package, graph_index, calls, &prepared, node, &cooked, &reuse, &variables, options, input, cache, previous, &mut sampling).await
+            };
             if options.cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
                 cooked.cancelled = true;
                 break;
@@ -152,20 +143,7 @@ pub(crate) async fn cook_graph<'a>(
                 (observer.finished)(id, &result);
             }
             cooked.nodes.insert(id, result);
-            if !remaining.is_empty() {
-                for edge in prepared.dependencies(id) {
-                    let Some(readers) = remaining.get_mut(&edge.from) else { continue };
-                    *readers -= 1;
-                    if *readers == 0
-                        && let Some(input) = cooked.nodes.get(&edge.from)
-                        && input.error.is_none()
-                        && input.outputs.iter().any(|port| matches!(port, crate::NodeOutput::Device(_) | crate::NodeOutput::DeviceValue(_)))
-                    {
-                        reuse.release(input.key);
-                        cooked.nodes.remove(&edge.from);
-                    }
-                }
-            }
+            readers.finish(&prepared, options, id, &mut cooked, &reuse);
         }
     }
 
@@ -175,6 +153,7 @@ pub(crate) async fn cook_graph<'a>(
             for id in &prepared.order {
                 if let Some(result) = cooked.nodes.get(id)
                     && !result.cached
+                    && !result.outputs.iter().any(crate::NodeOutput::is_thumbnail)
                     && result.error.is_none()
                 {
                     cache.put(result.key, result.outputs.clone(), result.output_bases.clone());
@@ -187,6 +166,7 @@ pub(crate) async fn cook_graph<'a>(
         cooked.scheduling_ms =
             cooked.nodes.iter().filter_map(|(id, node)| node.cached.then(|| observer.previous_ms.get(id).map(|ms| (*id, *ms))).flatten()).collect();
     }
+    cooked.preview_source = options.editor.as_ref().map(|editor| editor.source.clone());
     cooked.parent_size = Some(options.parent_base.map_or_else(|| graph.parent_size_px(), |base| base.size));
     cooked.ms = (now_ms() - started_ms) as f32;
     if !sampling.is_empty() && !cooked.cancelled && cooked.nodes.values().all(|result| result.error.is_none()) {

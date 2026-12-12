@@ -28,6 +28,9 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
     let graph_index = requested_graph.unwrap_or(session.graph);
     let graph = session.pkg.graphs.get(graph_index);
     let cooked = (graph_index == session.graph).then_some(&session.cooked);
+    if let Some(cooked) = cooked {
+        cooked.prepare_preview_means();
+    }
     let graph_json = graph.map(|graph| {
         let mut result = json!({
             "index": graph_index,
@@ -54,9 +57,10 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
                         "error": entry.error, "ms": entry.ms, "cached": entry.cached, "backend": entry.backend(), "gpu": entry.gpu.as_deref(),
                         "base": entry.base, "baseValues": entry.base_values, "parameters": entry.parameters,
                         "value": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::as_value),
-                        "size": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::as_image).map(|image| [image.width(), image.height()]),
-                        "kind": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::as_image).map(|image| if image.is_gray() { "gray" } else { "color" }),
-                        "mean": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::as_image).map(&mut mean),
+                        "size": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::image_info).map(|(size,_)|size),
+                        "kind": entry.outputs.first().and_then(materialcraft_eval::NodeOutput::image_info).map(|(_,kind)| if kind==craft_texture::Kind::Gray { "gray" } else { "color" }),
+                        "thumbnailOnly": entry.outputs.first().is_some_and(materialcraft_eval::NodeOutput::is_thumbnail),
+                        "mean": entry.outputs.first().and_then(|output| output.preview_mean().or_else(|| output.as_image().map(&mut mean))),
                     }));
                 json!({
                     "id": node.id.0,

@@ -32,7 +32,8 @@ impl Shown {
     pub(super) fn request_host(app: &MaterialCraftApp, ctx: &egui::Context) {
         let Some((node, port)) = app.session.view2d_target() else { return };
         let Some((result, _)) = picture(app, node, port) else { return };
-        if let Some(NodeOutput::Device(image)) = result.outputs.get(Self::image_port(&result.outputs, port))
+        if let Some(output @ NodeOutput::Device(image)) = result.outputs.get(Self::image_port(&result.outputs, port))
+            && !output.is_thumbnail()
             && !app.view2d.device_shows(image)
         {
             let ctx = ctx.clone();

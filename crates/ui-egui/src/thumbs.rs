@@ -29,7 +29,7 @@ mod node_thumbnail;
 pub use node_thumbnail::color_image;
 
 /// The largest texture uploaded for a node card, shared across graph zoom and display scale.
-const NODE_FACE_SIDE: u32 = 96;
+use materialcraft_engine::eval::NODE_FACE_SIDE;
 const NODE_THUMB_STORE: &str = "materialcraft-node-thumbs";
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -10,6 +10,10 @@ struct TestExecutor {
 }
 
 impl BlurExecutor for TestExecutor {
+    fn retain_host_fallback(&self) -> bool {
+        false
+    }
+
     fn execute(&self, _: &Image, _: &[BlurAxis], _: OutputFormat, _: Option<&AtomicBool>) -> Option<(Image, BlurExecution)> {
         None
     }
@@ -92,6 +96,29 @@ impl MaterialPlane for TestValue {
 
 struct TestPlane(Image);
 
+struct TestThumbnail {
+    side: u32,
+    rgba: Vec<u8>,
+}
+
+impl MaterialPlane for TestThumbnail {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn download(&self) -> Option<Image> {
+        None
+    }
+
+    fn thumbnail(&self, side: u32) -> Option<Vec<u8>> {
+        (side == self.side).then(|| self.rgba.clone())
+    }
+
+    fn bytes(&self) -> u64 {
+        self.rgba.len() as u64
+    }
+}
+
 impl MaterialPlane for TestPlane {
     fn as_any(&self) -> &dyn Any {
         self
@@ -99,6 +126,13 @@ impl MaterialPlane for TestPlane {
 
     fn download(&self) -> Option<Image> {
         Some(self.0.clone())
+    }
+
+    fn compact_thumbnail(&self, side: u32) -> Option<Arc<dyn MaterialPlane>> {
+        // The preview graph uses constant colors throughout.
+        let pixel = self.0.get(0, 0, false).map(|value| (value * 255.0).round() as u8);
+        let count = self.0.width().min(side) * self.0.height().min(side);
+        Some(Arc::new(TestThumbnail { side, rgba: pixel.repeat(count as usize) }))
     }
 
     fn read_texels(&self, texels: &[[u32; 2]], pixels: &mut [[f32; 4]], _: Option<&AtomicBool>) -> Option<u64> {
@@ -111,6 +145,58 @@ impl MaterialPlane for TestPlane {
     fn bytes(&self) -> u64 {
         std::mem::size_of_val(self.0.data()) as u64
     }
+}
+
+#[test]
+fn editor_reuses_compact_intermediates_and_restores_full_pixels_on_selection() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [8; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(source).unwrap().params.insert("color".into(), Value::Color([0.123, 0.456, 0.789, 1.0]));
+    let first = graph.add_node("transformation", [0.0; 2]);
+    let second = graph.add_node("transformation", [0.0; 2]);
+    let output = graph.add_node("output", [0.0; 2]);
+    let other = graph.add_node("uniform", [0.0; 2]);
+    for (from, to) in [(source, first), (first, second), (second, output)] {
+        graph.connect(from, "output", to, "input").unwrap();
+    }
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let executor: Arc<dyn BlurExecutor> = Arc::new(TestExecutor { functions: false });
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let preview = |package: &Package, previous, pinned| {
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(executor.as_ref());
+        options.keep_device_outputs = true;
+        options.enable_editor_preview(package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, pinned);
+        cook(package, 0, &options, &cache)
+    };
+
+    let initial = preview(&package, None, [source].into());
+    assert!(initial.nodes[&first].outputs[0].is_thumbnail());
+    assert!(!initial.nodes[&source].outputs[0].is_thumbnail());
+    assert!(matches!(initial.nodes[&source].outputs[0], NodeOutput::Device(_)));
+    assert!(initial.nodes[&first].outputs[0].ready_image().is_none());
+    let expected = initial.image(output, 0).unwrap().clone();
+
+    package.graphs[0].node_mut(other).unwrap().params.insert("color".into(), Value::Color([0.25; 4]));
+    let edited = preview(&package, Some(initial), [source].into());
+    assert!(edited.nodes[&first].outputs[0].is_thumbnail());
+    assert!(edited.nodes[&first].cached);
+    assert!(!edited.gpu_work.operations.contains_key("transformation"));
+    let compact = edited.nodes[&first].outputs.clone();
+
+    let selected = preview(&package, Some(edited), [first].into());
+    assert!(!selected.nodes[&first].outputs[0].is_thumbnail());
+    assert!(matches!(selected.nodes[&first].outputs[0], NodeOutput::Device(_)));
+    assert_eq!(selected.image(first, 0), Some(&expected));
+    assert_eq!(selected.image(output, 0), Some(&expected));
+
+    // A held preview must replay its own snapshot even after its source changes.
+    package.graphs[0].node_mut(source).unwrap().params.insert("color".into(), Value::Color([0.75; 4]));
+    let changed = preview(&package, Some(selected), [first].into());
+    assert_ne!(changed.image(output, 0).unwrap(), &expected);
+    assert_eq!(compact[0].as_image(), Some(&expected));
 }
 
 #[test]

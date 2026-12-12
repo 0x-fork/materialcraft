@@ -71,6 +71,13 @@ fn device_thumbnail_splits_boundary_texels_and_keeps_the_short_axis() {
     let gpu = BlurDevice::open(true).unwrap().opened;
     let plane = material_device::gray_plane(&gpu.device, &gpu.queue, gpu.health.clone(), [4, 2], &[0., 1., 0., 0., 1., 0., 1., 1.]);
     let bytes = plane.thumbnail(3).unwrap();
+    let preview = plane.compact_thumbnail(3).unwrap();
+    assert!(preview.bytes() < plane.bytes());
+    drop(plane);
+    assert_eq!(preview.bytes(), bytes.len() as u64);
+    assert!(preview.download().is_none());
+    assert!(preview.thumbnail(2).is_none());
+    assert_eq!(preview.thumbnail(3).unwrap(), bytes);
     // Four texels over three cells give the stripe a quarter weight then half weight.
     let values: Vec<_> = bytes.as_chunks::<4>().0.iter().map(|p| p[0]).collect();
     assert_eq!(values, [64, 128, 0, 191, 128, 255]);

@@ -13,6 +13,8 @@ pub struct Options<'a> {
     pub blur_executor: Option<&'a dyn materialcraft_nodes::atomic::BlurExecutor>,
     /// The desktop viewport can sample a material output on the cook device
     pub keep_device_outputs: bool,
+    pub(crate) editor: Option<std::sync::Arc<crate::editor_preview::EditorPreview>>,
+    pub(crate) replay: bool,
     pub(crate) device_work: Option<&'a std::sync::Mutex<crate::GpuWork>>,
     pub environment: materialcraft_core::EvaluationEnvironment,
     pub parent_tiling: Option<[bool; 2]>,
@@ -70,6 +72,8 @@ impl<'a> Options<'a> {
             gpu_progress: None,
             blur_executor: None,
             keep_device_outputs: false,
+            editor: None,
+            replay: false,
             device_work: None,
             environment: Default::default(),
             parent_tiling: None,

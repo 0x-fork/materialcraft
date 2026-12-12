@@ -266,6 +266,25 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         }
     }
 
+    // A card can outlive its full image. Rebuild newly pinned ports on the
+    // normal revision-checked worker, never on the window thread.
+    if !app.session.dirty
+        && !app.cooker.suspended
+        && !app.cooker.stopped_by_user
+        && app.cooker.cancelled_preview_epoch != Some(app.session.cook_epoch)
+        && app.session.cooked.preview_source.is_some()
+    {
+        let session = &app.session;
+        let mut requested = session
+            .selection
+            .iter()
+            .copied()
+            .chain(session.view2d_target().map(|(id, _)| id))
+            .chain(session.material_preview.channels.values().filter(|s| s.graph == session.graph).map(|s| s.node));
+        if requested.any(|id| session.cooked.nodes.get(&id).is_some_and(|node| node.outputs.iter().any(materialcraft_engine::eval::NodeOutput::is_thumbnail))) {
+            app.session.dirty = true;
+        }
+    }
     if app.session.dirty && !app.cooker.suspended {
         start(app, ctx);
         ctx.request_repaint();
@@ -287,7 +306,7 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let cache = s.cache.clone();
     let blur_executor = s.blur_executor.clone();
     let epoch = s.cook_epoch;
-    let dec = s.resource_decoder();
+    let dec = std::sync::Arc::new(s.resource_decoder());
     let focus = s.view2d_target().map(|(id, _)| id);
     let mut visible: std::collections::HashSet<_> = app.graph.rects.iter().filter(|(_, rect)| app.graph.view.intersects(*rect)).map(|(id, _)| *id).collect();
     visible.extend(focus);
@@ -295,6 +314,10 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         visible.insert(*selected);
     }
     let previous_ms = s.cooked.node_times();
+    let selective = keep_device_outputs && blur_executor.as_ref().is_some_and(|executor| !executor.retain_host_fallback());
+    let previous = (selective && s.cooked.preview_source.is_some()).then(|| s.cooked.clone());
+    let mut pinned: std::collections::BTreeSet<_> = s.selection.iter().copied().chain(focus).collect();
+    pinned.extend(s.material_preview.channels.values().filter(|source| source.graph == gi).map(|source| source.node));
     let (total, size) = s.graph().map_or((0, [0; 2]), |graph| (graph.nodes.len(), graph.parent_size_px()));
     if let Some(held) = &mut app.cooker.held_pictures {
         if held.epoch == epoch && held.scope == (s.document_id, gi, size) {
@@ -317,13 +340,18 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let thread_flag = flag.clone();
     use materialcraft_engine::eval::Options;
     let spawned = std::thread::Builder::new().name("materialcraft-cook".into()).spawn(move || {
-        let mut opts = Options::new(&dec);
+        let mut opts = Options::new(dec.as_ref());
         let finished = |id, result: &NodeResult| {
             if thread_flag.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
             }
             done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if visible.contains(&id) {
+            // The progress queue must not keep retired GPU buffers alive.
+            if visible.contains(&id)
+                && (!selective
+                    || pinned.contains(&id)
+                    || !result.outputs.iter().any(|o| matches!(o, materialcraft_engine::eval::NodeOutput::Device(_)) && !o.is_thumbnail()))
+            {
                 let _ = pictures.send((id, result.clone()));
             }
             if !pending.swap(true, std::sync::atomic::Ordering::AcqRel) {
@@ -342,6 +370,9 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
             if let Some(picture) = screen.and_then(|request| request.cook(&pkg, gi, &opts)) {
                 let _ = screen_pictures.send(picture);
                 wake.request_repaint();
+            }
+            if selective && let Some(executor) = &blur_executor {
+                opts.enable_editor_preview(&pkg, gi, dec.clone(), executor.clone(), &cache, previous, pinned.clone());
             }
             Ok(PreviewCook::with_previous(&pkg, gi, &materials, &opts, &cache, &sampling))
         });

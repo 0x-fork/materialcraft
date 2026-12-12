@@ -20,6 +20,11 @@ pub trait MaterialPlane: Any + Send + Sync {
     fn thumbnail(&self, _side: u32) -> Option<Vec<u8>> {
         None
     }
+    /// Keep a device preview for a later thumbnail request at this side.
+    /// The returned plane cannot supply full-resolution image data.
+    fn compact_thumbnail(&self, _side: u32) -> Option<Arc<dyn MaterialPlane>> {
+        None
+    }
     fn histogram(&self) -> Option<Vec<[u32; 256]>> {
         None
     }

@@ -62,6 +62,7 @@ struct Schedule {
     consumers: BTreeMap<NodeId, Vec<NodeId>>,
     rank: BTreeMap<NodeId, Rank>,
     ready: BinaryHeap<(Rank, NodeId)>,
+    readers: crate::readers::Readers,
     active: usize,
     cooked: Cooked,
     sampling: PreviewSampling,
@@ -89,7 +90,16 @@ impl Schedule {
             rank.insert(id, Rank { focused: focused.contains(&id), downstream_cost: longest.saturating_add(cost), position: Reverse(position) });
         }
         let ready = remaining.iter().filter(|(_, count)| **count == 0).map(|(&id, _)| (rank[&id], id)).collect();
-        Self { remaining, consumers, rank, ready, active: 0, cooked: Cooked::default(), sampling: PreviewSampling::default() }
+        Self {
+            remaining,
+            consumers,
+            rank,
+            ready,
+            readers: crate::readers::Readers::new(graph, options),
+            active: 0,
+            cooked: Cooked::default(),
+            sampling: PreviewSampling::default(),
+        }
     }
 
     fn finish(&mut self, id: NodeId, result: NodeResult, mut sampling: PreviewSampling) {
@@ -111,6 +121,7 @@ pub(crate) fn run(
     graph: &PreparedGraph<'_>,
     options: &Options<'_>,
     workers: usize,
+    reuse: &crate::cook_reuse::CookReuse,
     execute: impl Fn(NodeId, &Cooked) -> Option<(NodeResult, PreviewSampling)> + Sync,
     sampling: &mut PreviewSampling,
 ) -> Cooked {
@@ -151,6 +162,8 @@ pub(crate) fn run(
             let mut state = schedule.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some((result, sampling)) = result {
                 state.finish(id, result, sampling);
+                let Schedule { readers, cooked, .. } = &mut *state;
+                readers.finish(graph, options, id, cooked, reuse);
             } else {
                 state.cooked.cancelled = true;
             }
@@ -207,6 +220,7 @@ mod tests {
             &graph,
             &options,
             4,
+            &crate::cook_reuse::CookReuse::new(false, true, 0),
             |id, parents| {
                 if id == slow {
                     let mut state = events.lock().unwrap();
