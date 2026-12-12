@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default)]
 pub struct GpuWork {
     pub operations: BTreeMap<String, usize>,
+    /// Fresh host image results, including nested filters but excluding instance wrappers.
+    pub host_images: BTreeMap<String, usize>,
     /// Completed kernel dispatches. One Blur operation can execute several kernels.
     pub dispatches: u64,
     pub input_upload_bytes: u64,

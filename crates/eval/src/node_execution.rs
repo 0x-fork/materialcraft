@@ -953,6 +953,16 @@ pub(crate) async fn cook_node<'a>(
     inspection_parameters(node, &mut parameters);
     let result = match result {
         Ok(outputs) if outputs.len() == output_ports.len().max(1) || output_ports.is_empty() => {
+            // Do not call as_image here. Inspecting the storage kind must never map a device plane.
+            if gpu.is_none()
+                && !node.disabled
+                && node.def != "graph_instance"
+                && outputs.iter().any(|output| matches!(output, NodeOutput::Image(_) | NodeOutput::BaseLevel(_) | NodeOutput::BoundBitmap { .. }))
+                && let Some(work) = options.device_work
+            {
+                let mut work = work.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                *work.host_images.entry(node.def.clone()).or_default() += 1;
+            }
             let outputs = Arc::new(outputs);
             let base = output_bases.as_deref().and_then(|ports| ports.first()).copied().unwrap_or(base);
             NodeResult { base, base_values, parameters, outputs, output_bases, error: None, ms: (now_ms() - started_ms) as f32, key, cached: false, gpu }

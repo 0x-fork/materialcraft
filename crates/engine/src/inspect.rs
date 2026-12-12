@@ -109,6 +109,13 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
 
     let (planes, bytes) = preview_device_images(session);
     json!({
+        "previewWork": {
+            "gpuOperations": session.cooked.gpu_work.operations,
+            "hostImageOperations": session.cooked.gpu_work.host_images,
+            "dispatches": session.cooked.gpu_work.dispatches,
+            "inputUploadBytes": session.cooked.gpu_work.input_upload_bytes,
+            "readbackBytes": session.cooked.gpu_work.readback_bytes,
+        },
         "previewDeviceImages": {"planes": planes, "bytes": bytes,
             "cacheBudgetBytes": session.cooked.preview_cache.budget(),
             "cacheBytes": session.cooked.preview_cache.bytes(),

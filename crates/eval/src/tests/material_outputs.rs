@@ -337,6 +337,32 @@ fn unwired_image_bridges_stay_resident_and_keep_their_declared_defaults() {
 }
 
 #[test]
+fn preview_work_distinguishes_a_nested_host_filter_from_device_aliases() {
+    let (parent, _) = super::instancing("Material", "Nested");
+    let mut child = Graph::new("Nested");
+    child.size = parent.size;
+    let field = child.add_node("uniform", [0.0; 2]);
+    let dot = child.add_node("dot", [0.0; 2]);
+    let levels = child.add_node("levels", [0.0; 2]);
+    let output = child.add_node("output", [0.0; 2]);
+    child.connect(field, "output", dot, "input").unwrap();
+    child.connect(dot, "output", levels, "input").unwrap();
+    child.connect(levels, "output", output, "input").unwrap();
+    let mut package = Package::new("Material");
+    package.graphs.extend([parent, child]);
+    // The test device accepts Uniform and passes the reroute through, but rejects Levels.
+    let executor = TestExecutor::default();
+    let mut options = Options::new(&|_| None);
+    options.blur_executor = Some(&executor);
+    options.keep_device_outputs = true;
+    let result = cook(&package, 0, &options, &Mutex::new(Cache::default()));
+    assert_eq!(result.gpu_work.operations.get("uniform"), Some(&1));
+    assert_eq!(result.gpu_work.host_images.get("levels"), Some(&1));
+    assert!(!result.gpu_work.host_images.contains_key("dot"));
+    assert!(!result.gpu_work.host_images.contains_key("graph_instance"));
+}
+
+#[test]
 fn desktop_material_output_keeps_the_device_plane_when_headless_uses_the_same_cache() {
     let mut graph = Graph::new("Material");
     graph.size = [4; 2];

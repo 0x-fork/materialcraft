@@ -260,6 +260,13 @@ the read).
 | `library.reload` | `{}`: read the SBS library folder again |
 | `graph.cook` | `{full?, graph?: index}` cooks now and returns per-node timings, execution backend and errors. Another material graph of the package cooks at full size into the cache. |
 
+`session.inspect.previewWork` reports the last instrumented cook of the active graph, including
+nested instances. `gpuOperations` counts submitted operations by definition. `hostImageOperations`
+counts fresh host image results where the node had no GPU execution, including host bridges.
+Cache hits, disabled nodes, instance wrappers and device aliases add no host operation. The
+counters can be empty when instrumentation is inactive. `dispatches`, `inputUploadBytes` and
+`readbackBytes` cover cook work, excluding subsequent display and inspection transfers.
+
 `session.inspect.previewDeviceImages` counts the distinct GPU image planes in the published
 editor and material graph outputs (`planes`) and their storage size (`bytes`). Shared planes count
 once. This includes compact GPU thumbnails and excludes temporary buffers, viewport textures,
