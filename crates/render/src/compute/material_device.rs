@@ -432,6 +432,7 @@ impl MaterialDevice {
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
                     include_str!("material.wgsl"),
+                    include_str!("text.wgsl"),
                     include_str!("material_adjust.wgsl"),
                     include_str!("distance.wgsl"),
                     include_str!("normalized_address.wgsl"),
@@ -655,7 +656,9 @@ impl BlurDevice {
                 let inverse = if *radius >= 0.5 * units[0].min(units[1]) { radius.recip() } else { 0.0 };
                 ([17, tiling, *metric as u32, u32::from(*combine)], [units[0], units[1], *radius, inverse].map(f32::to_bits), source, (0, empty.clone()))
             }
-            MaterialPass::Bitmap => ([18, (1.0 / size[0] as f32).to_bits(), (1.0 / size[1] as f32).to_bits(), 0], [0; 4], (0, empty.clone()), (0, empty.clone())),
+            MaterialPass::Bitmap => {
+                ([18, (1.0 / size[0] as f32).to_bits(), (1.0 / size[1] as f32).to_bits(), 0], [0; 4], (0, empty.clone()), (0, empty.clone()))
+            }
             MaterialPass::Copy => ([15, 0, 0, 0], [0; 4], (0, empty.clone()), (0, empty.clone())),
             MaterialPass::ShortBlur { delta, tile, center, edge } => (
                 [14, u32::from(tile[0]), u32::from(tile[1]), 0],
@@ -694,6 +697,15 @@ impl BlurDevice {
             MaterialPass::Shuffle { selectors, tile } => {
                 let second = if let Some(input) = input(1) { load(1, input)? } else { (0, empty.clone()) };
                 ([6, u32::from(*tile), 0, 0], *selectors, second, (0, empty.clone()))
+            }
+            MaterialPass::Text { geometry, background, tile } => {
+                let contents = bytemuck::cast_slice(geometry);
+                if contents.is_empty() || contents.len() as u64 > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
+                    return None;
+                }
+                let strokes = super::initialized_buffer(device, "Text strokes", Usage::STORAGE, contents)?;
+                let parameters = background.unwrap_or_default().map(f32::to_bits);
+                ([20, u32::from(*tile), 0, u32::from(background.is_some())], parameters, (0, strokes), (0, empty.clone()))
             }
             MaterialPass::Sharpen { weights: [horizontal, vertical, center], tile } => (
                 [7, u32::from(tile[0]), u32::from(tile[1]), 0],

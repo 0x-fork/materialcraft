@@ -1272,6 +1272,9 @@ fn resized_gray_blends_and_transforms_match_stored_levels() {
     }
 }
 
+#[path = "text.test.rs"]
+mod text;
+
 #[path = "emboss.test.rs"]
 mod emboss;
 

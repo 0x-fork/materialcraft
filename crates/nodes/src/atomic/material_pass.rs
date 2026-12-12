@@ -20,6 +20,7 @@ pub enum MaterialPass {
     Levels { curve: super::LevelsCurve },
     Grayscale { weights: [f32; 4], flatten: bool, matte: f32 },
     Shuffle { selectors: [u32; 4], tile: bool },
+    Text { geometry: Vec<u32>, background: Option<[f32; 4]>, tile: bool },
     Sharpen { weights: [f32; 3], tile: [bool; 2] },
     Emboss { light: [f32; 2], highlight: [f32; 3], shadow: [f32; 3], tile: [bool; 2] },
     Hsl { shifts: [f32; 3] },
@@ -92,6 +93,20 @@ impl ResizePlan {
 }
 
 impl MaterialPass {
+    // A compatible input is sampled directly. Incompatible wires suppress the fallback color.
+    fn raster_background(context: &CookContext<'_>, source: Option<MaterialInput<'_>>) -> (Kind, Option<[f32; 4]>) {
+        let kind = if context.b("color_mode") { Kind::Color } else { Kind::Gray };
+        if source.is_some_and(|image| image.kind() == kind) {
+            return (kind, None);
+        }
+        let mut color = if source.is_some() { [0.0; 4] } else { context.v4("background") };
+        if kind == Kind::Gray {
+            let mean = (color[0] + color[1] + color[2]) / 3.0;
+            color = [mean, mean, mean, 1.0];
+        }
+        (kind, Some(color))
+    }
+
     /// Convert a wired subgraph input without downloading it for a CPU resize.
     pub fn resize_connected(
         input: &MaterialImage,
@@ -248,7 +263,7 @@ impl MaterialPass {
                 match definition {
                     "warp" | "directional_warp" => !direct_sample(source, size),
                     "gradient_dynamic" if index == 1 => false,
-                    "curve" | "gradient_dynamic" | "gradient_map" | "channels_shuffle" => {
+                    "curve" | "gradient_dynamic" | "gradient_map" | "channels_shuffle" | "text" => {
                         // Limit per-invocation work for an exact box reduction.
                         source.into_iter().zip(size).all(|(from, to)| from.is_multiple_of(to))
                             && (source[0] / size[0]).saturating_mul(source[1] / size[1]) > 4096
@@ -319,6 +334,14 @@ impl MaterialPass {
                 weights.into_iter().chain([matte]).all(f32::is_finite).then_some((Self::Grayscale { weights, flatten, matte }, Kind::Gray))
             }
             "channels_shuffle" => Some((Self::Shuffle { selectors: super::channels_shuffle::selectors(context), tile: context.tile }, Kind::Color)),
+            "text" => {
+                let (kind, background) = Self::raster_background(context, input(0));
+                if background.is_some_and(|color| !color.into_iter().all(f32::is_finite)) {
+                    return None;
+                }
+                let geometry = super::text::gpu_geometry(context)?;
+                Some((Self::Text { geometry, background, tile: context.tile }, kind))
+            }
             "sharpen" => {
                 let weights = super::sharpen::weights(context);
                 let kind = input(0)?.kind();

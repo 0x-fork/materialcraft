@@ -390,6 +390,7 @@ pub(crate) async fn cook_node<'a>(
                 node.def.as_str(),
                 "blend"
                     | "emboss"
+                    | "text"
                     | "transformation"
                     | "gradient_map"
                     | "curve"
