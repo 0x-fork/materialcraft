@@ -8,7 +8,7 @@ use craft_menu::shortcuts::ChordRecorder;
 use craft_ui::buttons::IconButton;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, CollectionEvent, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
-use craft_ui::display::{Divider, Elide, Icon, Picture, Shade, Text};
+use craft_ui::display::{Elide, Icon, Picture, Shade, Text};
 use craft_ui::layout_components::{Grid, Row};
 use craft_ui::list::ThumbAspect;
 use craft_ui::patterns::preferences::{PageSpec, RowKind, RowSpec};
@@ -123,7 +123,6 @@ fn header(ui: &mut Ui, tab: ShortcutTab) {
             let _ = Text::new(tr(name)).role(TypeRole::BodyStrong).show(ui);
         }
     });
-    let _ = Divider::horizontal().show(ui);
 }
 
 fn category(def: &craft_keymap::CommandDef) -> &'static str {
@@ -250,15 +249,9 @@ pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
             row(ui, &command(&entry.id), tr(&entry.label), tr(&entry.category), &[], &mut |ui| picture(ui, &store, &source, &request, &entry.item));
         }
     } else {
-        let mut unavailable = false;
         for (group, action, keys) in crate::shortcuts_list::fixed(platform.is_mac()) {
-            let missing = group == "Unavailable";
             let (group, action, keys) = (tr(group), tr(action), tr(keys));
             if matches(action, group) && keys_match(keys) {
-                if missing && !unavailable && found {
-                    let _ = Divider::horizontal().show(ui);
-                }
-                unavailable = missing;
                 found = true;
                 Grid::new(&REFERENCE_COLUMNS).fill_width().show(ui, |ui, _| {
                     let _ = Text::new(action).show(ui);
