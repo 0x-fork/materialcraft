@@ -1157,6 +1157,22 @@ fn resized_gray_blends_and_transforms_match_stored_levels() {
                 BTreeMap::from([("matrix".into(), Value::Float4([2.0, 0.0, 0.0, 2.0])), ("offset".into(), Value::Float2([-0.1367, 0.3125]))]),
                 vec![Some(large.clone())],
             ),
+            // Off-axis terms change the automatic mip even with equal input and output sizes
+            ("transformation", BTreeMap::from([("matrix".into(), Value::Float4([1.0, -1.0, 1.0, 1.0]))]), vec![Some(gray(64, 32))]),
+            ("transformation", BTreeMap::from([("matrix".into(), Value::Float4([1.0, 0.0, 3.0, 1.0]))]), vec![Some(gray(64, 32))]),
+            (
+                "transformation",
+                BTreeMap::from([("matrix".into(), Value::Float4([-1.0, 0.0, -3.0, 1.0])), ("offset".into(), Value::Float2([0.75, 0.0]))]),
+                vec![Some(large.clone())],
+            ),
+            (
+                "transformation",
+                BTreeMap::from([
+                    ("matrix".into(), Value::Float4([0.625, 2.7598505, -0.34375, 0.61466354])),
+                    ("offset".into(), Value::Float2([-0.1367, 0.3125])),
+                ]),
+                vec![Some(large.clone())],
+            ),
             ("transformation", BTreeMap::new(), vec![Some(small.clone())]),
             ("transformation", BTreeMap::from([("mip_mode".into(), Value::Enum(1)), ("mip_level".into(), Value::Int(5))]), vec![Some(gray(128, 4))]),
             ("blend", BTreeMap::from([("mode".into(), Value::Enum(7)), ("opacity".into(), Value::Float(1.0))]), vec![Some(small.clone()), Some(large.clone())]),
@@ -1221,6 +1237,15 @@ fn mixed_grid_material_filters_preserve_stored_pixels_without_host_copies() {
         let color = field(32, 8, Kind::Color);
         let mut jobs = vec![
             ("transformation", BTreeMap::from([("matrix".into(), Value::Float4([0.0, 1.0, -1.0, 0.0]))]), vec![field(32, 64, Kind::Gray)]),
+            (
+                "transformation",
+                BTreeMap::from([
+                    ("matrix".into(), Value::Float4([1.0, 0.5, -0.75, 1.0])),
+                    ("offset".into(), Value::Float2([0.25, -0.5])),
+                    ("filtering".into(), Value::Enum(1)),
+                ]),
+                vec![color.clone()],
+            ),
             ("levels", BTreeMap::from([("in_mid".into(), Value::Float4([0.37; 4]))]), vec![field(256, 128, Kind::Gray)]),
             ("levels", BTreeMap::new(), vec![small.clone()]),
             ("blur", BTreeMap::from([("intensity".into(), Value::Float(0.0))]), vec![small.clone()]),

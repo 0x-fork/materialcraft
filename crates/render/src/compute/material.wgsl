@@ -207,6 +207,13 @@ fn material(@builtin(global_invocation_id) id: vec3<u32>) {
             let repeat = vec2<bool>((settings.operation.w & 4u) != 0u, (settings.operation.w & 8u) != 0u);
             pixel = sample_material(st, settings.operation.yz, repeat, (settings.operation.w & 1u) != 0u);
         }
+        case 15u: {
+            let uv = (vec2f(id.xy) + 0.5) / vec2f(settings.size.xy);
+            let columns = bitcast<vec4f>(settings.parameters);
+            // Match the CPU's rounded first column, fused second column and final translation
+            let st = fma(columns.zw, vec2f(uv.y), columns.xy * uv.x) + bitcast<vec2f>(settings.operation.yz);
+            pixel = sample_material(st, settings.source_sizes.xy, vec2<bool>(true), settings.operation.w != 0u);
+        }
         case 11u: { pixel = emboss_pixel(id.xy, i); }
         case 12u: { pixel = curve_pixel(i); }
         case 13u: { pixel = dynamic_gradient(i); }

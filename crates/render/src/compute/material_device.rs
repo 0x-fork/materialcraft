@@ -695,6 +695,12 @@ impl BlurDevice {
                 (0, empty.clone()),
                 (0, empty.clone()),
             ),
+            MaterialPass::AffineTransform { nearest, matrix, translation } => (
+                [15, translation[0].to_bits(), translation[1].to_bits(), u32::from(*nearest)],
+                matrix.map(f32::to_bits),
+                (0, empty.clone()),
+                (0, empty.clone()),
+            ),
             MaterialPass::Uniform { color } => ([4, 0, 0, 0], color.map(f32::to_bits), (0, empty.clone()), (0, empty.clone())),
             MaterialPass::Normal { intensity, directx, tile, height_alpha } => {
                 ([2, u32::from(*directx), u32::from(*tile), u32::from(*height_alpha)], [intensity.to_bits(), 0, 0, 0], (0, empty.clone()), (0, empty.clone()))

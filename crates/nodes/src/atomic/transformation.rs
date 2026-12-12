@@ -18,14 +18,23 @@ pub(super) fn definition() -> NodeDefinition {
         .cook(transformation)
 }
 
+pub(super) fn invertible(matrix: [f32; 4]) -> bool {
+    const MIN_DETERMINANT: f32 = 1e-8;
+    let determinant = matrix[0] * matrix[3] - matrix[1] * matrix[2];
+    determinant.is_finite() && determinant.abs() >= MIN_DETERMINANT
+}
+
+pub(super) fn translation(matrix: [f32; 4], offset: [f32; 2]) -> [f32; 2] {
+    // Fold the pivot into the translation once. SBS stores matrix columns consecutively.
+    [0.5 - (0.5 * matrix[0] + 0.5 * matrix[2]) + offset[0], 0.5 - (0.5 * matrix[1] + 0.5 * matrix[3]) + offset[1]]
+}
+
 fn transformation(context: &CookContext) -> CookResult {
     // Preserve source texels so nearest sampling does not blur the input
     let input = context.input(0).cloned().unwrap_or_else(|| Image::filled(context.w, context.h, Kind::Gray, [0.0; 4]));
     let offset = context.v2("offset");
     let matrix = context.v4("matrix");
-    const MIN_DETERMINANT: f32 = 1e-8;
-    let determinant = matrix[0] * matrix[3] - matrix[1] * matrix[2];
-    if !determinant.is_finite() || determinant.abs() < MIN_DETERMINANT {
+    if !invertible(matrix) {
         return Err("transform matrix is singular".into());
     }
 
@@ -44,8 +53,7 @@ fn transformation(context: &CookContext) -> CookResult {
     let matte = crate::output_precision::store_pixel(context.v4("matte"), sample_format);
     // A centered resize extends an untiled edge texel, including after a manually selected mip.
     let border = (!centered).then_some(matte);
-    // Fold the pivot into the translation once. SBS stores matrix columns consecutively.
-    let translation = [0.5 - (0.5 * matrix[0] + 0.5 * matrix[2]) + offset[0], 0.5 - (0.5 * matrix[1] + 0.5 * matrix[3]) + offset[1]];
+    let translation = translation(matrix, offset);
 
     Ok(vec![Image::generate_uv(context.w, context.h, input.kind(), |u, v| {
         let source_u = matrix[2].mul_add(v, matrix[0] * u) + translation[0];

@@ -23,6 +23,7 @@ pub enum MaterialPass {
     Hsl { shifts: [f32; 3] },
     Warp { scale: [f32; 2], tile: [bool; 2], directional: bool, nearest: bool },
     Transform { nearest: bool, transpose: bool, tile: [bool; 2], source: [u32; 2], scale: [f32; 2], translation: [f32; 2] },
+    AffineTransform { nearest: bool, matrix: [f32; 4], translation: [f32; 2] },
     Uniform { color: [f32; 4] },
     Normal { intensity: f32, directx: bool, tile: bool, height_alpha: bool },
 }
@@ -144,15 +145,15 @@ impl MaterialPass {
             let scale = if transpose { [matrix[2], matrix[1]] } else { [matrix[0], matrix[3]] };
             if !stored(0)
                 || context.tiling_axes() != [true; 2]
-                || !transpose && (matrix[1] != 0.0 || matrix[2] != 0.0)
-                || (scale[0] * scale[1]).abs() < 1e-8
+                || !super::transformation::invertible(matrix)
                 || !matrix.into_iter().chain(offset).all(|x| x.is_finite() && x.abs() <= 8192.0)
                 || !original.into_iter().chain(size).all(u32::is_power_of_two)
             {
                 return None;
             }
             let nearest = context.i("filtering") == 1;
-            let centered = offset == [0.0; 2] && scale[0].abs() == 1.0 && scale[1].abs() == 1.0;
+            let axis_aligned = transpose || (matrix[1] == 0.0 && matrix[2] == 0.0);
+            let centered = axis_aligned && offset == [0.0; 2] && scale[0].abs() == 1.0 && scale[1].abs() == 1.0;
             let resize_centered = centered && !nearest && context.i("mip_mode") == 0;
             let mip = if resize_centered {
                 // As in resize_intermediate_levels, leave the final two-axis filter to the transform.
@@ -167,8 +168,13 @@ impl MaterialPass {
                 prepared[0] = Some(MaterialImage::new(mip, kind, context.format, plane, || None));
                 stats = Some(execution);
             }
-            let translation = std::array::from_fn(|i| 0.5 - 0.5 * scale[i] + offset[i]);
-            selected_pass = Some((Self::Transform { nearest, transpose, tile: context.tiling_axes(), source: mip, scale, translation }, kind));
+            let translation = super::transformation::translation(matrix, offset);
+            let pass = if axis_aligned {
+                Self::Transform { nearest, transpose, tile: context.tiling_axes(), source: mip, scale, translation }
+            } else {
+                Self::AffineTransform { nearest, matrix, translation }
+            };
+            selected_pass = Some((pass, kind));
         } else if matches!(definition, "blend" | "levels" | "warp" | "directional_warp" | "blur" | "directional_blur") {
             let sampled = matches!(definition, "warp" | "directional_warp");
             let mut copy = None;
