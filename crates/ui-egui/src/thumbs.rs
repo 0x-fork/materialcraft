@@ -5,9 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use craft_host::queue::Cancel;
-use craft_ui::primitives::{
-    LoadFailure, LoadedPicture, Priority, Revision, TextureState, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails,
-};
+use craft_ui::primitives::{LoadedPicture, Priority, Revision, TextureState, ThumbRender, ThumbRequest, ThumbSource, ThumbnailOptions, Thumbnails};
 use craft_ui::shell::ThumbKey;
 use egui::ColorImage;
 use materialcraft_engine::NodeLibrary;
@@ -177,39 +175,8 @@ fn library_render(library: &Arc<NodeLibrary>, key: &LibraryThumb, side: u32, can
     }
 }
 
-/// The one source of template pictures, for Home and the New graph dialog alike; the function template is blank.
-pub struct TemplateSource;
-
-impl ThumbSource<ThumbKey> for TemplateSource {
-    // Templates are built into the app, so their pictures never change within a run
-    fn revision(&self, _key: &ThumbKey, _request: &ThumbRequest) -> Revision {
-        Revision::new(0)
-    }
-
-    fn render(&self, key: &ThumbKey, request: &ThumbRequest) -> ThumbRender {
-        match key {
-            ThumbKey::Template(id) if id != crate::template_card::FUNCTION_TEMPLATE => {
-                let (id, side) = (id.clone(), request.side);
-                ThumbRender::Later(Box::new(move |cancel: &Cancel| render_template(&id, side, cancel)))
-            }
-            _ => ThumbRender::Blank,
-        }
-    }
-}
-
-/// Cooks template `id` and renders it on the studio sphere at `side`.
-fn render_template(id: &str, side: u32, cancel: &Cancel) -> Result<LoadedPicture, LoadFailure> {
-    let light = materialcraft_render::Lighting::new("studio");
-    let scene = materialcraft_render::Scene::builtin("sphere");
-    let settings = materialcraft_render::Settings { distance: 2.7, supersample: 2, ..Default::default() };
-    let mut session = materialcraft_engine::Session::new(materialcraft_engine::core::Package::new("t"));
-    session.pkg.graphs.push(materialcraft_engine::samples::template(id, "t", 8).map_err(|_| LoadFailure::Missing)?);
-    session.material_preview = materialcraft_engine::MaterialPreview::for_graph(&session.pkg, 0);
-    session.cook();
-    let maps = materialcraft_render::Maps::from_usages(session.material_maps());
-    let rgba = materialcraft_render::render_cancellable(&scene, &maps, &light, &settings, side, side, cancel.flag()).ok_or(LoadFailure::Missing)?;
-    Ok(LoadedPicture::Image(ColorImage::from_rgba_unmultiplied([side as usize; 2], &rgba)))
-}
+#[path = "template_preview.rs"]
+mod template_preview;
 
 impl Thumbs {
     /// The store of node output pictures, kept in the context.
@@ -259,7 +226,17 @@ impl Thumbs {
 
     /// The store of template pictures, kept in the context.
     pub fn templates(&self, ctx: &egui::Context) -> Thumbnails<ThumbKey> {
-        Thumbnails::in_context(ctx, "materialcraft-template-thumbs", ThumbnailOptions::new().max_side(96))
+        let options = ThumbnailOptions::new().max_side(96);
+        #[cfg(not(target_arch = "wasm32"))]
+        let options = options.lanes(1).jobs(craft_host::default_jobs());
+        Thumbnails::in_context(ctx, "materialcraft-template-thumbs", options)
+    }
+
+    pub(crate) fn template_source(&self) -> template_preview::TemplateSource {
+        template_preview::TemplateSource {
+            #[cfg(not(target_arch = "wasm32"))]
+            persistence: self.persistence.as_ref().map(|persistence| persistence.settings.clone()),
+        }
     }
 
     /// The source that renders pictures from the installed library.
@@ -273,7 +250,7 @@ impl Thumbs {
         }
     }
 
-    /// Once per frame from `step`: library pictures hold while `busy` or while a cache clear is pending. Returns a
+    /// Once per frame from `step`: library and template pictures hold while `busy` or while a cache clear is pending. Returns a
     /// cache error to report. Reads no input, so a second pass in the frame sets the same hold.
     pub fn frame(&mut self, ctx: &egui::Context, busy: bool) -> Option<String> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -281,6 +258,7 @@ impl Thumbs {
         #[cfg(target_arch = "wasm32")]
         let clear_pending = false;
         self.library_thumbs(ctx).hold(busy || clear_pending);
+        self.templates(ctx).hold(busy || clear_pending);
 
         #[cfg(target_arch = "wasm32")]
         return None;
@@ -294,7 +272,7 @@ impl Thumbs {
         self.persistence = Some(preview_cache_settings::PreviewCacheMaintenance::new(prefs));
     }
 
-    /// Applies the cache preferences; a new `clear_epoch` drops every library picture so they render again.
+    /// Applies the cache preferences; a new `clear_epoch` drops every library and template picture so they render again.
     pub fn configure_cache(&mut self, ctx: &egui::Context, _prefs: materialcraft_engine::LibraryCachePrefs, clear_epoch: u64) {
         let clear = clear_epoch != self.clear_epoch;
         self.clear_epoch = clear_epoch;
@@ -305,6 +283,7 @@ impl Thumbs {
 
         if clear {
             self.library_thumbs(ctx).cache().clear(ctx);
+            self.templates(ctx).cache().clear(ctx);
         }
     }
 

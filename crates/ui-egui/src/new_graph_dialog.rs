@@ -57,7 +57,7 @@ fn category_id(kind: Option<GraphKind>) -> &'static str {
 /// edits back, so the saved fields and the other writers of them (Home, the menus) stay as they are
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let templates = app.thumbs.templates(ui.ctx());
-    let source = crate::thumbs::TemplateSource;
+    let source = app.thumbs.template_source();
     let title = if app.ui.new_graph_kind == GraphKind::Function { tr("New function graph") } else { tr("New graph") };
     // "All templates" lists every card in one grid with no kind headings; each card's line names its kind
     let categories: Vec<PresetCategory<TemplateCard>> = CATEGORIES

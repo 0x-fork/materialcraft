@@ -9,7 +9,7 @@ const SIDE: u32 = 8;
 static TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn cache(root: &Path) -> PreviewDiskCache {
-    PreviewDiskCache { root: root.to_owned(), renderer: [1; 32], settings: PreviewCacheSettings::new(Default::default()), epoch: 0 }
+    PreviewDiskCache::open(root.to_owned(), PreviewCacheSettings::new(Default::default()))
 }
 
 fn pixels() -> Vec<u8> {
@@ -70,7 +70,7 @@ fn real_library_previews_survive_relaunch() {
     if let Some(root) = std::env::var_os(CHILD) {
         let library = materialcraft_engine::NodeLibrary::shared();
         let phase = std::env::var("MATERIALCRAFT_TEST_DISK_PHASE").unwrap();
-        let cache = PreviewDiskCache::open(PathBuf::from(root), PreviewCacheSettings::new(Default::default())).unwrap();
+        let cache = PreviewDiskCache::open(PathBuf::from(root), PreviewCacheSettings::new(Default::default()));
         let cancel = Cancel::new();
         for (package, graph) in
             [("sbs://blur_hq.sbs", "blur_hq"), ("sbs://noise_clouds_3_v2.sbs", "clouds_3"), ("sbs://materials/pbr/bricks_001.sbs", "bricks_001")]
@@ -114,7 +114,7 @@ fn keys_separate_sources_sizes_and_renderer_builds() {
     assert_ne!(original, cache.path([2; 32], SIDE));
     assert_ne!(original, cache.path([1; 32], SIDE + 1));
 
-    cache.renderer = [2; 32];
+    cache.renderer += 1;
 
     assert_ne!(original, cache.path([1; 32], SIDE));
 }
@@ -429,7 +429,7 @@ fn library_tiles_recook_only_the_assets_affected_by_an_edit() {
     };
     let root = PathBuf::from(std::env::var_os("MC_TEST_TILE_SIDECAR_ROOT").unwrap());
     assert_eq!(root, formats::sbs::library::root());
-    let cache = PreviewDiskCache::open(root.join("reference-cache"), PreviewCacheSettings::new(Default::default())).unwrap();
+    let cache = PreviewDiskCache::open(root.join("reference-cache"), PreviewCacheSettings::new(Default::default()));
     let mut session = materialcraft_engine::new_session();
     let ctx = egui::Context::default();
     let jobs = Arc::new(craft_host::ManualJobs::new());

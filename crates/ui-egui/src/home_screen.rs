@@ -23,7 +23,7 @@ const LINKS: [(&str, &[(&str, &str)]); 2] = [
 /// Home as a tool window over the start screen: it leaves the app usable behind it, and closes on every action it runs
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let templates = app.thumbs.templates(ui.ctx());
-    let source = crate::thumbs::TemplateSource;
+    let source = app.thumbs.template_source();
     let cards: Vec<craft_ui::shell::Template> = crate::template_card::cards().iter().map(crate::template_card::template).collect();
     // The links run the Help menu's commands, so Home and the menu open a page the one way automation also reaches.
     // "Learn" leads the rail's links and "Community" its footer; the rail shows no group headings

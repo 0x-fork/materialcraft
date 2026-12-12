@@ -3,7 +3,6 @@
 use std::fs::{self, File};
 use std::io::{self, Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use craft_host::queue::Cancel;
@@ -20,7 +19,7 @@ const MAX_SIDE: u32 = 128;
 
 pub(super) struct PreviewDiskCache {
     root: PathBuf,
-    renderer: [u8; 32],
+    renderer: u32,
     settings: PreviewCacheSettings,
     epoch: u64,
 }
@@ -37,26 +36,15 @@ impl PreviewDiskCache {
             // The shared resolver honors redirected Windows profiles and absolute XDG paths
             None => craft_update::Paths::per_user("materialcraft").ok()?.cache,
         };
-        Self::open(root.join("previews"), settings)
+        Some(Self::open(root.join("previews"), settings))
     }
 
-    /// Called on a worker. The executable digest also invalidates development builds that keep
-    /// the same version number. It is streamed once per process, never on the event-loop thread.
-    pub fn open(root: PathBuf, settings: PreviewCacheSettings) -> Option<Self> {
-        static RENDERER: OnceLock<Option<[u8; 32]>> = OnceLock::new();
-        let renderer = *RENDERER.get_or_init(|| {
-            let file = File::open(std::env::current_exe().ok()?).ok()?;
-            let metadata = file.metadata().ok()?;
-            if !metadata.is_file() || metadata.len() == 0 {
-                return None;
-            }
-            // Debug symbols can exceed a gigabyte. The executable's own length bounds the read.
-            let mut hash = Sha256::new();
-            let bytes = io::copy(&mut file.take(metadata.len()), &mut hash).ok()?;
-            (bytes == metadata.len()).then(|| hash.finalize().into())
-        });
+    pub fn open(root: PathBuf, settings: PreviewCacheSettings) -> Self {
+        // Bump when cooking or display changes invalidate existing pixels across materials.
+        // Ordinary builds share previews. Graph inputs and output dimensions have their own keys.
+        const RENDERER_REVISION: u32 = 1;
         let epoch = settings.get().epoch;
-        Some(Self { root, renderer: renderer?, settings, epoch })
+        Self { root, renderer: RENDERER_REVISION, settings, epoch }
     }
 
     pub fn get_or_render(&self, key: [u8; 32], side: u32, cancel: &Cancel, render: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
@@ -85,7 +73,7 @@ impl PreviewDiskCache {
     fn path(&self, key: [u8; 32], side: u32) -> PathBuf {
         let mut hash = Sha256::new();
         hash.update(b"materialcraft-preview-png-v1");
-        hash.update(self.renderer);
+        hash.update(self.renderer.to_le_bytes());
         hash.update(key);
         hash.update(side.to_le_bytes());
         self.root.join(format!("{:x}.png", hash.finalize()))
