@@ -113,6 +113,25 @@ fn sized_input(i: u32, tile: bool, right: bool) -> vec4f {
     return sample_image(point, src, tile, right);
 }
 
+fn raster_background(i: u32) -> vec4f {
+    if settings.operation.w != 0u { return bitcast<vec4f>(settings.parameters); }
+    return sized_input(i, settings.operation.y != 0u, false);
+}
+
+fn svg_pixel(i: u32) -> vec4f {
+    let bg = raster_background(i);
+    if settings.inputs.y == 0u { return bg; }
+    let fg = sized_input(i, false, true);
+    let fa = clamp(fg.a, 0.0, 1.0);
+    // An empty layer must preserve hidden RGB even if the background is transparent.
+    if fa == 0.0 { return bg; }
+    let ba = clamp(bg.a, 0.0, 1.0) * (1.0 - fa);
+    let alpha = fa + ba;
+    let color = (fg.rgb * fa + bg.rgb * ba) / alpha;
+    if settings.size.w == 1u { return vec4f((color.r + color.g + color.b) / 3.0); }
+    return vec4f(color, alpha);
+}
+
 fn gradient_intensity(i: u32, tile: bool) -> f32 {
     let p = sized_input(i, tile, false);
     if settings.inputs.x == 1u || settings.inputs.x >= 5u { return p.x; }

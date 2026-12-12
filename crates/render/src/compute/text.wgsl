@@ -40,10 +40,7 @@ fn text_coverage(position: vec2f, tile: bool) -> f32 {
 
 fn text_pixel(pos: vec2u, i: u32) -> vec4f {
     let tile = settings.operation.y != 0u;
-    var background = bitcast<vec4f>(settings.parameters);
-    if settings.operation.w == 0u {
-        background = sized_input(i, tile, false);
-    }
+    let background = raster_background(i);
     let ink = text_coverage(vec2f(pos) + 0.5, tile);
     return fma(vec4f(1.0 - ink), background, vec4f(ink));
 }

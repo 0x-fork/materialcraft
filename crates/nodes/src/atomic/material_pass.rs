@@ -20,6 +20,7 @@ pub enum MaterialPass {
     Levels { curve: super::LevelsCurve },
     Grayscale { weights: [f32; 4], flatten: bool, matte: f32 },
     Shuffle { selectors: [u32; 4], tile: bool },
+    Svg { background: Option<[f32; 4]>, tile: bool },
     Text { geometry: Vec<u32>, background: Option<[f32; 4]>, tile: bool },
     Sharpen { weights: [f32; 3], tile: [bool; 2] },
     Emboss { light: [f32; 2], highlight: [f32; 3], shadow: [f32; 3], tile: [bool; 2] },
@@ -239,6 +240,14 @@ impl MaterialPass {
             }
         }
         let mut sources = inputs.to_vec();
+        let foreground;
+        if definition == "svg" && !context.text("resource").is_empty() {
+            // The decoder supplies linear samples. Bind the original float storage for
+            // continuous sampling. The integer tag is local to this upload.
+            foreground = (context.resource)(context.text("resource"))?.with_integer_sampling(true);
+            sources.resize(2, None);
+            sources[1] = Some(MaterialInput::Host(&foreground));
+        }
         for (i, image) in prepared.iter().enumerate() {
             if let Some(image) = image {
                 sources[i] = Some(MaterialInput::Device(image));
@@ -263,7 +272,7 @@ impl MaterialPass {
                 match definition {
                     "warp" | "directional_warp" => !direct_sample(source, size),
                     "gradient_dynamic" if index == 1 => false,
-                    "curve" | "gradient_dynamic" | "gradient_map" | "channels_shuffle" | "text" => {
+                    "curve" | "gradient_dynamic" | "gradient_map" | "channels_shuffle" | "text" | "svg" => {
                         // Limit per-invocation work for an exact box reduction.
                         source.into_iter().zip(size).all(|(from, to)| from.is_multiple_of(to))
                             && (source[0] / size[0]).saturating_mul(source[1] / size[1]) > 4096
@@ -334,6 +343,13 @@ impl MaterialPass {
                 weights.into_iter().chain([matte]).all(f32::is_finite).then_some((Self::Grayscale { weights, flatten, matte }, Kind::Gray))
             }
             "channels_shuffle" => Some((Self::Shuffle { selectors: super::channels_shuffle::selectors(context), tile: context.tile }, Kind::Color)),
+            "svg" => {
+                let (kind, background) = Self::raster_background(context, input(0));
+                if (!context.text("resource").is_empty() && input(1).is_none()) || background.is_some_and(|color| !color.into_iter().all(f32::is_finite)) {
+                    return None;
+                }
+                Some((Self::Svg { background, tile: context.tile }, kind))
+            }
             "text" => {
                 let (kind, background) = Self::raster_background(context, input(0));
                 if background.is_some_and(|color| !color.into_iter().all(f32::is_finite)) {

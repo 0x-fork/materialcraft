@@ -698,6 +698,11 @@ impl BlurDevice {
                 let second = if let Some(input) = input(1) { load(1, input)? } else { (0, empty.clone()) };
                 ([6, u32::from(*tile), 0, 0], *selectors, second, (0, empty.clone()))
             }
+            MaterialPass::Svg { background, tile } => {
+                let fg = if let Some(input) = input(1) { load(1, input)? } else { (0, empty.clone()) };
+                let parameters = background.unwrap_or_default().map(f32::to_bits);
+                ([21, u32::from(*tile), 0, u32::from(background.is_some())], parameters, fg, (0, empty.clone()))
+            }
             MaterialPass::Text { geometry, background, tile } => {
                 let contents = bytemuck::cast_slice(geometry);
                 if contents.is_empty() || contents.len() as u64 > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {

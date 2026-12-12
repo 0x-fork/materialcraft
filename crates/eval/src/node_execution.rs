@@ -377,6 +377,11 @@ pub(crate) async fn cook_node<'a>(
     }
 
     let started_ms = now_ms();
+    // SVG uses one decoded resource across dispatch, refusal and late readback recovery.
+    let svg = std::sync::OnceLock::new();
+    let resource = |name: &str| {
+        if node.def == "svg" { svg.get_or_init(|| options.decode_resource(name)).clone() } else { options.decode_resource(name) }
+    };
     // Only the unwired case needs pixels. Connected bridges below preserve the caller's
     // device plane, value or bitmap sampling metadata without a redundant dispatch.
     let default_image = match node.def.as_str() {
@@ -389,6 +394,7 @@ pub(crate) async fn cook_node<'a>(
             || matches!(
                 node.def.as_str(),
                 "blend"
+                    | "svg"
                     | "emboss"
                     | "text"
                     | "transformation"
@@ -420,7 +426,7 @@ pub(crate) async fn cook_node<'a>(
             tile,
             inputs: &[],
             params: &parameters,
-            resource: &|_| None,
+            resource: &resource,
             vars: &bindings,
         };
         // A selected host texture can carry a restricted mip chain through an unchanged Blend
@@ -450,6 +456,7 @@ pub(crate) async fn cook_node<'a>(
                 })
                 .collect();
             let fallback_parameters = parameters.clone();
+            let foreground = svg.get().cloned().flatten();
             let blank_bridge = default_image && matches!(node.def.as_str(), "dot" | "output");
             let opacity_can_change = dynamic_blend_opacity && node.def == "blend";
             let format = base.format;
@@ -469,7 +476,7 @@ pub(crate) async fn cook_node<'a>(
                     tile,
                     inputs: &images,
                     params: &fallback_parameters,
-                    resource: &|_| None,
+                    resource: &|_| foreground.clone(),
                     vars: &fallback_variables,
                 };
                 let result = if opacity_can_change { materialcraft_nodes::atomic::blend_with_opacity(&context, true) } else { (definition.cook)(&context) };
@@ -782,7 +789,7 @@ pub(crate) async fn cook_node<'a>(
             tile,
             inputs: &inputs,
             params: &parameters,
-            resource: &|name| options.decode_resource(name),
+            resource: &resource,
             vars: &bindings,
         };
         let proceed = || async {

@@ -1067,6 +1067,52 @@ fn gradient_resize_rounds_once_before_choosing_the_table_tap() {
 
 #[test]
 #[ignore = "requires an admitted compute adapter"]
+fn svg_blends_linear_pixels_and_preserves_empty_backgrounds() {
+    use materialcraft_core::Value;
+    let executor = NativeFilters::new(true, None);
+    let definition = find("svg").unwrap();
+    let variables = BTreeMap::new();
+    let foreground = Image::generate(4, 8, Kind::Color, |x, y| [0.75, y as f32 / 8.0, 0.125, x as f32 / 4.0]);
+    for (name, color, source) in
+        [("layer", true, Some(Kind::Color)), ("layer", true, Some(Kind::Gray)), ("layer", false, Some(Kind::Gray)), ("layer", false, None), ("", true, None)]
+    {
+        let params = resolve_params(
+            definition,
+            &BTreeMap::from([
+                ("resource".into(), Value::Text(name.into())),
+                ("color_mode".into(), Value::Bool(color)),
+                ("background".into(), Value::Float4([0.75, 0.25, 0.5, 0.0])),
+            ]),
+        );
+        let format = OutputFormat::U16;
+        let inputs = [source.map(|kind| output_precision::apply(Image::filled(16, 8, kind, [0.5, 0.25, 0.125, 0.5]), format))];
+        let context = CookContext {
+            w: 8,
+            h: 8,
+            seed: 1,
+            format,
+            tile: true,
+            inputs: &inputs,
+            input_formats: &[format],
+            params: &params,
+            resource: &|key| (key == "layer").then(|| foreground.clone()),
+            vars: &variables,
+        };
+        let expected = output_precision::apply((definition.cook)(&context).unwrap().remove(0), format);
+        let sources = [inputs[0].as_ref().map(MaterialInput::Host)];
+        let (kind, plane, stats) = MaterialPass::execute("svg", &context, &sources, &executor, None).unwrap();
+        assert_eq!(kind, expected.kind());
+        assert_eq!(stats.readback_bytes, 0);
+        let result = plane.download().unwrap();
+        assert_eq!(result.data().len(), expected.data().len());
+        for (i, (actual, reference)) in result.data().iter().zip(expected.data()).enumerate() {
+            assert!((actual - reference).abs() <= 1.01 / 65535.0, "{name} {source:?} {kind:?} sample {i}: {actual} vs {reference}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
 fn gradient_box_reduction_rounds_after_division() {
     let executor = NativeFilters::new(true, None);
     let input = Image::gray(3, 1, |x, _| [48797.0, 15756.0, 44289.0][x as usize] / 65535.0).with_integer_sampling(true);
