@@ -116,7 +116,7 @@ impl Cache {
             return;
         }
         if outputs.iter().any(|output| matches!(output, NodeOutput::Device(_) | NodeOutput::DeviceValue(_))) {
-            // Current previews own their device buffers. History must not pin GPU allocations.
+            // Keep buffer ownership with the current preview
             self.remove(key);
             self.remember_live(key, &CachedOutputs { values: outputs, bases });
             return;

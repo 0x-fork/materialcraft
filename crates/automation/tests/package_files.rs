@@ -199,7 +199,8 @@ mod gpu_pixel_processor {
         let source = include_bytes!("../../../assets/sbs/smart_auto_tile.sbs");
         let mut pkg = read_sbs(source, "smart_auto_tile.sbs", &|_| None).unwrap().pkg;
         let graph = pkg.graphs.first_mut().unwrap();
-        // Isolate the actual procedural mask from the downstream graph that reads an input bitmap.
+
+        // Isolate the procedural mask from downstream bitmap reads
         let id = graph.nodes.iter().find(|node| node.def == "pixel_processor" && graph.connections.iter().all(|edge| edge.to != node.id)).unwrap().id;
         graph.retain_nodes(|node| node == id);
         let base = &mut graph.node_mut(id).unwrap().base;
@@ -292,6 +293,7 @@ fn check_clouds_2_gpu(path: &str, connected: bool) {
                 .max()
                 .unwrap_or_default();
             eprintln!("{id:?} maximum difference {maximum} U16 codes");
+
             // The legacy output combines all three maps through Blend and Levels
             let tolerance = if *output && !connected { 4 } else { 2 };
             assert!(maximum <= tolerance, "node {id:?}: max sample error {maximum} U16 codes");

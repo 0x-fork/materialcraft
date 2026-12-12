@@ -8,6 +8,7 @@ pub(crate) struct PreparedGraph<'a> {
     pub order: Vec<NodeId>,
     pub parent_base: crate::resolved_base_parameters::ResolvedBaseParameters,
     pub base_error: Option<String>,
+    pub probed_switches: bool,
     // An inactive picture can still supply the primary input's drawing properties
     pub inactive: BTreeMap<NodeId, (&'a Connection, crate::ResolvedBaseParameters)>,
     ports: BTreeMap<NodeId, (Vec<Port>, Vec<Port>)>,
@@ -29,7 +30,7 @@ impl<'a> PreparedGraph<'a> {
         let mut parent_base = crate::resolved_base_parameters::ResolvedBaseParameters::graph(graph, options);
         let base_error =
             parent_base.evaluate_graph_size(graph, options, variables).and_then(|()| parent_base.evaluate_graph_seed(graph, options, variables)).err();
-        Self { index, order, ports, parent_base, base_error, inactive: BTreeMap::new() }
+        Self { index, order, ports, parent_base, base_error, probed_switches: false, inactive: BTreeMap::new() }
     }
 
     pub fn image_edge(&self, id: NodeId, port: &str) -> Option<&'a Connection> {

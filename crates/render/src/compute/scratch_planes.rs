@@ -63,7 +63,7 @@ fn queued_blurs_reuse_scratch_without_overwriting_pending_results() {
     let smallest = device.scratch.0.iter().map(Buffer::size).min().unwrap();
     device.trim_storage(smallest);
     assert_eq!(device.scratch.0.iter().map(Buffer::size).sum::<u64>(), smallest);
-    let slot = super::filter_device_state::Slot::default();
+    let slot = super::slot::Slot::default();
     let mut occupied = slot.state.lock().unwrap();
     *occupied = super::FilterDeviceState::Ready(Box::new(device));
     slot.set_storage_limit(smallest - 1);

@@ -14,17 +14,12 @@ pub(crate) fn cook_gpu_function(
     variables: &dyn GraphVariables,
     resident: &BTreeMap<&str, &Arc<DeviceValue>>,
     inputs: &[Option<MaterialInput<'_>>],
-    image_outputs: &[Option<&NodeOutput>],
     formats: &[OutputFormat],
     size: [u32; 2],
     base: ResolvedBaseParameters,
     options: &Options<'_>,
-) -> Option<(NodeOutput, BlurExecution)> {
+) -> Option<(NodeOutput, BlurExecution, bool)> {
     let executor = options.blur_executor?;
-    // Only spend time lowering a function that already has a device dependency.
-    if resident.is_empty() && (!value_processor || !inputs.iter().flatten().any(|input| matches!(input, MaterialInput::Device(_)))) {
-        return None;
-    }
     let Value::Function(graph) = parameters.get("function")? else { return None };
     let tile = base.tiling == [true; 2];
     let frame = EvaluationContext {
@@ -62,15 +57,18 @@ pub(crate) fn cook_gpu_function(
     let output = if value_processor { GpuFunctionOutput::Value } else { GpuFunctionOutput::Image { size, kind, format: base.format } };
     let (plane, execution) = executor.gpu_function(&shader, &bindings, output, options.cancel)?;
 
-    // A stored CPU retry would keep every sampled plane alive past its last consumer.
+    // Explicit device mode reports readback failure without evaluating the CPU program
     if value_processor && !executor.retain_host_fallback() {
         let value = DeviceValue::new(shader.kind, shader.magnitude, plane, None);
-        return Some((NodeOutput::DeviceValue(Arc::new(value)), execution));
+        return Some((NodeOutput::DeviceValue(Arc::new(value)), execution, false));
     }
-    let sources = image_outputs
+    let sources = inputs
         .iter()
         .enumerate()
-        .map(|(index, output)| shader.bindings.contains(&GpuFunctionBinding::Image(index)).then(|| output.cloned()).flatten())
+        .map(|(index, output)| match output {
+            Some(MaterialInput::Device(image)) if shader.bindings.contains(&GpuFunctionBinding::Image(index)) => Some(image.retry_input()),
+            _ => None,
+        })
         .collect::<Vec<_>>();
     let parameters = parameters.clone();
     let mut host_variables = variables.graph_values().clone();
@@ -105,8 +103,8 @@ pub(crate) fn cook_gpu_function(
                     size,
                     |_, index, uv, bilinear, repeat| {
                         let Some(source) = sources.get(index).and_then(Option::as_ref) else { return Ok(None) };
-                        let (image, format) = source.texture(formats[index]).ok_or("material input could not be read")?;
-                        let pixel = materialcraft_nodes::sample_uniform(image, uv, format, bilinear, repeat);
+                        let image = source.host().ok_or("material input could not be read")?;
+                        let pixel = materialcraft_nodes::sample_uniform(image, uv, formats[index], bilinear, repeat);
                         Ok(Some((pixel, image.kind())))
                     },
                     tile,
@@ -114,20 +112,26 @@ pub(crate) fn cook_gpu_function(
                 .ok()
             })),
         );
-        Some((NodeOutput::DeviceValue(Arc::new(value)), execution))
+        Some((NodeOutput::DeviceValue(Arc::new(value)), execution, false))
     } else {
         let image = MaterialImage::from_compute(options.blur_executor, size, kind, base.format, plane, move || {
             let variables = resolve_variables()?;
             let variables = BoundVariables { values: &variables, fixed: &fixed, assigned_integers: &[] };
-            // The pixel compiler only accepts resident value wires, not image sampling.
+            let inputs = sources
+                .iter()
+                .map(|source| match source {
+                    Some(image) => Some(Some(image.host()?.clone())),
+                    None => Some(None),
+                })
+                .collect::<Option<Vec<_>>>()?;
             let context = CookContext {
-                input_formats: &[],
+                input_formats: &formats,
                 format: base.format,
                 w: size[0],
                 h: size[1],
                 seed: base.seed,
                 tile,
-                inputs: &[],
+                inputs: &inputs,
                 params: &parameters,
                 resource: &|_| None,
                 vars: &variables,
@@ -136,6 +140,6 @@ pub(crate) fn cook_gpu_function(
                 .ok()
                 .map(|(image, _)| materialcraft_nodes::output_precision::apply(image, base.format))
         });
-        Some((NodeOutput::Device(Arc::new(image)), execution))
+        Some((NodeOutput::Device(Arc::new(image)), execution, shader.reads_graph_parameter))
     }
 }

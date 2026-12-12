@@ -53,3 +53,59 @@ fn emboss_matches_cpu_with_resident_color_and_gray_inputs() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn mixed_sizes_and_untiled_transform_borders_match_cpu() {
+    let executor = NativeFilters::new(true, None);
+    for format in [OutputFormat::U8, OutputFormat::U16] {
+        let color = output_precision::apply(Image::generate(32, 16, Kind::Color, |x, y| [x as f32 / 31.0, y as f32 / 15.0, 0.125, 0.75]), format);
+        let height = output_precision::apply(Image::gray(8, 4, |x, y| ((x + 3 * y) % 5) as f32 / 4.0), format);
+        for tiling in [0, 1, 2] {
+            let vars = BTreeMap::from([("$tiling".into(), Value::Int(tiling))]);
+            for (id, mut controls, images) in [
+                ("emboss", BTreeMap::new(), vec![Some(color.clone()), Some(height.clone())]),
+                (
+                    "emboss",
+                    BTreeMap::new(),
+                    vec![Some(height.clone()), Some(output_precision::apply(Image::gray(128, 64, |x, y| ((3 * x + y) % 9) as f32 / 8.0), format))],
+                ),
+                ("transformation", BTreeMap::from([("filtering".into(), Value::Enum(1))]), vec![Some(color.clone())]),
+                ("transformation", BTreeMap::from([("matrix".into(), Value::Float4([1.0, 0.125, -0.25, 1.0]))]), vec![Some(color.clone())]),
+                ("transformation", BTreeMap::new(), vec![Some(height.clone())]),
+                ("grayscale_conversion", BTreeMap::from([("alpha".into(), Value::Float(0.75))]), vec![]),
+                ("normal", BTreeMap::new(), vec![]),
+                ("blur", BTreeMap::new(), vec![]),
+                ("emboss", BTreeMap::new(), vec![]),
+            ] {
+                if id == "transformation" {
+                    controls.insert("matte".into(), Value::Color([0.75, 0.5, 0.125, 0.25]));
+                    controls.insert("offset".into(), Value::Float2([0.0625, -0.125]));
+                }
+                let definition = find(id).unwrap();
+                let params = resolve_params(definition, &controls);
+                let context = CookContext {
+                    w: 64,
+                    h: 32,
+                    seed: 1,
+                    format,
+                    tile: false,
+                    inputs: &images,
+                    input_formats: &[format; 2],
+                    params: &params,
+                    resource: &|_| None,
+                    vars: &vars,
+                };
+                let expected = output_precision::apply((definition.cook)(&context).unwrap().remove(0), format);
+                let sources = images.iter().map(|x| x.as_ref().map(MaterialInput::Host)).collect::<Vec<_>>();
+                let (kind, plane, stats) = MaterialPass::execute(id, &context, &sources, &executor, None).unwrap_or_else(|| panic!("{id} {tiling} declined"));
+                assert_eq!(kind, expected.kind());
+                assert_eq!(stats.readback_bytes, 0);
+                let actual = plane.download().unwrap();
+                for (i, (a, b)) in actual.data().iter().zip(expected.data()).enumerate() {
+                    assert_eq!(a, b, "{id} {format:?} tiling {tiling} sample {i}");
+                }
+            }
+        }
+    }
+}

@@ -1,11 +1,14 @@
 //! Reuse an editor result only when its entire input chain is unchanged.
-use materialcraft_core::{Graph, GraphIndex, Node, NodeId, Package};
-use std::{collections::BTreeSet, sync::Arc};
+use materialcraft_core::{FunctionGraph, Graph, GraphIndex, Node, NodeId, Package, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub(crate) fn unchanged(old: &Package, new: &Package, graph: usize) -> BTreeSet<NodeId> {
     let (Some(before), Some(after)) = (old.graphs.get(graph), new.graphs.get(graph)) else { return BTreeSet::new() };
-    // A changed library can affect instances through nested graphs. Avoid walking
-    // the dependency tree when snapshots share the same immutable packages.
+
+    // Shared immutable dependencies need no recursive comparison
     if old.name != new.name
         || old.version != new.version
         || old.format_version != new.format_version
@@ -17,7 +20,9 @@ pub(crate) fn unchanged(old: &Package, new: &Package, graph: usize) -> BTreeSet<
                 .is_none_or(|other| !Arc::ptr_eq(source, other) && !(unreferenced_mirror(old, name, source) && unreferenced_mirror(new, name, other)))
         })
         || old.graphs.len() != new.graphs.len()
-        || old.graphs.iter().zip(&new.graphs).enumerate().any(|(i, (a, b))| i != graph && !std::ptr::eq(&**a, &**b) && a != b)
+        || old.graphs.iter().zip(&new.graphs).enumerate().any(|(i, (a, b))| {
+            i != graph && !std::ptr::eq(&**a, &**b) && (a != b || !same_settings(a, b) || !a.nodes.iter().zip(&b.nodes).all(|(a, b)| same_node(a, b)))
+        })
         || !same_settings(before, after)
     {
         return BTreeSet::new();
@@ -36,8 +41,7 @@ pub(crate) fn unchanged(old: &Package, new: &Package, graph: usize) -> BTreeSet<
     clean
 }
 
-// refresh_links publishes a new copy of the active file under its own path on
-// every edit. Only a real instance reference makes that registry entry an input.
+// Ignore the editor's refreshed package mirror unless an instance reads it
 fn unreferenced_mirror(package: &Package, path: &str, source: &Package) -> bool {
     source.name == package.name
         && source.graphs == package.graphs
@@ -52,7 +56,8 @@ fn unreferenced_mirror(package: &Package, path: &str, source: &Package) -> bool 
 fn indexed(graph: &Graph) -> Option<(GraphIndex<'_>, Vec<NodeId>)> {
     let index = GraphIndex::new(graph);
     let order = index.topo_order();
-    // Cycles and duplicate node IDs both shorten the order.
+
+    // Cycles and duplicate node IDs both shorten the order
     if order.len() != graph.nodes.len() {
         return None;
     }
@@ -65,14 +70,61 @@ fn indexed(graph: &Graph) -> Option<(GraphIndex<'_>, Vec<NodeId>)> {
     Some((index, order))
 }
 
+// Pixel division distinguishes the two signs of zero
+pub(crate) fn same_values(a: &BTreeMap<String, Value>, b: &BTreeMap<String, Value>) -> bool {
+    a == b && a.values().zip(b.values()).all(|(a, b)| same_operand_bits(a, b))
+}
+
+fn same_operand_bits(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Function(a), Value::Function(b)) => same_function_bits(a, b),
+        (Value::PatternGraph(a), Value::PatternGraph(b)) => {
+            a.nodes.iter().zip(&b.nodes).all(|(a, b)| a.parameters.values().zip(b.parameters.values()).all(|(a, b)| same_operand_bits(a, b)))
+        }
+        _ => a.as_vec4().map(|v| v.map(f32::to_bits)) == b.as_vec4().map(|v| v.map(f32::to_bits)),
+    }
+}
+
+fn same_function_bits(a: &FunctionGraph, b: &FunctionGraph) -> bool {
+    // Only changed links need a work list. Revisit each shared pair at most once
+    let mut root = Some((a, b));
+    let mut pending = Vec::new();
+    let mut seen = BTreeSet::new();
+    while let Some((a, b)) = root.take().or_else(|| pending.pop()) {
+        for (left, right) in a.nodes.iter().zip(&b.nodes) {
+            if let Some((a, b)) = left.value.as_ref().zip(right.value.as_ref())
+                && !same_operand_bits(a, b)
+            {
+                return false;
+            }
+            if let Some((a, b)) = left.instance.as_ref().zip(right.instance.as_ref())
+                && !a.defaults.values().zip(b.defaults.values()).all(|(a, b)| same_operand_bits(a, b))
+            {
+                return false;
+            }
+            if let (Some(Ok(a)), Some(Ok(b))) = (&left.source, &right.source)
+                && !Arc::ptr_eq(a, b)
+                && seen.insert((Arc::as_ptr(a), Arc::as_ptr(b)))
+            {
+                pending.push((a.as_ref(), b.as_ref()));
+            }
+        }
+    }
+    true
+}
+
 fn same_node(a: &Node, b: &Node) -> bool {
     a.def == b.def
         && a.instance == b.instance
-        && a.params == b.params
+        && a.instance.iter().zip(&b.instance).all(|(a, b)| same_values(&a.defaults, &b.defaults))
+        && same_values(&a.params, &b.params)
         && a.bindings == b.bindings
         && a.functions == b.functions
+        && a.functions.values().zip(b.functions.values()).all(|(a, b)| same_function_bits(a, b))
         && a.input_values == b.input_values
         && a.base == b.base
+        && a.base.pixel_size.map(f32::to_bits) == b.base.pixel_size.map(f32::to_bits)
+        && a.base.functions.values().zip(b.base.functions.values()).all(|(a, b)| same_function_bits(a, b))
         && a.disabled == b.disabled
 }
 
@@ -93,9 +145,13 @@ fn same_settings(a: &Graph, b: &Graph) -> bool {
         && a.pixel_ratio_mode == b.pixel_ratio_mode
         && a.tiling == b.tiling
         && a.tiling_mode == b.tiling_mode
-        && a.physical_size == b.physical_size
+        && a.physical_size.map(f32::to_bits) == b.physical_size.map(f32::to_bits)
         && a.exposed == b.exposed
-        && a.inputs == b.inputs
+        && a.exposed.iter().zip(&b.exposed).all(|(a, b)| same_operand_bits(&a.default, &b.default))
+        && same_values(&a.inputs, &b.inputs)
+        && a.function.iter().zip(&b.function).all(|(a, b)| same_function_bits(a, b))
+        && a.output_size_function.iter().zip(&b.output_size_function).all(|(a, b)| same_function_bits(a, b))
+        && a.seed_function.iter().zip(&b.seed_function).all(|(a, b)| same_function_bits(a, b))
         && a.presets == b.presets
         && a.input_images == b.input_images
         && a.input_images_linear == b.input_images_linear

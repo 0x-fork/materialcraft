@@ -168,6 +168,45 @@ fn gradient_pixel(i: u32) -> vec4<f32> {
     return vec4<f32>(unorm16[levels.x], unorm16[levels.y], unorm16[levels.z], unorm16[levels.w]);
 }
 
+// Native sqrt and division can be a few ulps off. Work in units of one
+// significand bit, so the exact remainder fits in the low word of the
+// products even though the products themselves need 48 bits.
+fn normal_length(squared: f32) -> f32 {
+    let bits = bitcast<u32>(squared);
+    let exponent = (bits >> 23u) - 127u;
+    let mantissa = (bits & 0x7fffffu) | 0x800000u;
+    let shift = 23u + (exponent & 1u);
+    var root = u32(round(sqrt(f32(mantissa) * f32(1u << shift))));
+    // The squares of root +/- 0.5 lie a quarter unit past an integer.
+    for (var k = 0u; k < 6u; k++) {
+        let error = i32((mantissa << shift) - root * root);
+        if error > i32(root) { root++; }
+        else if error <= -i32(root) { root--; }
+        else { break; }
+    }
+    return bitcast<f32>(((126u + (exponent >> 1u)) << 23u) + root);
+}
+
+fn normal_component(value: f32, divisor: f32) -> f32 {
+    let bits = bitcast<u32>(abs(value));
+    let denominator = bitcast<u32>(divisor);
+    let a_mantissa = (bits & 0x7fffffu) | 0x800000u;
+    let b_mantissa = (denominator & 0x7fffffu) | 0x800000u;
+    let shift = 23u + u32(a_mantissa < b_mantissa);
+    let exponent = i32(bits >> 23u) + 127 - i32(denominator >> 23u) - i32(shift - 23u);
+    // Zero and subnormal components cannot affect the final bias of 0.5.
+    if exponent <= 0 { return 0.0; }
+    var q = u32(round(f32(a_mantissa) * f32(1u << shift) / f32(b_mantissa)));
+    for (var k = 0u; k < 6u; k++) {
+        let error = 2 * i32((a_mantissa << shift) - q * b_mantissa);
+        if error > i32(b_mantissa) { q++; }
+        else if error < -i32(b_mantissa) { q--; }
+        else { break; }
+    }
+    let magnitude = bitcast<f32>((u32(exponent - 1) << 23u) + q);
+    return select(magnitude, -magnitude, value < 0.0);
+}
+
 fn normal_pixel(pos: vec2<u32>, i: u32) -> vec4<f32> {
     let w = settings.size.x;
     let h = settings.size.y;
@@ -178,9 +217,12 @@ fn normal_pixel(pos: vec2<u32>, i: u32) -> vec4<f32> {
     let intensity = bitcast<f32>(settings.parameters.x);
     let nx = -(height - first_gray(pos.y * w + previous_x)) * intensity;
     let ny = (height - first_gray(previous_y * w + pos.x)) * intensity;
-    let length = sqrt(nx * nx + ny * ny + 1.0);
+    // Round each square and their sum before adding the Z component.
+    let squares = max(vec2f(nx, ny) * vec2f(nx, ny), vec2f(0.0));
+    let length = normal_length(max(squares.x + squares.y, 0.0) + 1.0);
     let y = select(ny, -ny, settings.operation.y != 0u);
-    return vec4<f32>(vec3<f32>(nx, y, 1.0) / length * 0.5 + 0.5, select(1.0, height, settings.operation.w != 0u));
+    let unit = vec3f(normal_component(nx, length), normal_component(y, length), normal_component(1.0, length));
+    return vec4f(unit * 0.5 + 0.5, select(1.0, height, settings.operation.w != 0u));
 }
 
 @compute @workgroup_size(8, 8)
@@ -213,7 +255,8 @@ fn material(@builtin(global_invocation_id) id: vec3<u32>) {
             let columns = bitcast<vec4f>(settings.parameters);
             // Match the CPU's rounded first column, fused second column and final translation
             let st = fma(columns.zw, vec2f(uv.y), columns.xy * uv.x) + bitcast<vec2f>(settings.operation.yz);
-            pixel = sample_material(st, settings.source_sizes.xy, vec2<bool>(true), settings.operation.w != 0u);
+            let repeat = (vec2u(settings.operation.w) & vec2u(2u, 4u)) != vec2u(0u);
+            pixel = transform_sample(st, settings.source_sizes.xy, repeat, (settings.operation.w & 1u) != 0u);
         }
         case 11u: { pixel = emboss_pixel(id.xy, i); }
         case 12u: { pixel = curve_pixel(i); }

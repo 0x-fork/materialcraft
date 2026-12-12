@@ -13,19 +13,13 @@ use std::{
 
 #[path = "pixel_program.rs"]
 mod pixel_program;
+mod register;
+mod source;
 use pixel_program::PixelProgram;
+use register::Register;
+use source::Source;
 
 pub use craft_material_graph::func::PixelShader;
-
-struct Register {
-    kind: ValueType,
-    source: Source,
-}
-
-enum Source {
-    Constant(Value),
-    Pixel(Node),
-}
 
 /// Lower pure position-dependent grayscale programs to the shared WGSL compiler.
 /// Compute position-independent expressions using MaterialCraft's arithmetic before binding uniforms.
@@ -75,6 +69,7 @@ fn build(program: &Program, frame: &EvaluationContext<'_>) -> Option<(PixelShade
         if graph.nodes.contains_key(&index) {
             continue;
         }
+
         let node = match &registers.get(index as usize)?.source {
             Source::Constant(value) => {
                 uniforms.push(index as usize);
@@ -129,6 +124,7 @@ fn lower(instruction: &Instruction, prior: &[Register], frame: &EvaluationContex
     if matches!(&source, Source::Constant(value) if ValueType::of(value) != Some(kind)) {
         return None;
     }
+
     Some(Register { kind, source })
 }
 
@@ -138,6 +134,7 @@ fn fold(instruction: &Instruction, inputs: &[Value], frame: &EvaluationContext<'
         let [Value::Bool(condition), when_true, when_false] = inputs else { return None };
         return Some(if *condition { when_true.clone() } else { when_false.clone() });
     }
+
     if op.starts_with("const_")
         || op.starts_with("get_")
         || matches!(
@@ -163,6 +160,7 @@ fn fold(instruction: &Instruction, inputs: &[Value], frame: &EvaluationContext<'
     {
         return operation::evaluate(instruction, inputs, &mut BTreeMap::new(), &mut crate::random::FunctionRandom::default(), frame, None, None).ok();
     }
+
     None
 }
 
@@ -218,6 +216,7 @@ fn uniform_words(value: &Value) -> Option<[f32; 4]> {
     }
 
     let mut components = value_type::floats(value).ok()?;
+
     // The portable compiler clears unused lanes when binding an input
     let lanes = float_lanes(ValueType::of(value)?)?;
     components[lanes..].fill(0.0);
@@ -244,6 +243,7 @@ fn linked(kind: &str, slots: &[&str], inputs: &[usize]) -> Option<Node> {
     if slots.len() != inputs.len() {
         return None;
     }
+
     let ins = slots.iter().zip(inputs).map(|(&slot, &index)| Some((slot.to_owned(), u32::try_from(index).ok()?))).collect::<Option<_>>()?;
     Some(Node { kind: kind.into(), ins, ..Node::default() })
 }

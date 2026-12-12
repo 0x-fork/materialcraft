@@ -2,35 +2,18 @@
 //! picture is never a kernel input or a cache hit for a full-resolution request.
 use crate::{Cache, Cooked, NodeOutput, NodeResult, Options, PreviewSampling};
 use craft_texture::Image;
-use materialcraft_core::{EvaluationEnvironment, NodeId, Package};
-use materialcraft_nodes::atomic::{BlurExecutor, MaterialImage, MaterialPlane};
+use materialcraft_core::{NodeId, Package};
+use materialcraft_nodes::atomic::BlurExecutor;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex};
+
+mod node_picture;
+mod preview_source;
+use node_picture::NodePicture;
+pub use preview_source::PreviewSource;
 
 pub const NODE_FACE_SIDE: u32 = 96;
 type Decoder = dyn Fn(&str) -> Option<Image> + Send + Sync;
-
-// No reference to an earlier Cooked. Even after many edits, replay only needs one
-// immutable document revision, its resource resolver and its original sampling state.
-#[derive(Clone)]
-pub struct PreviewSource {
-    package: Package,
-    inputs: BTreeMap<String, Image>,
-    overrides: BTreeMap<String, materialcraft_core::Value>,
-    graph: usize,
-    environment: EvaluationEnvironment,
-    decoder: Arc<Decoder>,
-    pub(crate) executor: Arc<dyn BlurExecutor>,
-    cache: Weak<Mutex<Cache>>,
-    generation: u64,
-    sampling: Option<Arc<PreviewSampling>>,
-}
-
-impl std::fmt::Debug for PreviewSource {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PreviewSource").field("graph", &self.graph).finish_non_exhaustive()
-    }
-}
 
 #[derive(Clone)]
 pub(crate) struct EditorPreview {
@@ -39,6 +22,7 @@ pub(crate) struct EditorPreview {
     reuse: BTreeSet<NodeId>,
     pub pinned: BTreeSet<NodeId>,
     pub candidates: BTreeMap<NodeId, f64>,
+    pub spare_inputs: BTreeSet<NodeId>,
     pub budget: crate::preview_cache::Budget,
 }
 
@@ -59,8 +43,8 @@ impl Options<'_> {
     ) {
         self.disable_editor_preview();
         let Some(document) = package.graphs.get(graph) else { return };
-        // Nested graph options carry borrowed resources or device planes. Never
-        // discard their full outputs unless the snapshot can replay them exactly.
+
+        // Retain nested results when borrowed inputs prevent exact replay
         if self.parent_base.is_some()
             || self.parent_tiling.is_some()
             || self.parent_pixel_ratio.is_some()
@@ -79,7 +63,7 @@ impl Options<'_> {
         {
             return;
         }
-        if !self.keep_device_outputs || executor.retain_host_fallback() || self.max_size.is_some() || self.only.is_some() {
+        if !self.keep_device_outputs || self.max_size.is_some() || self.only.is_some() {
             return;
         }
         let (enabled, generation) = {
@@ -93,7 +77,8 @@ impl Options<'_> {
             && let Some(source) = &old.preview_source
             && source.graph == graph
             && source.environment == self.environment
-            && source.overrides == self.overrides
+            && source.environment.time_seconds.to_bits() == self.environment.time_seconds.to_bits()
+            && crate::preview_delta::same_values(&source.overrides, &self.overrides)
             && source.inputs.len() == self.inputs.len()
             && source
                 .inputs
@@ -120,7 +105,7 @@ impl Options<'_> {
             if node.def == "output" {
                 pinned.insert(id);
             } else if fanout >= 2 || matches!(node.def.as_str(), "graph_instance" | "input_color" | "input_grayscale" | "bitmap") {
-                // A branch with many readers remains useful across local edits.
+                // Multiple readers increase the value of retaining a branch
                 candidates.insert(id, 1.0 + (fanout as f64).ln_1p());
             }
             let incoming = index.incoming(id);
@@ -128,15 +113,35 @@ impl Options<'_> {
                 active.extend(incoming.iter().map(|e| e.from));
             }
         }
-        // Give the current slider's inputs a head start, but never pin them.
+
+        // Prioritize slider inputs without pinning them
+        const EDIT_INPUT_WEIGHT: f64 = 8.0;
         for id in active {
-            *candidates.entry(id).or_insert(1.0) *= 8.0;
+            *candidates.entry(id).or_insert(1.0) *= EDIT_INPUT_WEIGHT;
         }
-        // Walk back from edits and newly selected ports, stopping at an unchanged
-        // full image. Clean thumbnail-only branches need no execution until requested.
+
+        // Outputs and reroutes share their producer's plane
+        // Use spare space for the first edit without changing the rank of any existing candidate
+        let order = index.topo_order();
+        let mut spare_inputs = BTreeSet::new();
+        let mut shared_output_paths = BTreeMap::<NodeId, bool>::new();
+        for &id in order.iter().rev() {
+            let Some(node) = index.node(id) else { continue };
+            let Some(branched) = shared_output_paths.remove(&id).or((node.def == "output").then_some(false)) else { continue };
+            let shared = branched || readers.get(&id).is_some_and(|consumers| consumers.len() > 1);
+            if matches!(node.def.as_str(), "output" | "dot") {
+                for edge in index.incoming(id) {
+                    *shared_output_paths.entry(edge.from).or_default() |= shared;
+                }
+            } else if shared {
+                spare_inputs.extend(index.incoming(id).iter().map(|edge| edge.from).filter(|input| !candidates.contains_key(input) && !pinned.contains(input)));
+            }
+        }
+
+        // Stop at reusable full images and leave unrelated thumbnails untouched
         let mut need = pinned.clone();
         let mut reuse = BTreeSet::new();
-        for id in index.topo_order().into_iter().rev() {
+        for id in order.into_iter().rev() {
             if clean.contains(&id)
                 && let Some(result) = previous.as_ref().and_then(|c| c.nodes.get(&id))
                 && (!need.contains(&id) || !result.outputs.iter().any(NodeOutput::is_thumbnail))
@@ -156,13 +161,13 @@ impl Options<'_> {
             executor,
             cache: Arc::downgrade(cache),
             generation,
-            // The desktop normally passes the previous result's sampling state.
-            // A cook with no recorded samplers still distinguishes enabled from disabled.
+
+            // Preserve the distinction between disabled sampling and an empty sampler history
             sampling: previous
                 .as_ref()
                 .and_then(|old| old.preview_sampling.clone().or_else(|| old.preview_source.as_ref()?.sampling.as_ref().map(|_| Arc::default()))),
         });
-        self.editor = Some(Arc::new(EditorPreview { source, previous: previous.map(Arc::new), reuse, pinned, candidates, budget }));
+        self.editor = Some(Arc::new(EditorPreview { source, previous: previous.map(Arc::new), reuse, pinned, candidates, spare_inputs, budget }));
     }
 
     /// PreviewCook supplies the history after editor setup. Bind the actual
@@ -210,56 +215,6 @@ impl EditorPreview {
     }
 }
 
-impl PreviewSource {
-    pub(crate) fn compact(self: &Arc<Self>, id: NodeId, port: usize, result: &mut NodeResult) -> bool {
-        let Some(output @ NodeOutput::Device(image)) = result.outputs.get(port) else { return false };
-        if output.is_thumbnail() || image.plane.bytes() <= u64::from(NODE_FACE_SIDE).pow(2) * 4 {
-            return false;
-        }
-        let Some(icon) = image.plane.compact_thumbnail(NODE_FACE_SIDE) else { return false };
-        let picture = NodePicture { icon, source: self.clone(), id, port, key: result.key, mean: Arc::default() };
-        let replacement = NodeOutput::Device(picture.image(image));
-        Arc::make_mut(&mut result.outputs)[port] = replacement;
-        true
-    }
-}
-
-#[derive(Clone)]
-struct NodePicture {
-    icon: Arc<dyn MaterialPlane>,
-    source: Arc<PreviewSource>,
-    id: NodeId,
-    port: usize,
-    key: u64,
-    mean: Arc<OnceLock<[f32; 4]>>,
-}
-
-impl NodePicture {
-    fn image(self, original: &MaterialImage) -> Arc<MaterialImage> {
-        Arc::new(MaterialImage::new(original.size, original.kind, original.format, Arc::new(self), || None))
-    }
-}
-
-impl MaterialPlane for NodePicture {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn thumbnail(&self, side: u32) -> Option<Vec<u8>> {
-        self.icon.thumbnail(side)
-    }
-    fn bytes(&self) -> u64 {
-        self.icon.bytes()
-    }
-    fn download(&self) -> Option<Image> {
-        let result = self.source.replay(vec![self.id], None);
-        let node = result.nodes.get(&self.id)?;
-        if node.key != self.key {
-            return None;
-        }
-        result.image(self.id, self.port).cloned()
-    }
-}
-
 impl NodeOutput {
     fn picture(&self) -> Option<&NodePicture> {
         let Self::Device(image) = self else { return None };
@@ -270,23 +225,6 @@ impl NodeOutput {
     }
     pub fn preview_mean(&self) -> Option<[f32; 4]> {
         self.picture()?.mean.get().copied()
-    }
-}
-
-impl PreviewSource {
-    fn replay(&self, roots: Vec<NodeId>, observer: Option<&crate::CookObserver<'_>>) -> Cooked {
-        let cache = self.cache.upgrade().unwrap_or_else(|| Arc::new(Mutex::new(Cache::new(0))));
-        let mut options = Options::new(self.decoder.as_ref());
-        options.blur_executor = Some(self.executor.as_ref());
-        options.keep_device_outputs = true;
-        options.environment = self.environment;
-        options.inputs.clone_from(&self.inputs);
-        options.overrides.clone_from(&self.overrides);
-        options.previous_sampling = self.sampling.as_deref();
-        options.only = Some(roots);
-        options.observer = observer;
-        options.replay = true;
-        crate::cook(&self.package, self.graph, &options, &cache)
     }
 }
 

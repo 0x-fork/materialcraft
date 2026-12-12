@@ -53,6 +53,93 @@ fn shader_type(kind: ValueType) -> String {
 }
 
 impl PatternShader {
+    pub fn declare_scopes<'a>(&mut self, declarations: impl Iterator<Item = &'a BTreeMap<String, ValueType>>, depth: u32, bound_draw: bool) -> Option<()> {
+        self.source.push_str(include_str!("pattern_math.wgsl"));
+        self.bound_draw = bound_draw;
+        for names in declarations {
+            for name in names.keys() {
+                let slot = self.scopes.len();
+                self.scopes.entry(name.clone()).or_insert(slot);
+            }
+        }
+        let count = self.scopes.len();
+        if count == 0 {
+            self.source.push_str("fn resume_scopes() {}\n");
+            return Some(());
+        }
+
+        // Each name has a head, then one link and one packed value per depth
+        let stride = 1 + (usize::try_from(depth).ok()? + 1) * 2;
+        let size = count.checked_mul(stride)?;
+        self.scope_bytes = size.checked_mul(16)?;
+        writeln!(self.scope_fields, "locals: array<vec4u, {size}>,").ok()?;
+        writeln!(self.source, "const LOCAL_COUNT = {count}u;\nconst LOCAL_STRIDE = {stride}u;").ok()?;
+        self.source.push_str(include_str!("pattern_scope.wgsl"));
+        Some(())
+    }
+
+    pub fn binding(&self, name: &str, modes: bool) -> Option<String> {
+        let slot = self.scopes.get(name)?;
+        Some(format!("(scope_index({slot}u) {} 0u)", if modes { "==" } else { "!=" }))
+    }
+
+    /// A property that references only missing user values becomes dynamic inside their declaring scope.
+    pub fn runtime_selector(&self, program: &ProgramCode, published: &BTreeMap<String, Value>) -> Option<String> {
+        if !program.uses_fixed_image_slot(published) {
+            return Some("true".into());
+        }
+
+        if program.output_is_literal() {
+            return None;
+        }
+
+        let conditions = program
+            .instructions
+            .iter()
+            .filter_map(|op| match &op.value {
+                Some(Value::Text(name)) if !op.literal && op.definition.id.starts_with("get_") => self.binding(name, false),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        (!conditions.is_empty()).then(|| conditions.join(" || "))
+    }
+
+    // A shadowing write or an untaken branch can leave an invalid published getter unevaluated
+    fn missing_value(&self, name: &str, kind: ValueType) -> String {
+        let missing = self.binding(name, true).unwrap_or_else(|| "true".into());
+        pattern_bindings::unpack(kind, &format!("missing_value({missing})"))
+    }
+
+    fn scoped_value(&self, name: &str, kind: ValueType, modes: bool, seed: bool, fallback: String) -> String {
+        let Some(slot) = self.scopes.get(name) else { return fallback };
+        let ty = shader_type(kind);
+        if modes {
+            return format!("select({fallback}, {ty}(), scope_index({slot}u) != 0u)");
+        }
+
+        let value = pattern_bindings::unpack(kind, &format!("scope_read({slot}u, {}u, {seed})", kind as u32));
+        format!("select({fallback}, {value}, scope_index({slot}u) != 0u)")
+    }
+
+    fn begin_property(&self, bindings: &PatternBindings, output: &mut String) -> Option<()> {
+        for (name, (_, kind)) in &bindings.writes {
+            let slot = self.scopes.get(name)?;
+            let undefined = self.bound_draw && matches!(kind, ValueType::Float | ValueType::Float2 | ValueType::Float3);
+            writeln!(output, "    scope_enter({slot}u, {}u, {undefined});", *kind as u32).ok()?;
+        }
+        Some(())
+    }
+
+    fn finish_property(&self, bindings: &PatternBindings, output: &mut String) -> Option<()> {
+        for (name, (variable, _)) in &bindings.writes {
+            let slot = self.scopes.get(name)?;
+            writeln!(output, "    if {variable}.kind != 0u {{ scope_write({slot}u, {variable}.kind, {variable}.words); }}").ok()?;
+        }
+        Some(())
+    }
+}
+
+impl PatternShader {
     pub fn constant(&mut self, value: &Value) -> Option<String> {
         let kind = ValueType::of(value)?;
         let canonical = value_type::canonical(value.clone()).ok()?;
@@ -100,11 +187,11 @@ impl PatternShader {
         let mut emitted = vec![false; program.instructions.len()];
         let mut pending = vec![program.output];
         let prefixes = emit_prefixes(program, &prefix, &mut pending, &mut output)?;
-        // Avoid recursive shader inlining of shared operands. For straight-line programs emit
-        // each register exactly once in first-use order, preserving random and assignment effects.
+
+        // Emit each register once in first-use order to preserve random draws and assignments
         let straight = program.sequence_prefixes.is_empty() && !program.instructions.iter().any(|op| matches!(op.definition.id, "ifelse" | "while"));
-        // A shared subtree under nested conditionals would be expanded once per path
-        // by the driver. Schedule its operations lazily using a bounded GPU stack.
+
+        // A bounded GPU stack avoids inlining a shared subtree once per conditional path
         let scheduled = !straight && program.sequence_prefixes.is_empty() && !program.instructions.iter().any(|op| op.definition.id == "while");
         let mut cases = String::new();
         let mut statements = BTreeMap::new();
@@ -113,6 +200,7 @@ impl PatternShader {
             if std::mem::replace(emitted.get_mut(index)?, true) {
                 continue;
             }
+
             let op = program.instructions.get(index)?;
             let kind = ValueType::from_code(op.type_code)?;
             let ty = shader_type(kind);
@@ -463,17 +551,21 @@ fn arithmetic(op: &super::instruction::Instruction, kind: ValueType, args: &[Val
         ("passthrough", [a]) if *a == kind => "a0".into(),
         ("rand", []) if kind == Float => "pattern_rand()".into(),
         ("rand", [a]) if floating && *a == kind => components(&|a, _| format!("pattern_rand() * {a}")),
+
         // The compiler supplies the unit draw as the second operand for a scaled random value
         ("rand", [a, b]) if floating && *a == kind && *b == kind => "a1 * a0".into(),
         ("add", [Float, Float]) if kind == Float && seed && !op.literal => "value_flush1(bitcast<f32>(bitcast<u32>(a0) + bitcast<u32>(a1)))".into(),
         ("add", [Integer, Integer]) if kind == Integer && seed && !op.literal => "a0 + a1".into(),
         ("add" | "sub" | "mul" | "div" | "mod", [a, b]) if integer(kind) && *a == kind && *b == kind => components(&|a, b| format!("checked_{id}({a}, {b})")),
         ("neg" | "abs", [a]) if integer(kind) && *a == kind => components(&|a, _| format!("checked_{id}({a})")),
-        ("add" | "sub" | "mul" | "mulscalar" | "div", [a, b]) if floating && *a == kind && (*b == kind || id == "mulscalar" && *b == Float) => {
+        ("div", [a, b]) if floating && *a == kind && *b == kind => {
+            let quotient = components(&|a, b| format!("pattern_divide({}, {})", flush(&a, 1), flush(&b, 1)));
+            flush(&quotient, n)
+        }
+        ("add" | "sub" | "mul" | "mulscalar", [a, b]) if floating && *a == kind && (*b == kind || id == "mulscalar" && *b == Float) => {
             let operator = match id {
                 "add" => "+",
                 "sub" => "-",
-                "div" => "/",
                 _ => "*",
             };
             flush(&format!("({} {operator} {})", flush("a0", n), flush("a1", lanes(*b))), n)

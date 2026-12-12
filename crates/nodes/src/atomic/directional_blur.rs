@@ -96,7 +96,8 @@ pub fn directional_blur_with(context: &CookContext, dispatch: &mut super::BlurDi
 fn projected_axis(angle: f32, [extent_x, extent_y]: [f32; 2], sine: f32, cosine: f32) -> Option<(bool, f32)> {
     let quarters = angle * 4.0;
     let cardinal = (quarters.fract() == 0.0).then_some(quarters % 2.0 == 0.0);
-    // On a rectangle one pixel extent can vanish before projection. Its surviving axis sets the tap layout.
+
+    // When one pixel extent vanishes before projection, the surviving axis sets the tap layout
     let axis = if extent_x == 0.0 {
         Some(false)
     } else if extent_y == 0.0 {
@@ -106,7 +107,7 @@ fn projected_axis(angle: f32, [extent_x, extent_y]: [f32; 2], sine: f32, cosine:
     };
     let horizontal = axis?;
     let projection = if cardinal == axis {
-        // Rotated axial footprints project their reach one float below unity before normalization.
+        // Rotated axial footprints project their reach one float below unity before normalization
         if angle == 0.0 { 1.0 } else { f32::from_bits(0x3f7f_ffff) }
     } else if horizontal {
         cosine.abs()
@@ -131,11 +132,13 @@ fn oblique_step(context: &CookContext<'_>, [sample_x, sample_y]: [f32; 2]) -> Op
     // Normalize the offsets in texture coordinates so the longer side keeps its texel scale
     let u = sample_x / context.w as f32;
     let v = sample_y / context.h as f32;
+
     // Tap order affects the fused sum. A rectangular image can change which UV axis dominates
     let dominant = if u.abs() > v.abs() { u } else { v };
     if dominant == 0.0 {
         return None;
     }
+
     let span = -dominant;
     Some([u / span, v / span])
 }
@@ -149,6 +152,7 @@ pub(super) fn gpu_pass(context: &CookContext<'_>) -> Option<super::MaterialPass>
     if extents == [0.0; 2] {
         return Some(MaterialPass::Copy);
     }
+
     if !size.into_iter().all(u32::is_power_of_two) {
         return None;
     }
@@ -164,6 +168,7 @@ pub(super) fn gpu_pass(context: &CookContext<'_>) -> Option<super::MaterialPass>
         if reach <= 2.0 {
             return Some(short(reach, axial_step(horizontal, reach)));
         }
+
         let dimension = usize::from(!horizontal);
         let axis = super::BlurAxis { reach, horizontal, tile: tile[dimension] };
         return axis.supports_normalized_window(size[dimension]).then_some(MaterialPass::AxisBlur { axis });
@@ -175,6 +180,7 @@ pub(super) fn gpu_pass(context: &CookContext<'_>) -> Option<super::MaterialPass>
         let step = oblique_step(context, if stretched { [reach_x, reach_y] } else { [cosine, sine] })?;
         return Some(short(reach, step));
     }
+
     if tile != [true; 2] {
         return None;
     }
@@ -207,6 +213,7 @@ fn shear(context: &CookContext<'_>, radians: f32, [extent_x, extent_y]: [f32; 2]
     let (line_y, line_x) = f64::from(radians).sin_cos();
     let horizontal = line_x.abs() * f64::from(extent_x) / f64::from(context.w) > line_y.abs() * f64::from(extent_y) / f64::from(context.h);
     let (across, along) = if horizontal { (reach_y, reach_x) } else { (reach_x, reach_y) };
+
     // An authored eighth turn has a unit slope even after radian conversion
     let slope = if !stretched && (context.f("angle") * 8.0).fract() == 0.0 { (line_y * line_x).signum() as f32 } else { across / along };
     (super::BlurAxis { reach: along.abs(), horizontal, tile: true }, slope)

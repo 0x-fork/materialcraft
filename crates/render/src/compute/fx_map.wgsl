@@ -60,9 +60,24 @@ fn coordinate_at(start: u32, pixel: vec2<u32>, aligned: bool) -> f32 {
     return rounded;
 }
 fn local_at(stamp: Stamp, p: vec2<f32>) -> vec2<f32> {
-    if stamp.image.w != 0u { return vec2<f32>(fixed_coordinate(stamp.coordinates, vec2<u32>(p)), fixed_coordinate(stamp.coordinates + 12u, vec2<u32>(p))); }
+    if stamp.image.w == 1u { return vec2<f32>(fixed_coordinate(stamp.coordinates, vec2<u32>(p)), fixed_coordinate(stamp.coordinates + 16u, vec2<u32>(p))); }
     let aligned = (stamp.shape.w & 1u) != 0u;
     return vec2<f32>(coordinate_at(stamp.coordinates, vec2<u32>(p), aligned), coordinate_at(stamp.coordinates + 12u, vec2<u32>(p), aligned));
+}
+
+// Large projected spans use pattern-space coverage. An aligned shared edge belongs to the preceding stamp
+fn footprint_local(stamp: Stamp, p: vec2<f32>) -> vec3<f32> {
+    let region = bitcast<vec4<f32>>(words(stamp.coordinates));
+    let frame = bitcast<vec4<f32>>(words(stamp.coordinates + 4u));
+    let axes = bitcast<vec4<f32>>(words(stamp.coordinates + 8u));
+    let point = region.xy + (p + 0.5) / vec2<f32>(settings.size.xy) * region.zw;
+    let delta = point - frame.xy;
+    let local = vec2<f32>(delta.x * axes.x + delta.y * axes.y, -delta.x * axes.y + delta.y * axes.x) * 2.0 / frame.zw;
+    var inside = all(local > vec2<f32>(-1.0)) && all(local <= vec2<f32>(1.0));
+    if axes.x == 0.0 || axes.y == 0.0 {
+        inside = all(point > frame.xy - axes.zw) && all(delta <= axes.zw);
+    }
+    return vec3<f32>(local, select(0.0, 1.0, inside));
 }
 
 fn add_words(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> { let low = a.x + b.x; return vec2<u32>(low, a.y + b.y + u32(low < a.x)); }
@@ -75,11 +90,37 @@ fn multiply_words(a: vec2<u32>, b: u32) -> vec2<u32> {
     return vec2<u32>((third << 16u) | (first & 65535u), high);
 }
 fn signed_word(value: u32) -> vec2<u32> { return vec2<u32>(value, select(0u, 0xffffffffu, (value & 0x80000000u) != 0u)); }
+fn half_steps(step: vec2<u32>, pixel: u32, origin: u32) -> vec2<u32> {
+    let distance = i32(pixel) * 2 + 1 - i32(origin) * 2;
+    let product = multiply_words(step, u32(abs(distance)));
+    if distance < 0 { return negate_words(product); }
+    return product;
+}
+// Match each CPU addition at 53 significant bits, rounding ties to even
+fn round_plane(value: vec2<u32>) -> vec2<u32> {
+    var high = value.y;
+    if (high & 0x80000000u) != 0u { high = negate_words(value).y; }
+    if high < (1u << 21u) { return value; }
+    let shift = 11u - countLeadingZeros(high);
+    let halfway = 1u << (shift - 1u);
+    let bias = halfway - 1u + ((value.x >> shift) & 1u);
+    let rounded = add_words(value, vec2<u32>(bias, 0u));
+    return vec2<u32>(rounded.x & (0xffffffffu << shift), rounded.y);
+}
 fn fixed_coordinate(start: u32, pixel: vec2<u32>) -> f32 {
     let a = words(start); let b = words(start + 4u); let c = words(start + 8u);
-    var value = add_words(add_words(a.xy, multiply_words(a.zw, pixel.x)), multiply_words(b.xy, pixel.y));
-    value = add_words(value, signed_word(b[2u + (pixel.x & 1u)]));
-    value = add_words(value, signed_word(c[pixel.y & 1u]));
+    let x_pair = signed_word(b[2u + (pixel.x & 1u)]);
+    let y_pair = signed_word(c[pixel.y & 1u]);
+    var value: vec2<u32>;
+    if (c.w & 512u) != 0u {
+        let origin = words(start + 12u);
+        let x = round_plane(add_words(a.xy, half_steps(a.zw, pixel.x, origin.x)));
+        let y = round_plane(add_words(half_steps(b.xy, pixel.y, origin.y), y_pair));
+        value = round_plane(add_words(round_plane(add_words(x, x_pair)), y));
+    } else {
+        value = add_words(add_words(a.xy, multiply_words(a.zw, pixel.x)), multiply_words(b.xy, pixel.y));
+        value = add_words(add_words(value, x_pair), y_pair);
+    }
     let shift = c.w & 255u;
     let negative = (value.y & 0x80000000u) != 0u;
     if (c.w & 256u) == 0u {
@@ -109,11 +150,17 @@ fn image_sample(stamp: Stamp, local: vec2<f32>, pixel: vec2<u32>) -> vec4<f32> {
     var image = descriptor(stamp.image.x);
     if image.w == 0u { return vec4<f32>(0.0); }
     if stamp.image.y == 0u {
-        let quad = vec2<f32>(pixel & vec2<u32>(0xfffffffeu));
-        let origin = local_at(stamp, quad) * 0.5 + 0.5;
-        let dx = local_at(stamp, quad + vec2<f32>(1.0, 0.0)) * 0.5 + 0.5 - origin;
-        let dy = local_at(stamp, quad + vec2<f32>(0.0, 1.0)) * 0.5 + 0.5 - origin;
-        let level = image_mip(image.yz, dx, dy);
+        var level: u32;
+        if stamp.image.w == 2u {
+            let gradients = bitcast<vec4<f32>>(words(stamp.coordinates + 12u));
+            level = image_mip(image.yz, gradients.xy, gradients.zw);
+        } else {
+            let quad = vec2<f32>(pixel & vec2<u32>(0xfffffffeu));
+            let origin = local_at(stamp, quad) * 0.5 + 0.5;
+            let dx = local_at(stamp, quad + vec2<f32>(1.0, 0.0)) * 0.5 + 0.5 - origin;
+            let dy = local_at(stamp, quad + vec2<f32>(0.0, 1.0)) * 0.5 + 0.5 - origin;
+            level = image_mip(image.yz, dx, dy);
+        }
         for (var i = 0u; i < level && any(image.yz > vec2<u32>(1u)); i++) {
             image.x += image.y * image.z * (image.w & 7u);
             image.y = (image.y + 1u) / 2u;
@@ -139,9 +186,16 @@ fn cook_fx_map(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_
     for (var i = metadata.items[bin + tile]; i < metadata.items[bin + tile + 1u]; i++) {
         let stamp = stamp_at(metadata.items[bin + i]);
         if any(id.xy < stamp.bounds.xy) || any(id.xy >= stamp.bounds.zw) { continue; }
-        let local = local_at(stamp, vec2<f32>(id.xy));
-        if (stamp.shape.w & 1u) == 0u && any(abs(local) > vec2<f32>(1.0)) { continue; }
-        let uv = clamp(local, vec2<f32>(-1.0), vec2<f32>(1.0));
+        var uv: vec2<f32>;
+        if stamp.image.w == 2u {
+            let point = footprint_local(stamp, vec2<f32>(id.xy));
+            if point.z == 0.0 { continue; }
+            uv = point.xy;
+        } else {
+            let local = local_at(stamp, vec2<f32>(id.xy));
+            if (stamp.shape.w & 1u) == 0u && any(abs(local) > vec2<f32>(1.0)) { continue; }
+            uv = clamp(local, vec2<f32>(-1.0), vec2<f32>(1.0));
+        }
         let pattern = stamp.shape.x;
         var foreground: vec4<f32>;
         if pattern >= 256u {
@@ -170,6 +224,9 @@ fn cook_fx_map(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_
             foreground = coverage * stamp.tint;
             if pattern == 17u || pattern == 18u { foreground = fma(vec4<f32>(coverage), stamp.tint, vec4<f32>(variation)); }
         }
+        // The CPU stores the tinted foreground before blending, including signed zero
+        let bits = bitcast<vec4u>(foreground);
+        foreground = select(bitcast<vec4f>(bits & vec4u(0x80000000u)), foreground, (bits & vec4u(0x7f800000u)) != vec4u(0u));
         let mode = bitcast<u32>(stamp.v.w);
         let previous = result;
         if settings.size.w == 1u {

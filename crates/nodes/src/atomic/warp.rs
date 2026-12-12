@@ -4,6 +4,9 @@ use crate::{CookContext, CookResult, NodeDefinition, node, texture_sampler};
 use craft_texture::Image;
 use materialcraft_core::Value;
 
+// Intensity is measured at this reference resolution
+pub(super) const REFERENCE_SIDE: u32 = 256;
+
 pub(super) fn definition() -> NodeDefinition {
     node("warp", "Warp", ATOMIC)
         .desc("Distorts the input along the slopes of a gradient map.")
@@ -45,7 +48,9 @@ pub(super) fn scale(context: &CookContext<'_>, [w, h]: [f32; 2], [mw, mh]: [f32;
     let stretched = context.vars.get("$pixelratio").and_then(Value::as_i32) == Some(0);
     let [extent_x, extent_y] = if stretched { [w, h] } else { [w.min(h); 2] };
     let intensity = context.f("intensity");
-    // A slope spans one stored gradient texel. Stretched pixels measure displacement separately along each output axis.
-    let axis_scale = |extent: f32, output: f32, gradient: f32| (intensity * (extent / 256.0)) * (extent / output) * (gradient / output);
+
+    // A slope spans one stored gradient texel
+    // Stretched pixels measure displacement separately along each output axis
+    let axis_scale = |extent: f32, output: f32, gradient: f32| (intensity * (extent / REFERENCE_SIDE as f32)) * (extent / output) * (gradient / output);
     [axis_scale(extent_x, w, mw), axis_scale(extent_y, h, mh)]
 }

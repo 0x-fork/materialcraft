@@ -3,7 +3,7 @@ use std::sync::Arc;
 use craft_texture::{Image, Kind, Limits};
 use materialcraft_nodes::atomic::MaterialPlane;
 
-use super::material_device::BufferPlane;
+use super::buffer_plane::BufferPlane;
 
 /// Full precision accumulation between stamp batches and floating point FX-Map outputs.
 pub(super) struct FxMapFloatPlane {

@@ -2,62 +2,13 @@
 //! kernel inputs and the small node cards are outside this budget.
 use crate::{Cooked, NodeOutput, NodeResult, PreviewSource, cook_reuse::CookReuse, editor_preview::EditorPreview};
 use materialcraft_core::NodeId;
-use materialcraft_nodes::atomic::BlurExecutor;
 use std::{collections::BTreeMap, sync::Arc};
 
-const MIB: u64 = 1 << 20;
-const GIB: u64 = 1024 * MIB;
-
-fn allowance(total: u64, free: u64, size: [u32; 2]) -> u64 {
-    // Leave space for the UI, the next material and four RGBA32 working images.
-    // Spend at most one third of remaining headroom on optional results.
-    let pixels = u64::from(size[0]) * u64::from(size[1]);
-    let reserve = (768 * MIB).saturating_add(pixels.saturating_mul(64));
-    let headroom = free.min(total).saturating_sub(reserve);
-    (total.saturating_sub(3 * GIB) / 5).min(headroom / 3)
-}
-
-#[derive(Clone)]
-pub(crate) struct Budget {
-    initial: u64,
-    ceiling: u64,
-    size: [u32; 2],
-}
-
-impl Budget {
-    pub fn new(executor: &dyn BlurExecutor, size: [u32; 2], enabled: bool) -> Self {
-        let ceiling = if enabled {
-            std::env::var("MATERIALCRAFT_GPU_CACHE_MIB").ok().and_then(|v| v.parse::<u64>().ok()).map_or(u64::MAX, |mib| mib.saturating_mul(MIB))
-        } else {
-            0
-        };
-        let initial = match executor.preview_memory() {
-            Some((total, free)) => allowance(total, free, size),
-            // Without a driver reading assume a small adapter and leave 1 GiB
-            // for other users. Include the device allocator's unused reservation.
-            None => {
-                let reserved = executor.preview_reserved_bytes().unwrap_or(GIB);
-                allowance(4 * GIB, (3 * GIB).saturating_sub(reserved), size).min(128 * MIB)
-            }
-        }
-        .min(ceiling);
-        executor.set_preview_storage_limit(initial / 8);
-        Self { initial, ceiling, size }
-    }
-
-    fn current(&self, executor: &dyn BlurExecutor) -> u64 {
-        // The asynchronous first reading can arrive during a long cook.
-        executor.preview_memory().map_or(self.initial, |(total, free)| allowance(total, free, self.size).min(self.ceiling))
-    }
-}
-
-#[derive(Clone, Debug)]
-struct Entry {
-    owners: Vec<(NodeId, usize)>,
-    bytes: u64,
-    score: f64,
-    compaction_failed: bool,
-}
+mod budget;
+mod entry;
+pub(crate) use budget::Budget;
+use budget::allowance;
+use entry::Entry;
 
 /// Ranking of the optional full-size planes in one published preview.
 /// No strong buffer references: a dropped result can be recycled immediately.
@@ -123,8 +74,7 @@ impl PreviewCache {
             if entry.owners.is_empty() {
                 self.remove(plane);
             } else {
-                // A failed owner still holds the whole allocation. Skip it
-                // for this cook so other, reclaimable victims get a turn.
+                // Skip failed compactions so other planes can still retire
                 entry.compaction_failed = true;
             }
         }
@@ -146,7 +96,7 @@ impl PreviewCache {
             }
             let plane = Arc::as_ptr(&image.plane).cast::<()>() as usize;
             if editor.pinned.contains(&id) {
-                // A material output can alias its producer at no extra cost.
+                // A material output can alias its producer at no extra cost
                 cache.required.insert(plane);
                 cache.remove(plane);
                 continue;
@@ -160,6 +110,9 @@ impl PreviewCache {
                 && bytes > 0
             {
                 cache.admit(plane, bytes, cost * weight, (id, port));
+            } else if editor.spare_inputs.contains(&id) && bytes > 0 && bytes <= cache.budget.saturating_sub(cache.bytes) {
+                // Every regular candidate has a positive score, so discard speculative inputs first
+                cache.admit(plane, bytes, 0.0, (id, port));
             } else if editor.source.compact(id, port, result) {
                 reuse.release(result.key);
             } else {
@@ -198,6 +151,7 @@ impl Cooked {
 
 #[cfg(test)]
 mod tests {
+    use super::budget::{GIB, MIB};
     use super::*;
 
     #[test]

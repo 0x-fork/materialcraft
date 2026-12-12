@@ -1,4 +1,4 @@
-use super::blur_device::{BlurDevice, FilterGpu};
+use super::{blur_device::BlurDevice, filter_gpu::FilterGpu, slot::Slot};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
@@ -83,45 +83,6 @@ impl FilterDeviceState {
             Self::Ready(device) => Some((device, setup_ms)),
             _ => None,
         }
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Slot {
-    pub state: Mutex<FilterDeviceState>,
-    storage_limit: Mutex<Option<u64>>,
-}
-
-impl Slot {
-    pub fn set_storage_limit(&self, bytes: u64) {
-        let mut limit = self.storage_limit.lock().unwrap_or_else(PoisonError::into_inner);
-        *limit = Some(bytes);
-        if let Ok(state) = self.state.try_lock() {
-            drop(limit);
-            self.release(state);
-        }
-    }
-
-    pub fn with_state<T>(&self, mut state: std::sync::MutexGuard<'_, FilterDeviceState>, run: impl FnOnce(&mut FilterDeviceState) -> T) -> T {
-        let result = run(&mut state);
-        self.release(state);
-        result
-    }
-
-    fn release(&self, mut state: std::sync::MutexGuard<'_, FilterDeviceState>) {
-        // Keep the limit lock only for the handoff. Setters never wait for the GPU or eviction
-        let mut limit = self.storage_limit.lock().unwrap_or_else(PoisonError::into_inner);
-        while let (Some(bytes), FilterDeviceState::Ready(device)) = (*limit, &mut *state) {
-            drop(limit);
-            device.trim_storage(bytes);
-            limit = self.storage_limit.lock().unwrap_or_else(PoisonError::into_inner);
-            if *limit == Some(bytes) {
-                break;
-            }
-        }
-
-        // A setter either handed us its change above or can now acquire the idle device
-        drop(state);
     }
 }
 

@@ -15,8 +15,8 @@ fn input_texel(image: vec4<u32>, point: vec2<i32>, tiling: u32, border: bool) ->
     if (tiling & 2u) != 0u { p.y = ((point.y % size.y) + size.y) % size.y; }
     let channels = image.w & 7u;
     let offset = image.x + (u32(p.y) * image.y + u32(p.x)) * channels;
-    if channels == 1u { return vec4<f32>(vec3<f32>(texels[offset]), 1.0); }
-    return vec4<f32>(texels[offset], texels[offset + 1u], texels[offset + 2u], texels[offset + 3u]);
+    if channels == 1u { return vec4<f32>(vec3<f32>(atlas_texel(offset)), 1.0); }
+    return vec4<f32>(atlas_texel(offset), atlas_texel(offset + 1u), atlas_texel(offset + 2u), atlas_texel(offset + 3u));
 }
 
 // Align the four significands to the largest exponent, keeping four guard bits.

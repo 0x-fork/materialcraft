@@ -184,44 +184,21 @@ fn sharpen_pixel(pos: vec2<u32>, i: u32) -> vec4<f32> {
 fn emboss_pixel(pos: vec2<u32>, i: u32) -> vec4<f32> {
     let repeat = (vec2<u32>(settings.parameters.w) & vec2<u32>(1u, 2u)) != vec2<u32>(0u);
     let previous = select(pos - 1u, select(vec2<u32>(0u), settings.size.xy - 1u, repeat), pos == vec2<u32>(0u));
-    let center = second_gray(i);
-    let dx = center - second_gray(pos.y * settings.size.x + previous.x);
-    let dy = center - second_gray(previous.y * settings.size.x + pos.x);
+    // Resize at destination pixel centers before taking backward differences.
+    let resize_tile = (settings.parameters.w & 4u) != 0u;
+    let center = sized_input(i, resize_tile, true).x;
+    let dx = center - sized_input(pos.y * settings.size.x + previous.x, resize_tile, true).x;
+    let dy = center - sized_input(previous.y * settings.size.x + pos.x, resize_tile, true).x;
     let direction = bitcast<vec2<f32>>(settings.inputs.zw);
     let light = fma(direction.y, dy, direction.x * dx);
     let weights = bitcast<vec3<f32>>(select(settings.parameters.xyz, settings.operation.yzw, light >= 0.0));
-    let base = first(i);
+    let base = sized_input(i, resize_tile, false);
     return vec4<f32>(fma(vec3<f32>(light), weights, base.rgb), base.a);
 }
 
-fn square_fraction(fraction: u32) -> u32 {
-    var square = 0u;
-    for (var bit = 1u; bit <= 7u; bit++) {
-        if (fraction & (1u << (16u - bit))) != 0u {
-            let width = 16u - 2u * bit;
-            square += (1u << (width - 1u)) + ((fraction >> bit) & ((1u << width) - 1u));
-        }
-    }
-    return square;
-}
-
-// Split a signed product into base-32768 words so no intermediate needs 64-bit WGSL integers.
-fn reciprocal_product(coefficient: i32, fraction: u32) -> vec2<i32> {
-    let low = (coefficient & 32767) * i32(fraction);
-    return vec2<i32>((coefficient >> 15u) * i32(fraction) + (low >> 15u), low & 32767);
-}
-
 fn material_reciprocal(value: f32) -> f32 {
-    let bits = bitcast<u32>(value);
-    let exponent = (bits >> 23u) & 255u;
-    let bin = coefficients[(bits >> 16u) & 127u];
-    let fraction = bits & 65535u;
-    let constant = bin.x;
-    let slope = reciprocal_product(bin.y, fraction);
-    let curve = reciprocal_product(bin.z, square_fraction(fraction));
-    let low = ((constant & 3) << 13u) + slope.y + curve.y + 18407;
-    let significand = (constant >> 2u) + slope.x + curve.x + (low >> 15u);
-    return bitcast<f32>(((252u - exponent) << 23u) + u32(significand));
+    let bin = coefficients[(bitcast<u32>(value) >> 16u) & 127u];
+    return pixel_reciprocal(value, bin);
 }
 
 fn hsl_chroma_range(lightness: f32) -> f32 {
@@ -332,4 +309,33 @@ fn sample_material(warped: vec2<f32>, size: vec2<u32>, repeat: vec2<bool>, neare
         + warp_levels(y.y * size.x + x.x) * bottom + warp_levels(y.y * size.x + x.y) * diagonal;
     let code = (sum + 128u) / 256u;
     return vec4<f32>(unorm16[code.x], unorm16[code.y], unorm16[code.z], unorm16[code.w]);
+}
+
+// A transformed untiled axis has a matte outside the source. Keep signed
+// tap coordinates until the border decision so edge pixels mix with it.
+fn transform_tap(pos: vec2i, size: vec2u, repeat: vec2<bool>, matte: vec4u) -> vec4u {
+    if any((vec2u(pos) >= size) & !repeat) { return matte; }
+    let texel = vec2u(pos) & (size - 1u);
+    return warp_levels(texel.y * size.x + texel.x);
+}
+
+fn transform_sample(st: vec2f, size: vec2u, repeat: vec2<bool>, nearest: bool) -> vec4f {
+    if all(repeat) { return sample_material(st, size, repeat, nearest); }
+    let packed = settings.inputs.zw;
+    if nearest {
+        if any(((st < vec2f(0.0)) | (st >= vec2f(1.0))) & !repeat) { return unpack_words(packed.x, packed.y); }
+        return sample_material(st, size, repeat, true);
+    }
+    let matte = vec4u(packed.x & 65535u, packed.x >> 16u, packed.y & 65535u, packed.y >> 16u);
+    let q = vec2i(subtexel(st.x, size.x, repeat.x), subtexel(st.y, size.y, repeat.y));
+    let p = q >> vec2u(8u);
+    let f = vec2u(q) & vec2u(255u);
+    let diagonal = (f.x * f.y + 128u) / 256u;
+    let bottom = f.y - diagonal;
+    let sum = transform_tap(p, size, repeat, matte) * (256u - f.x - bottom)
+        + transform_tap(p + vec2i(1, 0), size, repeat, matte) * (f.x - diagonal)
+        + transform_tap(p + vec2i(0, 1), size, repeat, matte) * bottom
+        + transform_tap(p + vec2i(1), size, repeat, matte) * diagonal;
+    let code = (sum + 128u) / 256u;
+    return vec4f(unorm16[code.x], unorm16[code.y], unorm16[code.z], unorm16[code.w]);
 }

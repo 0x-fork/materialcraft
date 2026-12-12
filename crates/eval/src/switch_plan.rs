@@ -120,6 +120,8 @@ fn stored_gray(prepared: &PreparedGraph<'_>, edge: &Connection, properties: &Coo
 }
 
 pub(crate) fn apply(prepared: &mut PreparedGraph<'_>, properties: &Cooked) {
+    // The host probe already evaluated every reachable opacity, including fractional weights
+    prepared.probed_switches = true;
     for &id in &prepared.order {
         let Some(node) = prepared.index.node(id) else { continue };
         if !switch(node) || prepared.index.input_of(id, "mask").is_some() {

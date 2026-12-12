@@ -1,4 +1,4 @@
-use super::{blur_device::WORKGROUP_SIDE, material_device::function_plane, maximum_level};
+use super::{blur_device::WORKGROUP_SIDE, buffer_plane::function_plane, maximum_level};
 use craft_texture::Kind;
 use materialcraft_nodes::{
     atomic::{BlurExecution, MaterialPlane},
@@ -20,6 +20,48 @@ pub(super) struct FunctionDevice {
 }
 
 impl FunctionDevice {
+    /// Write directly into the next filter's settings in the same submission.
+    pub(super) fn encode_scalar(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        shader: &GpuFunction,
+        settings: &wgpu::Buffer,
+    ) -> Option<()> {
+        use wgpu::util::DeviceExt;
+
+        let limits = device.limits();
+        let bytes = (shader.uniforms.len() + 1) * size_of::<[f32; 4]>();
+        if !shader.bindings.is_empty() || bytes as u64 > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
+            return None;
+        }
+
+        let pipeline = self.pipeline(device, &shader.source, 2, "material_scalar", || [include_str!("material_scalar.wgsl"), &shader.source].join("\n"))?;
+
+        // Function uniforms start after the slot reserved for pixel dimensions
+        let mut uniforms = Vec::with_capacity(shader.uniforms.len() + 1);
+        uniforms.push([0.0; 4]);
+        uniforms.extend_from_slice(&shader.uniforms);
+        let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Material scalar inputs"),
+            contents: bytemuck::cast_slice(&uniforms),
+            usage: Usage::STORAGE,
+        });
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Material scalar"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: input.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: settings.as_entire_binding() },
+            ],
+        });
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bindings, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+        Some(())
+    }
+
     pub(super) fn pipeline(
         &mut self,
         device: &wgpu::Device,
@@ -54,7 +96,8 @@ impl FunctionDevice {
                     count: None,
                 })
                 .collect();
-            // Constant functions may leave settings or inputs unused in the compiled entry point.
+
+            // Constant functions may leave settings or inputs unused in the compiled entry point
             let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("Material function buffers"), entries: &bindings });
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Material function layout"),
@@ -71,7 +114,7 @@ impl FunctionDevice {
             }))
         })?;
 
-        // Cache compiled pipelines only. Bound textures and value buffers are owned by the graph.
+        // Keep graph-owned textures and value buffers out of the pipeline cache
         const CACHED_FUNCTIONS: usize = 32;
         if self.pipelines.len() == CACHED_FUNCTIONS {
             self.pipelines.pop_front();
@@ -85,15 +128,21 @@ impl FunctionDevice {
         shader: &GpuFunction,
         inputs: &[&dyn MaterialPlane],
         output: GpuFunctionOutput,
+        owner: Option<&super::BlurDevice>,
         cancelled: &dyn Fn() -> bool,
     ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
         let start = Instant::now();
-        let plane = function_plane(*inputs.first()?, shader.bindings.first()?)?;
-        let device = &plane.device;
+        let resident = inputs.first().zip(shader.bindings.first()).and_then(|(input, binding)| function_plane(*input, binding));
+        let (device, queue, normalized, health) = if let Some(plane) = resident {
+            (&plane.device, &plane.queue, &plane.normalized, &plane.health)
+        } else {
+            let owner = owner?;
+            (&owner.opened.device, &owner.opened.queue, &owner.normalized, &owner.opened.health)
+        };
         let limits = device.limits();
         let binding_count = 3 + inputs.len();
         if cancelled()
-            || plane.health.fault().is_some()
+            || health.fault().is_some()
             || binding_count > limits.max_storage_buffers_per_shader_stage.min(limits.max_bindings_per_bind_group) as usize
             || inputs.len() != shader.bindings.len()
         {
@@ -130,7 +179,14 @@ impl FunctionDevice {
             })
             .collect::<Option<Vec<_>>>()?;
         let pipeline = self.pipeline(device, &shader.source, binding_count, "cook_function", || {
-            [include_str!("function.wgsl"), include_str!("normalized.wgsl"), &shader.source].join("\n")
+            [
+                include_str!("function.wgsl"),
+                include_str!("normalized.wgsl"),
+                include_str!("normalized_address.wgsl"),
+                include_str!("pixel_math.wgsl"),
+                &shader.source,
+            ]
+            .join("\n")
         })?;
         let output = scoped(device, || {
             let mut parameters = Vec::with_capacity(shader.uniforms.len() + 1);
@@ -151,7 +207,7 @@ impl FunctionDevice {
                 usage: Usage::STORAGE | Usage::COPY_SRC,
                 mapped_at_creation: false,
             });
-            let entries: Vec<_> = [&settings, &output, &plane.normalized]
+            let entries: Vec<_> = [&settings, &output, normalized]
                 .into_iter()
                 .chain(input_buffers.iter().copied())
                 .enumerate()
@@ -169,11 +225,11 @@ impl FunctionDevice {
                 pass.set_bind_group(0, &bindings, &[]);
                 pass.dispatch_workgroups(groups[0], groups[1], 1);
             }
-            if cancelled() || plane.health.fault().is_some() {
+            if cancelled() || health.fault().is_some() {
                 return None;
             }
 
-            plane.queue.submit([encoder.finish()]);
+            queue.submit([encoder.finish()]);
             Some(output)
         })?;
 
@@ -196,7 +252,12 @@ impl FunctionDevice {
             submit_to_host_ms: 0.0,
             device_pass_ms: None,
         };
-        Some((plane.function_output(output, size, kind), stats))
+        let result = if let Some(plane) = resident {
+            plane.function_output(output, size, kind)
+        } else {
+            owner?.buffer_plane(output, size, kind.unwrap_or(Kind::Color)).into_function_output(kind)
+        };
+        Some((result, stats))
     }
 }
 

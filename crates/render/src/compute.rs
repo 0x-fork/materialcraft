@@ -1,9 +1,12 @@
 //! Normalized image filters. One session owns its pipelines and most recent host/device result.
 mod blur_device;
+mod blur_source;
 mod blur_submission;
 mod blur_windows;
+mod buffer_plane;
 mod distance_device;
 mod filter_device_state;
+mod filter_gpu;
 mod function_device;
 mod fx_map_device;
 mod fx_map_float_plane;
@@ -13,12 +16,14 @@ pub(crate) mod material_device;
 mod pixel_device;
 mod preview_memory;
 mod scratch_planes;
+mod slot;
 mod warp_device;
 mod window_buffer;
 
-use blur_device::{BlurDevice, FilterGpu};
+use blur_device::BlurDevice;
 use craft_texture::Image;
 use filter_device_state::FilterDeviceState;
+use filter_gpu::FilterGpu;
 use function_device::FunctionDevice;
 use materialcraft_core::OutputFormat;
 use materialcraft_nodes::{
@@ -77,6 +82,7 @@ fn new_executor(gpu: Option<FilterGpu>) -> Option<Arc<dyn BlurExecutor>> {
     let preference = std::env::var("MATERIALCRAFT_COMPUTE").unwrap_or_default();
     (preference != "cpu").then(|| {
         let force = preference == "gpu";
+
         // Presentation pipelines must stay on the queue that owns the viewport
         let filters = if gpu.is_some() {
             NativeFilters::new(force, gpu)
@@ -93,7 +99,7 @@ struct NativeFilters {
     #[cfg(test)]
     contention: Option<std::sync::mpsc::Sender<()>>,
     force: bool,
-    device: Arc<filter_device_state::Slot>,
+    device: Arc<slot::Slot>,
     pool: Option<&'static filter_device_state::DevicePool>,
     functions: Mutex<FunctionDevice>,
     memory: Arc<Mutex<preview_memory::PreviewMemory>>,
@@ -167,7 +173,7 @@ impl BlurExecutor for NativeFilters {
             return None;
         }
 
-        // Reuse the filter device and its existing warm/cold scheduling.
+        // Use the same admission policy as image filters
         self.run(pixels, pixels, false, false, cancel, |device, cancelled| device.pixel_processor(shader, size, maximum, cancelled))
     }
 
@@ -185,19 +191,17 @@ impl BlurExecutor for NativeFilters {
     }
 
     fn fx_map(&self, batch: &GpuRaster<'_>, format: OutputFormat, cancel: Option<&AtomicBool>) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
-        let maximum = match format {
-            OutputFormat::F32 => 0,
-            OutputFormat::F16 => 16,
-            _ => maximum_level(format)?,
-        };
+        let maximum = fx_map_device::precision(format);
         let pixels = u64::from(batch.size[0]) * u64::from(batch.size[1]);
+
         // Tile coverage is a better dispatch estimate than output area for overlapping stamps
         let tiles = batch.size.map(|side| side.div_ceil(materialcraft_nodes::pattern::TILE_SIDE));
         let tile_count = (tiles[0] * tiles[1]) as usize;
         let visits = u64::from(*batch.tiles.get(tile_count)?).checked_sub(tile_count as u64 + 1)?;
         let samples = visits * u64::from(materialcraft_nodes::pattern::TILE_SIDE.pow(2));
-        // The CPU visits each stamp separately; dense tiles amortize device setup at smaller sizes
-        // FX-Map traversal has already run; even a tiny output can carry expensive stamp work
+
+        // Dense tiles amortize device setup across more stamp visits
+        // Even tiny outputs can require many stamp visits
         self.run(samples.max(pixels), samples.saturating_mul(4).max(COLD_PIXEL_PASSES), false, true, cancel, |device, cancelled| {
             device.fx_map(batch, maximum, cancelled)
         })
@@ -229,9 +233,19 @@ impl BlurExecutor for NativeFilters {
         if cancelled() {
             return None;
         }
-        // A legacy filter can own its mutex until its readback finishes. Resident functions
-        // submit through their inputs' queue without needing legacy device state.
-        self.functions.lock().ok()?.gpu_function(shader, inputs, output, &cancelled)
+
+        if inputs.is_empty() {
+            let pixels = match output {
+                GpuFunctionOutput::Value => 1,
+                GpuFunctionOutput::Image { size, .. } => u64::from(size[0]) * u64::from(size[1]),
+            };
+            return self.run(pixels, pixels, false, false, cancel, |device, cancelled| {
+                self.functions.lock().ok()?.gpu_function(shader, inputs, output, Some(device), cancelled)
+            });
+        }
+
+        // Resident functions can use the input queue while legacy filters wait for readback
+        self.functions.lock().ok()?.gpu_function(shader, inputs, output, None, &cancelled)
     }
 
     fn gray_filters(&self, inputs: &[&Image], filters: &[GrayFilter], cancel: Option<&AtomicBool>) -> Option<(Image, BlurExecution)> {
@@ -270,7 +284,7 @@ fn maximum_level(format: OutputFormat) -> Option<u32> {
 impl NativeFilters {
     fn new(force: bool, gpu: Option<FilterGpu>) -> Self {
         let filters = Self { force, gpu, ..Default::default() };
-        if force {
+        if filters.gpu.is_some() {
             let _ = filters.preview_memory();
         }
         filters
@@ -286,8 +300,11 @@ impl NativeFilters {
         submit: impl FnOnce(&mut BlurDevice, &dyn Fn() -> bool) -> Option<(T, BlurExecution)>,
     ) -> Option<(T, BlurExecution)> {
         let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
-        // Branches share the device and its scratch buffers. Wait for the active filter so
-        // transient contention cannot decline a GPU-supported job.
+
+        // Keep small producers on the open viewport queue for direct binding
+        let prefer_device = self.force || resident || self.gpu.is_some();
+
+        // Wait for shared scratch buffers to avoid switching to CPU during contention
         let slot = loop {
             if cancelled() {
                 return None;
@@ -295,7 +312,7 @@ impl NativeFilters {
 
             match self.device.state.try_lock() {
                 Ok(slot) => break slot,
-                Err(std::sync::TryLockError::WouldBlock) if self.force || resident || pixels >= WARM_PIXELS => {
+                Err(std::sync::TryLockError::WouldBlock) if prefer_device || pixels >= WARM_PIXELS => {
                     #[cfg(test)]
                     if let Some(signal) = &self.contention {
                         let _ = signal.send(());
@@ -312,33 +329,39 @@ impl NativeFilters {
             }
         };
         self.device.with_state(slot, |slot| {
-            let too_small = if slot.cold() && self.gpu.is_none() { cold_work < COLD_PIXEL_PASSES } else { pixels < WARM_PIXELS };
-            if cancelled() || (!self.force && !resident && too_small) {
+            let too_small = if slot.cold() { cold_work < COLD_PIXEL_PASSES } else { pixels < WARM_PIXELS };
+            if cancelled() || (!prefer_device && too_small) {
                 return None;
             }
+
             if matches!(*slot, FilterDeviceState::Draining { .. }) {
                 if !slot.reap() {
                     return None;
                 }
+
                 if let Some(pool) = self.pool {
                     pool.release();
                 }
             }
+
             let (device, setup_ms) = slot.acquire(self.force, warp, self.gpu.as_ref())?;
             let mut result = device.drain_pending(&cancelled).and_then(|()| submit(device, &cancelled));
             if let Some(fault) = device.opened.health.fault() {
                 log::warn!("Material filter compute failed: {fault}");
+
                 // A new device gets fresh pipelines and no images from the lost device
                 if let FilterDeviceState::Ready(device) = std::mem::take(slot) {
                     *slot = FilterDeviceState::Draining { device, retry: fault.is_lost() || fault.is_out_of_memory() };
-                    // The editor can discard this executor while the worker is returning. Retain only
-                    // its draining slot until a later nonblocking poll proves queue destruction is safe.
+
+                    // The editor can release its executor before the worker returns
+                    // Retain a draining slot until a nonblocking poll confirms the queue is idle
                     if let Some(pool) = self.pool {
                         pool.retain(&self.device);
                     }
                 }
                 return None;
             }
+
             if let Some((_, stats)) = &mut result {
                 stats.setup_ms = setup_ms;
             }

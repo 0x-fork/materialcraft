@@ -18,14 +18,19 @@ pub(super) fn definition() -> NodeDefinition {
         .cook(transformation)
 }
 
-pub(super) fn invertible(matrix: [f32; 4]) -> bool {
+pub(super) fn supports_matrix(matrix: [f32; 4]) -> bool {
+    // Keep the existing cutoff for nearly dependent rows
     const MIN_DETERMINANT: f32 = 1e-8;
     let determinant = matrix[0] * matrix[3] - matrix[1] * matrix[2];
-    determinant.is_finite() && determinant.abs() >= MIN_DETERMINANT
+
+    // Direct UV sampling can repeat a single source row or column at the translated pivot
+    let constant_u = matrix[0] == 0.0 && matrix[2] == 0.0;
+    let constant_v = matrix[1] == 0.0 && matrix[3] == 0.0;
+    determinant.is_finite() && (determinant.abs() >= MIN_DETERMINANT || constant_u != constant_v)
 }
 
 pub(super) fn translation(matrix: [f32; 4], offset: [f32; 2]) -> [f32; 2] {
-    // Fold the pivot into the translation once. SBS stores matrix columns consecutively.
+    // Fold the pivot into the translation once. SBS stores matrix columns consecutively
     [0.5 - (0.5 * matrix[0] + 0.5 * matrix[2]) + offset[0], 0.5 - (0.5 * matrix[1] + 0.5 * matrix[3]) + offset[1]]
 }
 
@@ -34,8 +39,12 @@ fn transformation(context: &CookContext) -> CookResult {
     let input = context.input(0).cloned().unwrap_or_else(|| Image::filled(context.w, context.h, Kind::Gray, [0.0; 4]));
     let offset = context.v2("offset");
     let matrix = context.v4("matrix");
-    if !invertible(matrix) {
+    if !supports_matrix(matrix) {
         return Err("transform matrix is singular".into());
+    }
+
+    if !offset.into_iter().all(f32::is_finite) {
+        return Err("transform offset must be finite".into());
     }
 
     let nearest = context.i("filtering") == 1;
@@ -140,6 +149,60 @@ mod tests {
     use crate::resolve_params;
     use materialcraft_core::Value;
     use std::collections::BTreeMap;
+
+    fn project(input: &Image, matrix: [f32; 4], offset: [f32; 2], nearest: bool) -> CookResult {
+        let params = BTreeMap::from([
+            ("matrix".into(), Value::Float4(matrix)),
+            ("offset".into(), Value::Float2(offset)),
+            ("filtering".into(), Value::Enum(u32::from(nearest))),
+        ]);
+        transformation(&CookContext {
+            w: input.width(),
+            h: input.height(),
+            seed: 0,
+            format: OutputFormat::F32,
+            tile: true,
+            inputs: &[Some(input.clone())],
+            input_formats: &[OutputFormat::F32],
+            params: &params,
+            resource: &|_| None,
+            vars: &BTreeMap::new(),
+        })
+    }
+
+    #[test]
+    fn collapsed_coordinates_repeat_the_selected_source_row_or_column() {
+        let input = Image::gray(4, 4, |x, y| (4 * y + x) as f32 / 16.0);
+        let row = [1.0, 0.0, 0.0, 0.0];
+        let column = [0.0, 0.0, 0.0, 1.0];
+
+        let horizontal = project(&input, row, [0.0, -0.125], true).unwrap();
+        let vertical = project(&input, column, [0.125, 0.0], false).unwrap();
+        let transposed = project(&input, [0.0, 1.0, 0.0, 0.0], [0.125, 0.0], true).unwrap();
+        let centered = project(&input, row, [0.0; 2], false).unwrap();
+
+        for y in 0..4 {
+            for x in 0..4 {
+                let upper = input.get_gray(x, 1, false);
+                let lower = input.get_gray(x, 2, false);
+                assert_eq!(horizontal[0].get_gray(x, y, false), upper);
+                assert_eq!(vertical[0].get_gray(x, y, false), input.get_gray(2, y, false));
+                assert_eq!(transposed[0].get_gray(x, y, false), vertical[0].get_gray(y, x, false));
+                assert_eq!(centered[0].get_gray(x, y, false), (upper + lower) * 0.5);
+            }
+        }
+    }
+
+    #[test]
+    fn projections_reject_unusable_matrices_and_non_finite_offsets() {
+        let input = Image::gray(4, 4, |x, _| x as f32 / 4.0);
+        let invalid = [[0.0; 4], [1.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1e-9], [f32::NAN, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, f32::INFINITY]];
+
+        for matrix in invalid {
+            assert!(project(&input, matrix, [0.0; 2], false).is_err(), "{matrix:?}");
+        }
+        assert!(project(&input, [1.0, 0.0, 0.0, 0.0], [0.0, f32::INFINITY], false).is_err());
+    }
 
     #[test]
     fn automatic_mip_samples_near_half_level_boundaries() {

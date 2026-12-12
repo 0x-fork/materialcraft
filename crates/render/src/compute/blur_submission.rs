@@ -1,4 +1,4 @@
-use super::blur_device::FilterGpu;
+use super::filter_gpu::FilterGpu;
 use craft_texture::{Image, Kind, Limits};
 
 pub(super) struct BlurSubmission {

@@ -1,5 +1,6 @@
+use super::{blur_source::BlurSource, filter_gpu::FilterGpu};
 use super::{blur_submission::BlurSubmission, blur_windows::BlurWindows};
-use craft_gpu_device::{DeviceHealth, Opened, Preference, Request};
+use craft_gpu_device::{Opened, Preference, Request};
 use craft_texture::{Image, ImageBacking, Kind};
 use materialcraft_nodes::atomic::{BlurAxis, BlurExecution};
 use std::time::Instant;
@@ -38,14 +39,6 @@ pub(super) fn filter_instance() -> Option<wgpu::Instance> {
         );
     }
     craft_gpu_device::native_instance().ok()
-}
-
-#[derive(Clone)]
-pub(super) struct FilterGpu {
-    pub device: wgpu::Device,
-    pub queue: wgpu::Queue,
-    pub health: DeviceHealth,
-    pub info: wgpu::AdapterInfo,
 }
 
 pub(super) struct BlurDevice {
@@ -187,6 +180,7 @@ impl BlurDevice {
     /// Large graphs can enqueue gigabytes of transient storage before the first readback.
     /// Drain periodically so completed scratch buffers can be reused by the next batch.
     pub(super) fn submit_plane(&mut self, encoder: wgpu::CommandEncoder, bytes: u64, cancelled: &dyn Fn() -> bool) -> Option<wgpu::SubmissionIndex> {
+        // Bound work awaiting retirement to four full-size planes
         const QUEUE_BUDGET: u64 = 256 << 20;
         self.drain_pending(cancelled)?;
         if cancelled() {
@@ -211,12 +205,33 @@ impl BlurDevice {
         cancelled: &dyn Fn() -> bool,
         decode: impl FnOnce(&[u8]) -> Option<T>,
     ) -> Option<T> {
-        self.drain_pending(cancelled)?;
-        if cancelled() || self.opened.health.fault().is_some() {
+        self.read_checked_with_budget(encoder, 0, readback, cancelled, decode)
+    }
+
+    /// Checked draws share the queue budget with other resident planes.
+    pub(super) fn submit_checked_plane(
+        &mut self,
+        encoder: wgpu::CommandEncoder,
+        bytes: u64,
+        readback: &wgpu::Buffer,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<()> {
+        self.read_checked_with_budget(encoder, bytes, readback, cancelled, |status| (status == [0; 4] && !cancelled()).then_some(()))
+    }
+
+    fn read_checked_with_budget<T>(
+        &mut self,
+        encoder: wgpu::CommandEncoder,
+        bytes: u64,
+        readback: &wgpu::Buffer,
+        cancelled: &dyn Fn() -> bool,
+        decode: impl FnOnce(&[u8]) -> Option<T>,
+    ) -> Option<T> {
+        if self.opened.health.fault().is_some() {
             return None;
         }
 
-        let index = self.opened.queue.submit([encoder.finish()]);
+        let index = self.submit_plane(encoder, bytes, cancelled)?;
         self.pending_drain = Some(index.clone());
         let result = super::material_device::read_submitted(&self.opened.device, &self.opened.health, index, readback, cancelled, decode);
         if result.is_some() {
@@ -315,10 +330,12 @@ impl BlurDevice {
     pub(super) fn submit(&mut self, image: &Image, passes: &[BlurAxis], maximum: u32, cancelled: impl Fn() -> bool) -> Option<BlurSubmission> {
         self.release_expired_inputs();
         let resident = self.resident(image).cloned();
-        // Caller-supplied planes can carry the integer sampler flag with non-normalized data.
+
+        // Caller-supplied planes can carry the integer sampler flag with non-normalized data
         if cancelled() || (resident.is_none() && !image.pixel_allocation().2 && !image.data().iter().all(|value| (0.0..=1.0).contains(value))) {
             return None;
         }
+
         let source = if let Some(buffer) = &resident { BlurSource::Device(buffer) } else { BlurSource::Host(image) };
         self.submit_source([image.width(), image.height()], image.kind(), source, passes, maximum, &cancelled)
     }
@@ -340,15 +357,18 @@ impl BlurDevice {
         self.submit_source(size, kind, input, passes, maximum, cancelled)
     }
 
-    // The blur pyramid stores four floats per pixel. Published color planes store two packed words
+    // Each RGBA texel uses four floats in the pyramid but two packed words on output
     pub(super) fn convert_color(&mut self, size: [u32; 2], source: &wgpu::Buffer, pack: bool, cancelled: &dyn Fn() -> bool) -> Option<wgpu::Buffer> {
         let device = &self.opened.device;
         let pixels = u64::from(size[0]) * u64::from(size[1]);
-        let (source_stride, destination_stride) = if pack { (16, 8) } else { (8, 16) };
+        let float_stride = size_of::<[f32; 4]>() as u64;
+        let packed_stride = size_of::<[u16; 4]>() as u64;
+        let (source_stride, destination_stride) = if pack { (float_stride, packed_stride) } else { (packed_stride, float_stride) };
         let bytes = pixels * destination_stride;
         if source.size() != pixels * source_stride || cancelled() {
             return None;
         }
+
         let pipeline = self.color_pipeline.get_or_insert_with(|| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Blur color storage"),
@@ -388,6 +408,7 @@ impl BlurDevice {
         let deepest = passes.iter().map(|axis| reduction_levels(*axis, [width, height], sheared)).max()?;
         let pyramid_bytes = bytes * 2 - (bytes >> deepest);
         let limits = self.opened.device.limits();
+
         // A bound base keeps every buffer and binding at one plane, since the reduced levels are smaller than level zero
         // The copying variant binds the whole pyramid
         let largest = if self.bound_base { bytes } else { pyramid_bytes };
@@ -415,6 +436,7 @@ impl BlurDevice {
         let device = &self.opened.device;
         let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
         use wgpu::BufferUsages as Usage;
+
         // A bound base leaves level zero where it is and allocates only the reduced levels
         // Bindings start at offset zero, and the scratch binding is never empty
         let bound = self.bound_base;
@@ -438,6 +460,7 @@ impl BlurDevice {
         let mut device_copy_bytes = 0;
         let mut window_uploads = 0;
         let mut dispatches = 0;
+
         // A device source is only read, since other consumers may share it
         // A level zero plane this job fills itself is free for the next axis to write
         let (mut base, mut base_owned) = match source {
@@ -445,6 +468,7 @@ impl BlurDevice {
                 if previous.size() < bytes {
                     return None;
                 }
+
                 if bound {
                     (previous.clone(), false)
                 } else {
@@ -497,6 +521,7 @@ impl BlurDevice {
         if size as u64 > limits.max_buffer_size.min(u64::from(u32::MAX)) {
             return None;
         }
+
         let base_elements = u32::try_from(level_zero / size_of::<f32>() as u64).ok()?;
         let mut settings = vec![0u8; size];
         for (slot, (axis, level)) in settings.chunks_exact_mut(stride).zip(passes.iter().flat_map(|axis| levels(axis).map(move |level| (axis, level)))) {
@@ -518,6 +543,7 @@ impl BlurDevice {
         }
         let uniform = super::initialized_buffer(device, "Blur settings", Usage::UNIFORM, &settings)?;
         let mut pass_index = 0u32;
+
         // A bound base alternates two planes, since one pass cannot read and write the same buffer
         for (index, axis) in passes.iter().enumerate() {
             if cancelled() {
@@ -624,6 +650,7 @@ impl BlurDevice {
             window_uploads,
         })
     }
+
     fn encode_shear(
         pipeline: &mut Option<wgpu::ComputePipeline>,
         device: &wgpu::Device,
@@ -680,9 +707,30 @@ fn reduction_levels(axis: BlurAxis, size: [u32; 2], sheared: bool) -> u32 {
     (((axis.reach + 0.5) * 2.0).ceil() as u32).min(length).ilog2()
 }
 
-enum BlurSource<'a> {
-    Host(&'a Image),
-    Device(&'a wgpu::Buffer),
-    Resident(&'a wgpu::Buffer),
-    Sheared { buffer: &'a wgpu::Buffer, uv_slope: f32 },
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn cancelled_checked_draw_drains_before_the_next_submission() {
+    let mut device = BlurDevice::open(true).unwrap();
+    let gpu = device.opened.device.clone();
+    let submit = |device: &mut BlurDevice, cancel: &dyn Fn() -> bool| {
+        let buffer = gpu.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.create_command_encoder(&Default::default());
+        encoder.clear_buffer(&buffer, 0, None);
+        device.submit_checked_plane(encoder, buffer.size(), &buffer, cancel)
+    };
+
+    let submitted = std::cell::Cell::new(false);
+    assert!(submit(&mut device, &|| submitted.replace(true)).is_none());
+    assert!(device.pending_drain.is_some());
+    assert!(submit(&mut device, &|| true).is_none());
+    assert!(device.pending_drain.is_some());
+
+    assert!(submit(&mut device, &|| false).is_some());
+    assert!(device.pending_drain.is_none());
+    assert_eq!(device.queued_bytes, 0);
 }

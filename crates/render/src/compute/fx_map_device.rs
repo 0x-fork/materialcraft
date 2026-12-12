@@ -1,4 +1,4 @@
-use super::{blur_device::BlurDevice, fx_map_float_plane::FxMapFloatPlane, fx_map_pipelines::FxMapPipelines, material_device::BufferPlane};
+use super::{blur_device::BlurDevice, buffer_plane::BufferPlane, fx_map_float_plane::FxMapFloatPlane, fx_map_pipelines::FxMapPipelines};
 use craft_texture::Kind;
 use materialcraft_core::OutputFormat;
 use materialcraft_nodes::{
@@ -8,10 +8,13 @@ use materialcraft_nodes::{
 use std::{sync::Arc, time::Instant};
 use wgpu::{BufferUsages as Usage, util::DeviceExt};
 
-fn precision(format: OutputFormat) -> u32 {
+// FX-Map encodes floating precision below the normalized channel maxima
+const HALF_FLOAT: u32 = 16;
+
+pub(super) fn precision(format: OutputFormat) -> u32 {
     match format {
         OutputFormat::F32 => 0,
-        OutputFormat::F16 => 16,
+        OutputFormat::F16 => HALF_FLOAT,
         OutputFormat::U8 => 255,
         _ => 65535,
     }
@@ -27,8 +30,22 @@ fn flags(kind: Kind, integer: bool, format: OutputFormat) -> u32 {
     kind.channels() as u32 | (u32::from(integer) << 3) | (format << 4)
 }
 
-// Keep ordinary bounded batches asynchronous. An unbounded blend needs a device
-// status check after each stamp, before quantization can hide an overflow
+// Keep each image with all its mip levels so filtering reads and writes a single binding
+fn first_atlas_words(total: u32, offsets: &[u32], limit_bytes: u64, storage_slots: u32) -> Option<u32> {
+    let fits = |words| u64::from(words) * 4 <= limit_bytes;
+    if fits(total) {
+        return Some(total);
+    }
+
+    if storage_slots < 5 {
+        return None;
+    }
+
+    offsets.iter().copied().rev().find(|&offset| offset > 0 && offset < total && fits(offset) && fits(total - offset))
+}
+
+// Only unbounded blends require an overflow check after each stamp
+// Quantization could hide an earlier overflow
 fn accumulation_bound(batch: &GpuRaster<'_>, inputs: &[Option<MaterialInput<'_>>], descriptors: &[[u32; 4]]) -> f64 {
     let magnitude = |value: f32| if value.is_finite() { f64::from(value.abs()) } else { f64::INFINITY };
     let bounds: Vec<_> = inputs
@@ -53,17 +70,20 @@ fn accumulation_bound(batch: &GpuRaster<'_>, inputs: &[Option<MaterialInput<'_>>
     let mut rgb = if descriptors[0][3] != 0 { bounds[0].max(1.0) } else { batch.background.into_iter().map(magnitude).fold(0.0, f64::max) };
     let mut alpha = rgb;
     let limit = f64::from(f32::MAX) / 4.0;
-    // The quartic bell and ring have coefficient sums of 16 and 27 and at most
-    // seven rounded operations on [0,1]. Include the fade and a signed skirt
-    let skirt = 256.0 * f64::from(f32::EPSILON);
-    let rounding = 1.0 + 8.0 * f64::from(f32::EPSILON);
+
+    // Bell and ring polynomial coefficients sum in magnitude to 16 and 27
+    // Cover seven rounded operations and the fade with a signed margin
+    const COVERAGE_MARGIN_ULPS: f64 = 256.0;
+    const BLEND_OPERATIONS: f64 = 8.0;
+    let skirt = COVERAGE_MARGIN_ULPS * f64::from(f32::EPSILON);
+    let rounding = 1.0 + BLEND_OPERATIONS * f64::from(f32::EPSILON);
     for stamp in &batch.stamps {
         let tint = stamp[16..19].iter().map(|&word| magnitude(f32::from_bits(word))).fold(0.0, f64::max);
         let opacity = f64::from(f32::from_bits(stamp[19]));
         let variation = f64::from(f32::from_bits(stamp[13]));
         let additive = stamp[11] == 0;
-        // Bound signed coverage separately from the RGB scale. An image may
-        // contribute its alpha twice to RGB, but only once to stamp alpha
+
+        // Image alpha can scale RGB twice and stamp alpha only once
         let (low, high, scale, offset) = match stamp[12] {
             10 => {
                 let end = 1.0 - variation.max(0.0);
@@ -83,6 +103,7 @@ fn accumulation_bound(batch: &GpuRaster<'_>, inputs: &[Option<MaterialInput<'_>>
                 } else {
                     image * (image + 2.0)
                 };
+
                 // The shader premultiplies before a small tint can reduce the product
                 if scale > limit {
                     return f64::INFINITY;
@@ -96,8 +117,8 @@ fn accumulation_bound(batch: &GpuRaster<'_>, inputs: &[Option<MaterialInput<'_>>
         if batch.kind == Kind::Gray {
             rgb = if additive { (rgb + foreground) * rounding } else { rgb.max(foreground) };
         } else {
-            // Both alpha blends are a + background * (1 - a). Include rounding
-            // of the additive form a * (1 - background) + background and missed pixels
+            // Both alpha blends compute a + background * (1 - a)
+            // Allow for missed pixels and rounding of a * (1 - background) + background
             let peak = low.abs().max(high.abs()) * opacity.abs() + offset.abs();
             let remaining = |coverage: f64| (1.0 - (coverage * opacity + offset)).abs();
             let gain = remaining(low).max(remaining(high)).max(1.0) + peak * (rounding - 1.0);
@@ -120,7 +141,7 @@ impl BlurDevice {
         let groups = batch.size.map(|side| side.div_ceil(TILE_SIDE));
         let exceeds_limit = |size: [u32; 2]| size.into_iter().any(|side| side.div_ceil(TILE_SIDE) > limits.max_compute_workgroups_per_dimension);
         let channels = batch.kind.channels() as u32;
-        let stride = if maximum <= 16 {
+        let stride = if maximum <= HALF_FLOAT {
             channels * 4
         } else if batch.kind == Kind::Gray {
             4
@@ -131,6 +152,7 @@ impl BlurDevice {
         if cancelled() || limits.max_storage_buffers_per_shader_stage < 4 || output_bytes > limit || exceeds_limit(batch.size) {
             return None;
         }
+
         let inputs: Vec<_> = std::iter::once(batch.source).chain(batch.images.iter().copied()).collect();
         let mut descriptors = vec![[0_u32; 4]; inputs.len()];
         let mut base_offsets = vec![0_u32; inputs.len()];
@@ -141,6 +163,7 @@ impl BlurDevice {
             if index != 0 && !batch.stamps.iter().any(|stamp| stamp[20] == index as u32) {
                 continue;
             }
+
             let size = input.size();
             let format = batch.input_formats.get(index).copied().unwrap_or(match input {
                 MaterialInput::Host(image) if !image.integer_sampling() => OutputFormat::F32,
@@ -164,6 +187,7 @@ impl BlurDevice {
                 if next == current || exceeds_limit([next.0, next.1]) {
                     return None;
                 }
+
                 let output_format = if index == 0 { batch.resize_format } else { format };
                 let destination = [
                     u32::try_from(atlas_words).ok()?,
@@ -180,19 +204,23 @@ impl BlurDevice {
                 descriptors[0] = description;
             }
         }
-        let atlas_bytes = atlas_words.max(4).checked_mul(4)?;
+        let atlas_words = u32::try_from(atlas_words.max(4)).ok()?;
+        let split = first_atlas_words(atlas_words, &base_offsets, limit, limits.max_storage_buffers_per_shader_stage)?;
+        let atlas_bytes = u64::from(atlas_words) * 4;
         let magnitude_bound = accumulation_bound(batch, &inputs, &descriptors);
         let checked = !batch.stamps.is_empty() && !magnitude_bound.is_finite();
-        // Keep all indices relative to the stamp array, after the optional status word.
+
+        // Keep all indices relative to the stamp array, after the optional status word
         let stamps = bytemuck::cast_slice::<_, u32>(&batch.stamps);
         let bins_start = u32::try_from(stamps.len()).ok()?;
         let tiles = u32::try_from(batch.tiles.len()).ok()?;
         let descriptors_start = bins_start.checked_add(tiles)?;
         let descriptions = bytemuck::cast_slice::<_, u32>(&descriptors);
         let length = descriptors_start as usize + descriptions.len() + usize::from(checked);
-        if atlas_bytes > limit || length as u64 * 4 > limit {
+        if length as u64 * 4 > limit {
             return None;
         }
+
         let mut words = Vec::with_capacity(length);
         if checked {
             words.push(0);
@@ -204,8 +232,10 @@ impl BlurDevice {
         if self.opened.health.fault().is_some() {
             return None;
         }
+
         let populate = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
         let metadata = populate("FX-Map stamps and tiles", bytemuck::cast_slice(&words), Usage::STORAGE | Usage::COPY_SRC);
+
         // A single already sampled float plane can be bound directly, including streamed accumulators
         let used: Vec<_> = descriptors.iter().enumerate().filter(|(_, description)| description[3] != 0).map(|(index, _)| index).collect();
         let direct = if levels.is_empty() && used.len() == 1 {
@@ -227,14 +257,20 @@ impl BlurDevice {
         } else {
             None
         };
-        let atlas = direct.as_ref().map(|(buffer, _, _)| buffer.clone()).unwrap_or_else(|| {
+        let allocate = |words: u32| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("FX-Map input levels"),
-                size: atlas_bytes,
+                size: u64::from(words) * 4,
                 usage: Usage::STORAGE | Usage::COPY_DST,
                 mapped_at_creation: false,
             })
-        });
+        };
+        let atlas = direct.as_ref().map(|(buffer, _, _)| buffer.clone()).unwrap_or_else(|| allocate(split));
+        let second = (atlas_words > split).then(|| allocate(atlas_words - split));
+        let binding = |offset: u32| match &second {
+            Some(other) if offset >= split => (other, split),
+            _ => (&atlas, 0),
+        };
         let output = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("FX-Map output"),
             size: output_bytes,
@@ -250,9 +286,11 @@ impl BlurDevice {
             if direct.is_some() {
                 break;
             }
+
             if descriptors[index][3] == 0 {
                 continue;
             }
+
             let input = (*input)?;
             let (buffer, packed) = match input {
                 MaterialInput::Device(image) => {
@@ -262,6 +300,7 @@ impl BlurDevice {
                     if &plane.device != device || plane.health.fault().is_some() {
                         return None;
                     }
+
                     reused += plane.buffer.size();
                     (plane.buffer.clone(), batch.kind == Kind::Color && !floating)
                 }
@@ -270,21 +309,25 @@ impl BlurDevice {
                     if bytes > limit {
                         return None;
                     }
+
                     uploaded += bytes;
                     (super::upload_plane(device, "FX-Map input", image)?, false)
                 }
             };
+            let (atlas, start) = binding(base_offsets[index]);
+            let base = base_offsets[index] - start;
             if !packed {
-                encoder.copy_buffer_to_buffer(&buffer, 0, &atlas, u64::from(base_offsets[index]) * 4, buffer.size());
+                encoder.copy_buffer_to_buffer(&buffer, 0, atlas, u64::from(base) * 4, buffer.size());
                 copied += buffer.size();
             } else {
                 let size = input.size();
                 if exceeds_limit(size) {
                     return None;
                 }
-                let params = [[size[0], size[1], base_offsets[index], 3], [0; 4], [0; 4]];
+
+                let params = [[size[0], size[1], base, 3], [0; 4], [0; 4]];
                 let settings = populate("FX-Map input conversion", bytemuck::bytes_of(&params), Usage::UNIFORM);
-                let buffers = [&settings, &buffer, &atlas, &self.normalized];
+                let buffers = [&settings, &buffer, atlas, &self.normalized];
                 let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("FX-Map input conversion"),
                     layout: &pipelines.upload.get_bind_group_layout(0),
@@ -297,11 +340,14 @@ impl BlurDevice {
                 dispatches += 1;
             }
         }
-        for (source, destination, maximum, background) in levels {
+        for (mut source, mut destination, maximum, background) in levels {
+            let (atlas, start) = binding(source[0]);
+            source[0] -= start;
+            destination[0] -= start;
             let tiling = if background != 0 { u32::from(batch.tiling[0]) | (u32::from(batch.tiling[1]) << 1) } else { 0 };
             let params = [source, destination, [maximum, background, tiling, 0]];
             let settings = populate("FX-Map input filtering", bytemuck::bytes_of(&params), Usage::UNIFORM);
-            let buffers = [&settings, &atlas, &self.normalized];
+            let buffers = [&settings, atlas, &self.normalized];
             let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("FX-Map input filtering"),
                 layout: &pipelines.reduce.get_bind_group_layout(0),
@@ -317,15 +363,18 @@ impl BlurDevice {
             pass.dispatch_workgroups(destination[1].div_ceil(TILE_SIDE), destination[2].div_ceil(TILE_SIDE), 1);
             dispatches += 1;
         }
-        let settings = [[batch.size[0], batch.size[1], maximum, channels], [bins_start, descriptors_start, 0, 0], batch.background.map(f32::to_bits), [0; 4]];
+        let settings =
+            [[batch.size[0], batch.size[1], maximum, channels], [bins_start, descriptors_start, split, 0], batch.background.map(f32::to_bits), [0; 4]];
         let settings = populate("FX-Map settings", bytemuck::bytes_of(&settings), Usage::UNIFORM);
-        let draw = pipelines.raster(device, checked);
+        let (draw, exponentials) = pipelines.raster(device, checked, second.is_some());
         let buffers = [&settings, &metadata, &atlas, &output, &self.normalized];
-        let entries = buffers
+        let mut entries = buffers
             .into_iter()
+            .chain(second.as_ref())
             .enumerate()
             .map(|(slot, buffer)| wgpu::BindGroupEntry { binding: slot as u32, resource: buffer.as_entire_binding() })
             .collect::<Vec<_>>();
+        entries.push(wgpu::BindGroupEntry { binding: 6, resource: exponentials.as_entire_binding() });
         let bindings =
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("FX-Map bindings"), layout: &draw.get_bind_group_layout(0), entries: &entries });
         {
@@ -337,6 +386,7 @@ impl BlurDevice {
         if cancelled() || self.opened.health.fault().is_some() {
             return None;
         }
+
         let encoded = start.elapsed();
         if checked {
             let readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -346,7 +396,7 @@ impl BlurDevice {
                 mapped_at_creation: false,
             });
             encoder.copy_buffer_to_buffer(&metadata, 0, &readback, 0, 4);
-            self.read_checked(encoder, &readback, cancelled, |bytes| (bytes == [0; 4] && !cancelled()).then_some(()))?;
+            self.submit_checked_plane(encoder, output.size() + atlas_bytes + metadata.size(), &readback, cancelled)?;
         } else {
             self.submit_plane(encoder, output.size() + atlas_bytes, cancelled)?;
         }
@@ -365,7 +415,7 @@ impl BlurDevice {
         };
         let plane = self.device_plane(output, batch.size, batch.kind);
         let plane: Arc<dyn MaterialPlane> =
-            if maximum <= 16 { Arc::new(FxMapFloatPlane { magnitude_bound, stored: plane, size: batch.size, kind: batch.kind }) } else { plane };
+            if maximum <= HALF_FLOAT { Arc::new(FxMapFloatPlane { magnitude_bound, stored: plane, size: batch.size, kind: batch.kind }) } else { plane };
         Some((plane, stats))
     }
 }

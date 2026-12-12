@@ -143,9 +143,11 @@ pub fn pixel_processor_with_executor(
     {
         return Ok((ComputedImage::Device(image), kernel.program.reads_graph_parameter(kernel.frame.variables), Some(execution)));
     }
+
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err("cook cancelled".into());
     }
+
     let row_len = kernel.width as usize * kernel.kind.channels();
     let mut data = vec![0.0; row_len * kernel.height as usize];
     if kernel.axes[1] {

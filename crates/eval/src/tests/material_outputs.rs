@@ -1,162 +1,176 @@
 use crate::{Cache, NodeOutput, Options, cook};
 use craft_texture::{Image, Kind};
 use materialcraft_core::{FunctionGraph, Graph, OutputFormat, Package, Value};
-use materialcraft_nodes::atomic::{BlurAxis, BlurExecution, BlurExecutor, MaterialInput, MaterialPass, MaterialPlane};
-use std::any::Any;
+use materialcraft_nodes::atomic::BlurExecutor;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
-#[derive(Default)]
-struct TestExecutor {
-    functions: bool,
-    block_uniform_compaction: bool,
-    pressure: AtomicBool,
-}
+mod test_executor;
+mod test_plane;
+mod test_thumbnail;
+mod test_value;
+mod unreadable_plane;
+use test_executor::TestExecutor;
+use test_plane::TestPlane;
 
-impl BlurExecutor for TestExecutor {
-    fn preview_memory(&self) -> Option<(u64, u64)> {
-        let free = if self.pressure.load(std::sync::atomic::Ordering::Relaxed) { 0 } else { 3 << 30 };
-        Some((4 << 30, free))
-    }
-
-    fn retain_host_fallback(&self) -> bool {
-        false
-    }
-
-    fn execute(&self, _: &Image, _: &[BlurAxis], _: OutputFormat, _: Option<&AtomicBool>) -> Option<(Image, BlurExecution)> {
-        None
-    }
-
-    fn gpu_function(
-        &self,
-        _: &materialcraft_nodes::function::GpuFunction,
-        inputs: &[&dyn MaterialPlane],
-        output: materialcraft_nodes::function::GpuFunctionOutput,
-        _: Option<&AtomicBool>,
-    ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
-        use materialcraft_nodes::function::GpuFunctionOutput;
-        if !self.functions {
-            return None;
+#[test]
+fn automatic_preview_releases_shared_inputs_before_image_and_value_recovery() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [7; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(source).unwrap().params.insert("color".into(), Value::Color([0.21, 0.43, 0.65, 1.0]));
+    let transform = graph.add_node("transformation", [0.0; 2]);
+    let value = graph.add_node("value_processor", [0.0; 2]);
+    let pixel = graph.add_node("pixel_processor", [0.0; 2]);
+    graph.connect(source, "output", transform, "input").unwrap();
+    graph.connect(source, "output", value, "input0").unwrap();
+    graph.connect(source, "output", pixel, "input0").unwrap();
+    let mut sample = FunctionGraph::constant(Value::Float2([0.25, 0.6]));
+    sample.output = Some(sample.add("samplecol", &[sample.output.unwrap()], Some(Value::Int2([0, 1]))));
+    graph.node_mut(value).unwrap().params.insert("function".into(), Value::Function(Box::new(sample)));
+    let mut sample = FunctionGraph::input("$pos", materialcraft_core::ValueType::Float2);
+    sample.output = Some(sample.add("samplelum", &[sample.output.unwrap()], Some(Value::Int2([0, 3]))));
+    graph.node_mut(pixel).unwrap().params.insert("function".into(), Value::Function(Box::new(sample)));
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let oracle = cook(&package, 0, &Options::new(&|_| None), &Mutex::new(Cache::default()));
+    let executor = Arc::new(TestExecutor { functions: true, retry_failed_downloads: true, pressure: AtomicBool::new(true), ..Default::default() });
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let plane = Mutex::new(None);
+    let finished = |id, node: &crate::NodeResult| {
+        if id == source
+            && let NodeOutput::Device(image) = &node.outputs[0]
+        {
+            *plane.lock().unwrap() = Some(Arc::downgrade(&image.plane));
         }
-        assert_eq!(inputs.len(), 1);
-        let plane: Arc<dyn MaterialPlane> = match output {
-            GpuFunctionOutput::Value => Arc::new(TestValue),
-            GpuFunctionOutput::Image { size, kind, .. } => {
-                assert!(inputs[0].as_any().is::<TestValue>());
-                Arc::new(TestPlane(Image::filled(size[0], size[1], kind, [0.0; 4]), false))
-            }
-        };
-        Some((plane, device_stats()))
-    }
+    };
+    let observer = crate::CookObserver { focus: None, previous_ms: Default::default(), finished: &finished };
+    let mut options = Options::new(&|_| None);
+    options.observer = Some(&observer);
+    options.blur_executor = Some(executor.as_ref());
+    options.keep_device_outputs = true;
+    options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, None, [transform, value, pixel].into());
 
-    fn material_pass(
-        &self,
-        pass: &MaterialPass,
-        inputs: &[Option<MaterialInput<'_>>],
-        [width, height]: [u32; 2],
-        kind: Kind,
-        format: OutputFormat,
-        _: Option<&AtomicBool>,
-    ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
-        if let MaterialPass::Transform { tile, .. } = pass {
-            let (pixels, source_format) = match inputs.first().copied().flatten()? {
-                MaterialInput::Device(input) => (&input.plane.as_any().downcast_ref::<TestPlane>()?.0, input.format),
-                MaterialInput::Host(input) => (input, format),
-            };
-            let image = materialcraft_nodes::resize_connected_image(pixels.clone(), (width, height), kind, source_format, format, *tile);
-            return Some((Arc::new(TestPlane(image, false)), device_stats()));
+    let result = cook(&package, 0, &options, &cache);
+
+    assert!(result.nodes[&source].outputs[0].is_thumbnail());
+    assert!(plane.lock().unwrap().as_ref().unwrap().upgrade().is_none());
+    assert!(matches!(result.nodes[&value].outputs[0], NodeOutput::DeviceValue(_)));
+    assert!(matches!(result.nodes[&transform].outputs[0], NodeOutput::Device(_)));
+    assert!(matches!(result.nodes[&pixel].outputs[0], NodeOutput::Device(_)));
+    assert_eq!(result.gpu_work.readback_bytes, 0);
+    assert_eq!(result.image(transform, 0).unwrap(), oracle.image(transform, 0).unwrap());
+    assert_eq!(result.value(value, 0).unwrap(), oracle.value(value, 0).unwrap());
+    assert_eq!(result.image(pixel, 0).unwrap(), oracle.image(pixel, 0).unwrap());
+}
+
+#[test]
+fn nested_blend_retries_opacity_on_failed_readback_and_invalidates_changed_inputs() {
+    use materialcraft_core::ValueType;
+
+    for (identifier, key) in [("amount", "amount"), ("%amount", "amount"), ("", "")] {
+        let mut graph = Graph::new("Opacity");
+        graph.size = [4; 2];
+        let source = graph.add_node("uniform", [0.0; 2]);
+        graph.node_mut(source).unwrap().params.insert("color".into(), Value::Color([1.0; 4]));
+        let blend = graph.add_node("blend", [0.0; 2]);
+        graph.connect(source, "output", blend, "foreground").unwrap();
+        let mut function = FunctionGraph::input(identifier, ValueType::Float);
+        if identifier.is_empty() {
+            function.nodes[0].value = None;
         }
-        let MaterialPass::Uniform { color } = pass else { return None };
-        let image = materialcraft_nodes::output_precision::apply(Image::filled(width, height, kind, *color), format);
-        Some((Arc::new(TestPlane(image, self.block_uniform_compaction)), device_stats()))
-    }
-}
 
-fn device_stats() -> BlurExecution {
-    BlurExecution {
-        adapter: "test".into(),
-        dispatches: 1,
-        input_upload_bytes: 0,
-        reused_input_bytes: 0,
-        device_copy_bytes: 0,
-        readback_bytes: 0,
-        window_uploads: 0,
-        setup_ms: 0.0,
-        encode_ms: 0.0,
-        submit_to_host_ms: 0.0,
-        device_pass_ms: None,
-    }
-}
+        let scale = function.add_constant(Value::Float(0.5));
+        function.output = Some(function.add("mul", &[function.output.unwrap(), scale], None));
+        graph.node_mut(blend).unwrap().functions.insert("opacity".into(), function);
+        let mut package = Package::new("Opacity");
+        package.graphs.push(graph);
+        let cache = Mutex::new(Cache::default());
+        let executor = TestExecutor { retry_failed_downloads: true, ..Default::default() };
+        let mut options = Options::new(&|_| None);
+        options.depth = 1;
+        options.blur_executor = Some(&executor);
+        options.keep_device_outputs = true;
 
-struct TestValue;
+        for amount in [0.25, 0.75] {
+            options.overrides.insert(key.into(), Value::Float(amount));
+            let result = cook(&package, 0, &options, &cache);
+            let oracle = cook(&package, 0, &Options { blur_executor: None, ..options.clone() }, &Mutex::new(Cache::default()));
 
-impl MaterialPlane for TestValue {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-    fn bytes(&self) -> u64 {
-        16
-    }
-    fn download(&self) -> Option<Image> {
-        panic!("a device value is not an image")
-    }
-    fn read_value(&self) -> Option<[f32; 4]> {
-        panic!("the pixel consumer must not read the value to the CPU")
-    }
-}
-
-struct TestPlane(Image, bool);
-
-struct TestThumbnail {
-    side: u32,
-    rgba: Vec<u8>,
-}
-
-impl MaterialPlane for TestThumbnail {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn download(&self) -> Option<Image> {
-        None
-    }
-
-    fn thumbnail(&self, side: u32) -> Option<Vec<u8>> {
-        (side == self.side).then(|| self.rgba.clone())
-    }
-
-    fn bytes(&self) -> u64 {
-        self.rgba.len() as u64
-    }
-}
-
-impl MaterialPlane for TestPlane {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn download(&self) -> Option<Image> {
-        Some(self.0.clone())
-    }
-
-    fn compact_thumbnail(&self, side: u32) -> Option<Arc<dyn MaterialPlane>> {
-        if self.1 {
-            return None;
+            assert!(matches!(result.nodes[&blend].outputs[0], NodeOutput::Device(_)));
+            assert_eq!(result.image(blend, 0).unwrap(), oracle.image(blend, 0).unwrap());
         }
-        // The preview graph uses constant colors throughout.
-        let pixel = self.0.get(0, 0, false).map(|value| (value * 255.0).round() as u8);
-        let count = self.0.width().min(side) * self.0.height().min(side);
-        Some(Arc::new(TestThumbnail { side, rgba: pixel.repeat(count as usize) }))
     }
+}
 
-    fn read_texels(&self, texels: &[[u32; 2]], pixels: &mut [[f32; 4]], _: Option<&AtomicBool>) -> Option<u64> {
-        for (&[x, y], pixel) in texels.iter().zip(pixels) {
-            *pixel = self.0.get(i64::from(x), i64::from(y), false);
-        }
-        Some((texels.len() * self.0.channels() * size_of::<f32>()) as u64)
+#[test]
+fn nested_warp_retries_intensity_and_declines_programs_outside_cook_limits() {
+    use materialcraft_core::ValueType;
+
+    let mut graph = Graph::new("Warp intensity");
+    graph.size = [8; 2];
+    let source = graph.add_node("input_grayscale", [0.0; 2]);
+    graph.node_mut(source).unwrap().params.insert("identifier".into(), Value::Text("source".into()));
+    let warp = graph.add_node("warp", [0.0; 2]);
+    graph.connect(source, "output", warp, "input").unwrap();
+    graph.connect(source, "output", warp, "gradient").unwrap();
+    let mut function = FunctionGraph::input("amount", ValueType::Float);
+    let factor = function.add_constant(Value::Float(0.5));
+    function.output = Some(function.add("mul", &[function.output.unwrap(), factor], None));
+    graph.node_mut(warp).unwrap().functions.insert("intensity".into(), function);
+    let mut package = Package::new("Warp intensity");
+    package.graphs.push(graph);
+    let cache = Mutex::new(Cache::default());
+    let executor = TestExecutor { retry_failed_downloads: true, ..Default::default() };
+    let mut options = Options::new(&|_| None);
+    options.depth = 1;
+    options.blur_executor = Some(&executor);
+    options.keep_device_outputs = true;
+    options.inputs.insert("source".into(), Image::gray(256, 256, |x, y| ((x + 3 * y) % 17) as f32 / 16.0));
+
+    for (amount, deferred) in [(-0.75, true), (1.25, true), (1200.0, false)] {
+        options.overrides.insert("amount".into(), Value::Float(amount));
+        let result = cook(&package, 0, &options, &cache);
+        let oracle = cook(&package, 0, &Options { blur_executor: None, ..options.clone() }, &Mutex::new(Cache::default()));
+
+        assert_eq!(matches!(result.nodes[&warp].outputs[0], NodeOutput::Device(_)), deferred);
+        assert_eq!(result.image(warp, 0).unwrap(), oracle.image(warp, 0).unwrap());
     }
+}
 
-    fn bytes(&self) -> u64 {
-        std::mem::size_of_val(self.0.data()) as u64
+#[test]
+fn refused_scalar_keeps_blend_and_small_warp_on_device_with_host_settings() {
+    use materialcraft_core::ValueType;
+
+    let mut graph = Graph::new("Filter fallback");
+    graph.size = [7; 2];
+    let source = graph.add_node("input_grayscale", [0.0; 2]);
+    graph.node_mut(source).unwrap().params.insert("identifier".into(), Value::Text("source".into()));
+    let warp = graph.add_node("warp", [0.0; 2]);
+    graph.connect(source, "output", warp, "input").unwrap();
+    graph.connect(source, "output", warp, "gradient").unwrap();
+    let blend = graph.add_node("blend", [0.0; 2]);
+    graph.connect(warp, "output", blend, "foreground").unwrap();
+    let mut function = FunctionGraph::input("amount", ValueType::Float);
+    let factor = function.add_constant(Value::Float(0.5));
+    function.output = Some(function.add("mul", &[function.output.unwrap(), factor], None));
+    graph.node_mut(warp).unwrap().functions.insert("intensity".into(), function.clone());
+    graph.node_mut(blend).unwrap().functions.insert("opacity".into(), function);
+    let mut package = Package::new("Filter fallback");
+    package.graphs.push(graph);
+    let executor = TestExecutor { static_filters_only: true, retry_failed_downloads: true, ..Default::default() };
+    let mut options = Options::new(&|_| None);
+    options.depth = 1;
+    options.blur_executor = Some(&executor);
+    options.keep_device_outputs = true;
+    options.inputs.insert("source".into(), Image::gray(128, 128, |x, y| ((x + 3 * y) % 17) as f32 / 16.0));
+    options.overrides.insert("amount".into(), Value::Float(0.75));
+
+    let result = cook(&package, 0, &options, &Mutex::new(Cache::default()));
+    let oracle = cook(&package, 0, &Options { blur_executor: None, ..options }, &Mutex::new(Cache::default()));
+
+    for node in [warp, blend] {
+        assert!(matches!(result.nodes[&node].outputs[0], NodeOutput::Device(_)));
+        assert_eq!(result.image(node, 0).unwrap(), oracle.image(node, 0).unwrap());
     }
 }
 
@@ -202,7 +216,8 @@ fn failed_compaction_stays_charged_and_other_images_can_still_retire() {
     let source = graph.add_node("uniform", [0.0; 2]);
     let other = graph.add_node("transformation", [0.0; 2]);
     graph.connect(source, "output", other, "input").unwrap();
-    // Two consumers make both images candidates when the initial budget permits.
+
+    // Two consumers make both images candidates when the initial budget permits
     for from in [source, other, other] {
         let target = graph.add_node("transformation", [0.0; 2]);
         graph.connect(from, "output", target, "input").unwrap();
@@ -224,6 +239,101 @@ fn failed_compaction_stays_charged_and_other_images_can_still_retire() {
         assert_eq!(result.preview_cache.bytes(), image.plane.bytes());
         assert!(result.preview_cache.bytes() > result.preview_cache.budget());
         assert!(result.nodes[&other].outputs[0].is_thumbnail());
+    }
+}
+
+#[test]
+fn first_edit_of_a_shared_output_reuses_its_input_until_memory_pressure() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [8; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    let input = graph.add_node("transformation", [0.0; 2]);
+    let filter = graph.add_node("transformation", [0.0; 2]);
+    let branch = graph.add_node("dot", [0.0; 2]);
+    let consumer = graph.add_node("transformation", [0.0; 2]);
+    let first = graph.add_node("output", [0.0; 2]);
+    let second = graph.add_node("output", [0.0; 2]);
+    for (from, to) in [(source, input), (input, filter), (filter, branch), (branch, first), (branch, consumer), (consumer, second)] {
+        graph.connect(from, "output", to, "input").unwrap();
+    }
+
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let executor = Arc::new(TestExecutor::default());
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let preview = |package: &Package, previous| {
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(executor.as_ref());
+        options.keep_device_outputs = true;
+        options.enable_editor_preview(package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, Default::default());
+        cook(package, 0, &options, &cache)
+    };
+
+    let initial = preview(&package, None);
+    assert!(initial.nodes[&source].outputs[0].is_thumbnail());
+    assert!(!initial.nodes[&input].outputs[0].is_thumbnail());
+    assert!(initial.preview_cache.bytes() <= initial.preview_cache.budget());
+
+    package.graphs[0].node_mut(filter).unwrap().params.insert("filtering".into(), Value::Enum(1));
+    let mut edited = preview(&package, Some(initial));
+
+    assert!(edited.nodes[&input].cached);
+    assert!(!edited.nodes[&filter].cached);
+    assert!(!edited.nodes[&consumer].cached);
+    assert_eq!(edited.gpu_work.readback_bytes, 0);
+
+    executor.pressure.store(true, std::sync::atomic::Ordering::Relaxed);
+    edited.trim_preview_cache();
+
+    assert!(edited.nodes[&input].outputs[0].is_thumbnail());
+    assert!(!edited.nodes[&first].outputs[0].is_thumbnail());
+    assert!(!edited.nodes[&second].outputs[0].is_thumbnail());
+}
+
+#[test]
+fn speculative_inputs_yield_to_shared_and_edited_inputs_under_a_tight_budget() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [8; 2];
+    let shared = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(shared).unwrap().params.insert("color_mode".into(), Value::Bool(false));
+    let speculative = graph.add_node("transformation", [0.0; 2]);
+    let filter = graph.add_node("normal", [0.0; 2]);
+    let edited = graph.add_node("normal", [0.0; 2]);
+    let first = graph.add_node("output", [0.0; 2]);
+    let second = graph.add_node("output", [0.0; 2]);
+    for (from, to) in [(shared, speculative), (shared, edited), (speculative, filter), (filter, first), (filter, second)] {
+        graph.connect(from, "output", to, "input").unwrap();
+    }
+
+    // Leave room for one 256 KiB plane in the optional cache
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+    let executor = Arc::new(TestExecutor { memory: Some((3 * GIB + 2 * MIB, 3 * GIB)), ..Default::default() });
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let mut previous = None;
+    for intensity in [1.0, 0.75, 0.5] {
+        package.graphs[0].node_mut(edited).unwrap().params.insert("intensity".into(), Value::Float(intensity));
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(executor.as_ref());
+        options.keep_device_outputs = true;
+        let editing = previous.is_some();
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, previous.take(), Default::default());
+
+        let result = cook(&package, 0, &options, &cache);
+
+        assert!(result.nodes.values().all(|node| node.error.is_none()));
+        assert!(!result.nodes[&shared].outputs[0].is_thumbnail());
+        assert!(result.nodes[&speculative].outputs[0].is_thumbnail());
+        assert!(result.preview_cache.bytes() <= result.preview_cache.budget());
+        assert!(result.preview_cache.bytes() * 2 > result.preview_cache.budget());
+        if editing {
+            assert!(result.nodes[&shared].cached);
+            assert!(!result.nodes[&edited].cached);
+        }
+
+        previous = Some(result);
     }
 }
 
@@ -301,7 +411,7 @@ fn editor_reuses_compact_intermediates_and_restores_full_pixels_on_selection() {
     assert_eq!(selected.image(first, 0), Some(&expected));
     assert_eq!(selected.image(output, 0), Some(&expected));
 
-    // A held preview must replay its own snapshot even after its source changes.
+    // A held preview must replay its own snapshot even after its source changes
     package.graphs[0].node_mut(source).unwrap().params.insert("color".into(), Value::Color([0.75; 4]));
     let changed = preview(&package, Some(selected), [first].into());
     assert_ne!(changed.image(output, 0).unwrap(), &expected);
@@ -350,7 +460,8 @@ fn preview_work_distinguishes_a_nested_host_filter_from_device_aliases() {
     child.connect(levels, "output", output, "input").unwrap();
     let mut package = Package::new("Material");
     package.graphs.extend([parent, child]);
-    // The test device accepts Uniform and passes the reroute through, but rejects Levels.
+
+    // The test device accepts Uniform and passes the reroute through, but rejects Levels
     let executor = TestExecutor::default();
     let mut options = Options::new(&|_| None);
     options.blur_executor = Some(&executor);
@@ -418,7 +529,8 @@ fn compact_instance_replays_with_and_without_editor_sampling() {
         options.previous_sampling = history;
         let reference = cook(&package, 0, &options, &Mutex::new(Cache::new(0)));
         let expected = reference.image(instance, 0).unwrap();
-        // PreviewCook::run sets the effective mode on a clone after editor setup.
+
+        // PreviewCook::run sets the effective mode on a clone after editor setup
         options.previous_sampling = None;
         options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, Default::default());
         let mut effective = options.clone();
@@ -442,6 +554,7 @@ fn graph_instances_preserve_a_matching_device_input_and_its_cache_key() {
     let input = child.add_node("input_grayscale", [0.0; 2]);
     child.node_mut(input).unwrap().params.insert("identifier".into(), Value::Text("field".into()));
     let output = child.add_node("output", [0.0; 2]);
+
     // The instance also runs the scalar Switch probe before its image traversal
     let switch = child.add_node("blend", [0.0; 2]);
     child.node_mut(switch).unwrap().params.insert("mode".into(), Value::Enum(materialcraft_nodes::ops::SWITCH_BLEND_MODE as u32));
@@ -647,4 +760,41 @@ fn a_declined_bitmap_pass_reuses_the_decode_and_preserves_missing_resource_error
     missing.blur_executor = Some(&executor);
     let failed = cook(&package, 0, &missing, &Mutex::new(Cache::default()));
     assert!(failed.nodes[&bitmap].error.as_ref().is_some_and(|error| error.contains("field")));
+}
+
+#[test]
+fn automatic_preview_recomputes_signed_zero_divisors_in_pixel_functions() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [3; 2];
+    graph.format = OutputFormat::U16;
+    let pixel = graph.add_node("pixel_processor", [0.0; 2]);
+    let executor = Arc::new(TestExecutor { retry_failed_downloads: true, ..Default::default() });
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let preview = |literal, argument, previous| {
+        let mut function = FunctionGraph::input("divisor", materialcraft_core::ValueType::Float);
+        let one = function.add_constant(Value::Float(1.0));
+        let denominator = function.add_constant(Value::Float(literal));
+        let red = function.add("div", &[one, denominator], None);
+        let green = function.add("div", &[one, function.output.unwrap()], None);
+        function.output = Some(function.add("vector2", &[red, green], None));
+        let mut package = Package::new("Preview");
+        package.graphs.push(graph.clone());
+        package.graphs[0].node_mut(pixel).unwrap().params.insert("function".into(), Value::Function(Box::new(function)));
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(executor.as_ref());
+        options.keep_device_outputs = true;
+        options.overrides.insert("divisor".into(), Value::Float(argument));
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, [pixel].into());
+        let result = cook(&package, 0, &options, &cache);
+        let color = result.image(pixel, 0).unwrap().get(0, 0, false);
+        (color, result)
+    };
+
+    let (positive, first) = preview(0.0, 0.0, None);
+    let (edited, second) = preview(-0.0, 0.0, Some(first));
+    let (overridden, _) = preview(-0.0, -0.0, Some(second));
+
+    assert!(edited[0] < positive[0]);
+    assert_eq!(edited[1], positive[1]);
+    assert!(overridden[1] < edited[1]);
 }

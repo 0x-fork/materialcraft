@@ -7,10 +7,13 @@ use super::{
     bitmap, blend,
     coordinates::PixelPlanes,
     footprint::Footprint,
-    gpu_raster::{GpuRaster, RasterPlan},
+    gpu_raster::{GpuRaster, TILE_SIDE},
     pattern_stamp::{DrawRun, PatternStamp},
+    raster_bounds::RasterBounds,
+    raster_plan::RasterPlan,
     region::Region,
     shape,
+    stamp_coordinates::StampCoordinates,
 };
 use crate::atomic::input_resize::{InputResize, resized_input};
 use crate::function::flush_subnormal;
@@ -127,6 +130,7 @@ pub(super) fn render_gpu(
     let saved_samples = work.samples_left;
     let saved_copies = work.copies_left;
     let planned = draw(context, groups, opacities, false, base_level_only, runtime_image_selector, work, Some(&mut plan), &[]);
+
     // A declined device job leaves the CPU oracle's work allowances intact
     let charged_samples = work.samples_left;
     let charged_copies = work.copies_left;
@@ -247,10 +251,12 @@ fn draw(
         // Each shape or bitmap slot draws by filter, then additive before the other blend modes.
         ordered.sort_by_key(|(stamp, _)| draw_order(stamp));
     }
+    let mut coverage = RasterBounds::default();
     for (stamp, selection) in traversal.chain(ordered) {
         if plan.as_ref().and_then(|plan| plan.cancel).is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Err("unsupported device stamp".into());
         }
+
         if !stamp.center.iter().chain(&stamp.size).chain([&stamp.rotation, &stamp.variation]).all(|value| value.is_finite()) {
             return Err("pattern parameters must be finite".into());
         }
@@ -296,6 +302,7 @@ fn draw(
             {
                 continue;
             }
+
             None
         } else if stamp.pattern >= 256 {
             let index = (stamp.pattern - 256) as usize + 1;
@@ -303,17 +310,16 @@ fn draw(
                 if image.kind() != kind {
                     continue;
                 }
+
                 image
             } else if let Some(image) = device_inputs.get(index).copied().flatten().filter(|image| image.kind == kind) {
                 image.host().ok_or("pattern input could not be read")?
             } else {
                 continue;
             };
+
             let format = context.input_formats.get(index).copied().unwrap_or(if input.integer_sampling() { OutputFormat::U16 } else { OutputFormat::F32 });
-            let gradients = [
-                [frame.cosine * pixel_size[0] / stamp.size[0], -frame.sine * pixel_size[0] / stamp.size[1]],
-                [frame.sine * pixel_size[1] / stamp.size[0], frame.cosine * pixel_size[1] / stamp.size[1]],
-            ];
+            let gradients = frame.gradients(pixel_size, stamp.size);
             // An automatic read on a texture with only its base level uses bilinear filtering.
             // The original filter selection still determines the order in which the stamps draw.
             if plan.is_some() { None } else { Some(bitmap::Sampler::new(input, index, format, filtering, gradients)) }
@@ -347,31 +353,40 @@ fn draw(
                 let center = [x_center, y_center];
                 let bounds = render_region.bounds(center, radius, [width, height]);
                 let [[left, right], [top, bottom]] = bounds;
-                let samples = u64::from(right.saturating_sub(left)) * u64::from(bottom.saturating_sub(top));
-                if samples == 0 {
-                    continue;
-                }
-                work.charge_samples(samples)?;
-                let planes = PixelPlanes::new(&frame, &render_region, center, stamp.size, [width, height]);
-                if let Some(sampler) = &mut texture {
-                    sampler.start_copy();
-                }
-                let [[left, right], [top, bottom]] = planes.as_ref().map_or(bounds, |p| p.clip(bounds));
-                if top >= bottom || left >= right {
-                    continue;
-                }
-                if let Some(plan) = &mut plan {
-                    let planes = planes.as_ref().ok_or("unsupported device coordinates")?;
-                    if !channel_tint.iter().all(|value| value.is_finite()) {
-                        return Err("unsupported device tint".into());
-                    }
-                    plan.add([[left, right], [top, bottom]], planes, stamp, channel_tint, filtering).ok_or("unsupported device stamp parameters")?;
+                if left >= right || top >= bottom {
                     continue;
                 }
 
+                let planes = PixelPlanes::new(&frame, &render_region, center, stamp.size, [width, height]);
+                let samples = coverage.prepare(bounds, planes.as_ref());
+
+                // Bound the edge searches and strip setup even for copies with no covered samples
+                work.charge_samples(samples.max(u64::from((right - left).max(bottom - top))))?;
+                if samples == 0 {
+                    continue;
+                }
+
+                if let Some(sampler) = &mut texture {
+                    sampler.start_copy();
+                }
+                if let Some(plan) = &mut plan {
+                    let planes = match &planes {
+                        Some(planes) => StampCoordinates::Planes(planes),
+                        None => StampCoordinates::Footprint { frame: &frame, region: &render_region, center },
+                    };
+                    if !channel_tint.iter().all(|value| value.is_finite()) {
+                        return Err("unsupported device tint".into());
+                    }
+
+                    plan.add(&coverage, planes, stamp, channel_tint, filtering).ok_or("unsupported device stamp parameters")?;
+                    continue;
+                }
+
+                let [top, bottom] = coverage.rect[1];
                 let paint_row =
                     |(offset, pixels): (usize, &mut [f32]), mut bitmap: Option<(&mut bitmap::Sampler<'_>, &mut bitmap::Mipmaps)>| -> Result<(), String> {
                         let y = top + offset as u32;
+                        let [left, right] = coverage.columns(y / TILE_SIDE);
                         let row = planes.as_ref().map(|planes| planes.row(y));
                         let span = &mut pixels[left as usize * channels..right as usize * channels];
                         for (x, target) in (left..right).zip(span.chunks_exact_mut(channels)) {
@@ -433,7 +448,7 @@ fn draw(
                 // A stamp blends into independent rows, but overlapping stamps must finish in order.
                 // Bitmap sampling also updates a per-copy sampler and its shared mip cache.
                 const PARALLEL_SAMPLES: u64 = 64 * 1024;
-                if texture.is_none() && u64::from(right - left) * u64::from(bottom - top) >= PARALLEL_SAMPLES {
+                if texture.is_none() && samples >= PARALLEL_SAMPLES {
                     rows.par_chunks_mut(stride).enumerate().try_for_each(|row| paint_row(row, None))?;
                 } else {
                     for row in rows.chunks_mut(stride).enumerate() {

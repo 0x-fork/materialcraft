@@ -37,6 +37,7 @@ impl TraversalProgram {
 
         key.strings(context.vars.literal_inputs())?;
         key.strings(context.vars.assigned_integers())?;
+
         // PatternVariables removes the inherited seed before preparing any fields
         let variables = context.vars.graph_values();
         key.length(variables.len() - usize::from(variables.contains_key("$randomseed")))?;

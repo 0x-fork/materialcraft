@@ -9,7 +9,7 @@ use crate::{
 use craft_texture::{Image, Kind};
 use materialcraft_core::{Node, OutputFormat, Package, Value};
 use materialcraft_nodes::{
-    CookContext, GraphVariables,
+    CookContext,
     atomic::{ComputedImage, MaterialImage, MaterialInput, MaterialPass},
     find,
 };
@@ -18,25 +18,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub(crate) struct BoundVariables<'a> {
-    pub(crate) values: &'a BTreeMap<String, Value>,
-    pub(crate) fixed: &'a [String],
-    pub(crate) assigned_integers: &'a [String],
-}
-
-impl GraphVariables for BoundVariables<'_> {
-    fn graph_values(&self) -> &BTreeMap<String, Value> {
-        self.values
-    }
-
-    fn literal_inputs(&self) -> &[String] {
-        self.fixed
-    }
-
-    fn assigned_integers(&self) -> &[String] {
-        self.assigned_integers
-    }
-}
+mod bound_variables;
+mod wired_input;
+pub(crate) use bound_variables::BoundVariables;
+use wired_input::WiredInput;
 
 /// The magenta image a failed node shows
 pub fn error_image(w: u32, h: u32) -> Image {
@@ -228,8 +213,24 @@ pub(crate) async fn cook_node<'a>(
     }
 
     let seed = base.seed;
-    let ResolvedParameters { values: mut parameters, instance_literals, dynamic_blend_opacity, bound_image_property } =
-        match resolve_parameters(package, node, definition, &mut variables, base, &fixed, pattern_writes) {
+
+    // Keep host values available for inspection, mip forwarding and resizing
+    let deferred_property = match node.def.as_str() {
+        "blend" => Some("opacity"),
+        "warp" => Some("intensity"),
+        _ => None,
+    }
+    .filter(|_| {
+        !node.disabled
+            && options.depth != 0
+            && options.blur_executor.is_some()
+            && matches!(base.format, OutputFormat::Inherit | OutputFormat::U8 | OutputFormat::U16)
+            && !prepared.probed_switches
+            && !image_outputs.iter().any(|output| matches!(output, Some(NodeOutput::BaseLevel(_))))
+            && sources.iter().flatten().all(|source| source.size() == [w, h])
+    });
+    let ResolvedParameters { values: mut parameters, instance_literals, dynamic_blend_opacity, gpu_scalar, bound_image_property } =
+        match resolve_parameters(package, node, definition, &mut variables, base, &fixed, pattern_writes, deferred_property) {
             Ok(parameters) => parameters,
             Err(error) => return fail(error, 0),
         };
@@ -286,8 +287,8 @@ pub(crate) async fn cook_node<'a>(
         };
         (image.clone(), None, bitmap, false)
     });
-    // A device argument already carries the upstream cook key, including its output port.
-    // Looking up that key must not download the plane to hash its pixels.
+
+    // Reuse the upstream port key to avoid downloading pixels for hashing
     let wired = options.depth != 0 && (device_input.is_some() || input_image.as_ref().is_some_and(|(_, upstream, _, _)| upstream.is_some()));
     let resource_hash = match parameters.get(crate::cache_key::resource_parameter(node)) {
         Some(Value::Text(name)) => package.resource(name).map_or(0, |r| r.bytes.content_hash()),
@@ -340,6 +341,11 @@ pub(crate) async fn cook_node<'a>(
         input_image.as_ref().map(|(image, upstream, bitmap, base_level)| (image_key(image, cache), upstream, bitmap, wired, base_level)),
         (variable_key(node, &parameters, &bindings), &instance_literals),
     ));
+    if let Some((shader, _)) = &gpu_scalar {
+        let inputs = shader.uniforms.iter().map(|value| value.map(f32::to_bits)).collect::<Vec<_>>();
+        key = hash_of(&(key, &shader.source, inputs));
+    }
+
     if options.previous_sampling.is_some() && (input_image.is_some() || device_input.is_some() && direct_device_input.is_none()) {
         let name = identifier(node);
         if let Some(&upstream) = options.preview_input_keys.get(&name) {
@@ -377,13 +383,14 @@ pub(crate) async fn cook_node<'a>(
     }
 
     let started_ms = now_ms();
-    // SVG uses one decoded resource across dispatch, refusal and late readback recovery.
+
+    // SVG uses one decoded resource across dispatch, refusal and late readback recovery
     let svg = std::sync::OnceLock::new();
     let resource = |name: &str| {
         if node.def == "svg" { svg.get_or_init(|| options.decode_resource(name)).clone() } else { options.decode_resource(name) }
     };
-    // Only the unwired case needs pixels. Connected bridges below preserve the caller's
-    // device plane, value or bitmap sampling metadata without a redundant dispatch.
+
+    // Preserve connected planes and sampling metadata without an extra dispatch
     let default_image = match node.def.as_str() {
         "input_color" | "input_grayscale" => device_input.is_none() && input_image.is_none(),
         "output" | "dot" => keep_device_output && incoming.first().is_none_or(Option::is_none),
@@ -429,13 +436,38 @@ pub(crate) async fn cook_node<'a>(
             resource: &resource,
             vars: &bindings,
         };
+
         // A selected host texture can carry a restricted mip chain through an unchanged Blend
         let preserve_levels = node.def == "blend"
             && !dynamic_blend_opacity
             && sources.get(2).is_none_or(Option::is_none)
             && image_outputs.iter().take(2).any(|output| matches!(output, Some(NodeOutput::BaseLevel(_))))
             && (context.f("opacity") <= 0.0 || context.f("opacity") >= 1.0 && matches!(context.i("mode"), 0 | 7));
-        if !preserve_levels && let Some((kind, plane, execution)) = MaterialPass::execute(&node.def, &context, &sources, executor, options.cancel) {
+        let (scalar, mut fallback_program) = gpu_scalar.unzip();
+        let mut result = if let Some(scalar) = scalar {
+            MaterialPass::with_function(&node.def, &context, &sources, scalar, executor, options.cancel)
+        } else if preserve_levels {
+            None
+        } else {
+            MaterialPass::execute(&node.def, &context, &sources, executor, options.cancel)
+        };
+
+        // A refused scalar dispatch can still use the ordinary filter on resident inputs
+        if result.is_none()
+            && !cancelled()
+            && let Some((program, name)) = fallback_program.take().zip(deferred_property)
+        {
+            let mut restored = parameters.clone();
+            if let Err(error) = crate::parameter_function::restore_scalar(definition, name, &program, variables, base.size, &mut restored) {
+                return fail(format!("function of `{name}`: {error}"), key);
+            }
+
+            let context = CookContext { params: &restored, ..context };
+            result = MaterialPass::execute(&node.def, &context, &sources, executor, options.cancel);
+            parameters = restored;
+        }
+
+        if let Some((kind, plane, execution)) = result {
             if let Some(work) = options.device_work {
                 work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record(&node.def, &execution);
             }
@@ -444,29 +476,52 @@ pub(crate) async fn cook_node<'a>(
             }
             let fallback_inputs: Vec<_> = sources
                 .iter()
-                .zip(&image_outputs)
-                .enumerate()
-                .map(|(index, (input, output))| {
-                    let source = match input {
-                        Some(MaterialInput::Host(image)) => NodeOutput::Image((*image).clone()),
-                        Some(MaterialInput::Device(_)) => (*output)?.clone(),
-                        None => return None,
-                    };
-                    Some((source, input_formats[index]))
+                .filter(|_| executor.retain_host_fallback())
+                .map(|input| match input {
+                    Some(MaterialInput::Host(image)) => Some(NodeOutput::Image((*image).clone())),
+                    Some(MaterialInput::Device(image)) => Some(NodeOutput::Device(image.retry_input())),
+                    None => None,
                 })
                 .collect();
-            let fallback_parameters = parameters.clone();
+            let mut fallback_parameters = parameters.clone();
             let foreground = svg.get().cloned().flatten();
             let blank_bridge = default_image && matches!(node.def.as_str(), "dot" | "output");
             let opacity_can_change = dynamic_blend_opacity && node.def == "blend";
             let format = base.format;
-            let fallback_variables: BTreeMap<String, Value> =
+            let mut fallback_variables: BTreeMap<String, Value> =
                 ["$pixelsize", "$pixelratio", "$tiling"].into_iter().filter_map(|name| variables.get(name).map(|value| (name.into(), value.clone()))).collect();
+            if fallback_program.is_some()
+                && executor.retain_host_fallback()
+                && let Some(graph) = deferred_property.and_then(|name| node.functions.get(name))
+            {
+                // Keep the getters and signed size exponent needed for a deferred retry
+                let getters = graph.nodes.iter().filter_map(|op| match &op.value {
+                    Some(Value::Text(name)) if op.op.starts_with("get_") => Some(name.strip_prefix('%').unwrap_or(name)),
+                    None if op.op.starts_with("get_") => Some(""),
+                    _ => None,
+                });
+                fallback_variables.extend(getters.chain(["$sizelog2"]).filter_map(|name| variables.get_key_value(name).map(|(k, v)| (k.clone(), v.clone()))));
+            }
             let image = MaterialImage::from_compute(options.blur_executor, [w, h], kind, format, plane, move || {
+                if let Some(program) = fallback_program {
+                    crate::parameter_function::restore_scalar(
+                        definition,
+                        deferred_property?,
+                        &program,
+                        &fallback_variables,
+                        base.size,
+                        &mut fallback_parameters,
+                    )
+                    .ok()?;
+                }
+
                 let images = fallback_inputs
                     .iter()
-                    .map(|slot| slot.as_ref().and_then(|(output, format)| output.texture(*format)).map(|(image, _)| image.clone()))
-                    .collect::<Vec<_>>();
+                    .map(|slot| match slot {
+                        Some(source) => Some(Some(source.as_image()?.clone())),
+                        None => Some(None),
+                    })
+                    .collect::<Option<Vec<_>>>()?;
                 let context = CookContext {
                     input_formats: &input_formats,
                     format,
@@ -533,13 +588,12 @@ pub(crate) async fn cook_node<'a>(
 
     if !node.disabled
         && matches!(node.def.as_str(), "value_processor" | "pixel_processor")
-        && let Some((output, execution)) = crate::gpu_function_execution::cook_gpu_function(
+        && let Some((output, execution, reads_parameter)) = crate::gpu_function_execution::cook_gpu_function(
             node.def == "value_processor",
             &parameters,
             &bindings,
             &resident_values,
             &sources,
-            &image_outputs,
             &input_formats,
             [w, h],
             base,
@@ -558,8 +612,7 @@ pub(crate) async fn cook_node<'a>(
             base_values,
             parameters,
             outputs: Arc::new(vec![output]),
-            output_bases: (node.def == "pixel_processor" && !resident_values.is_empty())
-                .then_some(Arc::from([crate::ResolvedBaseParameters { bound_image: true, ..base }])),
+            output_bases: (reads_parameter && !base.bound_image).then_some(Arc::from([crate::ResolvedBaseParameters { bound_image: true, ..base }])),
             error: None,
             ms: (now_ms() - started_ms) as f32,
             key,
@@ -597,8 +650,7 @@ pub(crate) async fn cook_node<'a>(
             let host = match source {
                 MaterialInput::Host(image) => image,
                 MaterialInput::Device(image) => {
-                    // Repeated or dependent samples share the existing host view rather than
-                    // waiting for a separate GPU submission at each function instruction.
+                    // Share one host image across repeated samples to avoid per-instruction waits
                     if single_read && let Some((pixel, bytes)) = image.sample_uniform(uv, format, bilinear, repeat, options.cancel) {
                         record_readback(bytes, options);
                         return Ok(Some((pixel, image.kind)));
@@ -623,8 +675,8 @@ pub(crate) async fn cook_node<'a>(
         && input_ports
             .first()
             .is_some_and(|port| prepared.source_base(node.id, &port.id, cooked).is_some_and(|source| source.dynamic_size != base.dynamic_size));
-    // FX-Map samples the caller's original texture, even when the input bridge
-    // also produced a resized device image for other consumers.
+
+    // Sample the original FX-Map input even when other consumers use a resized copy
     let pattern_inputs: Vec<_> = image_outputs
         .iter()
         .zip(&sources)
@@ -690,7 +742,7 @@ pub(crate) async fn cook_node<'a>(
                 count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             gpu = Some(Arc::new(execution));
-            let original = Arc::clone(source);
+            let original = source.retry_input();
             let image = MaterialImage::from_compute(options.blur_executor, [w, h], kind, base.format, plane, move || {
                 Some(materialcraft_nodes::resize_connected_image(original.host()?.clone(), (w, h), kind, format, base.format, base.tiling))
             });
@@ -839,6 +891,7 @@ pub(crate) async fn cook_node<'a>(
                     }
                     gpu = Some(Arc::new(execution));
                 }
+
                 // Cache the drawing program's dependency on graph inputs alongside its pixels
                 if reads_input && !bound_image {
                     output_bases = Some(Arc::from([crate::ResolvedBaseParameters { bound_image: true, ..base }]));
@@ -852,6 +905,8 @@ pub(crate) async fn cook_node<'a>(
                         let fixed = bindings.fixed.to_vec();
                         let assigned_integers = bindings.assigned_integers.to_vec();
                         let device_only = pattern && options.blur_executor.is_some_and(|executor| executor.require_fx_map_gpu());
+                        let pattern_inputs: Vec<_> =
+                            pattern_inputs.iter().filter(|_| !device_only).map(|input| input.as_ref().map(|image| image.retry_input())).collect();
                         let image = MaterialImage::from_compute(options.blur_executor, [w, h], kind, base.format, plane, move || {
                             if device_only {
                                 return None;
@@ -971,7 +1026,7 @@ pub(crate) async fn cook_node<'a>(
     inspection_parameters(node, &mut parameters);
     let result = match result {
         Ok(outputs) if outputs.len() == output_ports.len().max(1) || output_ports.is_empty() => {
-            // Do not call as_image here. Inspecting the storage kind must never map a device plane.
+            // Inspect storage without mapping the device plane
             if gpu.is_none()
                 && !node.disabled
                 && node.def != "graph_instance"
@@ -1005,13 +1060,6 @@ fn record_readback(bytes: u64, options: &Options<'_>) {
         let mut work = work.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         work.readback_bytes = work.readback_bytes.saturating_add(bytes);
     }
-}
-
-struct WiredInput<'a> {
-    image: MaterialInput<'a>,
-    format: OutputFormat,
-    base_level: bool,
-    device_output: Option<&'a NodeOutput>,
 }
 
 // Image reads inside an instance retain the caller texture's dimensions, depth and available mip levels.

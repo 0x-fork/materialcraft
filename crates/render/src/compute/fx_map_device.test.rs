@@ -1,34 +1,16 @@
+#[path = "test_log.rs"]
+mod test_log;
 use crate::compute::NativeFilters;
+use test_log::logs;
 
 use craft_texture::{Image, Kind};
-use materialcraft_core::{FunctionGraph, OutputFormat, PatternGraph, PatternNodeKind, Value};
+use materialcraft_core::{FunctionGraph, OutputFormat, PatternGraph, PatternNodeKind, Value, ValueType};
 use materialcraft_nodes::{
     CookContext,
     atomic::{ComputedImage, MaterialImage},
     find, output_precision, resolve_params,
 };
 use std::{collections::BTreeMap, sync::Arc};
-
-struct TestLog;
-impl log::Log for TestLog {
-    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
-        true
-    }
-    fn log(&self, record: &log::Record<'_>) {
-        if record.level() <= log::Level::Warn || record.target().ends_with("function_device") {
-            eprintln!("{}", record.args());
-        }
-    }
-    fn flush(&self) {}
-}
-fn logs() {
-    static LOG: TestLog = TestLog;
-    static START: std::sync::Once = std::sync::Once::new();
-    START.call_once(|| {
-        let _ = log::set_logger(&LOG);
-        log::set_max_level(log::LevelFilter::Debug);
-    });
-}
 
 fn graph(pattern: i32, blend: i32, filtering: i32, premultiplied: bool) -> PatternGraph {
     let mut graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
@@ -65,6 +47,89 @@ fn compare(actual: &Image, reference: &Image, format: OutputFormat, label: &str)
         _ => 3.0 / 65535.0,
     };
     assert!(maximum <= tolerance, "{label}: maximum channel error {maximum} at {index}, GPU={} CPU={}", actual.data()[index], reference.data()[index]);
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn seeded_noise_stamps_match_every_stored_gray_sample() {
+    let executor = NativeFilters::new(true, None);
+    for (pattern, lower_left) in [(4, false), (5, false), (6, false), (8, false), (4, true), (5, true), (6, true)] {
+        let mut stamps = PatternGraph::with_root(PatternNodeKind::Quadrant);
+        let mut opacity = FunctionGraph::constant(Value::Float(0.41));
+        opacity.output = Some(opacity.add("rand", &[opacity.output.unwrap()], None));
+        let (index, width, offset) = if lower_left {
+            // Returning from an unconnected right sibling still rounds the left coordinate
+            let child = stamps.add(PatternNodeKind::Quadrant).unwrap();
+            stamps.nodes[0].children[2] = Some(child);
+            stamps.nodes[0].parameters.insert("branchoffset".into(), Value::Float2([0.25 + 0.5 * f32::EPSILON, 0.03]));
+            (1, 1.16, 0.0)
+        } else {
+            (0, 2.06, 0.11)
+        };
+        stamps.nodes[index].parameters = BTreeMap::from([
+            ("patterntype".into(), Value::Int(pattern)),
+            ("patternsize".into(), Value::Float2([width, 1.91])),
+            ("frameoffset".into(), Value::Float2([offset, -0.07])),
+            ("opacity".into(), Value::Function(Box::new(opacity))),
+        ]);
+        assert_gray_stamps(&executor, stamps, &format!("shape {pattern}, lower left {lower_left}"));
+    }
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn tiled_opacity_rounds_the_quotient_before_wrapping() {
+    let mut stamps = PatternGraph::with_root(PatternNodeKind::Iterate);
+    stamps.nodes[0].children[1] = Some(stamps.add(PatternNodeKind::Quadrant).unwrap());
+    stamps.nodes[0].parameters.insert("numberadded".into(), Value::Int(32));
+
+    // Each strip exposes the low quotient bits for a different divisor
+    let mut opacity = FunctionGraph::input("$number", ValueType::Float);
+    let index = opacity.output.unwrap();
+    let base = opacity.add_constant(Value::Float(3.0));
+    let divisor = opacity.add("add", &[index, base], None);
+    let magnitude = opacity.add_constant(Value::Float(5.0 * 1_048_576.0));
+    let quotient = opacity.add("div", &[magnitude, divisor], None);
+    let period = opacity.add_constant(Value::Float(1.0));
+    opacity.output = Some(opacity.add("mod", &[quotient, period], None));
+
+    let mut placement = FunctionGraph::input("$number", ValueType::Float);
+    let step = placement.add_constant(Value::Float(1.0 / 32.0));
+    let dx = placement.add("mul", &[placement.output.unwrap(), step], None);
+    let zero = placement.add_constant(Value::Float(0.0));
+    placement.output = Some(placement.add("vector2", &[dx, zero], None));
+    stamps.nodes[1].parameters = BTreeMap::from([
+        ("patterntype".into(), Value::Int(2)),
+        ("patternsize".into(), Value::Float2([1.0 / 32.0, 1.0])),
+        ("frameoffset".into(), Value::Function(Box::new(placement))),
+        ("opacity".into(), Value::Function(Box::new(opacity))),
+    ]);
+
+    assert_gray_stamps(&NativeFilters::new(true, None), stamps, "wrapped opacity");
+}
+
+fn assert_gray_stamps(executor: &NativeFilters, stamps: PatternGraph, label: &str) {
+    let definition = find("fx_map").unwrap();
+    let format = OutputFormat::U16;
+    let variables = BTreeMap::new();
+    let params = resolve_params(
+        definition,
+        &BTreeMap::from([
+            ("pattern".into(), Value::PatternGraph(Box::new(stamps))),
+            ("background".into(), Value::Color([0.23; 4])),
+            ("color_mode".into(), Value::Bool(false)),
+        ]),
+    );
+    let context =
+        CookContext { w: 256, h: 256, seed: 17, format, tile: true, inputs: &[], input_formats: &[], params: &params, vars: &variables, resource: &|_| None };
+    let reference = output_precision::apply((definition.cook)(&context).unwrap().remove(0), format);
+
+    let (actual, _, _) = materialcraft_nodes::pattern::cook_with_material_inputs(&context, &[], false, format, &[], Some(executor), None).unwrap();
+    let ComputedImage::Device(plane) = actual else { panic!("expected device stamps") };
+    let image = plane.download().unwrap();
+
+    let mismatches = image.data().iter().zip(reference.data()).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+    assert_eq!(mismatches, 0, "{label}");
 }
 
 #[test]
@@ -289,7 +354,8 @@ fn streamed_fx_map_draws_preserve_unsaturated_accumulation_on_device() {
         let actual = actual.into_host().unwrap();
         compare(&actual, &reference, format, "streamed draws");
         let (device, _, traversal) = materialcraft_nodes::pattern::cook_with_material_inputs(&context, &[], false, format, &[], Some(&executor), None).unwrap();
-        // This graph crosses a traversal dispatch boundary. It must still submit all raster chunks
+
+        // Crossing a traversal dispatch boundary must preserve all raster chunks
         assert!(traversal.unwrap().dispatches >= stats.dispatches + 2);
         compare(&device.into_host().unwrap(), &reference, format, "streamed GPU records");
         if format == OutputFormat::F32 {
@@ -299,9 +365,76 @@ fn streamed_fx_map_draws_preserve_unsaturated_accumulation_on_device() {
 }
 
 #[test]
+fn fx_map_atlas_keeps_mip_chains_together_and_respects_both_limits() {
+    let image = 2048 * 2048 * 4;
+    let chain = image + image / 3;
+    let limit = u64::from(2 * image) * 4;
+    let offsets = [0, 0, image];
+    let total = image + chain;
+
+    let split = super::first_atlas_words(total, &offsets, limit, 5).unwrap();
+    assert!(offsets.contains(&split));
+    assert!(u64::from(split.max(total - split)) * 4 <= limit);
+    assert!(super::first_atlas_words(total, &offsets, limit, 4).is_none());
+    assert!(super::first_atlas_words(total, &offsets, u64::from(image) * 4, 5).is_none());
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn fx_map_image_coordinates_and_split_mips_match_cpu() {
+    use crate::compute::{blur_device::filter_instance, filter_gpu::FilterGpu};
+    use craft_gpu_device::{Preference, Request, open};
+    logs();
+
+    // Two full-resolution planes fit one binding until automatic filtering adds mip levels
+    let limits = wgpu::Limits { max_storage_buffer_binding_size: 1 << 18, max_storage_buffers_per_shader_stage: 5, ..Default::default() };
+    let request = Request { limits: Some(limits), ..Default::default() };
+    let opened = open(&filter_instance().unwrap(), None, &Preference::Auto, &request).unwrap();
+    let gpu = FilterGpu { info: opened.adapter.get_info(), device: opened.device, queue: opened.queue, health: opened.health };
+    let executor = NativeFilters::new(true, Some(gpu));
+    let definition = find("fx_map").unwrap();
+    let format = OutputFormat::U16;
+    let image = Image::generate(128, 64, Kind::Color, |x, y| [x as f32 / 127.0, y as f32 / 63.0, ((x + y) % 3) as f32 / 2.0, 0.8]);
+    let image = output_precision::apply(image, format);
+    let background = output_precision::apply(Image::filled(128, 64, Kind::Color, [0.2; 4]), format);
+    let vars = BTreeMap::new();
+    for (label, rotation, size, filtering, split) in [
+        ("split atlas", 0.125, [0.31, -0.33], 0, true),
+        ("near-axis nearest", 0.000002, [0.63, -0.71], 2, false),
+        ("near-axis mip", 0.25000006, [0.31, -0.33], 0, false),
+        ("large footprint", 0.0, [131072.0, 0.61], 0, false),
+    ] {
+        let mut pattern = graph(256, 1, filtering, false);
+        pattern.nodes[0].parameters.insert("patternrotation".into(), Value::Float(rotation));
+        pattern.nodes[0].parameters.insert("patternsize".into(), Value::Float2(size));
+        let params =
+            resolve_params(definition, &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern))), ("color_mode".into(), Value::Bool(true))]));
+        let inputs = [split.then(|| background.clone()), Some(image.clone())];
+        let context = CookContext {
+            w: 128,
+            h: 64,
+            seed: 1,
+            format,
+            tile: false,
+            inputs: &inputs,
+            input_formats: &[format; 2],
+            params: &params,
+            vars: &vars,
+            resource: &|_| None,
+        };
+        let reference = output_precision::apply((definition.cook)(&context).unwrap().remove(0), format);
+        let (actual, _, stats) = materialcraft_nodes::pattern::cook_with_executor(&context, &[], false, format, None, Some(&executor), None).unwrap();
+
+        assert!(stats.is_some(), "{label} must use the GPU");
+        assert!(reference.data().iter().any(|&v| v > 0.3), "{label} must cover pixels");
+        compare(&actual.into_host().unwrap(), &reference, format, label);
+    }
+}
+
+#[test]
 #[ignore = "requires an admitted compute adapter"]
 fn fx_map_image_stamps_fit_four_storage_bindings() {
-    use crate::compute::blur_device::{FilterGpu, filter_instance};
+    use crate::compute::{blur_device::filter_instance, filter_gpu::FilterGpu};
     use craft_gpu_device::{Preference, Request, open};
     logs();
     let request = Request { limits: Some(wgpu::Limits { max_storage_buffers_per_shader_stage: 4, ..Default::default() }), ..Default::default() };
@@ -339,8 +472,9 @@ fn deep_fx_map_keeps_scopes_and_draw_order_across_device_dispatches() {
     logs();
     let executor = NativeFilters::new(true, None);
     let definition = find("fx_map").unwrap();
-    // Cross both the old node limit and the old visit limit. A single shared subtree
-    // produces 65,536 different draws. Its root's local survives multiple dispatches.
+
+    // A shared subtree produces 65,536 draws, exceeding the old node and visit limits
+    // The root variable must survive multiple dispatches
     let mut pattern = PatternGraph::with_root(PatternNodeKind::Dot);
     for _ in 0..65 {
         let parent = pattern.nodes.len() - 1;
@@ -355,7 +489,8 @@ fn deep_fx_map_keeps_scopes_and_draw_order_across_device_dispatches() {
     let zero = offset.add_constant(Value::Float2([0.0; 2]));
     offset.output = Some(offset.add("sequence", &[write, zero], None));
     pattern.nodes.last_mut().unwrap().parameters.insert("branchoffset".into(), Value::Function(Box::new(offset)));
-    // A background stamp pushes the ordered draw stream into a second raster batch.
+
+    // A background stamp pushes the ordered draw stream into a second raster batch
     pattern.nodes.last_mut().unwrap().parameters.insert("patterntype".into(), Value::Int(2));
     pattern.nodes.last_mut().unwrap().parameters.insert("opacity".into(), Value::Float(0.125));
     for _ in 0..8 {
@@ -600,18 +735,20 @@ fn fx_map_preserves_undefined_background_channels() {
 #[test]
 #[ignore = "requires an admitted compute adapter"]
 fn fx_map_validates_grayscale_tint_only_for_a_selected_image() {
-    use materialcraft_core::ValueType;
-
     logs();
     let executor = NativeFilters::new(true, None);
     let definition = find("fx_map").unwrap();
     let tint = Value::Float4([f32::INFINITY, 0.0, 0.0, 1.0]);
-    for expression in [FunctionGraph::input("tint", ValueType::Float4), FunctionGraph::constant(tint.clone())] {
+    for opacity in [
+        Value::Function(Box::new(FunctionGraph::input("tint", ValueType::Float4))),
+        Value::Function(Box::new(FunctionGraph::constant(tint.clone()))),
+        Value::Float4([1.0, 1.0, 1.0, f32::INFINITY]),
+    ] {
         let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
         pattern.nodes[0].parameters = BTreeMap::from([
             ("patterntype".into(), Value::Int(1)),
             ("imageindex".into(), Value::Function(Box::new(FunctionGraph::input("slot", ValueType::Integer)))),
-            ("opacity".into(), Value::Function(Box::new(expression))),
+            ("opacity".into(), opacity),
         ]);
         let params = resolve_params(
             definition,

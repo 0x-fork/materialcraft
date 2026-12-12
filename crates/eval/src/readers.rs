@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(crate) struct Readers {
     counts: BTreeMap<NodeId, usize>,
-    // Estimated cost of rebuilding the input chain up to the nearest retained cut.
+
+    // Estimated cost of rebuilding the input chain up to the nearest retained cut
     cost: BTreeMap<NodeId, f64>,
     consumers: BTreeMap<NodeId, usize>,
 }
@@ -44,16 +45,17 @@ impl Readers {
                 Self::retire(options, edge.from, cooked, reuse, &self.cost);
             }
         }
-        if options.editor.is_some() {
+        if let Some(editor) = &options.editor {
             let measured = cooked.nodes.get(&id).map_or(0.0, |node| node.gpu.as_ref().and_then(|stats| stats.device_pass_ms).map_or(node.ms, |ms| ms as f32));
             let previous = options.observer.and_then(|o| o.previous_ms.get(&id)).copied().unwrap_or_default();
             let own = if measured > 0.0 { measured } else { previous };
-            // Share the cost of a common input among its active edges. A full
-            // result that has already been retained stops propagation.
+
+            // Speculative inputs can disappear at the next admission, so keep counting their rebuild cost
             let upstream = graph
                 .dependencies(id)
                 .map(|edge| {
                     if self.counts.get(&edge.from) == Some(&0)
+                        && !editor.spare_inputs.contains(&edge.from)
                         && cooked.nodes.get(&edge.from).is_some_and(|node| !node.outputs.iter().any(NodeOutput::is_thumbnail))
                     {
                         return 0.0;

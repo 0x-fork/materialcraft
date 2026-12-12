@@ -1,7 +1,10 @@
+mod unreadable;
+
 use super::*;
 use craft_texture::Kind;
 use materialcraft_nodes::{CookContext, find, output_precision, resolve_params};
 use std::collections::BTreeMap;
+use unreadable::Unreadable;
 
 #[test]
 fn declined_filters_leave_input_storage_unchanged() {
@@ -39,19 +42,6 @@ fn declined_filters_leave_input_storage_unchanged() {
 
 #[test]
 fn forced_gpu_outputs_release_retry_inputs_and_report_failed_downloads() {
-    struct Unreadable;
-    impl MaterialPlane for Unreadable {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn download(&self) -> Option<Image> {
-            None
-        }
-        fn bytes(&self) -> u64 {
-            4
-        }
-    }
-
     for forced in [true, false] {
         let executor = NativeFilters::new(forced, None);
         let upstream = Arc::new(Image::gray(1, 1, |_, _| 0.5));
@@ -62,6 +52,42 @@ fn forced_gpu_outputs_release_retry_inputs_and_report_failed_downloads() {
             });
         assert_eq!(retained.upgrade().is_none(), forced);
         assert_eq!(image.host().is_none(), forced);
+    }
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn automatic_viewport_runs_small_producers_on_the_presentation_queue() {
+    use materialcraft_core::{FunctionGraph, Value, ValueType};
+    use materialcraft_nodes::function::{EvaluationContext, EvaluationState, FunctionScope, compile, compile_gpu_function};
+
+    let gpu = BlurDevice::open(false).unwrap().opened;
+    let executor = NativeFilters::new(false, Some(gpu));
+    let pass = MaterialPass::Uniform { color: [0.25, 0.5, 0.75, 1.0] };
+    let (plane, execution) = executor.material_pass(&pass, &[], [64; 2], Kind::Color, OutputFormat::U16, None).unwrap();
+    assert_eq!(execution.readback_bytes, 0);
+    let pixel = plane.download().unwrap().get(0, 0, false);
+    assert!(pixel[0] < pixel[1] && pixel[1] < pixel[2]);
+
+    let mut graph = FunctionGraph::input("brightness", ValueType::Float);
+    let gain = graph.add_constant(Value::Float(2.0));
+    graph.output = Some(graph.add("mul", &[graph.output.unwrap(), gain], None));
+    for level in [0.35, 0.19, 0.35] {
+        let frame = EvaluationContext {
+            scope: FunctionScope::ValueProcessor,
+            position: [0.0; 2],
+            size: [64.0; 2],
+            images: &[],
+            image_formats: &[],
+            tile: true,
+            variables: &BTreeMap::from([("brightness".into(), Value::Float(level))]),
+        };
+        let shader = compile_gpu_function(&graph, 0, &[], &frame, &[], &BTreeMap::new(), None).unwrap();
+        let (plane, stats) = executor.gpu_function(&shader, &[], GpuFunctionOutput::Value, None).unwrap();
+        let expected = compile(&graph, 0).unwrap().evaluate(&frame, &mut EvaluationState::default()).unwrap();
+
+        assert_eq!(stats.readback_bytes, 0);
+        assert_eq!(plane.read_value().unwrap()[0].to_bits(), expected.as_f32().unwrap().to_bits());
     }
 }
 
@@ -78,7 +104,8 @@ fn device_thumbnail_splits_boundary_texels_and_keeps_the_short_axis() {
     assert!(preview.download().is_none());
     assert!(preview.thumbnail(2).is_none());
     assert_eq!(preview.thumbnail(3).unwrap(), bytes);
-    // Four texels over three cells give the stripe a quarter weight then half weight.
+
+    // Four texels over three cells give the stripe a quarter weight then half weight
     let values: Vec<_> = bytes.as_chunks::<4>().0.iter().map(|p| p[0]).collect();
     assert_eq!(values, [64, 128, 0, 191, 128, 255]);
 
@@ -89,7 +116,7 @@ fn device_thumbnail_splits_boundary_texels_and_keeps_the_short_axis() {
 }
 
 #[test]
-#[ignore = "requires an admitted compute adapter"]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
 fn interrupted_checked_readback_keeps_a_fence_for_the_next_cook() {
     use std::cell::Cell;
     let mut gpu = BlurDevice::open(true).unwrap();
@@ -497,6 +524,7 @@ fn oversized_dispatch_declines_before_allocation_and_the_device_accepts_the_next
 
     let axis = [BlurAxis { reach: 7.25, horizontal: false, tile: false }];
     let image = |width, height| Image::gray(width, height, |x, y| ((x ^ y) % width) as f32 / width as f32).with_integer_sampling(true);
+
     // A 256² gray plane fills the 256 KiB binding exactly
     // A fifth storage slot admits it and declines one more row, and four slots must also fit the reduced levels
     for (slots, admitted, declined) in [(wgpu::Limits::default().max_storage_buffers_per_shader_stage, [256, 256], [256, 257]), (4, [32, 32], [256, 256])] {
@@ -1055,6 +1083,25 @@ fn material_filters_keep_normalized_intermediates_on_the_device() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn normal_matches_each_stored_channel_across_shallow_and_steep_slopes() {
+    let executor = NativeFilters::new(true, None);
+
+    // Vary both partial derivatives across the image to hit U16 rounding boundaries
+    let height = Image::gray(128, 128, |x, y| ((x * (113 + y * 223) + y * 7937) & 65535) as f32 / 65535.0).with_integer_sampling(true);
+    let inputs = [Some(MaterialInput::Host(&height))];
+    for (intensity, directx, tile) in [(1.7, false, false), (16.0, true, true)] {
+        let expected = materialcraft_nodes::atomic::height_to_normal(&height, intensity, directx, tile, true);
+        let expected = output_precision::apply(expected, OutputFormat::U16);
+        let pass = MaterialPass::Normal { intensity, directx, tile, height_alpha: true };
+        let (plane, _) = executor.material_pass(&pass, &inputs, [128, 128], Kind::Color, OutputFormat::U16, None).unwrap();
+        let actual = plane.download().unwrap();
+        let mismatch = actual.data().iter().zip(expected.data()).position(|(a, b)| a.to_bits() != b.to_bits());
+        assert_eq!(mismatch, None, "first differing channel at intensity {intensity}");
+    }
+}
+
+#[test]
 #[ignore = "requires an admitted compute adapter"]
 fn blend_endpoints_preserve_resize_precision_and_undefined_inputs() {
     use materialcraft_core::Value;
@@ -1176,6 +1223,235 @@ fn gradient_clamps_each_tap_before_interpolation() {
     let (plane, _) = executor.material_pass(&MaterialPass::Gradient { table, tile: false }, &inputs, [8; 2], Kind::Color, OutputFormat::U16, None).unwrap();
 
     assert_eq!(plane.download().unwrap().get(0, 0, false), expected);
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_pixel_sampling_and_vector_normalization_match_the_cpu() {
+    use materialcraft_core::{FunctionGraph, GraphInstance, GraphPort, Value, ValueType};
+    use materialcraft_nodes::function::{EvaluationContext, FunctionScope, compile_gpu_function, pixel_processor_with_dependencies};
+
+    let executor = NativeFilters::new(true, None);
+    let size = [256, 128];
+    let source_size = [128, 64];
+    let original = Image::generate(source_size[0], source_size[1], Kind::Color, |x, y| {
+        [x as f32 / source_size[0] as f32, y as f32 / source_size[1] as f32, ((x + 5 * y) % 7) as f32 / 7.0, 0.75]
+    });
+    let pass = MaterialPass::Blend { mode: 1, opacity: 0.23, alpha: false, color_blending: 0 };
+    let sources = [OutputFormat::U16, OutputFormat::U8].map(|format| {
+        let input = output_precision::apply(original.clone(), format);
+        let (source, _) = executor.material_pass(&pass, &[Some(MaterialInput::Host(&input)); 2], source_size, Kind::Color, format, None).unwrap();
+        let image = source.download().unwrap();
+        (source, [Some(image)], format)
+    });
+    let compare = |graph: FunctionGraph, color| {
+        // Alternate precision and input allocation on a warm pipeline, then restore both
+        for (source, images, format) in [&sources[0], &sources[1], &sources[0]] {
+            let format = *format;
+            let vars = BTreeMap::from([("direct".into(), Value::Bool(format == OutputFormat::U8))]);
+            let frame = EvaluationContext {
+                scope: FunctionScope::PixelProcessor,
+                position: [0.0; 2],
+                size: size.map(|side| side as f32),
+                images,
+                image_formats: &[format],
+                tile: true,
+                variables: &vars,
+            };
+            let shader = compile_gpu_function(&graph, 0, &[], &frame, &[Some((source_size, Kind::Color))], &BTreeMap::new(), Some(color)).unwrap();
+            let kind = if color { Kind::Color } else { Kind::Gray };
+            let output = GpuFunctionOutput::Image { size, kind, format };
+            let (plane, stats) = executor.gpu_function(&shader, &[source.as_ref()], output, None).unwrap();
+            assert_eq!(stats.reused_input_bytes, source.bytes());
+            assert_eq!(stats.readback_bytes, 0);
+
+            let params = BTreeMap::from([("color_mode".into(), Value::Bool(color)), ("function".into(), Value::Function(Box::new(graph.clone())))]);
+            let context = CookContext {
+                w: size[0],
+                h: size[1],
+                seed: 0,
+                format,
+                tile: true,
+                inputs: images,
+                input_formats: &[format],
+                params: &params,
+                vars: &vars,
+                resource: &|_| None,
+            };
+            let (expected, _) = pixel_processor_with_dependencies(&context).unwrap();
+            let expected = output_precision::apply(expected, format);
+            let actual = plane.download().unwrap();
+            assert_eq!(actual.data().len(), expected.data().len());
+            for (index, (got, want)) in actual.data().iter().zip(expected.data()).enumerate() {
+                assert_eq!(got.to_bits(), want.to_bits(), "{format:?} {kind:?} sample {index}: GPU {got} CPU {want}");
+            }
+        }
+    };
+
+    for mode in 0..4 {
+        let mut graph = FunctionGraph::input("$pos", ValueType::Float2);
+        let offset = graph.add_constant(Value::Float2([-0.033203125, 0.1873]));
+        let uv = graph.add("add", &[graph.output.unwrap(), offset], None);
+        let sample = graph.add("samplecol", &[uv], Some(Value::Int2([0, mode])));
+        graph.output = Some(sample);
+        compare(graph.clone(), true);
+
+        let x = graph.add("swizzle1", &[sample], Some(Value::Int(0)));
+        let y = graph.add("swizzle1", &[sample], Some(Value::Int(1)));
+        let high = graph.add("max", &[x, y], None);
+        let equal = graph.add("eq", &[x, y], None);
+        let ratio = graph.add("div", &[x, high], None);
+        let scaled = graph.add("ifelse", &[equal, x, ratio], None);
+        let direct = graph.add("get_bool", &[], Some(Value::Text("direct".into())));
+        graph.output = Some(graph.add("ifelse", &[direct, y, scaled], None));
+        compare(graph, false);
+    }
+
+    let mut unit = FunctionGraph::input("v", ValueType::Float3);
+    let vector = unit.output.unwrap();
+    let squared = unit.add("dot", &[vector, vector], None);
+    let length = unit.add("sqrt", &[squared], None);
+    let one = unit.add_constant(Value::Float(1.0));
+    let reciprocal = unit.add("div", &[one, length], None);
+    unit.output = Some(unit.add("mulscalar", &[vector, reciprocal], None));
+    let mut graph = FunctionGraph::input("$pos", ValueType::Float2);
+    let sample = graph.add("samplecol", &[graph.output.unwrap()], None);
+    let rgb = graph.add("swizzle3", &[sample], None);
+    let scale = graph.add_constant(Value::Float3([2.0; 3]));
+    let bias = graph.add_constant(Value::Float3([1.0; 3]));
+    let doubled = graph.add("mul", &[rgb, scale], None);
+    let signed = graph.add("sub", &[doubled, bias], None);
+    let normalized = graph.add("instance", &[signed], None);
+    let node = graph.nodes.last_mut().unwrap();
+    node.instance = Some(GraphInstance {
+        graph: "Unit".into(),
+        package: String::new(),
+        label: String::new(),
+        inputs: vec![GraphPort { identifier: "v".into(), type_code: ValueType::Float3 as u32 }],
+        outputs: Vec::new(),
+        defaults: BTreeMap::from([("v".into(), Value::Float3([0.0; 3]))]),
+    });
+    node.source = Some(Ok(Arc::new(unit)));
+    let half = graph.add_constant(Value::Float3([0.5; 3]));
+    let scaled = graph.add("mul", &[normalized, half], None);
+    graph.output = Some(graph.add("add", &[scaled, half], None));
+    compare(graph.clone(), true);
+
+    // Normalizing a black texel can invalidate the coordinates of a later sample
+    graph.nodes.iter_mut().find(|node| node.id == bias).unwrap().value = Some(Value::Float3([0.0; 3]));
+    compare(graph.clone(), true);
+    let uv = graph.add("swizzle2", &[normalized], Some(Value::Int2([0, 1])));
+    graph.output = Some(graph.add("samplecol", &[uv], Some(Value::Int2([0, 3]))));
+    compare(graph, true);
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn blend_opacity_function_writes_filter_settings_without_readback() {
+    use materialcraft_core::{FunctionGraph, Value, ValueType};
+    use materialcraft_nodes::function::{EvaluationContext, EvaluationState, FunctionScope, compile_gpu_function, compile_with_literal_inputs};
+
+    let executor = NativeFilters::new(true, None);
+    let definition = find("blend").unwrap();
+    let foreground = Image::gray(8, 8, |_, _| 1.0).with_integer_sampling(true);
+    let background = Image::gray(8, 8, |_, _| 0.0).with_integer_sampling(true);
+    let inputs = [Some(foreground), Some(background)];
+    let sources = inputs.each_ref().map(|image| image.as_ref().map(MaterialInput::Host));
+    let mut function = FunctionGraph::input("layer", ValueType::Integer);
+    let zero = function.add_constant(Value::Int(0));
+    let selected = function.add("gt", &[function.output.unwrap(), zero], None);
+    let a = function.add_constant(Value::Float(0.75));
+    let b = function.add_constant(Value::Float(0.25));
+    function.output = Some(function.add("ifelse", &[selected, a, b], None));
+
+    for (layer, fixed) in [(-1, vec![]), (1, vec![]), (-1, vec![String::from("layer")])] {
+        let variables = BTreeMap::from([("layer".into(), Value::Int(layer))]);
+        let frame = EvaluationContext {
+            scope: FunctionScope::Node,
+            position: [0.5; 2],
+            size: [8.0; 2],
+            images: &[],
+            image_formats: &[],
+            tile: true,
+            variables: &variables,
+        };
+        let opacity = compile_with_literal_inputs(&function, 0, &fixed).unwrap().evaluate(&frame, &mut EvaluationState::default()).unwrap();
+        let params = resolve_params(definition, &BTreeMap::from([("opacity".into(), opacity)]));
+        let context = CookContext {
+            w: 8,
+            h: 8,
+            seed: 0,
+            tile: true,
+            inputs: &inputs,
+            input_formats: &[OutputFormat::U16; 2],
+            format: OutputFormat::U16,
+            params: &params,
+            vars: &variables,
+            resource: &|_| None,
+        };
+        let expected = output_precision::apply((definition.cook)(&context).unwrap().remove(0), context.format);
+        let shader = compile_gpu_function(&function, 0, &fixed, &frame, &[], &BTreeMap::new(), None).unwrap();
+
+        let (_, plane, stats) = MaterialPass::with_function("blend", &context, &sources, shader, &executor, None).unwrap();
+
+        assert!(stats.dispatches > 1);
+        assert_eq!(stats.readback_bytes, 0);
+        assert_eq!(plane.download().unwrap(), expected);
+    }
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn warp_intensity_function_scales_signed_displacement_without_readback() {
+    use materialcraft_core::{FunctionGraph, Value, ValueType};
+    use materialcraft_nodes::function::{EvaluationContext, EvaluationState, FunctionScope, compile_with_literal_inputs, gpu_parameter};
+
+    let executor = NativeFilters::new(true, None);
+    let definition = find("warp").unwrap();
+    let source = Image::gray(512, 512, |x, y| ((x + 71 * y) % 256) as f32 / 255.0).with_integer_sampling(true);
+    let gradient = Image::gray(512, 512, |x, y| ((x + 3 * y) % 17) as f32 / 16.0).with_integer_sampling(true);
+    let images = [Some(source), Some(gradient)];
+    let sources = images.each_ref().map(|image| image.as_ref().map(MaterialInput::Host));
+    let mut function = FunctionGraph::input("amount", ValueType::Float);
+    let factor = function.add_constant(Value::Float(0.375));
+    function.output = Some(function.add("mul", &[function.output.unwrap(), factor], None));
+    let program = compile_with_literal_inputs(&function, 0, &[]).unwrap();
+
+    for amount in [-0.125, 3.25] {
+        let variables = BTreeMap::from([("amount".into(), Value::Float(amount))]);
+        let frame = EvaluationContext {
+            scope: FunctionScope::Node,
+            position: [0.5; 2],
+            size: [512.0; 2],
+            images: &[],
+            image_formats: &[],
+            tile: true,
+            variables: &variables,
+        };
+        let intensity = program.evaluate(&frame, &mut EvaluationState::default()).unwrap();
+        let params = resolve_params(definition, &BTreeMap::from([("intensity".into(), intensity)]));
+        let context = CookContext {
+            w: 512,
+            h: 512,
+            seed: 0,
+            tile: true,
+            inputs: &images,
+            input_formats: &[OutputFormat::U16; 2],
+            format: OutputFormat::U16,
+            params: &params,
+            vars: &variables,
+            resource: &|_| None,
+        };
+        let expected = output_precision::apply((definition.cook)(&context).unwrap().remove(0), context.format);
+
+        let shader = gpu_parameter(&program, &frame).unwrap();
+        let deferred = CookContext { params: &BTreeMap::new(), ..context };
+        let (_, plane, stats) = MaterialPass::with_function("warp", &deferred, &sources, shader, &executor, None).unwrap();
+
+        assert!(stats.dispatches > 1);
+        assert_eq!(stats.readback_bytes, 0);
+        assert_eq!(plane.download().unwrap(), expected);
+    }
 }
 
 #[test]
@@ -1301,6 +1577,13 @@ fn resized_gray_blends_and_transforms_match_stored_levels() {
             (
                 "transformation",
                 BTreeMap::from([("matrix".into(), Value::Float4([2.0, 0.0, 0.0, 2.0])), ("offset".into(), Value::Float2([-0.1367, 0.3125]))]),
+                vec![Some(large.clone())],
+            ),
+            // A collapsed source coordinate still samples the other axis at the selected mip
+            ("transformation", BTreeMap::from([("matrix".into(), Value::Float4([2.0, 0.0, 0.0, 0.0]))]), vec![Some(large.clone())]),
+            (
+                "transformation",
+                BTreeMap::from([("matrix".into(), Value::Float4([0.0, 0.0, 0.0, 2.0])), ("offset".into(), Value::Float2([0.125, 0.0]))]),
                 vec![Some(large.clone())],
             ),
             // Off-axis terms change the automatic mip even with equal input and output sizes

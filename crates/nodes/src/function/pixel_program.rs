@@ -14,6 +14,7 @@ impl PixelProgram {
         if uniforms.len() != shader.uniforms.len() {
             return None;
         }
+
         for (&index, &words) in uniforms.iter().zip(&shader.uniforms) {
             let Source::Constant(value) = &registers.get(index)?.source else { return None };
             if uniform_words(value)?.map(f32::to_bits) != words.map(f32::to_bits) {
@@ -38,6 +39,7 @@ impl PixelProgram {
             if ValueType::of(&value) != ValueType::from_code(instruction.type_code) {
                 return None;
             }
+
             values[index] = Some(value);
         }
 

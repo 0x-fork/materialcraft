@@ -106,6 +106,7 @@ impl ProgramKey {
     pub(super) fn function(graph: &FunctionGraph, literal_inputs: &[String], pixel: Option<&EvaluationContext<'_>>) -> Option<Self> {
         let mut key = Self::default();
         key.strings(literal_inputs)?;
+
         // pixel_condition::live_readers folds only the current tiling setting
         key.word(u32::from(pixel.is_some()))?;
         if let Some(frame) = pixel {
@@ -117,8 +118,8 @@ impl ProgramKey {
     }
 
     pub(crate) fn graph(&mut self, root: &FunctionGraph) -> Option<()> {
-        // Number resolved bodies by first occurrence, preserving sharing for
-        // compile_nested's repeated-work limit without retaining any pointers
+        // Number bodies by first occurrence so the key retains no pointers
+        // Preserve sharing because compile_nested limits repeated work
         let mut ids = BTreeMap::new();
         let mut bodies = vec![root];
         let mut next = 0;

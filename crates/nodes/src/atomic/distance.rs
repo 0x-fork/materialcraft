@@ -44,10 +44,12 @@ pub(super) fn gpu_pass(context: &CookContext<'_>, mask: Option<Kind>, source: Op
     if source.is_some_and(|source| source != kind) {
         return Some((super::MaterialPass::Uniform { color: [0.0; 4] }, kind));
     }
+
     // Compute a center word exactly with a 32-bit numerator and a power-of-two denominator
     if mask == Some(Kind::Color) || !size.into_iter().all(|side| side.is_power_of_two() && side <= u32::from(u16::MAX)) {
         return None;
     }
+
     let (radius, stretched) = controls(context, size);
     let tile = context.tiling_axes();
     let units = mask_field::units(size, stretched);

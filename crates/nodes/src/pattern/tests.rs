@@ -3,10 +3,13 @@ use materialcraft_core::{FunctionGraph, PatternGraph, PatternNodeKind, Value};
 use std::collections::BTreeMap;
 
 mod paired_batches;
+mod probe;
 mod repeated_quadrants;
 mod sparse_quadrants;
 mod terminal_quadrants;
+mod unavailable;
 mod underfilled_quadrants;
+mod unreadable;
 
 fn coverage(shape: i32, x: f32, y: f32, variation: f32) -> f32 {
     let sample = super::shape::prepare(shape, variation);
@@ -1317,6 +1320,23 @@ fn stamp_gradients_keep_the_phase_of_extended_turns() {
         let image = cook_at_size(graph, &BTreeMap::new(), 43, 64).unwrap().remove(0);
         assert_eq!(image.get_gray(x, y, false).to_bits(), bits, "{turns} turns at ({x},{y})");
     }
+}
+
+#[test]
+fn repeated_diagonal_strokes_fit_the_pixel_budget() {
+    let mut graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+
+    // The wrapped bounding boxes overlap thousands of times. Only a narrow stripe draws
+    graph.nodes[0].parameters = BTreeMap::from([
+        ("patterntype".into(), Value::Int(2)),
+        ("patternsize".into(), Value::Float2([100.0, 0.02])),
+        ("patternrotation".into(), Value::Float(0.125)),
+    ]);
+
+    let image = cook_at_size(graph, &BTreeMap::new(), 0, 256).unwrap().remove(0);
+
+    assert!(image.get_gray(127, 127, false) > 0.0);
+    assert_eq!(image.get_gray(127, 32, false), 0.0);
 }
 
 #[test]
@@ -3950,21 +3970,8 @@ fn a_pixel_on_the_seam_of_two_patterns_is_drawn_once() {
 
 #[test]
 fn explicit_gpu_mode_reports_a_declined_traversal_without_replaying_on_cpu() {
-    struct Unavailable;
-    impl crate::atomic::BlurExecutor for Unavailable {
-        fn execute(
-            &self,
-            _: &craft_texture::Image,
-            _: &[crate::atomic::BlurAxis],
-            _: materialcraft_core::OutputFormat,
-            _: Option<&std::sync::atomic::AtomicBool>,
-        ) -> Option<(craft_texture::Image, crate::atomic::BlurExecution)> {
-            None
-        }
-        fn require_fx_map_gpu(&self) -> bool {
-            true
-        }
-    }
+    use unavailable::Unavailable;
+
     let mut graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
     let child = graph.add(PatternNodeKind::Quadrant).unwrap();
     graph.nodes[0].children[0] = Some(child);
@@ -3983,28 +3990,19 @@ fn explicit_gpu_mode_reports_a_declined_traversal_without_replaying_on_cpu() {
         vars: &vars,
         resource: &|_| None,
     };
+
     assert!(super::cook(&context).is_ok());
     let result = super::cook_with_material_inputs(&context, &[], false, context.format, &[], Some(&Unavailable), None);
+
     assert!(matches!(result, Err(error) if error.contains("GPU traversal")));
 }
 
 #[test]
 fn unused_device_inputs_do_not_block_cpu_rendering() {
-    use crate::atomic::{MaterialImage, MaterialPlane};
+    use crate::atomic::MaterialImage;
     use craft_texture::{Image, Kind};
     use materialcraft_core::OutputFormat;
-    struct Unreadable;
-    impl MaterialPlane for Unreadable {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn download(&self) -> Option<Image> {
-            None
-        }
-        fn bytes(&self) -> u64 {
-            0
-        }
-    }
+    use unreadable::Unreadable;
 
     let format = OutputFormat::F32;
     let unused = MaterialImage::new([8, 8], Kind::Gray, format, std::sync::Arc::new(Unreadable), || None);
@@ -4049,44 +4047,38 @@ fn unused_device_inputs_do_not_block_cpu_rendering() {
 
 #[test]
 fn bound_draw_analysis_only_probes_texels_and_keeps_unknown_dependencies() {
-    use crate::atomic::{MaterialImage, MaterialPlane};
-    use craft_texture::{Image, Kind};
+    use crate::atomic::MaterialImage;
+    use craft_texture::Kind;
     use materialcraft_core::{OutputFormat, ValueType};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    };
-
-    struct Probe {
-        value: Option<f32>,
-        reads: AtomicUsize,
-    }
-    impl MaterialPlane for Probe {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn download(&self) -> Option<Image> {
-            panic!("dependency analysis downloaded a plane");
-        }
-        fn read_texels(&self, texels: &[[u32; 2]], pixels: &mut [[f32; 4]], _: Option<&AtomicBool>) -> Option<u64> {
-            assert!((1..=4).contains(&texels.len()));
-            self.reads.fetch_add(1, Ordering::Relaxed);
-            pixels.fill([self.value?; 4]);
-            Some(texels.len() as u64 * 4)
-        }
-        fn bytes(&self) -> u64 {
-            8 * 8 * 4
-        }
-    }
+    use probe::Probe;
+    use std::sync::{Arc, atomic::Ordering};
 
     let mut shape = FunctionGraph::default();
     let uv = shape.add_constant(Value::Float2([0.5; 2]));
     let sample = shape.add("samplelum", &[uv], Some(Value::Int2([0, 1])));
     shape.output = Some(shape.add("toint1", &[sample], None));
+
+    // Exercise the same device read limit across leaves and within a single expression.
+    let mut long_shape = FunctionGraph::default();
+    let mut total = long_shape.add_constant(Value::Float(0.0));
+    for x in 0..32 {
+        let uv = long_shape.add_constant(Value::Float2([x as f32 / 32.0, 0.5]));
+        let sample = long_shape.add("samplelum", &[uv], Some(Value::Int2([0, 1])));
+        total = long_shape.add("add", &[total, sample], None);
+    }
+    long_shape.output = Some(long_shape.add("toint1", &[total], None));
+
     let vars = BTreeMap::from([("amount".into(), Value::Float(1.0))]);
     let format = OutputFormat::F32;
 
-    for (leaves, value, expected) in [(1, Some(0.0), false), (1, Some(2.0), true), (1, None, true), (64, Some(0.0), true)] {
+    let cases = [
+        (1, &shape, Some(0.0), false, 1),
+        (1, &shape, Some(2.0), true, 1),
+        (1, &shape, None, true, 1),
+        (64, &shape, Some(0.0), true, 64),
+        (1, &long_shape, Some(0.0), true, 32),
+    ];
+    for (leaves, shape, value, expected, samples) in cases {
         // The probe considers both switch branches. Only the false chain executes.
         let mut pattern = PatternGraph::with_root(PatternNodeKind::Switch);
         let mut index = 0;
@@ -4104,15 +4096,15 @@ fn bound_draw_analysis_only_probes_texels_and_keeps_unknown_dependencies() {
         let params = resolve_params(find("fx_map").unwrap(), &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern)))]));
         let context =
             CookContext { w: 8, h: 8, seed: 1, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
-        let probe = Arc::new(Probe { value, reads: AtomicUsize::new(0) });
+        let probe = Arc::new(Probe(value, Default::default()));
         let image = MaterialImage::new([8, 8], Kind::Gray, format, probe.clone(), || None);
         let (_, bound, _) = super::cook_with_material_inputs(&context, &[], false, format, &[None, Some(&image)], None, None).unwrap();
 
         assert_eq!(bound, expected, "{leaves} leaves, {value:?}");
-        let reads = probe.reads.load(Ordering::Relaxed);
+        let reads = probe.1.load(Ordering::Relaxed);
         assert!(reads > 0);
-        if leaves > 1 {
-            assert!(reads < leaves, "the dependency probe waited for all {reads} leaves");
+        if samples > 1 {
+            assert!(reads < samples, "the dependency probe waited for all {reads} samples");
         }
         assert!(image.host_pending());
     }

@@ -57,19 +57,23 @@ pub(super) fn gpu_bitmap(
         if !context.text("resource").is_empty() {
             return None;
         }
+
         let (plane, execution) = executor.material_pass(&MaterialPass::Bitmap, &[], target, kind, context.format, cancel)?;
         return Some((kind, plane, execution));
     };
+
     let MaterialInput::Host(image) = source else { return None };
     if !image.is_portable_unorm() {
         return None;
     }
+
     if !image.integer_sampling() {
         if super::material_pass::oversized_box(source.size(), target) {
             return None;
         }
-        // Admit the shared backing to the normalized executor without changing the decoded
-        // samples or the CPU fallback. LinearBitmap reads raw floats with Image::resize weights.
+
+        // The upload tag leaves the decoded samples and CPU fallback unchanged
+        // LinearBitmap reads raw floats with Image::resize weights
         let upload = image.clone().with_integer_sampling(true);
         let pass = MaterialPass::LinearBitmap { tile: context.tile };
         let (plane, execution) = executor.material_pass(&pass, &[Some(MaterialInput::Host(&upload))], target, kind, context.format, cancel)?;
@@ -80,6 +84,7 @@ pub(super) fn gpu_bitmap(
     if (source.size() != target || source.kind() == Kind::Color && kind == Kind::Gray) && !source.size().into_iter().chain(target).all(u32::is_power_of_two) {
         return None;
     }
+
     let mut previous = None;
     let mut stats = None;
     loop {
@@ -87,6 +92,7 @@ pub(super) fn gpu_bitmap(
         let [w, h] = input.size();
         let (x, y) = crate::texture_sampler::next_bound_size((w, h), (target[0], target[1]));
         let last = [x, y] == target;
+
         // Reduce RGB before the first store, but defer expansion of a gray source to its final level
         let stored = if last || kind == Kind::Gray { kind } else { input.kind() };
         let (plane, execution) = executor.material_pass(&MaterialPass::Bitmap, &[Some(input)], [x, y], stored, context.format, cancel)?;
@@ -94,6 +100,7 @@ pub(super) fn gpu_bitmap(
         if last {
             return Some((kind, plane, stats?));
         }
+
         previous = Some(MaterialImage::new([x, y], stored, context.format, plane, || None));
     }
 }

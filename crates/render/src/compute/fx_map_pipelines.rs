@@ -1,6 +1,6 @@
 pub(super) struct FxMapPipelines {
-    pub draw: wgpu::ComputePipeline,
-    checked_draw: Option<wgpu::ComputePipeline>,
+    exponentials: wgpu::Buffer,
+    draw: [[Option<wgpu::ComputePipeline>; 2]; 2],
     pub upload: wgpu::ComputePipeline,
     pub reduce: wgpu::ComputePipeline,
 }
@@ -17,37 +17,54 @@ fn pipeline(device: &wgpu::Device, code: &str, entry: &str) -> wgpu::ComputePipe
     })
 }
 
-const DRAW: &str =
-    concat!(include_str!("fx_map.wgsl"), include_str!("fx_map_texture.wgsl"), include_str!("fx_map_shape.wgsl"), include_str!("normalized.wgsl"));
+const DRAW: &str = concat!(
+    include_str!("fx_map.wgsl"),
+    include_str!("fx_map_texture.wgsl"),
+    include_str!("fx_map_shape.wgsl"),
+    include_str!("pixel_math.wgsl"),
+    include_str!("normalized.wgsl")
+);
 
 impl FxMapPipelines {
-    pub fn raster(&mut self, device: &wgpu::Device, checked: bool) -> &wgpu::ComputePipeline {
-        if !checked {
-            return &self.draw;
-        }
+    pub fn raster(&mut self, device: &wgpu::Device, checked: bool, split: bool) -> (&wgpu::ComputePipeline, &wgpu::Buffer) {
+        let draw = self.draw[usize::from(checked)][usize::from(split)].get_or_insert_with(|| {
+            let check = if checked {
+                include_str!("fx_map_check.wgsl")
+            } else {
+                "
+                struct Stamps { items: array<u32>, }
+                @group(0) @binding(1) var<storage, read> metadata: Stamps;
+                fn check_accumulator(previous: vec4f, value: vec4f, channels: u32) -> vec4f { return value; }
+                "
+            };
+            let atlas = if split {
+                "
+                @group(0) @binding(5) var<storage, read> second_atlas: array<f32>;
+                fn atlas_texel(i: u32) -> f32 {
+                    if i >= settings.offsets.z { return second_atlas[i - settings.offsets.z]; }
+                    return texels[i];
+                }
 
-        self.checked_draw.get_or_insert_with(|| {
-            let code = [DRAW, include_str!("fx_map_check.wgsl")].concat();
+                "
+            } else {
+                "fn atlas_texel(i: u32) -> f32 { return texels[i]; }"
+            };
+            let code = [DRAW, check, atlas].concat();
             pipeline(device, &code, "cook_fx_map")
-        })
+        });
+        (draw, &self.exponentials)
     }
 
     pub fn new(device: &wgpu::Device) -> Self {
-        let draw = [
-            DRAW,
-            "
-            struct Stamps { items: array<u32>, }
-            @group(0) @binding(1) var<storage, read> metadata: Stamps;
-            fn check_accumulator(previous: vec4f, value: vec4f, channels: u32) -> vec4f { return value; }
-        ",
-        ]
-        .concat();
+        use wgpu::util::DeviceExt;
+
+        let coefficients = materialcraft_nodes::function::gpu_exp2_coefficients().map(|[a, b, c]| [a, b, c, 0]);
+        let exponentials = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("FX-Map exponential coefficients"),
+            contents: bytemuck::cast_slice(&coefficients),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
         let prepare = concat!(include_str!("fx_map_prepare.wgsl"), include_str!("fx_map_texture.wgsl"), include_str!("normalized.wgsl"));
-        Self {
-            draw: pipeline(device, &draw, "cook_fx_map"),
-            checked_draw: None,
-            upload: pipeline(device, prepare, "unpack_input"),
-            reduce: pipeline(device, prepare, "reduce_input"),
-        }
+        Self { exponentials, draw: Default::default(), upload: pipeline(device, prepare, "unpack_input"), reduce: pipeline(device, prepare, "reduce_input") }
     }
 }

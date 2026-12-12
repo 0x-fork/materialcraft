@@ -66,21 +66,11 @@ fn distance_sites(@builtin(global_invocation_id) id: vec3u) {
     atomicStore(&next_sites[i], best);
 }
 
-// Evaluate the same integer polynomial as pixel_sqrt. Split the slope term so its
-// high product fits in i32 and keep all low bits through the final rounding step.
 fn site_sqrt(value: f32) -> f32 {
-    if value == 0.0 { return 0.0; }
     let bits = bitcast<u32>(value);
-    let exponent = i32(bits >> 23u) - 127;
-    let parity = u32(exponent & 1);
+    let parity = ((bits >> 23u) - 127u) & 1u;
     let bin = coefficients[parity * 64u + ((bits >> 17u) & 63u)];
-    let fraction = bits & 131071u;
-    let square = i32(square_fraction(fraction >> 1u));
-    let high = (bin.y * i32(fraction >> 10u)) << parity;
-    let low = (bin.y * i32(fraction & 1023u)) << parity;
-    let tail = ((bin.x & 3) << 15u) + ((high & 127) << 10u) + low + 2 * bin.z * square;
-    let significand = (bin.x >> 2u) + (high >> 7u) + ((tail + 65535) >> 17u);
-    return bitcast<f32>((u32((exponent >> 1u) + 126) << 23u) + u32(significand));
+    return pixel_sqrt(value, bin);
 }
 
 fn distance_pixel(pos: vec2u, i: u32) -> vec4f {

@@ -4,6 +4,8 @@ struct Preparation { source: vec4<u32>, destination: vec4<u32>, options: vec4<u3
 @group(0) @binding(2) var<storage, read_write> texels: array<f32>;
 @group(0) @binding(3) var<storage, read> unorm16: array<f32>;
 
+fn atlas_texel(i: u32) -> f32 { return texels[i]; }
+
 @compute @workgroup_size(8, 8)
 fn unpack_input(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= preparation.source.xy) { return; }

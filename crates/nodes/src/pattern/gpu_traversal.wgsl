@@ -75,8 +75,44 @@ fn pattern_trig(angle: f32, cosine: bool) -> f32 {
     return ((first + third) + fifth_term) + seventh_term;
 }
 
+// One bit of error before floor or modulo can change a whole tile
+fn pattern_divide(a: f32, b: f32) -> f32 {
+    const FRACTION_BITS = 23u;
+    const EXPONENT_BIAS = 127;
+    const EXPONENT_MASK = 255u;
+    const IMPLICIT_BIT = 1u << FRACTION_BITS;
+    const SIGN_BIT = 0x80000000u;
+    // A 24-bit remainder leaves room for one more byte in a u32
+    const DIGIT_BITS = 8u;
+    const DIGITS = (FRACTION_BITS + 1u) / DIGIT_BITS;
+
+    let bits = bitcast<vec2u>(vec2f(a, b));
+    let powers = (bits >> vec2u(FRACTION_BITS)) & vec2u(EXPONENT_MASK);
+    let mantissa = (bits & vec2u(IMPLICIT_BIT - 1u)) | vec2u(IMPLICIT_BIT);
+    let normalize = u32(mantissa.x < mantissa.y);
+    let exponent = i32(powers.x) - i32(powers.y) + EXPONENT_BIAS - i32(normalize);
+    if any(powers == vec2u(0u)) || any(powers == vec2u(EXPONENT_MASK)) || exponent <= 0 || exponent >= i32(EXPONENT_MASK) {
+        return a / b;
+    }
+
+    // The leading digit includes the implicit bit of the quotient
+    var remainder = mantissa.x << (DIGIT_BITS - 1u + normalize);
+    var quotient = 0u;
+    for (var i = 0u; i < DIGITS; i++) {
+        let digit = remainder / mantissa.y;
+        quotient = (quotient << DIGIT_BITS) | digit;
+        remainder = (remainder - digit * mantissa.y) << DIGIT_BITS;
+    }
+
+    // The last remainder is already shifted by one digit
+    let midpoint = mantissa.y << (DIGIT_BITS - 1u);
+    quotient += u32(remainder > midpoint || (remainder == midpoint && (quotient & 1u) != 0u));
+    let sign = (bits.x ^ bits.y) & SIGN_BIT;
+    return bitcast<f32>(sign | ((u32(exponent - 1) << FRACTION_BITS) + quotient));
+}
+
 fn pattern_mod(a: f32, b: f32, literal: bool) -> f32 {
-    let result = a - fma(b, floor(a / b), 0.0);
+    let result = a - stored_scalar(b * floor(pattern_divide(a, b)));
     return select(result, 0.0, !literal && result == b);
 }
 
@@ -184,12 +220,22 @@ fn push(next: Visit) {
     pending_count += 1u;
 }
 
+// Observe the rounded bits before a driver can fuse or cancel successive operations
+// The runtime zero mask preserves signed zeros
+fn stored_scalar(value: f32) -> f32 {
+    return bitcast<f32>(bitcast<u32>(value) ^ constants[0].y);
+}
+
+fn stored_position(value: vec2f) -> vec2f {
+    return vec2f(stored_scalar(value.x), stored_scalar(value.y));
+}
+
 fn quadrants(children: vec4u) {
     if all(children == vec4u(0u)) { return; }
     let child_extent = visit.extent * 0.5;
     let origin = visit.center - vec2f(visit.extent * 0.25);
-    let right = origin.x + child_extent;
-    let lower_left = right - child_extent;
+    let right = stored_scalar(origin.x + child_extent);
+    let lower_left = stored_scalar(right - child_extent);
     let bottom = origin.y + child_extent;
     let centers = array(vec2f(origin.x, origin.y), vec2f(right, origin.y), vec2f(lower_left, bottom), vec2f(lower_left + child_extent, bottom));
     let depth = visit.depth + 1u;

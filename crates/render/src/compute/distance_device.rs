@@ -41,6 +41,7 @@ impl DistanceDevice {
         if bytes > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
             return None;
         }
+
         let sites = || {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Distance field sites"),
@@ -51,11 +52,13 @@ impl DistanceDevice {
         };
         let (mut current, mut next) = (sites(), sites());
         let layout = self.pipeline.get_bind_group_layout(0);
+
         // Initialize sites from the mask, then alternate the two planes after every jump
         for jump in std::iter::once(None).chain(jumps.iter().copied().map(Some)) {
             if cancelled() {
                 return None;
             }
+
             settings[1][3] = u32::from(jump.is_none());
             settings[4] = jump.unwrap_or_default().map(|offset| offset as u32);
             let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

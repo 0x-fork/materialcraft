@@ -1,3 +1,19 @@
+@group(0) @binding(6) var<uniform> exponentials: array<vec4i, 64>;
+
+// Gaussian exponents are in [-17, 0]. Use the CPU's fixed-point pixel exponential
+fn gaussian_exp2(value: f32) -> f32 {
+    var fixed = i32(value * 8388608.0);
+    if value < 0.0 && (fixed & 0x7fffff) != 0 { fixed -= 1; }
+    let exponent = (fixed >> 23u) + 126;
+    let bin = exponentials[(u32(fixed) >> 17u) & 63u];
+    let fraction = u32(fixed) & 131071u;
+    // Split the 17-bit fraction at the constant's scale to keep both products in i32
+    let low = bin.y * i32(fraction & 8191u) + bin.z * i32(square_fraction(fraction >> 1u));
+    let high = bin.x + bin.y * i32(fraction >> 13u);
+    let significand = (high + ((low + 16384 - 2078) >> 13u)) >> 2u;
+    return bitcast<f32>((u32(exponent) << 23u) + u32(significand));
+}
+
 fn bell(radius_squared: f32) -> f32 {
     let t = min(radius_squared, 1.0);
     return fma(fma(fma(t - 4.0, t, 6.0), t, -4.0), t, 1.0);
@@ -38,7 +54,7 @@ fn shape_coverage(pattern: u32, u: f32, v: f32, radius_squared: f32, variation: 
         case 5u: { return bell(radius_squared); }
         case 6u: {
             const falloff = 11.1f * 1.4426950408889634f;
-            return max(0.0, exp2(-falloff * radius_squared) - 0.0000151);
+            return max(0.0, gaussian_exp2(-falloff * radius_squared) - 0.0000151);
         }
         case 7u: {
             let taper = max(0.0, 1.0 - sqrt(radius_squared));

@@ -188,6 +188,7 @@ pub(super) fn steps([width, height]: [u32; 2], radius: f32, tile: [bool; 2]) -> 
         let fraction = f64::from(1u32 << power) / f64::from(long_side);
         [fraction * f64::from(width), fraction * f64::from(height)]
     });
+
     // A final unit step fills missed sites on open fields. It changes measured winners on tiled fields
     jumps.chain((tile == [false; 2]).then_some([1.0; 2]))
 }

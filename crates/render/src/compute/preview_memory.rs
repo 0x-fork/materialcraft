@@ -8,6 +8,7 @@ use std::{
 const NVIDIA: u32 = 0x10de;
 const AMD: u32 = 0x1002;
 const REFRESH: Duration = Duration::from_secs(1);
+
 // Expire stale readings even when the driver takes longer to respond
 const MAX_AGE: Duration = Duration::from_secs(5);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(3);

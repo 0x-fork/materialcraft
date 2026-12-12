@@ -1,7 +1,10 @@
+mod levels_curve;
+
 use super::ATOMIC;
 use super::input_resize::{InputResize, resized_input};
 use crate::{CookContext, CookResult, NodeDefinition, node};
 use craft_texture::{Image, Kind};
+pub use levels_curve::LevelsCurve;
 use materialcraft_core::{OutputFormat, Value};
 
 pub(super) fn definition() -> NodeDefinition {
@@ -47,24 +50,6 @@ fn levels(context: &CookContext) -> CookResult {
     Ok(vec![image.map(image.kind(), |pixel| std::array::from_fn(|c| ranges[c].map(pixel[c], clamp)))])
 }
 
-pub struct LevelsCurve {
-    ranges: [ChannelRange; 4],
-    channels: usize,
-    clamp: bool,
-}
-
-impl LevelsCurve {
-    pub fn table_bytes(&self) -> u64 {
-        (u64::from(u16::MAX) + 1) * self.channels as u64 * size_of::<f32>() as u64
-    }
-
-    pub fn table(&self) -> Vec<f32> {
-        (0..=u16::MAX)
-            .flat_map(|level| self.ranges[..self.channels].iter().map(move |range| range.map(f32::from(level) / f32::from(u16::MAX), self.clamp)))
-            .collect()
-    }
-}
-
 pub(super) fn resolved_curve(context: &CookContext<'_>, kind: Kind) -> LevelsCurve {
     LevelsCurve { ranges: ranges(context, kind == Kind::Gray), channels: kind.channels(), clamp: context.b("clamp_intermediate") }
 }
@@ -74,6 +59,7 @@ fn ranges(context: &CookContext<'_>, gray: bool) -> [ChannelRange; 4] {
         if gray && let Some(Value::Float(level)) = context.value(name) {
             return [*level; 4];
         }
+
         let rgba = context.v4(name);
         if gray { [(rgba[0] + rgba[1] + rgba[2]) / 3.0; 4] } else { rgba }
     };

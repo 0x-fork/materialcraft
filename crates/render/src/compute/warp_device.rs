@@ -39,13 +39,14 @@ impl BlurDevice {
 
         let operations: Vec<_> = filters.iter().copied().map(shared_filter).collect::<Option<_>>()?;
         let plan = FilterPlan::new(inputs.len(), &operations, inputs.len().checked_add(operations.len())?.checked_sub(1)?)?;
-        // Bound native scratch as before. The shared plan assigns a plane again only after its last read
+
+        // The shared plan reuses a scratch plane only after its last read
         const SCRATCH_BYTES: u64 = 4 * super::MAX_PLANE_BYTES as u64;
         if plane_bytes.checked_mul(plan.working_planes() as u64)? > SCRATCH_BYTES {
             return None;
         }
 
-        // A plan can prune unreachable passes. Validate only the external planes it reads
+        // Validate only the external planes that survive pruning
         let mut used = vec![false; inputs.len()];
         for slot in plan.passes().iter().flat_map(|pass| pass.sources) {
             if let Some(flag) = used.get_mut(slot) {
@@ -81,6 +82,7 @@ impl BlurDevice {
                 buffers.push(None);
                 continue;
             }
+
             let prior = *distinct.get(&image.pixel_allocation().0.as_ptr().cast::<()>())?;
             if prior != index {
                 let alias: &Option<wgpu::Buffer> = buffers.get(prior)?;
@@ -94,6 +96,7 @@ impl BlurDevice {
                 if cancelled() {
                     return None;
                 }
+
                 input_upload_bytes += super::plane_bytes(image) as u64;
                 super::upload_plane(device, "Grayscale filter input", image)?
             };
@@ -110,12 +113,14 @@ impl BlurDevice {
             if cancelled() {
                 return None;
             }
+
             buffers.push(Some(scratch.take(device, "Grayscale filter plane", plane_bytes)));
         }
         for (index, pass) in plan.passes().iter().enumerate() {
             if cancelled() {
                 return None;
             }
+
             let [a, b] = pass.sources;
             let source = inputs.get(pass.filter.inputs()[0]).copied().unwrap_or(grid);
             let (entry, pipeline, step, tile) = match pass.filter {
@@ -181,6 +186,7 @@ impl BlurDevice {
         if cancelled() || self.opened.health.fault().is_some() {
             return None;
         }
+
         let dispatches = u32::try_from(plan.passes().len()).ok()?;
         let submitted = Instant::now();
         let index = self.submit_plane(encoder, plane_bytes * plan.working_planes() as u64, cancelled)?;

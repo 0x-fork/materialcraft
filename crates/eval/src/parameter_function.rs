@@ -1,5 +1,6 @@
 use materialcraft_core::{BaseParameter, Value, ValueType};
-use materialcraft_nodes::function::{EvaluationContext, EvaluationState, FunctionScope, Program};
+use materialcraft_nodes::function::{EvaluationContext, EvaluationState, FunctionScope, GpuFunction, Program, gpu_parameter};
+use materialcraft_nodes::{NodeDefinition, clamp_params};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
@@ -16,6 +17,60 @@ impl ParameterMode {
     pub(crate) fn for_base(parameter: BaseParameter) -> Self {
         if parameter == BaseParameter::RandomSeed { Self::RandomSeed } else { Self::Opaque }
     }
+}
+
+fn node_frame(variables: &BTreeMap<String, Value>, size: [u32; 2]) -> EvaluationContext<'_> {
+    EvaluationContext {
+        image_formats: &[],
+        scope: FunctionScope::Node,
+        position: [0.5; 2],
+        size: size.map(|side| side as f32),
+        images: &[],
+        tile: true,
+        variables,
+    }
+}
+
+pub(crate) fn material_scalar(
+    program: &Program,
+    variables: &BTreeMap<String, Value>,
+    base: crate::ResolvedBaseParameters,
+    definition: &NodeDefinition,
+    parameters: &BTreeMap<String, Value>,
+) -> Option<GpuFunction> {
+    if definition.id == "blend" && !(0..=8).contains(&parameters.get("mode")?.as_i32()?) {
+        return None;
+    }
+
+    let frame = node_frame(variables, base.size);
+    let shader = gpu_parameter(program, &frame)?;
+    if shader.kind != ValueType::Float || !shader.bindings.is_empty() {
+        return None;
+    }
+
+    // Warp consumes signed intensity directly without a shader clamp
+    if definition.id == "warp" {
+        let (lo, hi) = definition.params.iter().find(|setting| setting.id == "intensity")?.hard_limits();
+        if !shader.magnitude.is_finite() || -shader.magnitude < lo || shader.magnitude > hi {
+            return None;
+        }
+    }
+
+    Some(shader)
+}
+
+pub(crate) fn restore_scalar(
+    definition: &NodeDefinition,
+    parameter: &str,
+    program: &Program,
+    variables: &BTreeMap<String, Value>,
+    size: [u32; 2],
+    parameters: &mut BTreeMap<String, Value>,
+) -> Result<(), String> {
+    let value = program.evaluate(&node_frame(variables, size), &mut EvaluationState::default())?;
+    parameters.insert(parameter.into(), value);
+    clamp_params(definition, parameters);
+    Ok(())
 }
 
 pub(crate) fn evaluate(
@@ -39,13 +94,8 @@ pub(crate) fn evaluate(
     }
 
     let context = EvaluationContext {
-        image_formats: &[],
         scope: if matches!(mode, ParameterMode::RandomSeed) { FunctionScope::RandomSeed } else { FunctionScope::Node },
-        position: [0.5; 2],
-        size: size.map(|side| side as f32),
-        images: &[],
-        tile: true,
-        variables,
+        ..node_frame(variables, size)
     };
     let mut state = EvaluationState::default();
     let value = match mode {

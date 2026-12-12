@@ -183,7 +183,7 @@ fn raster(context: &CookContext, max_bin: usize) -> Result<CapsuleRaster, String
 }
 
 pub(super) fn gpu_geometry(context: &CookContext) -> Option<Vec<u32>> {
-    // Limit both the per-pixel shader loop and storage across the 128² bins.
+    // Limit both the per-pixel shader loop and storage across the 128² bins
     raster(context, 512).ok()?.text_geometry()
 }
 

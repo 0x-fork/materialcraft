@@ -1,6 +1,6 @@
 use super::{
-    blur_device::BlurDevice, function_device::scoped, fx_map_float_plane::FxMapFloatPlane, fx_map_pipelines::FxMapPipelines, initialized_buffer,
-    material_device::BufferPlane, upload_plane,
+    blur_device::BlurDevice, buffer_plane::BufferPlane, function_device::scoped, fx_map_float_plane::FxMapFloatPlane, fx_map_pipelines::FxMapPipelines,
+    initialized_buffer, upload_plane,
 };
 use craft_texture::Kind;
 use materialcraft_core::OutputFormat;
@@ -41,6 +41,7 @@ impl BlurDevice {
         for &(slot, input, format) in &job.sampled_images {
             let [width, height] = input.size();
             let channels = input.kind().channels() as u32;
+
             // Match UniformSample::filter, including unquantized inherited formats
             let maximum = match format {
                 OutputFormat::U8 => 255,
@@ -168,6 +169,7 @@ impl BlurDevice {
             if cancelled() {
                 return None;
             }
+
             dispatch(device, &mut encoder, &pipeline, [&settings, &output, &atlas, &images], [1, 1]);
             encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_bytes);
             stats.dispatches += 1;
@@ -179,6 +181,7 @@ impl BlurDevice {
                 if !matches!(header[1], 1 | 2) || n == 0 || records.len() - 1 + n > job.visit_limit || cancelled() {
                     return None;
                 }
+
                 records[0][2] |= header[2];
                 records.extend_from_slice(block.get(1..=n)?);
                 Some(header[1] == 1)
@@ -186,6 +189,7 @@ impl BlurDevice {
             if finished {
                 break;
             }
+
             encoder = device.create_command_encoder(&Default::default());
         }
         records[0][0] = u32::try_from(records.len() - 1).ok()?;

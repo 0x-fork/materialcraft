@@ -36,6 +36,7 @@ impl CapsuleRaster {
                         if b.len() >= max_bin {
                             return None;
                         }
+
                         b.push(index as u32);
                     }
                 }
@@ -62,10 +63,11 @@ impl CapsuleRaster {
             words.push(u32::try_from(segments + index as usize * STRIDE).ok()?);
         }
         for segment in &self.segments {
-            // Beyond this range subpixel distances cannot be represented.
+            // Beyond this range subpixel distances cannot be represented
             if !segment.start.iter().chain(&segment.end).all(|v| v.abs() < 16_777_216.0) {
                 return None;
             }
+
             let [x, y] = segment.start;
             let [dx, dy] = [segment.end[0] - x, segment.end[1] - y];
             let length_squared = (dx * dx + dy * dy).max(1e-12);

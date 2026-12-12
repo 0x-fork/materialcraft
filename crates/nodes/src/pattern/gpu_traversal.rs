@@ -105,7 +105,9 @@ fn build(
     let mut shader = PatternShader::default();
     let ids = graph.nodes.iter().enumerate().map(|(index, node)| (node.id, index as u32 + 1)).collect::<BTreeMap<_, _>>();
     let root = *ids.get(&graph.root?)?;
-    // Seed is a datum so seed edits can reuse the same compiled pipeline.
+
+    // Seed edits reuse the compiled pipeline
+    // The second word must stay zero for stored_scalar in gpu_traversal.wgsl
     shader.constants.push([0; 4]);
     let mut coefficients = [[0_u32; 4]; 16];
     for (depth, entry) in coefficients.iter_mut().enumerate() {
@@ -164,8 +166,8 @@ fn build(
                     _ => FunctionRandom::pattern(0, name),
                 };
                 let expression = if program.output_is_literal() {
-                    // A folded tint follows the same validation order as a runtime
-                    // expression. The image selector can suppress the stamp entirely.
+                    // Validate folded tints at the same stage as runtime tints
+                    // The image selector can suppress the stamp entirely
                     let value = if name == "opacity" {
                         program.evaluate_pattern_tint(&frame, &mut state, &mut FunctionRandom::default(), &|_, _, _, _| Ok(None))
                     } else {
@@ -266,11 +268,13 @@ fn build(
             }
             PatternNodeKind::Quadrant => {
                 field("patterntype", &mut bodies)?;
-                // Opacity precedes branch placement in the CPU evaluator, even for an image with no wired slot.
+
+                // Opacity precedes branch placement in the CPU evaluator, even for an image with no wired slot
                 writeln!(bodies, "            var draw_color = vec4f(0.0);\n            if patterntype != 0 {{").ok()?;
                 field("opacity", &mut bodies)?;
                 writeln!(bodies, "            draw_color = opacity;\n            }}").ok()?;
                 field("branchoffset", &mut bodies)?;
+                writeln!(bodies, "            let branch_center = stored_position(visit.center + stored_position(branchoffset));").ok()?;
                 writeln!(bodies, "            if patterntype != 0 {{").ok()?;
                 for name in ["frameoffset", "patternsize", "patternrotation", "patternsuppl", "blendingmode"] {
                     field(name, &mut bodies)?;
@@ -282,7 +286,8 @@ fn build(
                 let runtime = functions.get(&(node.id, "imageindex")).and_then(|(program, _)| shader.runtime_selector(program, &variables.drawing));
                 if let Some(condition) = &runtime {
                     writeln!(bodies, "            if {condition} {{").ok()?;
-                    // Track whether a runtime selector actually executed, including those with no visible stamps.
+
+                    // Track whether a runtime selector actually executed, including those with no visible stamps
                     writeln!(bodies, "            state.records[0].words[2] = 1u;").ok()?;
                     if let Some(last) = slots.last() {
                         writeln!(bodies, "            shape = {};", last + 256).ok()?;
@@ -302,7 +307,7 @@ fn build(
                 writeln!(bodies, "            if shape != 0 {{").ok()?;
                 if functions.contains_key(&(node.id, "opacity")) {
                     // Validate all computed lanes before discarding RGB, but only for an emitted stamp
-                    // Computed NaN opacity can represent an undefined local. Raster rules discard its stamp.
+                    // Computed NaN opacity can represent an undefined local. Raster rules discard its stamp
                     writeln!(bodies, "                if any((bitcast<vec4u>(draw_color) & vec4u(0x7fffffffu)) == vec4u(0x7f800000u)) {{ invalid = true; }}")
                         .ok()?;
                     if grayscale {
@@ -320,10 +325,10 @@ fn build(
                         }
                     }
                 }
-                writeln!(bodies, "                stamp(visit.center + branchoffset + frameoffset, patternsize * visit.extent, patternrotation, draw_color, shape, patternsuppl, blendingmode, filtering, premul, {literal_geometry});\n            }}\n            }}").ok()?;
+                writeln!(bodies, "                stamp(branch_center + stored_position(frameoffset), patternsize * visit.extent, patternrotation, draw_color, shape, patternsuppl, blendingmode, filtering, premul, {literal_geometry});\n            }}\n            }}").ok()?;
                 writeln!(
                     bodies,
-                    "            visit.center += branchoffset;\n            quadrants(vec4u({}u, {}u, {}u, {}u));",
+                    "            visit.center = branch_center;\n            quadrants(vec4u({}u, {}u, {}u, {}u));",
                     child(0),
                     child(1),
                     child(2),
@@ -334,7 +339,8 @@ fn build(
         }
         writeln!(bodies, "        }}").ok()?;
     }
-    // A branch queues at most three siblings, or one continuation for an iteration.
+
+    // A branch queues at most three siblings, or one continuation for an iteration
     let capacity = u32::try_from(graph.nodes.len()).ok()?.checked_mul(3)?.checked_add(1)?;
     let state_bytes = u64::from(capacity) * 32 + 16 + u64::try_from(shader.scope_bytes).ok()?;
     let traversal = include_str!("gpu_traversal.wgsl").replace("// SCOPE_FIELDS", &shader.scope_fields);
@@ -354,7 +360,7 @@ fn build(
 }
 
 fn visit_bounds(graph: &PatternGraph) -> BTreeMap<u32, u32> {
-    // Size only the next block. Iterative postorder also handles long chains of routing nodes.
+    // Size only the next block. Iterative postorder also handles long chains of routing nodes
     let nodes: BTreeMap<_, _> = graph.nodes.iter().map(|n| (n.id, n)).collect();
     let mut bounds = BTreeMap::new();
     let Some(root) = graph.root else { return bounds };
@@ -363,12 +369,14 @@ fn visit_bounds(graph: &PatternGraph) -> BTreeMap<u32, u32> {
         if bounds.contains_key(&id) {
             continue;
         }
+
         let node = nodes[&id];
         if !ready {
             pending.push((id, true));
             pending.extend(node.children.iter().flatten().map(|&id| (id, false)));
             continue;
         }
+
         let mut children = node.children.iter().map(|child| child.map_or(0u32, |id| bounds[&id]));
         let count = match node.kind {
             PatternNodeKind::Switch => children.max().unwrap_or_default(),
