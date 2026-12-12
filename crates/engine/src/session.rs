@@ -538,9 +538,28 @@ impl Session {
     // the original value before the next preview. A grouped edit publishes only once.
     fn reset_changed_sampling(&mut self, other: &Package) {
         let context = |package: &Package, index: usize| package.graphs.get(index).map(|g| (g.size, g.seed, g.seed_mode));
+        // The cache holds device images weakly, but the published graph still owns each plane.
+        // On a seed or extent change retain the displayed material and 2D image, without
+        // carrying a second graph of superseded GPU intermediates into the next cook.
         let reset = |index, cooked: &mut Cooked| {
-            if cooked.preview_sampling.is_some() && context(&self.pkg, index) != context(other, index) {
-                cooked.preview_sampling = None;
+            if context(&self.pkg, index) == context(other, index) {
+                return;
+            }
+            cooked.preview_sampling = None;
+            let Some(graph) = self.pkg.graphs.get(index) else { return };
+            let mut keep: std::collections::BTreeSet<_> = graph.nodes.iter().filter(|n| n.def == "output").map(|n| n.id).collect();
+            keep.extend(self.material_preview.channels.values().filter(|s| s.graph == index).map(|s| s.node));
+            if index == self.graph {
+                keep.extend(self.view2d.node);
+                keep.extend(self.selection.iter().copied());
+            }
+            for (id, result) in &mut cooked.nodes {
+                if !keep.contains(id)
+                    && !result.outputs.is_empty()
+                    && result.outputs.iter().all(|output| matches!(output, materialcraft_eval::NodeOutput::Device(_)))
+                {
+                    result.outputs = Arc::default();
+                }
             }
         };
         if let Some(index) = self.cooked_graph {
