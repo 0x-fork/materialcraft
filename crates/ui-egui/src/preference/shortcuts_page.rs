@@ -123,7 +123,6 @@ fn header(ui: &mut Ui, tab: ShortcutTab) {
             let _ = Text::new(tr(name)).role(TypeRole::BodyStrong).show(ui);
         }
     });
-    let _ = Divider::horizontal().show(ui);
 }
 
 fn category(def: &craft_keymap::CommandDef) -> &'static str {
@@ -175,6 +174,7 @@ fn filters(ui: &mut Ui, state: &mut super::preferences_state::State) -> bool {
 pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let ctx = ui.ctx().clone();
     let platform = craft_ui::runtime::windows::os_of(&ctx);
+    let _ = Divider::horizontal().show(ui);
     tabs(ui, &mut app.ui.preferences);
     let tab = app.ui.preferences.shortcut_tab;
     let catalog = (tab == ShortcutTab::Nodes).then(|| crate::library::entries(app));
