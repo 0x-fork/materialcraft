@@ -293,17 +293,14 @@ impl MaterialPass {
                 if passes.iter().all(|axis| axis.reach == 0.0) {
                     return Some((Self::Copy, kind));
                 }
-                if kind != Kind::Gray {
-                    return None;
-                }
                 if passes[1].reach == 0.0 {
                     return passes[0].supports_normalized_window(size[0]).then_some((Self::AxisBlur { axis: passes[0] }, kind));
                 }
-                passes.iter().all(|axis| axis.supports_normalized_window(size[usize::from(!axis.horizontal)])).then_some((Self::Blur { passes }, Kind::Gray))
+                passes.iter().all(|axis| axis.supports_normalized_window(size[usize::from(!axis.horizontal)])).then_some((Self::Blur { passes }, kind))
             }
             "directional_blur" => {
                 let kind = input(0)?.kind();
-                Some((super::directional_blur::gpu_pass(context, kind)?, kind))
+                Some((super::directional_blur::gpu_pass(context)?, kind))
             }
             "levels" => {
                 let kind = input(0)?.kind();

@@ -140,7 +140,7 @@ fn oblique_step(context: &CookContext<'_>, [sample_x, sample_y]: [f32; 2]) -> Op
     Some([u / span, v / span])
 }
 
-pub(super) fn gpu_pass(context: &CookContext<'_>, kind: craft_texture::Kind) -> Option<super::MaterialPass> {
+pub(super) fn gpu_pass(context: &CookContext<'_>) -> Option<super::MaterialPass> {
     use super::MaterialPass;
     let size = [context.w, context.h];
     let tile = context.tiling_axes();
@@ -166,7 +166,7 @@ pub(super) fn gpu_pass(context: &CookContext<'_>, kind: craft_texture::Kind) -> 
         }
         let dimension = usize::from(!horizontal);
         let axis = super::BlurAxis { reach, horizontal, tile: tile[dimension] };
-        return (kind == craft_texture::Kind::Gray && axis.supports_normalized_window(size[dimension])).then_some(MaterialPass::AxisBlur { axis });
+        return axis.supports_normalized_window(size[dimension]).then_some(MaterialPass::AxisBlur { axis });
     }
 
     let [reach_x, reach_y] = [extent_x * cosine, extent_y * sine];
@@ -175,7 +175,7 @@ pub(super) fn gpu_pass(context: &CookContext<'_>, kind: craft_texture::Kind) -> 
         let step = oblique_step(context, if stretched { [reach_x, reach_y] } else { [cosine, sine] })?;
         return Some(short(reach, step));
     }
-    if tile != [true; 2] || kind != craft_texture::Kind::Gray {
+    if tile != [true; 2] {
         return None;
     }
 

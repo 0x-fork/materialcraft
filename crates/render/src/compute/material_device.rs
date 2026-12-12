@@ -534,43 +534,56 @@ impl BlurDevice {
         };
         if let Some((passes, uv_slope)) = blur {
             let input = inputs.first().copied().flatten()?;
+            if input.kind() != kind || input.size() != size {
+                return None;
+            }
+
+            // Check the larger working layout before allocating or unpacking an RGBA plane
+            let (bytes, _) = self.blur_sizes(size, kind, passes, uv_slope.is_some())?;
+            let unpack = kind == Kind::Color && matches!(input, MaterialInput::Device(_));
             let (buffer, uploaded, reused) = match input {
                 MaterialInput::Device(input) => {
                     let plane = input.plane.as_any().downcast_ref::<BufferPlane>()?;
-                    if plane.device != self.opened.device || input.kind != Kind::Gray {
+                    if plane.device != self.opened.device || input.kind != plane.kind || plane.size != size {
                         return None;
                     }
-                    (plane.buffer.clone(), 0, plane.buffer.size())
+                    let source = if unpack { self.convert_color(size, &plane.buffer, false, cancelled)? } else { plane.buffer.clone() };
+                    (source, 0, plane.buffer.size())
                 }
-                MaterialInput::Host(image) if image.is_gray() && image.integer_sampling() && image.is_portable_unorm() => {
+                MaterialInput::Host(image) if image.integer_sampling() && image.is_portable_unorm() => {
                     if let Some(resident) = self.resident(image) {
                         (resident.clone(), 0, resident.size())
                     } else {
-                        let (bytes, _) = self.blur_sizes(size, kind, passes, uv_slope.is_some())?;
                         (super::upload_plane(&self.opened.device, "Blur input", image)?, bytes, 0)
                     }
                 }
                 MaterialInput::Host(_) => return None,
             };
-            let job = if let Some(slope) = uv_slope {
-                self.submit_sheared(size, &buffer, *passes.first()?, slope, maximum, cancelled)?
+            let job = self.submit_resident(size, kind, &buffer, passes, uv_slope, maximum, cancelled)?;
+            if unpack {
+                self.scratch.recycle(buffer);
+            }
+            let output = if kind == Kind::Color {
+                let packed = self.convert_color(size, &job.output, true, cancelled)?;
+                self.scratch.recycle(job.output);
+                packed
             } else {
-                self.submit_resident(size, &buffer, passes, maximum, cancelled)?
+                job.output
             };
             let stats = BlurExecution {
                 adapter: self.name.clone(),
-                dispatches: job.dispatches,
+                dispatches: job.dispatches + u32::from(unpack) + u32::from(kind == Kind::Color),
                 input_upload_bytes: uploaded,
                 reused_input_bytes: reused,
                 device_copy_bytes: job.device_copy_bytes,
                 readback_bytes: 0,
                 window_uploads: job.window_uploads,
                 setup_ms: 0.0,
-                encode_ms: (job.submitted - start).as_secs_f64() * 1000.0,
+                encode_ms: start.elapsed().as_secs_f64() * 1000.0,
                 submit_to_host_ms: 0.0,
                 device_pass_ms: None,
             };
-            return Some((self.device_plane(job.output, size, kind), stats));
+            return Some((self.device_plane(output, size, kind), stats));
         }
         let device = &self.opened.device;
         let limits = device.limits();

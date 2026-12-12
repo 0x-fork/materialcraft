@@ -58,6 +58,7 @@ pub(super) struct BlurDevice {
     bound_base: bool,
     pub(super) normalized: wgpu::Buffer,
     shear_pipeline: Option<wgpu::ComputePipeline>,
+    color_pipeline: Option<wgpu::ComputePipeline>,
     pub(super) warp_pipeline: Option<wgpu::ComputePipeline>,
     pub(super) switch_pipeline: Option<wgpu::ComputePipeline>,
     pub(super) fx_map_pipeline: Option<super::fx_map_pipelines::FxMapPipelines>,
@@ -166,6 +167,7 @@ impl BlurDevice {
             windows: BlurWindows::default(),
             normalized,
             shear_pipeline: None,
+            color_pipeline: None,
             warp_pipeline: None,
             switch_pipeline: None,
             fx_map_pipeline: None,
@@ -300,24 +302,61 @@ impl BlurDevice {
     pub(super) fn submit_resident(
         &mut self,
         size: [u32; 2],
+        kind: Kind,
         source: &wgpu::Buffer,
         passes: &[BlurAxis],
+        uv_slope: Option<f32>,
         maximum: u32,
         cancelled: &dyn Fn() -> bool,
     ) -> Option<BlurSubmission> {
-        self.submit_source(size, Kind::Gray, BlurSource::Resident(source), passes, maximum, cancelled)
+        let input = match uv_slope {
+            Some(uv_slope) => BlurSource::Sheared { buffer: source, uv_slope },
+            None => BlurSource::Resident(source),
+        };
+        self.submit_source(size, kind, input, passes, maximum, cancelled)
     }
 
-    pub(super) fn submit_sheared(
-        &mut self,
-        size: [u32; 2],
-        source: &wgpu::Buffer,
-        axis: BlurAxis,
-        uv_slope: f32,
-        maximum: u32,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Option<BlurSubmission> {
-        self.submit_source(size, Kind::Gray, BlurSource::Sheared { buffer: source, uv_slope }, &[axis], maximum, cancelled)
+    // The blur pyramid stores four floats per pixel. Published color planes store two packed words
+    pub(super) fn convert_color(&mut self, size: [u32; 2], source: &wgpu::Buffer, pack: bool, cancelled: &dyn Fn() -> bool) -> Option<wgpu::Buffer> {
+        let device = &self.opened.device;
+        let pixels = u64::from(size[0]) * u64::from(size[1]);
+        let (source_stride, destination_stride) = if pack { (16, 8) } else { (8, 16) };
+        let bytes = pixels * destination_stride;
+        if source.size() != pixels * source_stride || cancelled() {
+            return None;
+        }
+        let pipeline = self.color_pipeline.get_or_insert_with(|| {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Blur color storage"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("blur_color.wgsl").into()),
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Blur color storage"),
+                layout: None,
+                module: &module,
+                entry_point: Some("blur_color"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        });
+        let settings = [size[0], size[1], u32::from(pack), 0];
+        let uniform = super::initialized_buffer(device, "Blur color layout", wgpu::BufferUsages::UNIFORM, bytemuck::bytes_of(&settings))?;
+        let output = self.scratch.take(device, "Blur color plane", bytes);
+        let buffers = [&uniform, source, &output, &self.normalized];
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Blur color conversion"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &std::array::from_fn::<_, 4, _>(|index| wgpu::BindGroupEntry { binding: index as u32, resource: buffers[index].as_entire_binding() }),
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut compute = encoder.begin_compute_pass(&Default::default());
+            compute.set_pipeline(pipeline);
+            compute.set_bind_group(0, &bindings, &[]);
+            compute.dispatch_workgroups(size[0].div_ceil(WORKGROUP_SIDE), size[1].div_ceil(WORKGROUP_SIDE), 1);
+        }
+        self.submit_plane(encoder, bytes, cancelled)?;
+        Some(output)
     }
 
     pub(super) fn blur_sizes(&self, [width, height]: [u32; 2], kind: Kind, passes: &[BlurAxis], sheared: bool) -> Option<(u64, u64)> {
@@ -398,6 +437,7 @@ impl BlurDevice {
                     &self.normalized,
                     &mut encoder,
                     [width, height],
+                    kind,
                     passes.first()?.horizontal,
                     uv_slope,
                     maximum,
@@ -516,6 +556,7 @@ impl BlurDevice {
                 &self.normalized,
                 &mut encoder,
                 [width, height],
+                kind,
                 passes.first()?.horizontal,
                 slope,
                 maximum,
@@ -565,6 +606,7 @@ impl BlurDevice {
         normalized: &wgpu::Buffer,
         encoder: &mut wgpu::CommandEncoder,
         size: [u32; 2],
+        kind: Kind,
         horizontal: bool,
         uv_slope: f32,
         maximum: u32,
@@ -589,7 +631,7 @@ impl BlurDevice {
             })
         });
         let slope = if forward { uv_slope } else { -uv_slope };
-        let settings = [size[0], size[1], u32::from(horizontal), u32::from(forward), slope.to_bits(), maximum, 0, 0];
+        let settings = [size[0], size[1], u32::from(horizontal), u32::from(forward), slope.to_bits(), maximum, kind.channels() as u32, 0];
         let uniform = super::initialized_buffer(device, "Directional blur shear settings", wgpu::BufferUsages::UNIFORM, bytemuck::bytes_of(&settings))?;
         let buffers = [&uniform, source, output, normalized];
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {

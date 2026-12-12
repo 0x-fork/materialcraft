@@ -1,6 +1,6 @@
 struct ShearSettings {
     size: vec2<u32>, horizontal: u32, forward: u32,
-    slope: f32, maximum: u32, padding: vec2<u32>,
+    slope: f32, maximum: u32, channels: u32, padding: u32,
 }
 @group(0) @binding(0) var<uniform> s: ShearSettings;
 @group(0) @binding(1) var<storage, read> source: array<f32>;
@@ -34,8 +34,11 @@ fn shear(@builtin(global_invocation_id) id: vec3<u32>) {
         index_b = id.y * s.size.x + tap.y;
         fraction = tap.z;
     }
-    let a = shear_level(source[index_a]);
-    let b = shear_level(source[index_b]);
-    let filtered = unorm16[(a * (256u - fraction) + b * fraction + 128u) >> 8u];
-    destination[id.y * s.size.x + id.x] = store_channel(filtered, s.maximum);
+    let pixel = id.y * s.size.x + id.x;
+    for (var channel = 0u; channel < s.channels; channel++) {
+        let a = shear_level(source[index_a * s.channels + channel]);
+        let b = shear_level(source[index_b * s.channels + channel]);
+        let filtered = unorm16[(a * (256u - fraction) + b * fraction + 128u) >> 8u];
+        destination[pixel * s.channels + channel] = store_channel(filtered, s.maximum);
+    }
 }

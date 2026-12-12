@@ -90,3 +90,54 @@ fn directional_blur_keeps_short_and_axial_filters_resident() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn packed_color_blurs_preserve_all_channels_without_readback() {
+    use materialcraft_nodes::atomic::MaterialImage;
+    let executor = NativeFilters::new(true, None);
+    let size = [64, 32];
+    let input = output_precision::apply(
+        Image::generate(size[0], size[1], Kind::Color, |x, y| {
+            let v = ((x * 719 + y * 151) % 65536) as f32 / 65535.0;
+            [v, 1.0 - v, 0.3 * v, if x % 2 == 0 { 0.0 } else { v }]
+        }),
+        OutputFormat::U16,
+    );
+    let images = [Some(input.clone())];
+    let (plane, _) = executor.material_pass(&MaterialPass::Copy, &[Some(MaterialInput::Host(&input))], size, Kind::Color, OutputFormat::U16, None).unwrap();
+    let resident = MaterialImage::new(size, Kind::Color, OutputFormat::U16, plane, || None);
+    let variables = BTreeMap::new();
+
+    for (name, angle, intensity) in [("blur", 0.0, 9.0), ("blur", 0.0, 40.0), ("directional_blur", 0.25, 32.0), ("directional_blur", 0.125, 40.0)] {
+        let definition = find(name).unwrap();
+        let params = resolve_params(definition, &BTreeMap::from([("angle".into(), Value::Float(angle)), ("intensity".into(), Value::Float(intensity))]));
+        for format in [OutputFormat::U8, OutputFormat::U16] {
+            let context = CookContext {
+                w: size[0],
+                h: size[1],
+                seed: 0,
+                format,
+                tile: true,
+                inputs: &images,
+                input_formats: &[OutputFormat::U16],
+                params: &params,
+                vars: &variables,
+                resource: &|_| None,
+            };
+            let expected = output_precision::apply((definition.cook)(&context).unwrap().remove(0), format);
+
+            let (kind, plane, stats) = MaterialPass::execute(name, &context, &[Some(MaterialInput::Device(&resident))], &executor, None).unwrap();
+
+            assert_eq!(kind, Kind::Color);
+            assert_eq!((stats.input_upload_bytes, stats.readback_bytes), (0, 0));
+            assert!(resident.ready_host().is_none());
+            let actual = plane.download().unwrap();
+            assert_eq!(actual.data().len(), expected.data().len());
+            for (i, (actual, expected)) in actual.data().iter().zip(expected.data()).enumerate() {
+                assert_eq!(actual, expected, "{format:?} {name} angle {angle} intensity {intensity} sample {i}");
+            }
+        }
+    }
+    assert_eq!(resident.plane.download().unwrap().data(), input.data());
+}
