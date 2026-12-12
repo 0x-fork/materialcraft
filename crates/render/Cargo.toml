@@ -11,6 +11,8 @@ workspace = true
 [features]
 # Runs adapter-required correctness tests in coverage CI, which installs Mesa Vulkan.
 compute-adapter-tests = []
+# Lets downstream tests construct resident fixtures on software Vulkan or DX12.
+test-support = []
 
 [dependencies]
 materialcraft-core = { workspace = true }

@@ -158,10 +158,11 @@ mod tests {
             return None;
         }
 
-        let executor =
-            materialcraft_render::presentation_executor(opened.device.clone(), opened.queue.clone(), opened.adapter.get_info(), opened.health.clone())?;
+        // The hosted test adapter can be software. Production Auto still declines software cooks.
+        let info = opened.adapter.get_info();
+        let executor = materialcraft_render::presentation_test_executor(opened.device.clone(), opened.queue.clone(), info.clone(), opened.health.clone());
 
-        // Exercise the device above the CPU fallback threshold
+        // Use the same plane size for the hardware and software fixtures
         let size = [512, 512];
         let shader = PixelShader {
             source: "fn evaluate_pixel(p: vec2f) -> f32 { return fract(p.x * 4.0 + p.y * 3.0) * 1.2 - 0.1; }".into(),
@@ -169,7 +170,9 @@ mod tests {
             images: Vec::new(),
             grey: true,
         };
-        let (gray, _) = executor.pixel_processor(&shader, size, OutputFormat::U16, None).expect("an admitted adapter runs the pixel processor");
+        let (gray, _) = executor.pixel_processor(&shader, size, OutputFormat::U16, None).unwrap_or_else(|| {
+            panic!("the display fixture could not cook on {:?} / {} ({:?}): {:?}", info.backend, info.name, info.device_type, opened.health.fault())
+        });
         let code = |n: u32| (n % 65536) as f32 / 65535.0;
         let color = Image::generate(size[0], size[1], Kind::Color, |x, y| {
             let alpha = if x % 5 == 0 { 1.0 } else { code(x * 263 + y * 977) };
