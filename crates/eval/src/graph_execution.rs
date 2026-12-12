@@ -60,7 +60,6 @@ pub(crate) async fn cook_graph<'a>(
     sampling.context = (prepared.parent_base.size, prepared.parent_base.seed, options.max_size);
     sampling.caller_format = options.parent_base.map(|base| base.format);
     let previous = options.previous_sampling.filter(|p| p.context == sampling.context);
-    // Keep finished nodes in this traversal until all later consumers have checked history
     #[cfg(not(target_arch = "wasm32"))]
     let workers = if calls.sliced() { 1 } else { crate::branch_schedule::workers(&prepared, options) };
     #[cfg(target_arch = "wasm32")]
@@ -108,6 +107,22 @@ pub(crate) async fn cook_graph<'a>(
             let wanted = prepared.required_nodes(&[focus]);
             prepared.order.sort_by_key(|id| !wanted.contains(id));
         }
+        // An instance returns only its requested ports. Editor cooks still expose every node.
+        // Count actual consumers after switch pruning, including repeated uses by one node.
+        let mut remaining = BTreeMap::new();
+        if options.depth > 0
+            && options.blur_executor.is_some()
+            && let Some(roots) = &options.only
+        {
+            for &id in &prepared.order {
+                for edge in prepared.dependencies(id) {
+                    *remaining.entry(edge.from).or_insert(0usize) += 1;
+                }
+            }
+            for root in roots {
+                remaining.remove(root);
+            }
+        }
         let mut previews = BTreeMap::new();
         for &id in &prepared.order {
             calls.checkpoint().await;
@@ -137,6 +152,20 @@ pub(crate) async fn cook_graph<'a>(
                 (observer.finished)(id, &result);
             }
             cooked.nodes.insert(id, result);
+            if !remaining.is_empty() {
+                for edge in prepared.dependencies(id) {
+                    let Some(readers) = remaining.get_mut(&edge.from) else { continue };
+                    *readers -= 1;
+                    if *readers == 0
+                        && let Some(input) = cooked.nodes.get(&edge.from)
+                        && input.error.is_none()
+                        && input.outputs.iter().any(|port| matches!(port, crate::NodeOutput::Device(_) | crate::NodeOutput::DeviceValue(_)))
+                    {
+                        reuse.release(input.key);
+                        cooked.nodes.remove(&edge.from);
+                    }
+                }
+            }
         }
     }
 

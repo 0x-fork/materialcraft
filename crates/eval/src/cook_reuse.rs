@@ -62,6 +62,13 @@ impl CookReuse {
         }
     }
 
+    /// The serial instance has no more readers of this intermediate.
+    pub(crate) fn release(&self, key: u64) {
+        if self.enabled {
+            self.state().produced.remove(&key);
+        }
+    }
+
     pub(crate) fn record(&self, result: &NodeResult) {
         if self.enabled && !result.cached && result.error.is_none() {
             self.state().produced.insert(result.key, CachedOutputs { values: result.outputs.clone(), bases: result.output_bases.clone() });

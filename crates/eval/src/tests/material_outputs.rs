@@ -290,3 +290,32 @@ fn nested_pattern_samples_original_argument_when_the_bridge_resizes_on_device() 
     assert!(bridge.ready_host().is_none());
     assert_eq!(actual.image(stamp, 0).unwrap().data(), reference.image(stamp, 0).unwrap().data());
 }
+
+#[test]
+fn nested_device_source_survives_both_consumers_and_retires_from_the_result() {
+    let mut graph = Graph::new("Nested");
+    graph.size = [4; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    let outputs = [graph.add_node("output", [0.0; 2]), graph.add_node("output", [0.0; 2])];
+    for output in outputs {
+        graph.connect(source, "output", output, "input").unwrap();
+    }
+    let mut package = Package::new("Material");
+    package.graphs.push(graph);
+    let mut options = Options::new(&|_| None);
+    options.depth = 1;
+    options.only = Some(outputs.to_vec());
+    options.blur_executor = Some(&TestExecutor { functions: false });
+    options.keep_device_outputs = true;
+    let cache = Mutex::new(Cache::default());
+    let nested = cook(&package, 0, &options, &cache);
+    for id in outputs {
+        let result = &nested.nodes[&id];
+        assert!(result.error.is_none());
+        assert!(matches!(result.outputs.first(), Some(NodeOutput::Device(_))));
+    }
+    assert!(!nested.nodes.contains_key(&source));
+    options.depth = 0;
+    let editor = cook(&package, 0, &options, &cache);
+    assert!(matches!(editor.nodes[&source].outputs.first(), Some(NodeOutput::Device(_))));
+}
