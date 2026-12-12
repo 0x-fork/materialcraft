@@ -12,6 +12,7 @@ pub enum MaterialPass {
     GradientDynamic { position: f32, vertical: bool, tile: bool },
     Blur { passes: [super::BlurAxis; 2] },
     Bitmap,
+    LinearBitmap { tile: bool },
     Copy,
     Distance { radius: f32, tile: [bool; 2], units: [f32; 2], jumps: Vec<[i32; 4]>, metric: i32, combine: bool },
     AxisBlur { axis: super::BlurAxis },
@@ -30,6 +31,11 @@ pub enum MaterialPass {
     AffineTransform { nearest: bool, matrix: [f32; 4], translation: [f32; 2] },
     Uniform { color: [f32; 4] },
     Normal { intensity: f32, directx: bool, tile: bool, height_alpha: bool },
+}
+
+// Limit per-invocation work for the exact box reduction in sized_input.
+pub(super) fn oversized_box(source: [u32; 2], target: [u32; 2]) -> bool {
+    source.into_iter().zip(target).all(|(from, to)| from.is_multiple_of(to)) && (source[0] / target[0]).saturating_mul(source[1] / target[1]) > 4096
 }
 
 fn direct_sample(source: [u32; 2], target: [u32; 2]) -> bool {
@@ -272,11 +278,7 @@ impl MaterialPass {
                 match definition {
                     "warp" | "directional_warp" => !direct_sample(source, size),
                     "gradient_dynamic" if index == 1 => false,
-                    "curve" | "gradient_dynamic" | "gradient_map" | "channels_shuffle" | "text" | "svg" => {
-                        // Limit per-invocation work for an exact box reduction.
-                        source.into_iter().zip(size).all(|(from, to)| from.is_multiple_of(to))
-                            && (source[0] / size[0]).saturating_mul(source[1] / size[1]) > 4096
-                    }
+                    "curve" | "gradient_dynamic" | "gradient_map" | "channels_shuffle" | "text" | "svg" => oversized_box(source, size),
                     _ => true,
                 }
             })

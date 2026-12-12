@@ -220,6 +220,14 @@ fn material(@builtin(global_invocation_id) id: vec3<u32>) {
         case 13u: { pixel = dynamic_gradient(i); }
         case 21u: { pixel = svg_pixel(i); }
         case 17u: { pixel = distance_pixel(id.xy, i); }
+        case 19u: {
+            pixel = sized_input(i, settings.operation.y != 0u, false);
+            if settings.size.w == 1u && settings.inputs.x >= 2u && settings.inputs.x <= 4u {
+                // Image::to_gray applies luminance after resizing. Preserve each rounded product.
+                let rgb = max(pixel.rgb * vec3f(0.2126, 0.7152, 0.0722), vec3f(0.0));
+                pixel.x = rgb.r + rgb.g + rgb.b;
+            }
+        }
         case 18u: {
             let uv = (vec2f(id.xy) + 0.5) * bitcast<vec2f>(settings.operation.yz);
             if settings.inputs.x == 0u {

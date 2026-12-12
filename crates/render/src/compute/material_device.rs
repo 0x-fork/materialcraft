@@ -659,6 +659,7 @@ impl BlurDevice {
             MaterialPass::Bitmap => {
                 ([18, (1.0 / size[0] as f32).to_bits(), (1.0 / size[1] as f32).to_bits(), 0], [0; 4], (0, empty.clone()), (0, empty.clone()))
             }
+            MaterialPass::LinearBitmap { tile } => ([19, u32::from(*tile), 0, 0], [0; 4], (0, empty.clone()), (0, empty.clone())),
             MaterialPass::Copy => ([15, 0, 0, 0], [0; 4], (0, empty.clone()), (0, empty.clone())),
             MaterialPass::ShortBlur { delta, tile, center, edge } => (
                 [14, u32::from(tile[0]), u32::from(tile[1]), 0],

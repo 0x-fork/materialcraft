@@ -61,8 +61,19 @@ pub(super) fn gpu_bitmap(
         return Some((kind, plane, execution));
     };
     let MaterialInput::Host(image) = source else { return None };
-    if !image.integer_sampling() || !image.is_portable_unorm() {
+    if !image.is_portable_unorm() {
         return None;
+    }
+    if !image.integer_sampling() {
+        if super::material_pass::oversized_box(source.size(), target) {
+            return None;
+        }
+        // Admit the shared backing to the normalized executor without changing the decoded
+        // samples or the CPU fallback. LinearBitmap reads raw floats with Image::resize weights.
+        let upload = image.clone().with_integer_sampling(true);
+        let pass = MaterialPass::LinearBitmap { tile: context.tile };
+        let (plane, execution) = executor.material_pass(&pass, &[Some(MaterialInput::Host(&upload))], target, kind, context.format, cancel)?;
+        return Some((kind, plane, execution));
     }
 
     // Odd raster filtering and its distinct sampled precision stay with the external image bridge
