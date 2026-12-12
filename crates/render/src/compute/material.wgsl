@@ -218,6 +218,25 @@ fn material(@builtin(global_invocation_id) id: vec3<u32>) {
         case 12u: { pixel = curve_pixel(i); }
         case 13u: { pixel = dynamic_gradient(i); }
         case 17u: { pixel = distance_pixel(id.xy, i); }
+        case 18u: {
+            let uv = (vec2f(id.xy) + 0.5) * bitcast<vec2f>(settings.operation.yz);
+            if settings.inputs.x == 0u {
+                let cell = vec2u(uv * 8.0);
+                let value = select(0.2, 0.8, (cell.x + cell.y) % 2u == 0u);
+                pixel = vec4f(vec3f(value), 1.0);
+            } else {
+                if all(settings.source_sizes.xy == settings.size.xy) {
+                    pixel = first(i);
+                } else {
+                    pixel = sample_material(uv, settings.source_sizes.xy, vec2<bool>(false), false);
+                }
+                // A bound RGB bitmap uses the arithmetic channel mean on its first gray level
+                if settings.size.w == 1u && settings.inputs.x >= 2u && settings.inputs.x <= 4u {
+                    let weight = 1.0 / 3.0;
+                    pixel.x = fma(pixel.b, weight, fma(pixel.g, weight, pixel.r * weight));
+                }
+            }
+        }
         case 14u: {
             let uv = (vec2f(id.xy) + 0.5) / vec2f(settings.size.xy);
             let weights = bitcast<vec4f>(settings.parameters);

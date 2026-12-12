@@ -617,3 +617,34 @@ fn nested_device_source_survives_both_consumers_and_retires_from_the_result() {
     let editor = cook(&package, 0, &options, &cache);
     assert!(matches!(editor.nodes[&source].outputs.first(), Some(NodeOutput::Device(_))));
 }
+
+#[test]
+fn a_declined_bitmap_pass_reuses_the_decode_and_preserves_missing_resource_errors() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut graph = Graph::new("Bitmap");
+    graph.size = [5, 5];
+    graph.format = OutputFormat::U16;
+    let bitmap = graph.add_node("bitmap", [0.0; 2]);
+    graph.node_mut(bitmap).unwrap().params.insert("resource".into(), Value::Text("field".into()));
+    let mut package = Package::new("Bitmap");
+    package.graphs.push(graph);
+    let executor = TestExecutor::default();
+    let requests = AtomicUsize::new(0);
+    let decode = |_: &str| {
+        requests.fetch_add(1, Ordering::Relaxed);
+        Some(Image::gray(8, 8, |_, _| 1.0).with_integer_sampling(true))
+    };
+    let mut options = Options::new(&decode);
+    options.blur_executor = Some(&executor);
+    let result = cook(&package, 0, &options, &Mutex::new(Cache::default()));
+
+    assert_eq!(requests.load(Ordering::Relaxed), 1);
+    let image = result.image(bitmap, 0).unwrap();
+    assert_eq!(image.kind(), Kind::Color);
+    assert_eq!(image.get(0, 0, false), [1.0; 4]);
+
+    let mut missing = Options::new(&|_| None);
+    missing.blur_executor = Some(&executor);
+    let failed = cook(&package, 0, &missing, &Mutex::new(Cache::default()));
+    assert!(failed.nodes[&bitmap].error.as_ref().is_some_and(|error| error.contains("field")));
+}

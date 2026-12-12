@@ -46,6 +46,7 @@ use direction::direction;
 pub const ATOMIC: &str = "Atomic nodes";
 pub const GRAPH_ITEMS: &str = "Graph items";
 
+pub use bitmap::bitmap_image;
 pub use blend::{blend_selected_input, blend_with_opacity};
 pub use blur::blur_with;
 pub use blur_axis::{BlurAxis, BlurDispatch, BlurExecutor};

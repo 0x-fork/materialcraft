@@ -11,6 +11,7 @@ pub enum MaterialPass {
     Curve { table: Image, tile: bool },
     GradientDynamic { position: f32, vertical: bool, tile: bool },
     Blur { passes: [super::BlurAxis; 2] },
+    Bitmap,
     Copy,
     Distance { radius: f32, tile: [bool; 2], units: [f32; 2], jumps: Vec<[i32; 4]>, metric: i32, combine: bool },
     AxisBlur { axis: super::BlurAxis },
@@ -122,6 +123,9 @@ impl MaterialPass {
         let source = |i: usize| inputs.get(i).copied().flatten();
         if !normalized(context.format) {
             return None;
+        }
+        if definition == "bitmap" {
+            return super::bitmap::gpu_bitmap(context, source(0), executor, cancel);
         }
         let stored = |i| {
             source(i).is_some_and(|input| match input {

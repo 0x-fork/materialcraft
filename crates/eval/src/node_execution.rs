@@ -788,10 +788,19 @@ pub(crate) async fn cook_node<'a>(
             calls.checkpoint().await;
             !cancelled()
         };
-        if node.def == "bitmap"
-            && let Some(output) = crate::external_image::resize_bitmap(&context, package)
-        {
-            Ok(vec![output])
+        if node.def == "bitmap" {
+            crate::external_image::bitmap(&context, package, options.blur_executor, options.cancel).map(|(output, execution)| {
+                if let Some(execution) = execution {
+                    if let Some(work) = options.device_work {
+                        work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record(&node.def, &execution);
+                    }
+                    if let Some(count) = options.gpu_progress {
+                        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    gpu = Some(Arc::new(execution));
+                }
+                vec![output]
+            })
         } else if matches!(node.def.as_str(), "fx_map" | "pixel_processor") {
             let pattern = node.def == "fx_map";
             let drawing = if pattern {

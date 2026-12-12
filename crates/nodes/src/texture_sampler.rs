@@ -23,10 +23,12 @@ pub fn next_filter_size(current: (u32, u32), target: (u32, u32)) -> (u32, u32) {
 
 /// Resize a raster bound directly to an input, converting its channels after the first sampling pass.
 pub fn resize_bound_image(image: Image, size: (u32, u32), kind: Kind, source: OutputFormat, output: OutputFormat, tiling: [bool; 2]) -> Image {
-    resize_stored_levels(image, size, kind, source, output, tiling, |current, target| {
-        let next = |from: u32, to: u32| if from < to { from.saturating_mul(2).min(to) } else { from.div_ceil(2).max(to) };
-        (next(current.0, target.0), next(current.1, target.1))
-    })
+    resize_stored_levels(image, size, kind, source, output, tiling, next_bound_size)
+}
+
+pub(crate) fn next_bound_size(current: (u32, u32), target: (u32, u32)) -> (u32, u32) {
+    let next = |from: u32, to: u32| if from < to { from.saturating_mul(2).min(to) } else { from.div_ceil(2).max(to) };
+    (next(current.0, target.0), next(current.1, target.1))
 }
 
 /// A graph connection uses the same final two-axis filter as an atomic node input.
