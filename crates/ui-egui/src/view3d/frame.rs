@@ -176,10 +176,11 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
         report_map_error(app);
         return;
     };
+
     let (key, content) = content_key(app, size, frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point()), relief_shown);
     collect(app, ctx, key);
     #[cfg(not(target_arch = "wasm32"))]
-    super::gpu::GpuView::collect(app, key, moving.then_some(content));
+    super::gpu_view::GpuView::collect(app, key, moving.then_some(content));
     #[cfg(target_arch = "wasm32")]
     let _ = content;
     #[cfg(not(target_arch = "wasm32"))]
@@ -200,6 +201,7 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
             ctx.request_repaint_after(Duration::from_secs_f64(SETTLE));
             return;
         }
+
         if let Some(frame) = render_now(app, ctx, pixels, rays, false) {
             app.view3d.move_level = next_move_level(level, frame.milliseconds);
             show_frame(app, ctx, frame, key, false, size);
@@ -321,9 +323,12 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
     }
 
     let (Some(wanted), Some(height)) = (wanted, height) else { return Ok(None) };
+
     if !request_host(height, ctx) {
         return Ok(None);
     }
+
+    // A failed transfer preserves the displayed frame even during relief work
     let height = height.ready_image().ok_or(())?;
 
     if app.view3d.displaced.as_ref().is_some_and(|(key, _)| *key == wanted) {
@@ -414,8 +419,8 @@ pub(super) fn frame_settings(view: &View3d, supersample: u32, resting: bool) -> 
     settings
 }
 
-// Channel order matches the GPU viewport bindings. Displacement geometry
-// consumes its height map separately in update_relief.
+// Keep channel order in sync with the GPU viewport bindings
+// Displacement uses height separately in update_relief
 fn frame_maps(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> [(&'static str, bool); 8] {
     use materialcraft_engine::geom::view::Shader;
     let look = settings.look;
@@ -423,8 +428,9 @@ fn frame_maps(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> [(&'stati
     let lit = surface && look.shader != Shader::Unlit;
     let alpha = settings.alpha_view || (surface && settings.transparency);
     let opacity = alpha && look.opacity_map && outputs.iter().any(|(usage, _)| *usage == "opacity");
-    // Only color images can provide fallback alpha. A flat alpha-only
-    // view also has no UV-dependent sample for parallax to shift.
+
+    // Only color images can provide fallback alpha
+    // Flat alpha has no UV sample for parallax to shift
     let base_alpha = alpha
         && !opacity
         && look.base_color_map
@@ -452,6 +458,7 @@ fn request_host(output: &NodeOutput, ctx: &egui::Context) -> bool {
         image.request_host(move || ctx.request_repaint_of(viewport));
         return !image.host_pending();
     }
+
     true
 }
 
@@ -476,10 +483,12 @@ fn inputs(app: &mut MaterialCraftApp, ctx: &egui::Context, supersample: u32, res
     if !ready {
         return None;
     }
+
     let Some(images) = outputs.into_iter().map(|(usage, output)| Some((usage, output.ready_image()?))).collect::<Option<Vec<_>>>() else {
         report_map_error(app);
         return None;
     };
+
     app.view3d.map_error = false;
     let maps = Maps::from_usages(images);
     Some((scene, light, maps, settings))
@@ -498,6 +507,7 @@ fn start_gpu(
     if !app.viewport_gpu_available() || !app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.can_draw(key, ctx)) {
         return false;
     }
+
     let Some((scene, light, settings)) = scene_inputs(app, samples, full) else { return false };
     if !materialcraft_render::gpu_viewport::GpuViewport::supports(&settings) {
         return false;
@@ -508,9 +518,10 @@ fn start_gpu(
         if !enabled {
             return None;
         }
+
         outputs.iter().find(|(usage, _)| *usage == channel).map(|(_, output)| (*output).clone())
     });
-    let job = super::gpu::ViewportJob { key, content, full, area, pixels: [pixels.0, pixels.1], scene, light, settings, maps };
+    let job = super::viewport_job::ViewportJob { key, content, full, area, pixels: [pixels.0, pixels.1], scene, light, settings, maps };
     let started = app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.start(ctx, job));
     if started {
         app.view3d.map_error = false;
@@ -607,23 +618,9 @@ mod tests {
 
     #[test]
     fn an_unreadable_assigned_map_prevents_an_incomplete_cpu_frame() {
-        use materialcraft_engine::{
-            core::OutputFormat,
-            image::Kind,
-            nodes::atomic::{MaterialImage, MaterialPlane},
-        };
-        struct Lost;
-        impl MaterialPlane for Lost {
-            fn as_any(&self) -> &dyn std::any::Any {
-                self
-            }
-            fn download(&self) -> Option<Image> {
-                None
-            }
-            fn bytes(&self) -> u64 {
-                0
-            }
-        }
+        use crate::lost_plane::LostPlane;
+        use materialcraft_engine::{core::OutputFormat, image::Kind, nodes::atomic::MaterialImage};
+
         for height in [false, true] {
             let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
             app.session.view3d.displacement = true;
@@ -640,7 +637,7 @@ mod tests {
                 .iter()
                 .find_map(|(id, result)| result.outputs.iter().position(|output| std::ptr::eq(output, target)).map(|port| (*id, port)))
                 .unwrap();
-            let image = Arc::new(MaterialImage::new([16; 2], Kind::Color, OutputFormat::F32, Arc::new(Lost), || None));
+            let image = Arc::new(MaterialImage::new([16; 2], Kind::Color, OutputFormat::F32, Arc::new(LostPlane), || None));
             assert!(image.host().is_none());
             Arc::make_mut(&mut app.session.cooked.nodes.get_mut(&node).unwrap().outputs)[port] = NodeOutput::Device(image);
             if height {
@@ -655,6 +652,7 @@ mod tests {
             if !height {
                 continue;
             }
+
             app.session.view3d.displacement = false;
             app.session.view3d.wireframe = true;
             assert!(inputs(&mut app, &ctx, 1, true).is_some());

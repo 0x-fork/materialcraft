@@ -160,6 +160,7 @@ impl MaterialKind {
                 }
                 return None;
             }
+
             if !super::node_style::shows_preview(&self.outs) {
                 return None;
             }

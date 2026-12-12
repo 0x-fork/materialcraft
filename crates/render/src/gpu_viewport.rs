@@ -1,8 +1,10 @@
 //! Native ray-traced viewport. The cook and the window share one wgpu device.
-mod frame;
 mod geometry;
-mod maps;
+mod map_texture;
+mod render_error;
+mod source;
 mod uniform;
+mod viewport_frame;
 
 use std::sync::Arc;
 
@@ -11,17 +13,14 @@ use wgpu::util::DeviceExt;
 
 use crate::{Lighting, Scene, Settings};
 use geometry::Geometry;
-use maps::{MapTexture, extent};
+use map_texture::MapTexture;
 
-pub use frame::ViewportFrame;
+pub use render_error::RenderError;
+pub use viewport_frame::ViewportFrame;
 
 const CHANNELS: usize = 8;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RenderError {
-    Timeout,
-    Unsupported,
-}
+const WORKGROUP_SIDE: u32 = 8;
+const FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub struct GpuViewport {
     device: wgpu::Device,
@@ -53,7 +52,7 @@ impl GpuViewport {
             && limits.max_storage_textures_per_shader_stage >= 1
             && limits.max_sampled_textures_per_shader_stage >= (CHANNELS + 1) as u32
             && limits.max_samplers_per_shader_stage >= 2
-            && limits.max_compute_invocations_per_workgroup >= 64
+            && limits.max_compute_invocations_per_workgroup >= WORKGROUP_SIDE * WORKGROUP_SIDE
     }
 
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, health: crate::DeviceHealth) -> Self {
@@ -90,7 +89,7 @@ impl GpuViewport {
             unpack: pipeline("Viewport resident plane to texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_map"),
             geometry: None,
             maps: std::array::from_fn(|_| None),
-            empty: maps::texture(device, [1; 2], 1).create_view(&Default::default()),
+            empty: map_texture::texture(device, [1; 2], 1).create_view(&Default::default()),
             sampler: sampler(wgpu::AddressMode::Repeat),
             environment_sampler: sampler(wgpu::AddressMode::ClampToEdge),
             environment: None,
@@ -124,8 +123,8 @@ impl GpuViewport {
             .position(|f| f.as_ref().is_some_and(|f| f.reusable() && f.size == size))
             .or_else(|| self.frames.iter().position(|f| f.as_ref().is_none_or(ViewportFrame::reusable)))
             .ok_or(RenderError::Timeout)?;
-        // A displayed frame owns its output. Release every obsolete map before
-        // allocating even the first replacement, especially for whole-material edits.
+
+        // Displayed frames own their output, so release obsolete maps before allocating replacements
         for (old, input) in self.maps.iter_mut().zip(maps) {
             if !input.is_some_and(|input| old.as_ref().is_some_and(|map| map.matches(input))) {
                 *old = None;
@@ -150,10 +149,10 @@ impl GpuViewport {
         if self.environment.as_ref().is_none_or(|(owner, _)| !owner.ptr_eq(&lighting)) {
             self.environment = None;
             let first = light.specular.first().ok_or(RenderError::Unsupported)?;
-            let texture = maps::texture(&self.device, [first.width, first.height], light.specular.len() as u32);
+            let texture = map_texture::texture(&self.device, [first.width, first.height], light.specular.len() as u32);
             for (mip, level) in light.specular.iter().enumerate() {
-                let pixels: Vec<u16> = level.data.iter().flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 1.0].map(maps::half)).collect();
-                maps::upload(&self.queue, &texture, mip as u32, 0, [level.width, level.height], &pixels);
+                let pixels: Vec<u16> = level.data.iter().flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 1.0].map(map_texture::half)).collect();
+                map_texture::upload(&self.queue, &texture, mip as u32, 0, [level.width, level.height], &pixels);
             }
             self.environment = Some((lighting, texture.create_view(&Default::default())));
         }
@@ -196,13 +195,15 @@ impl GpuViewport {
             let mut compute = encoder.begin_compute_pass(&Default::default());
             compute.set_pipeline(&self.pipeline);
             compute.set_bind_group(0, &binding, &[]);
-            compute.dispatch_workgroups(size[0].div_ceil(8), size[1].div_ceil(8), 1);
+            compute.dispatch_workgroups(size[0].div_ceil(WORKGROUP_SIDE), size[1].div_ceil(WORKGROUP_SIDE), 1);
         }
         let submission = self.queue.submit([encoder.finish()]);
-        // This runs on the viewport worker. Wait before publishing or reusing writable textures.
-        if !crate::gpu_wait::wait(&self.health, &self.device, submission, std::time::Duration::from_secs(10), || false) {
+
+        // Wait on the worker before publishing or reusing writable textures
+        if !crate::gpu_wait::wait(&self.health, &self.device, submission, FRAME_WAIT, || false) {
             return Err(if self.health.is_ok() { RenderError::Timeout } else { RenderError::Unsupported });
         }
+
         for (new, old) in converted.into_iter().zip(&mut self.maps) {
             if new.is_some() {
                 *old = new;
@@ -226,6 +227,7 @@ mod tests {
         if !device.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
             return;
         }
+
         let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
         let scene = Arc::new(Scene::builtin("sphere"));
         let light = Arc::new(Lighting::new("studio"));

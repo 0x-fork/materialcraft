@@ -1,11 +1,14 @@
 //! Single texels of a resident image, read on a worker so the 2D view never waits for the device and never reads the
 //! whole image back to show a pixel.
 
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use materialcraft_engine::nodes::atomic::MaterialImage;
 
 use super::texel_read::TexelRead;
+
+mod probed;
+use probed::Probed;
 
 /// The readout that follows the pointer
 pub(super) const POINTER: usize = 0;
@@ -19,24 +22,6 @@ const SLOTS: usize = 2;
 #[derive(Default)]
 pub(crate) struct TexelProbe {
     shared: Arc<Mutex<Probed>>,
-}
-
-/// A texel and its stored colour, `None` where the device could not read it
-type Kept = ([u32; 2], Option<[f32; 4]>);
-
-#[derive(Default)]
-struct Probed {
-    image: Option<Weak<MaterialImage>>,
-    /// Each readout's last texel read, with `None` where the device could not read it
-    kept: [Option<Kept>; SLOTS],
-    /// Each readout's texel being read
-    pending: [Option<[u32; 2]>; SLOTS],
-}
-
-impl Probed {
-    fn holds(&self, image: &Arc<MaterialImage>) -> bool {
-        self.image.as_ref().is_some_and(|held| held.ptr_eq(&Arc::downgrade(image)))
-    }
 }
 
 impl TexelProbe {
@@ -55,6 +40,7 @@ impl TexelProbe {
         if let Some((_, color)) = probed.kept.iter().flatten().find(|(at, _)| *at == texel) {
             return color.map_or(TexelRead::Unavailable, TexelRead::Ready);
         }
+
         let slot = slot.min(SLOTS - 1);
         if probed.pending[slot].is_some() || probed.pending.contains(&Some(texel)) {
             return TexelRead::Pending;
@@ -66,6 +52,7 @@ impl TexelProbe {
             self.shared.lock().unwrap_or_else(PoisonError::into_inner).pending[slot] = None;
             return TexelRead::Unavailable;
         }
+
         TexelRead::Pending
     }
 
@@ -78,7 +65,8 @@ impl TexelProbe {
                 let mut pixel = [[0.0; 4]];
                 let read = image.plane.read_texels(&[texel], &mut pixel, None);
                 let mut probed = shared.lock().unwrap_or_else(PoisonError::into_inner);
-                // A result for an image the view no longer shows is dropped
+
+                // Discard stale results after switching images
                 if probed.holds(&image) && probed.pending[slot] == Some(texel) {
                     probed.pending[slot] = None;
                     probed.kept[slot] = Some((texel, read.map(|_| pixel[0])));
@@ -102,45 +90,17 @@ impl TexelProbe {
 }
 
 #[cfg(test)]
+mod counting_plane;
+
+#[cfg(test)]
 mod tests {
+    use super::counting_plane::CountingPlane;
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::Ordering;
 
     use materialcraft_engine::core::OutputFormat;
-    use materialcraft_engine::image::{Image, Kind};
+    use materialcraft_engine::image::Kind;
     use materialcraft_engine::nodes::atomic::MaterialPlane;
-
-    /// A device plane that counts what is read from it; a texel read waits while the test holds `gate`
-    #[derive(Default)]
-    struct CountingPlane {
-        downloads: AtomicUsize,
-        texels: AtomicUsize,
-        gate: Mutex<()>,
-    }
-
-    impl MaterialPlane for CountingPlane {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-
-        fn download(&self) -> Option<Image> {
-            self.downloads.fetch_add(1, Ordering::Relaxed);
-            Some(Image::filled(4, 4, Kind::Color, [0.0; 4]))
-        }
-
-        fn read_texels(&self, texels: &[[u32; 2]], pixels: &mut [[f32; 4]], _: Option<&std::sync::atomic::AtomicBool>) -> Option<u64> {
-            drop(self.gate.lock().unwrap_or_else(PoisonError::into_inner));
-            self.texels.fetch_add(texels.len(), Ordering::Relaxed);
-            for (pixel, &[x, y]) in pixels.iter_mut().zip(texels) {
-                *pixel = [x as f32 / 4.0, y as f32 / 4.0, 0.5, 1.0];
-            }
-            Some(texels.len() as u64 * 8)
-        }
-
-        fn bytes(&self) -> u64 {
-            4 * 4 * 8
-        }
-    }
 
     #[test]
     fn a_pixel_readout_reads_one_texel_and_never_the_whole_image() {
@@ -169,10 +129,11 @@ mod tests {
             move || sender.send(()).unwrap()
         };
         let sampler = TexelRead::Ready([0.5, 0.5, 0.5, 1.0]);
-        // Far longer than a read of the counting plane; a read that never started fails here instead of hanging
+
+        // Bound the wait in case a request never started
         const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-        // Every read waits at the gate, so the pointer's moves all land while its first read is in flight
+        // Hold the first read while the pointer moves
         let gate = plane.gate.lock().unwrap();
         assert_eq!(probe.read(&image, [0, 0], POINTER, wake()), TexelRead::Pending);
         assert_eq!(probe.read(&image, [1, 0], POINTER, wake()), TexelRead::Pending);

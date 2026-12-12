@@ -268,20 +268,23 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         }
     }
 
-    // Also react to memory used by another application between edits.
-    // Only check on existing UI frames. Do not wake an idle editor to poll.
+    // Other applications can change memory pressure between edits
+    #[cfg(not(target_arch = "wasm32"))]
+    const PRESSURE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+    // Check during existing frames so an idle editor stays asleep
     #[cfg(not(target_arch = "wasm32"))]
     if !app.cooker.running()
         && !app.session.dirty
         && !app.session.cooked.preview_cache.is_empty()
-        && app.cooker.last_pressure_check.is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(2))
+        && app.cooker.last_pressure_check.is_none_or(|last| last.elapsed() >= PRESSURE_CHECK_INTERVAL)
     {
         app.cooker.last_pressure_check = Some(std::time::Instant::now());
         app.session.cooked.trim_preview_cache();
     }
 
-    // A card can outlive its full image. Rebuild newly pinned ports on the
-    // normal revision-checked worker, never on the window thread.
+    // A retained thumbnail can outlive its full image
+    // Rebuild newly pinned ports on the worker that verifies revisions
     if !app.session.dirty
         && !app.cooker.suspended
         && !app.cooker.stopped_by_user
@@ -299,6 +302,7 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
             app.session.dirty = true;
         }
     }
+
     if app.session.dirty && !app.cooker.suspended {
         start(app, ctx);
         ctx.request_repaint();
@@ -328,7 +332,7 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         visible.insert(*selected);
     }
     let previous_ms = s.cooked.node_times();
-    let selective = keep_device_outputs && blur_executor.as_ref().is_some_and(|executor| !executor.retain_host_fallback());
+    let selective = keep_device_outputs && blur_executor.is_some();
     if selective {
         s.cooked.trim_preview_cache();
     }
@@ -363,7 +367,8 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
                 return;
             }
             done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            // The progress queue must not keep retired GPU buffers alive.
+
+            // Progress events must release retired GPU buffers
             if visible.contains(&id)
                 && (!selective
                     || pinned.contains(&id)

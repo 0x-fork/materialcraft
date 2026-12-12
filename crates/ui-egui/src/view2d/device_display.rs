@@ -9,6 +9,9 @@ use materialcraft_engine::image::Image;
 use materialcraft_engine::nodes::atomic::{MaterialImage, MaterialPlane};
 use materialcraft_render::image_display::{DisplaySettings, ImageDisplay, MOST_BOX_FACTOR};
 
+mod sampling;
+use sampling::Sampling;
+
 /// How far from a whole number a device zoom may be and still count as one, as the canvas's raster display rules
 const WHOLE_ZOOM: f32 = 1e-3;
 
@@ -49,7 +52,8 @@ impl DeviceDisplay {
         wrap: bool,
     ) -> Option<egui::TextureId> {
         let mut factor = reduction(extent, laid_out);
-        // A repeating picture holds whole blocks, so it repeats exactly once per image
+
+        // Whole blocks keep the repeat period equal to one image
         while wrap && factor > 1 && extent.iter().any(|side| !side.is_multiple_of(factor)) {
             factor /= 2;
         }
@@ -103,15 +107,6 @@ impl DeviceDisplay {
     }
 }
 
-/// How the window samples the picture
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Sampling {
-    /// Texels are magnified with nearest sampling
-    sharp: bool,
-    /// The texture repeats past its edges
-    wrap: bool,
-}
-
 impl Drop for DeviceDisplay {
     fn drop(&mut self) {
         self.release();
@@ -162,9 +157,11 @@ mod tests {
         if !opened.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
             return None;
         }
+
         let executor =
             materialcraft_render::presentation_executor(opened.device.clone(), opened.queue.clone(), opened.adapter.get_info(), opened.health.clone())?;
-        // Large enough that the presentation executor does not leave it to the CPU
+
+        // Exercise the device above the CPU fallback threshold
         let size = [512, 512];
         let shader = PixelShader {
             source: "fn evaluate_pixel(p: vec2f) -> f32 { return fract(p.x * 4.0 + p.y * 3.0) * 1.2 - 0.1; }".into(),
@@ -205,7 +202,7 @@ mod tests {
         ];
 
         for image in &images {
-            // The oracle reads the plane directly, so the image itself keeps no host copy
+            // Reading the plane directly leaves the host cache empty
             let host = image.plane.download().unwrap();
             for view in &views {
                 let all_channels = image.kind == Kind::Color && view.channel == "rgba";
@@ -268,7 +265,8 @@ mod tests {
 
         assert!(matches!(&shown.image, ShownImage::Device(image) if Arc::ptr_eq(image, &gray)));
         assert_eq!(shown.size, gray.size);
-        // Our request must start the first read, even when overlapping requests share its result.
+
+        // Overlapping requests may share a read after the first one starts
         let (sender, answered) = std::sync::mpsc::channel();
         assert!(gray.request_host(move || sender.send(()).unwrap()), "showing the node asked for its host pixels");
         assert!(answered.recv().is_ok());
@@ -321,7 +319,8 @@ mod tests {
         let Some(([gray, _], _, window)) = resident() else { return };
         let mut app = showing(&gray, window);
         app.session.view2d.tiled = true;
-        // 512-pixel copies at the lowest zoom rung: far more than 31 of them across the view
+
+        // At minimum zoom more than 31 copies fit across the view
         app.ui.image_camera = ImageCamera { center: [256.0; 2], zoom: 0.02, fit: false };
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(900.0, 640.0))

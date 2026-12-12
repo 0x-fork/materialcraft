@@ -26,7 +26,7 @@ pub struct View2dState {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) gpu: Option<super::device_display::DeviceDisplay>,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) suspended_preview: Option<super::shown::SuspendedPreview>,
+    pub(super) suspended_preview: Option<super::suspended_preview::SuspendedPreview>,
     /// Single texels of the shown device image for the Information panel
     pub(super) probe: TexelProbe,
     /// The last pixel each Information panel readout showed, keyed by the shown image
@@ -133,26 +133,9 @@ impl Default for View2dState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lost_plane::LostPlane;
     use materialcraft_engine::core::OutputFormat;
     use materialcraft_engine::image::Kind;
-    use materialcraft_engine::nodes::atomic::MaterialPlane;
-
-    /// A device plane the device can no longer read back
-    struct LostPlane;
-
-    impl MaterialPlane for LostPlane {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-
-        fn download(&self) -> Option<Image> {
-            None
-        }
-
-        fn bytes(&self) -> u64 {
-            0
-        }
-    }
 
     #[test]
     fn copying_a_device_picture_that_cannot_be_read_back_is_an_error() {

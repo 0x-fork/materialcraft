@@ -2,8 +2,11 @@ use materialcraft_geom::view::{Background, ColorSpace, Shader, ViewChannels};
 
 use crate::{Lighting, Scene, Settings, camera};
 
-pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 2], maps: u32, nodes: u32) -> [[f32; 4]; 39] {
-    let mut p = [[0.0; 4]; 39];
+// Parameter rows shared with the viewport ray and shading shaders
+const SETTINGS_ROWS: usize = 39;
+
+pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 2], maps: u32, nodes: u32) -> [[f32; 4]; SETTINGS_ROWS] {
+    let mut p = [[0.0; 4]; SETTINGS_ROWS];
     let cam = camera(scene, s);
     p[..4].copy_from_slice(&cam.view_proj(w as f32 / h as f32).inverse().to_cols_array_2d());
     p[4] = cam.eye().extend(2f32.powf(s.exposure)).to_array();
@@ -51,7 +54,7 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
         }
     });
     p[15] = [background_color[0], background_color[1], background_color[2], background];
-    let studio = [0.031, 0.0047].map(|x| if aces { inverse_aces(x) } else { x });
+    let studio = crate::preview::BACKDROP_DISPLAY.map(|x| if aces { inverse_aces(x) } else { x });
     let channels = match s.channels {
         ViewChannels::Rgb => 0.0,
         ViewChannels::Red => 1.0,

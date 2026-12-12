@@ -19,6 +19,8 @@ mod picture_source;
 mod pixel_readout;
 mod shown;
 mod shown_image;
+#[cfg(not(target_arch = "wasm32"))]
+mod suspended_preview;
 mod texel_probe;
 mod texel_read;
 mod top_toolbar;
@@ -118,10 +120,12 @@ pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcra
     if app.view2d.shown.is_none() && app.view2d.device_shown.is_none() {
         return Ok(None);
     }
+
     if app.view2d.provisional_size.is_some() || app.view2d.shown_revision != Some(viewport::revision(&shown, &app.session.view2d)) {
         return Err(tr("The updated image has not been drawn yet"));
     }
-    // A picture the device draws is read back only for this explicit copy
+
+    // Copying explicitly requests a readback
     let Some((width, height, pixels)) = app.view2d.copied_pixels()? else { return Ok(None) };
     Ok(Some(materialcraft_engine::DisplaySnapshot::image(width, height, pixels, app.view2d.shown_premultiplied)))
 }
@@ -218,11 +222,13 @@ fn panels(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, information: b
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_image(app: &mut MaterialCraftApp) {
     let Some(shown) = Shown::current(app).filter(|image| image.refining_to.is_none()) else { return };
-    // An image the device draws is read back only now, for the file
+
+    // Only read back the image when saving it
     let Some(image) = shown.image.materialized() else {
         app.toast(tr("The image could not be read from the GPU"), true);
         return;
     };
+
     let name = shown_name(app, shown.node).unwrap_or_else(|| "image".into());
     let dialog =
         craft_host::PickRequest::save("export").file_name(format!("{name}.png")).filter("PNG", &["png"]).filter("OpenEXR", &["exr"]).filter("TGA", &["tga"]);

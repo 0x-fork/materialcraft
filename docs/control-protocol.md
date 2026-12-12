@@ -136,7 +136,9 @@ The editor saves these controls under **Edit → Preferences → General → Coo
 confined MCP server the command sets the current session. Single CLI commands cook on the CPU by
 default. CLI batches, the editor and native servers automatically select eligible GPU filters and
 can reuse the device across cooks. Set `MATERIALCRAFT_COMPUTE=auto` to enable that selection for
-one command, `gpu` to prefer eligible filters even on smaller jobs, or `cpu` to force CPU cooking.
+one command. A native editor sharing its presentation queue also admits small producers in
+automatic mode. Standalone automatic jobs without resident inputs use size thresholds.
+Set `gpu` to prefer eligible jobs regardless of size, or `cpu` to force CPU cooking.
 An unavailable device falls back to the CPU. Disabling GPU filters releases the session's device when outstanding
 work finishes. Already computed, compatible outputs stay reusable. The browser uses CPU filters.
 
@@ -264,10 +266,11 @@ the read).
 nested instances. `gpuOperations` counts submitted operations by definition. `hostImageOperations`
 counts fresh host image results where the node had no GPU execution, including host bridges.
 Cache hits, disabled nodes, instance wrappers and device aliases add no host operation. The
-counters can be empty when instrumentation is inactive. `dispatches`, `inputUploadBytes` and
-`readbackBytes` are recorded for the published cook. If the editor reads a resident Value
-Processor result between cooks, its transfer is counted once by the first later cook to consume
-that value.
+counters can be empty when instrumentation is inactive. The completed snapshot of `dispatches`,
+`inputUploadBytes` and `readbackBytes` stays unchanged when display or inspection later reads
+a result. For a resident Value Processor result, the first cook consumer that collects its
+readback flag accounts for the transfer once. This can include a display read from an earlier
+cook when the editor reuses the result.
 
 `session.inspect.previewDeviceImages` counts the distinct GPU image planes in the published
 editor and material graph outputs (`planes`) and their storage size (`bytes`). Shared planes count
@@ -279,8 +282,8 @@ full-resolution subset. `cacheBudgetBytes` is its current allowance. Required ma
 outputs and selected images can remain resident at zero allowance. These counters
 exclude separate renderer upload and scratch reuse. To constrain the graph cache,
 set `MATERIALCRAFT_GPU_CACHE_MIB` to a non-negative integer before launching the
-forced GPU editor. Zero disables optional full-image retention. The setting can only
-lower the dynamic allowance. See [GPU cache policy](optimization-playbook/gpu-preview-history.md).
+native GPU editor in either automatic or forced mode. Zero disables optional full-image retention. The setting can only
+lower the dynamic allowance. See [GPU cache policy](optimization/gpu-preview-history.md).
 
 In the native GPU editor, `node.cooked.thumbnailOnly` indicates that the first output keeps a
 small image for the node card. Its `size` and `kind` still describe the full output. Selecting
@@ -309,8 +312,10 @@ error if the program cannot compile, exceeds the work budget or cannot execute o
 In this mode, resident images release their CPU retry closures so a final output cannot keep
 all upstream GPU buffers alive. A failed download returns no image. A local readback deadline
 leaves the shared device available for subsequent cooks unless the driver reports a fault.
-Automatic mode retains the CPU evaluator for unavailable
-devices and unsupported jobs. Explicit CPU mode remains available for reference comparisons.
+Automatic mode retains a deferred CPU recovery path for unavailable devices and unsupported
+jobs. The recovery path shares lazy host results and uses weak references to upstream device
+planes so the last GPU reader can release them. Explicit CPU mode remains available for
+reference comparisons.
 The `gpuOperations` object in `graph.cook` counts completed GPU evaluations by node definition
 across the entire traversal, including nested graph instances. An unchanged cook can return an empty object.
 The `gpuDispatches` count includes each completed kernel in a multi-pass filter and counts a resident group once per kernel.

@@ -1,9 +1,10 @@
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
-use craft_texture::{Image, ImageBacking, Kind};
-use materialcraft_nodes::atomic::{MaterialInput, MaterialPlane};
+use craft_texture::{Image, Kind};
+use materialcraft_nodes::atomic::MaterialInput;
 use wgpu::util::DeviceExt;
 
+use super::{WORKGROUP_SIDE, source::Source};
 use crate::compute::material_device::resident_plane;
 
 pub(super) const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -13,11 +14,6 @@ pub(super) struct MapTexture {
     size: [u32; 2],
     kind: Kind,
     pub view: wgpu::TextureView,
-}
-
-enum Source {
-    Host(ImageBacking),
-    Device(Weak<dyn MaterialPlane>),
 }
 
 impl MapTexture {
@@ -67,7 +63,7 @@ impl MapTexture {
                 let mut compute = encoder.begin_compute_pass(&Default::default());
                 compute.set_pipeline(pipeline);
                 compute.set_bind_group(0, &bindings, &[]);
-                compute.dispatch_workgroups(size[0].div_ceil(8), size[1].div_ceil(8), 1);
+                compute.dispatch_workgroups(size[0].div_ceil(WORKGROUP_SIDE), size[1].div_ceil(WORKGROUP_SIDE), 1);
                 Source::Device(Arc::downgrade(&image.plane))
             }
             MaterialInput::Host(image) => {
@@ -97,16 +93,17 @@ pub(super) fn extent([width, height]: [u32; 2]) -> wgpu::Extent3d {
 }
 
 pub(super) fn half(sample: f32) -> u16 {
-    half::f16::from_f32(sample.clamp(-65504.0, 65504.0)).to_bits()
+    let limit = half::f16::MAX.to_f32();
+    half::f16::from_f32(sample.clamp(-limit, limit)).to_bits()
 }
 
 fn upload_host(queue: &wgpu::Queue, texture: &wgpu::Texture, image: &Image) {
     // Stream small row groups without expanding the whole packed source on the host
     let width = image.width();
-    let rows = 32;
+    const ROWS_PER_UPLOAD: u32 = 32;
     let channels = image.kind().channels();
     let mut row = 0;
-    let group_samples = (width * rows * 4) as usize;
+    let group_samples = (width * ROWS_PER_UPLOAD * 4) as usize;
     let mut pixels = Vec::with_capacity(group_samples);
     image.visit_float_samples(|samples| {
         for p in samples.chunks_exact(channels) {
@@ -117,8 +114,8 @@ fn upload_host(queue: &wgpu::Queue, texture: &wgpu::Texture, image: &Image) {
                 pixels.extend(p.iter().copied().map(half));
             }
             if pixels.len() == group_samples {
-                upload(queue, texture, 0, row, [width, rows], &pixels);
-                row += rows;
+                upload(queue, texture, 0, row, [width, ROWS_PER_UPLOAD], &pixels);
+                row += ROWS_PER_UPLOAD;
                 pixels.clear();
             }
         }
@@ -132,7 +129,7 @@ pub(super) fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, mip_level: u3
     queue.write_texture(
         wgpu::TexelCopyTextureInfo { texture, mip_level, origin: wgpu::Origin3d { x: 0, y, z: 0 }, aspect: wgpu::TextureAspect::All },
         bytemuck::cast_slice(pixels),
-        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size[0] * 8), rows_per_image: None },
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size[0] * size_of::<[u16; 4]>() as u32), rows_per_image: None },
         extent(size),
     );
 }

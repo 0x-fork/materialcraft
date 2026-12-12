@@ -34,7 +34,7 @@ pub struct View3dState {
     pub render_ms: f32,
     pub(super) map_error: bool,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) gpu: Option<super::gpu::GpuView>,
+    pub(super) gpu: Option<super::gpu_view::GpuView>,
     pub gpu_renders: u64,
     /// Frames rendered so far (previews and full quality)
     pub renders: u64,
@@ -68,20 +68,20 @@ impl View3dState {
 
     fn gpu_busy(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.gpu.as_ref().is_some_and(super::gpu::GpuView::busy);
+        return self.gpu.as_ref().is_some_and(super::gpu_view::GpuView::busy);
         #[cfg(target_arch = "wasm32")]
         false
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn attach_gpu(&mut self, display: &eframe::egui_wgpu::RenderState) -> Option<materialcraft_render::DeviceHealth> {
-        self.gpu = super::gpu::GpuView::new(display);
+        self.gpu = super::gpu_view::GpuView::new(display);
         self.gpu.as_ref().map(|gpu| gpu.health.clone())
     }
 
     pub(crate) fn gpu_available(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.gpu.as_ref().is_some_and(super::gpu::GpuView::available);
+        return self.gpu.as_ref().is_some_and(super::gpu_view::GpuView::available);
         #[cfg(target_arch = "wasm32")]
         false
     }
@@ -100,33 +100,37 @@ impl View3dState {
 
     pub(crate) fn backend(&self) -> &'static str {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.gpu.as_ref().and_then(super::gpu::GpuView::shown_size).is_some() {
+        if self.gpu.as_ref().and_then(super::gpu_view::GpuView::shown_size).is_some() {
             return "gpu";
         }
+
         if self.shown.is_some() { "cpu" } else { "none" }
     }
 
     pub(super) fn texture(&self) -> Option<egui::TextureId> {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(texture) = self.gpu.as_ref().and_then(super::gpu::GpuView::texture) {
+        if let Some(texture) = self.gpu.as_ref().and_then(super::gpu_view::GpuView::texture) {
             return Some(texture);
         }
+
         self.tex.as_ref().map(egui::TextureHandle::id)
     }
 
     pub(super) fn shown_size(&self) -> Option<(u32, u32)> {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(size) = self.gpu.as_ref().and_then(super::gpu::GpuView::shown_size) {
+        if let Some(size) = self.gpu.as_ref().and_then(super::gpu_view::GpuView::shown_size) {
             return Some(size);
         }
+
         self.shown.as_ref().map(|(width, height, _)| (*width, *height))
     }
 
     pub(crate) fn read_frame(&self) -> Result<Option<FramePixels>, &'static str> {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(frame) = self.gpu.as_ref().and_then(super::gpu::GpuView::displayed_frame) {
+        if let Some(frame) = self.gpu.as_ref().and_then(super::gpu_view::GpuView::displayed_frame) {
             return super::output::read_gpu(frame).map(Some);
         }
+
         Ok(self.shown.clone())
     }
 }

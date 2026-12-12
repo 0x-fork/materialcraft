@@ -21,6 +21,9 @@ use super::texel_read::TexelRead;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
+mod reading;
+use reading::Reading;
+
 /// `weight` is the panel's share of the row it fills; the caller (views-w4) passes it and adds no container.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weight: f32) {
     let mut remove_sampler = false;
@@ -52,12 +55,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weigh
     if panel.output.closed.is_some() {
         app.run("view.2d", json!({"information": false}));
     }
-}
-
-enum Reading {
-    Ready(PixelReadout),
-    Pending,
-    Failed,
 }
 
 /// The readout of the displayed pixel `position` for the readout `slot`. While a device texel is on its way, the
@@ -121,6 +118,7 @@ fn readout(ui: &mut Ui, reading: &Reading, levels: Option<u32>, sampler: bool, v
             Text::new(text).shade(Shade::Muted).show(ui);
             return;
         };
+
         Row::new().fill_width().wrap(true).show(ui, |ui, _| {
             for lines in readout.columns(levels) {
                 Stack::new().show(ui, |ui, _| {

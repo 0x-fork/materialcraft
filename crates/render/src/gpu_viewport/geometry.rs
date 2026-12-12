@@ -59,6 +59,7 @@ impl Geometry {
             if contents.len() as u64 > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
                 return None;
             }
+
             Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage: wgpu::BufferUsages::STORAGE }))
         };
         Some(Self {

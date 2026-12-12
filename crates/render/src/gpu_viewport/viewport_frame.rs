@@ -1,6 +1,6 @@
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
-use super::extent;
+use super::map_texture::extent;
 
 /// The color image the desktop shows. Read back only on an explicit export request.
 #[derive(Clone)]
@@ -37,6 +37,7 @@ impl ViewportFrame {
         if !self.health.is_ok() {
             return None;
         }
+
         let row = self.size[0] * 4;
         let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let stride = row.div_ceil(alignment) * alignment;
@@ -53,7 +54,7 @@ impl ViewportFrame {
             extent(self.size),
         );
         let submission = self.queue.submit([encoder.finish()]);
-        crate::gpu_wait::map_read(&self.health, &self.device, submission, &buffer, Duration::from_secs(10), || false)?;
+        crate::gpu_wait::map_read(&self.health, &self.device, submission, &buffer, super::FRAME_WAIT, || false)?;
         let mapped = buffer.slice(..).get_mapped_range().ok()?;
         Some(mapped.chunks_exact(stride as usize).flat_map(|bytes| bytes[..row as usize].iter().copied()).collect())
     }

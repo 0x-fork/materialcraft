@@ -538,9 +538,9 @@ impl Session {
     // the original value before the next preview. A grouped edit publishes only once.
     fn reset_changed_sampling(&mut self, other: &Package) {
         let context = |package: &Package, index: usize| package.graphs.get(index).map(|g| (g.size, g.seed, g.seed_mode));
-        // The cache holds device images weakly, but the published graph still owns each plane.
-        // On a seed or extent change retain the displayed material and 2D image, without
-        // carrying a second graph of superseded GPU intermediates into the next cook.
+
+        // Published results still own planes after weak cache entries expire
+        // Retain only the displayed material and 2D image across seed or size changes
         let reset = |index, cooked: &mut Cooked| {
             if context(&self.pkg, index) == context(other, index) {
                 return;

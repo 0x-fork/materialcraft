@@ -801,7 +801,7 @@ fn clipped(cam: &OrbitCamera, ray: &materialcraft_geom::Ray, clip: Option<[f32; 
 }
 
 /// Linear display values for the neutral studio backdrop, from its center to its corners.
-const BACKDROP_DISPLAY: [f32; 2] = [0.031, 0.0047];
+pub(crate) const BACKDROP_DISPLAY: [f32; 2] = [0.031, 0.0047];
 /// How much of the way to the frame's edge the backdrop takes to darken fully
 const BACKDROP_FALLOFF: f32 = 0.75;
 

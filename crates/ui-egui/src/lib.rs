@@ -34,6 +34,8 @@ mod home_screen;
 pub mod i18n;
 pub mod levels_editor;
 pub mod library;
+#[cfg(test)]
+mod lost_plane;
 mod material_preview_menu;
 mod menu_item;
 pub mod menus;

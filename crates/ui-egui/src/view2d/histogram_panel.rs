@@ -21,8 +21,8 @@ use crate::i18n::{tr, trf};
 /// `weight` is the panel's share of the row it fills; the caller (views-w4) passes it and adds no container.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, weight: f32) {
     let channel = if shown.image.is_gray() { HistogramChannel::Luminance } else { app.session.view2d.histogram_channel };
-    // `None` while a device image's host pixels are on their way, or when they cannot come: the panel says which
-    // instead of counting nothing
+
+    // The panel distinguishes pending readback from a lost device
     let counted = counted(app, ui.ctx(), shown, channel);
     let missing = counted.is_none().then(|| if shown.image.unreadable() { tr("The image could not be read from the GPU") } else { tr("Reading the image") });
     let histogram = counted.unwrap_or_else(|| {
@@ -151,37 +151,19 @@ fn bits_label(bits: u32) -> String {
 }
 
 #[cfg(test)]
+mod gated_plane;
+
+#[cfg(test)]
 mod tests {
+    use super::gated_plane::GatedPlane;
     use super::*;
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::Arc;
 
     use materialcraft_engine::core::{NodeId, OutputFormat};
-    use materialcraft_engine::image::{Image, Kind};
-    use materialcraft_engine::nodes::atomic::{MaterialImage, MaterialPlane};
+    use materialcraft_engine::image::Kind;
+    use materialcraft_engine::nodes::atomic::MaterialImage;
 
     use crate::view2d::shown_image::ShownImage;
-
-    /// A device plane whose readback waits while the test holds `gate`, and gives nothing when `lost`
-    #[derive(Default)]
-    struct GatedPlane {
-        gate: Mutex<()>,
-        lost: bool,
-    }
-
-    impl MaterialPlane for GatedPlane {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-
-        fn download(&self) -> Option<Image> {
-            drop(self.gate.lock().unwrap_or_else(PoisonError::into_inner));
-            (!self.lost).then(|| Image::filled(4, 4, Kind::Gray, [0.5; 4]))
-        }
-
-        fn bytes(&self) -> u64 {
-            64
-        }
-    }
 
     fn device_shown(plane: Arc<GatedPlane>, key: u64) -> (Arc<MaterialImage>, Shown) {
         let image = Arc::new(MaterialImage::new([4, 4], Kind::Gray, OutputFormat::F32, plane, || None));
@@ -209,7 +191,8 @@ mod tests {
         assert!(counted(&mut app, &ctx, &shown, HistogramChannel::Luminance).is_none(), "an empty count while the pixels are on their way");
         assert!(!shown.image.unreadable());
         drop(gate);
-        // Waits for the readback the panel asked for
+
+        // Wait for the readback already requested by the panel
         image.host();
         assert_eq!(counted(&mut app, &ctx, &shown, HistogramChannel::Luminance).map(|histogram| histogram.pixels), Some(16));
 

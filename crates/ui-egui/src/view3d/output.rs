@@ -5,6 +5,14 @@ use crate::MaterialCraftApp;
 use crate::i18n::{tr, trf};
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
 
+mod destination;
+#[cfg(not(target_arch = "wasm32"))]
+mod render_export;
+
+use destination::Destination;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use render_export::RenderExport;
+
 use super::view3d_state::FramePixels;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -16,18 +24,6 @@ pub(super) fn read_gpu(frame: &ViewportFrame) -> Result<FramePixels, &'static st
     Ok((frame.size[0], frame.size[1], std::sync::Arc::new(pixels)))
 }
 
-enum Destination {
-    Clipboard,
-    #[cfg(not(target_arch = "wasm32"))]
-    File(String),
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) struct RenderExport {
-    destination: Destination,
-    result: std::sync::mpsc::Receiver<Result<FramePixels, &'static str>>,
-}
-
 /// Pin the texture that was on screen at the click. A newer render can use another texture.
 fn export(app: &mut MaterialCraftApp, ctx: &egui::Context, destination: Destination) {
     #[cfg(not(target_arch = "wasm32"))]
@@ -36,7 +32,8 @@ fn export(app: &mut MaterialCraftApp, ctx: &egui::Context, destination: Destinat
             app.toast(tr("The previous render export is still in progress"), true);
             return;
         }
-        if let Some(frame) = app.view3d.gpu.as_ref().and_then(super::gpu::GpuView::displayed_frame).cloned() {
+
+        if let Some(frame) = app.view3d.gpu.as_ref().and_then(super::gpu_view::GpuView::displayed_frame).cloned() {
             let (send, result) = std::sync::mpsc::channel();
             let (wake, viewport) = (ctx.clone(), ctx.viewport_id());
             let worker = std::thread::Builder::new().name("materialcraft-render-export".into()).spawn(move || {
@@ -60,11 +57,13 @@ fn export(app: &mut MaterialCraftApp, ctx: &egui::Context, destination: Destinat
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn poll_render(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     use std::sync::mpsc::TryRecvError;
+
     let Some(export) = app.render_export.take() else { return };
     if matches!(export.destination, Destination::File(_)) && crate::native_dialogs::pending(app) {
         app.render_export = Some(export);
         return;
     }
+
     match export.result.try_recv() {
         Ok(Ok(frame)) => deliver(app, ctx, export.destination, frame),
         Ok(Err(message)) => app.toast(tr(message), true),

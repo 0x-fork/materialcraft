@@ -31,7 +31,7 @@ pub(crate) type BlurFactory = Arc<dyn Fn() -> Option<Arc<dyn BlurExecutor>> + Se
 impl Session {
     /// A caller supplies its lazy compute factory. A bare engine session is CPU-only.
     pub fn install_blur_factory(&mut self, factory: impl Fn() -> Option<Arc<dyn BlurExecutor>> + Send + Sync + 'static) {
-        // The editor replaces its headless executor once the presentation device is available.
+        // Switch to the presentation device once it becomes available
         self.blur_factory = Some(Arc::new(factory));
         self.blur_executor = None;
         self.acquire_cook_executor();
@@ -80,7 +80,7 @@ fn configure(session: &mut Session, values: &Value) -> crate::Result<Value> {
     let cache_changed = prefs.cache_mib != session.cook_resources.cache_mib;
     session.cook_resources = prefs;
     if backend_changed {
-        // Active previews own device images. Drop them with the executor and cancel obsolete work.
+        // Release active planes and cancel obsolete work with the old executor
         session.cooked = Default::default();
         session.cooked_graph = None;
         session.material_cooked.clear();
@@ -171,8 +171,7 @@ mod tests {
         assert_eq!(session.history(), history);
         assert_eq!(session.modified, modified);
 
-        // Switching executors replaces the cache. Both settings must take
-        // effect on the replacement, including a zero limit.
+        // Apply both limits to the replacement cache, including zero
         for (gpu, limit) in [(false, 16), (true, 0)] {
             crate::execute(&mut session, "session.resources", &json!({"cacheMib": limit, "gpuFilters": gpu})).unwrap();
             session.cook();

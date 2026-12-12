@@ -91,6 +91,7 @@ impl ImageDisplay {
         if extent != image.size && extent.iter().zip(image.size).any(|(&display, source)| u64::from(display) * u64::from(source) > u64::from(u32::MAX) / 2) {
             return None;
         }
+
         let limits = self.device.limits();
         let factor = picture_factor(extent, settings.factor, limits.max_texture_dimension_2d)?;
         let size = extent.map(|side| side.div_ceil(factor));
@@ -124,7 +125,7 @@ impl ImageDisplay {
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
-        // A picture of the same size is written in place: the window's earlier frames were submitted before this pass
+        // Prior frames are already submitted, so same-size pictures can reuse their storage
         let reallocated = self.picture.as_ref().is_none_or(|picture| picture.size != size);
         let (texture, view) = match self.picture.take().filter(|_| !reallocated) {
             Some(picture) => (picture.texture, picture.view),
@@ -268,10 +269,12 @@ mod tests {
         let Ok(opened) = craft_gpu_device::open(&instance, None, &craft_gpu_device::Preference::Auto, &craft_gpu_device::Request::default()) else {
             return;
         };
+
         if !opened.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
             return;
         }
-        // Quiet, negative and signalling NaNs beside a white pixel, so a black picture alone does not pass
+
+        // The white pixel distinguishes NaN handling from a completely black picture
         let values = [f32::NAN, f32::from_bits(0xffc0_0001), f32::from_bits(0x7f80_0001), 1.0];
         let plane = crate::compute::material_device::gray_plane(&opened.device, &opened.queue, opened.health.clone(), [2, 2], &values);
         let image = MaterialImage::new([2, 2], craft_texture::Kind::Gray, materialcraft_core::OutputFormat::F32, plane, || None);

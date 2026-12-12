@@ -66,7 +66,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let pixels = display_source(app, shown, revision);
     let premultiplied = app.view2d.shown_premultiplied;
     // When a small source covers the viewport, drawing its integer enlargement directly avoids uploading duplicated texels
-    // A device picture is one texture that the display stretches over the shown extent, so it needs no remap
+    // The display stretches a device texture to the shown extent
     let compact = pixels.is_some()
         && app.view2d.viewport_side.is_some_and(|screen| original_size[0].max(original_size[1]) < screen && size[0].max(size[1]) > screen)
         && (0..2).all(|axis| size[axis].is_multiple_of(original_size[axis]))
@@ -111,8 +111,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
                 let tool: &mut dyn CanvasTool = if sampling { &mut sampler } else { &mut *hand };
                 hosted = Some(ToolHost::new().run(ui, &pass, tool));
             }
-            // The raster display draws a provided picture's tiles as at most 31 clamped copies per axis, so a tiled device
-            // picture paints itself: one quad over the whole view whose texture repeats, with the checkerboard under it
+
+            // RasterDisplay clamps tiled pictures to 31 copies per axis
+            // Repeat one textured quad over the checkerboard instead
             let wrapped = host_source.is_none() && settings.tiled;
             let display = match &host_source {
                 Some(source) => RasterDisplay::new(tr("Image"), source),
@@ -263,7 +264,8 @@ pub(super) fn display_source(app: &mut MaterialCraftApp, shown: &Shown, revision
     state.device_shown = None;
     state.shown_premultiplied = app.session.view2d.premultiplied;
     state.shown_revision = Some(revision);
-    // The device's picture of an earlier image is not shown any more
+
+    // Release the previous device texture when switching to host pixels
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(gpu) = state.gpu.as_mut().filter(|gpu| gpu.holds_picture()) {
         gpu.release();
@@ -337,14 +339,17 @@ fn device_tiled_display<'a>(
         if !(area.width() > 0.0 && area.height() > 0.0 && area.x0.is_finite() && area.y0.is_finite() && area.x1.is_finite() && area.y1.is_finite()) {
             return;
         }
+
         let covered = view.quad(area);
         let mut shapes = Vec::with_capacity(2);
         if checkerboard {
             let style = painter.style_cx();
-            // A light cell sits at the image's top-left corner, as the raster display lays its checkerboard
+
+            // Match the raster checkerboard at the top-left corner
             shapes.push(checker().shape(painter.painter.ctx(), style.tokens, craft_ui::primitives::CheckerArea::Quad(covered), image[0]));
         }
-        // The size one copy is laid out at, so the device keeps a texel per screen pixel of it
+
+        // Keep one texel per screen pixel of each copy
         let laid_out = vec2(image[0].distance(image[1]), image[0].distance(image[3]));
         let texture = match device {
             Some(device) if measuring => device.gpu.held(),
@@ -370,7 +375,8 @@ fn device_tiled_display<'a>(_: &'a mut Option<()>, size: [u32; 2], _: f32, _: bo
 #[cfg(not(target_arch = "wasm32"))]
 fn wrapped_quad(texture: egui::TextureId, corners: [Pos2; 4], area: craft_behavior::kurbo::Rect, size: [u32; 2]) -> Shape {
     let [width, height] = size.map(|side| f64::from(side.max(1)));
-    // Counted from the copy at the area's top left, so the coordinates stay small however far the view is panned
+
+    // Measure from the top-left copy to keep coordinates small after long pans
     let (x, y) = ((area.x0 / width).floor(), (area.y0 / height).floor());
     let [u0, v0, u1, v1] = [area.x0 / width - x, area.y0 / height - y, area.x1 / width - x, area.y1 / height - y].map(|uv| uv as f32);
     let uv = [pos2(u0, v0), pos2(u1, v0), pos2(u1, v1), pos2(u0, v1)];

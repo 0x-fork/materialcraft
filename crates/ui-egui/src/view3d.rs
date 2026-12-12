@@ -12,7 +12,7 @@ mod frame;
 mod frame_job;
 mod frame_scene;
 #[cfg(not(target_arch = "wasm32"))]
-mod gpu;
+mod gpu_view;
 mod menus;
 mod navigation;
 mod output;
@@ -30,6 +30,8 @@ mod subject;
 mod tool;
 mod tool_strip;
 mod view3d_state;
+#[cfg(not(target_arch = "wasm32"))]
+mod viewport_job;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 

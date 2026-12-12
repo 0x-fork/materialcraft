@@ -1,12 +1,17 @@
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant};
 
 use eframe::egui_wgpu::{RenderState, wgpu};
 use materialcraft_engine::{eval::NodeOutput, nodes::atomic::MaterialInput};
 use materialcraft_render::gpu_viewport::{GpuViewport, RenderError, ViewportFrame};
-use materialcraft_render::{Lighting, Settings};
 
-use super::frame_scene::FrameScene;
+mod finished;
+mod pending;
+
+use finished::Finished;
+use pending::Pending;
+
+use super::viewport_job::ViewportJob;
 use crate::MaterialCraftApp;
 
 pub(super) struct GpuView {
@@ -26,10 +31,12 @@ fn retry_frame(retry: &mut Option<(u64, Instant)>, key: u64, ctx: &egui::Context
     if retry.is_none_or(|(pose, _)| pose != key) {
         return false;
     }
+
     if !GpuViewport::supports(&super::frame::frame_settings(view, 1, !moving)) {
         *retry = None;
         return false;
     }
+
     deadline_reached(*retry, key, ctx)
 }
 
@@ -39,22 +46,8 @@ fn deadline_reached(retry: Option<(u64, Instant)>, key: u64, ctx: &egui::Context
         ctx.request_repaint_after(wait);
         return false;
     }
+
     true
-}
-
-struct Pending {
-    key: u64,
-    full: bool,
-    area: (u32, u32),
-    content: u64,
-    result: Receiver<Finished>,
-}
-
-struct Finished {
-    viewport: GpuViewport,
-    frame: Result<ViewportFrame, RenderError>,
-    scene: FrameScene,
-    milliseconds: f32,
 }
 
 impl GpuView {
@@ -70,6 +63,7 @@ impl GpuView {
     pub fn available(&self) -> bool {
         !self.display.is_device_lost() && self.health.is_ok()
     }
+
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -77,6 +71,7 @@ impl GpuView {
     pub fn texture(&self) -> Option<egui::TextureId> {
         self.shown.as_ref().and(self.texture)
     }
+
     pub fn shown_size(&self) -> Option<(u32, u32)> {
         self.shown.as_ref().map(|frame| (frame.size[0], frame.size[1]))
     }
@@ -123,8 +118,8 @@ impl GpuView {
                         Err(error) => {
                             gpu.declined = Some(pending.key);
                             gpu.retry = if matches!(error, RenderError::Timeout) && gpu.retry.is_none_or(|(key, _)| key != pending.key) {
-                                let delay = Duration::from_millis(500);
-                                Some((pending.key, Instant::now() + delay))
+                                const TIMEOUT_RETRY_DELAY: Duration = Duration::from_millis(500);
+                                Some((pending.key, Instant::now() + TIMEOUT_RETRY_DELAY))
                             } else {
                                 None
                             };
@@ -165,6 +160,7 @@ impl GpuView {
         if self.pending.is_some() {
             return true;
         }
+
         let (sender, result) = mpsc::channel();
         let device = self.display.device.clone();
         let queue = self.display.queue.clone();
@@ -181,7 +177,7 @@ impl GpuView {
                 None => None,
             });
             let frame = viewport.render(&job.scene.scene, maps, &job.light, &job.settings, job.pixels);
-            let milliseconds = start.elapsed().as_secs_f32() * 1000.0;
+            let milliseconds = start.elapsed().as_secs_f32() * 1_000.0;
             let _ = sender.send(Finished { viewport, frame, scene: job.scene, milliseconds });
             repaint.request_repaint_of(viewport_id);
         });
@@ -189,6 +185,7 @@ impl GpuView {
             self.retry = None;
             return false;
         }
+
         self.pending = Some(Pending { key, full, area, content, result });
         true
     }
@@ -200,18 +197,6 @@ impl Drop for GpuView {
             self.display.renderer.write().free_texture(&texture);
         }
     }
-}
-
-pub(super) struct ViewportJob {
-    pub key: u64,
-    pub full: bool,
-    pub area: (u32, u32),
-    pub content: u64,
-    pub pixels: [u32; 2],
-    pub scene: FrameScene,
-    pub light: std::sync::Arc<Lighting>,
-    pub settings: Settings,
-    pub maps: [Option<NodeOutput>; 8],
 }
 
 #[test]

@@ -517,25 +517,15 @@ fn cancel_edit_rolls_back_a_gesture_with_its_modified_flag() {
     assert!(!s.cancel_edit(), "nothing is left to cancel");
 }
 
+#[path = "session/retired_plane.rs"]
+mod retired_plane;
+
 #[test]
 fn seed_edit_releases_superseded_device_planes_but_keeps_both_previews() {
     use materialcraft_core::{MaterialChannel, OutputFormat};
     use materialcraft_eval::NodeOutput;
-    use materialcraft_nodes::atomic::{MaterialImage, MaterialPlane};
+    use materialcraft_nodes::atomic::MaterialImage;
     use std::sync::Arc;
-
-    struct Plane;
-    impl MaterialPlane for Plane {
-        fn as_any(&self) -> &dyn std::any::Any {
-            self
-        }
-        fn download(&self) -> Option<Image> {
-            panic!("retiring an old preview must not read it back")
-        }
-        fn bytes(&self) -> u64 {
-            4
-        }
-    }
 
     let mut session = crate::new_session();
     let graph = &mut session.pkg.graphs[0];
@@ -545,7 +535,7 @@ fn seed_edit_releases_superseded_device_planes_but_keeps_both_previews() {
     session.view2d.node = Some(pinned);
     session.material_preview.channels.insert(MaterialChannel::Height, crate::MaterialSource { graph: 0, node: material, port: "output".into() });
     let [old, image, channel] = [intermediate, pinned, material].map(|id| {
-        let device = Arc::new(MaterialImage::new([1; 2], Kind::Gray, OutputFormat::F32, Arc::new(Plane), || None));
+        let device = Arc::new(MaterialImage::new([1; 2], Kind::Gray, OutputFormat::F32, Arc::new(retired_plane::RetiredPlane), || None));
         let weak = Arc::downgrade(&device);
         session.cooked.nodes.get_mut(&id).unwrap().outputs = Arc::new(vec![NodeOutput::Device(device)]);
         weak

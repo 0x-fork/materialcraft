@@ -5,46 +5,9 @@ use materialcraft_engine::eval::NodeOutput;
 
 use super::picture_source::{PictureSource, picture};
 use super::shown_image::ShownImage;
+#[cfg(not(target_arch = "wasm32"))]
+use super::suspended_preview::SuspendedPreview;
 use crate::MaterialCraftApp;
-
-/// Only the retained thumbnail is readable without a new cook while rendering is suspended.
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) struct SuspendedPreview {
-    source: std::sync::Weak<materialcraft_engine::nodes::atomic::MaterialImage>,
-    pixels: Arc<std::sync::OnceLock<Option<materialcraft_engine::image::Image>>>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl SuspendedPreview {
-    fn request(app: &mut MaterialCraftApp, ctx: &egui::Context, image: Arc<materialcraft_engine::nodes::atomic::MaterialImage>) {
-        use materialcraft_engine::eval::NODE_FACE_SIDE;
-        use materialcraft_engine::image::Image;
-        let source = Arc::downgrade(&image);
-        if app.view2d.suspended_preview.as_ref().is_some_and(|held| held.source.ptr_eq(&source)) {
-            return;
-        }
-        let preview = Self { source, pixels: Arc::default() };
-        let pixels = preview.pixels.clone();
-        let (ctx, viewport) = (ctx.clone(), ctx.viewport_id());
-        let worker = std::thread::Builder::new().name("material-thumbnail-view".into()).spawn(move || {
-            let [w, h] = image.size.map(|side| side.min(NODE_FACE_SIDE));
-            pixels.get_or_init(|| {
-                let bytes = image.plane.thumbnail(NODE_FACE_SIDE)?;
-                if bytes.len() != (w * h * 4) as usize {
-                    return None;
-                }
-                Some(Image::generate(w, h, image.kind, |x, y| {
-                    let start = ((y * w + x) * 4) as usize;
-                    std::array::from_fn(|i| f32::from(bytes[start + i]) / 255.0)
-                }))
-            });
-            ctx.request_repaint_of(viewport);
-        });
-        if worker.is_ok() {
-            app.view2d.suspended_preview = Some(preview);
-        }
-    }
-}
 
 /// The image the 2D view shows this frame
 pub(super) struct Shown {
@@ -87,6 +50,7 @@ impl Shown {
                 }
                 return;
             }
+
             let (ctx, viewport) = (ctx.clone(), ctx.viewport_id());
             image.request_host(move || ctx.request_repaint_of(viewport));
         }
@@ -95,14 +59,16 @@ impl Shown {
     pub(super) fn current(app: &MaterialCraftApp) -> Option<Shown> {
         let (node, port) = app.session.view2d_target()?;
         let (result, source) = picture(app, node, port)?;
-        // A device image the window draws on its own device is shown without waiting for its host pixels
+
+        // Draw a resident image without waiting for a host copy
         let port = Self::image_port(&result.outputs, port);
         let (image, thumbnail) = match result.outputs.get(port)? {
             NodeOutput::Device(image) if app.view2d.device_shows(image) => (ShownImage::Device(Arc::clone(image)), false),
             #[cfg(not(target_arch = "wasm32"))]
             NodeOutput::Device(image) if app.cooker.suspended && image.ready_host().is_none() => {
                 let held = app.view2d.suspended_preview.as_ref().filter(|held| held.source.ptr_eq(&Arc::downgrade(image)))?;
-                // Even a same-size card has lost precision in the RGBA8 conversion.
+
+                // Even a same-size card has lost precision in the RGBA8 conversion
                 (ShownImage::Host(held.pixels.get()?.clone()?), true)
             }
             output => (ShownImage::Host(output.ready_image()?.clone()), false),
@@ -115,8 +81,12 @@ impl Shown {
             OutputFormat::Inherit | OutputFormat::U16 => Some(u32::from(u16::MAX)),
             OutputFormat::F16 | OutputFormat::F32 => None,
         };
-        // A full-precision image can replace a same-size card on the same port.
-        let key = result.key ^ u64::from(pixels[0]).rotate_left(16) ^ u64::from(pixels[1]) ^ (port as u64).wrapping_mul(0x9e37) ^ (u64::from(thumbnail) << 63);
+
+        // Distinguish a same-size card from the full-precision image that replaces it
+        const THUMBNAIL_BIT: u32 = u64::BITS - 1;
+        const PORT_HASH_MULTIPLIER: u64 = 0x9e37;
+        let dimensions = u64::from(pixels[0]).rotate_left(u16::BITS) ^ u64::from(pixels[1]);
+        let key = result.key ^ dimensions ^ (port as u64).wrapping_mul(PORT_HASH_MULTIPLIER) ^ (u64::from(thumbnail) << THUMBNAIL_BIT);
 
         let parent = app.session.graph().ok()?.parent_size_px();
         let (size, refining_to) = if thumbnail {
@@ -148,6 +118,9 @@ impl Shown {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod card;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,23 +129,13 @@ mod tests {
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn suspended_card_stays_provisional_at_native_size_and_tracks_parent() {
+        use super::card::Card;
         use materialcraft_engine::{
             core::SizeMode,
             image::{Image, Kind},
-            nodes::atomic::{MaterialImage, MaterialPlane},
+            nodes::atomic::MaterialImage,
         };
-        struct Card;
-        impl MaterialPlane for Card {
-            fn as_any(&self) -> &dyn std::any::Any {
-                self
-            }
-            fn download(&self) -> Option<Image> {
-                Some(Image::filled(64, 64, Kind::Color, [1.5; 4]))
-            }
-            fn bytes(&self) -> u64 {
-                64 * 64 * 4
-            }
-        }
+
         let mut graph = Graph::new("Preview");
         graph.size = [6; 2];
         graph.format = OutputFormat::F32;
