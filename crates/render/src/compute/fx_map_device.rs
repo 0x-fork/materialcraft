@@ -30,7 +30,7 @@ fn flags(kind: Kind, integer: bool, format: OutputFormat) -> u32 {
     kind.channels() as u32 | (u32::from(integer) << 3) | (format << 4)
 }
 
-// Keep each image with all its mip levels so filtering reads and writes a single binding
+// Prefer boundaries between images. A single bitmap can also split before its first mip.
 fn first_atlas_words(total: u32, offsets: &[u32], limit_bytes: u64, storage_slots: u32) -> Option<u32> {
     let fits = |words| u64::from(words) * 4 <= limit_bytes;
     if fits(total) {
@@ -205,7 +205,18 @@ impl BlurDevice {
             }
         }
         let atlas_words = u32::try_from(atlas_words.max(4)).ok()?;
-        let split = first_atlas_words(atlas_words, &base_offsets, limit, limits.max_storage_buffers_per_shader_stage)?;
+        let used: Vec<_> = descriptors.iter().enumerate().filter(|(_, description)| description[3] != 0).map(|(index, _)| index).collect();
+
+        // A second binding lets the first reduction read the original bitmap without duplicating it
+        let separate_mips = limits.max_storage_buffers_per_shader_stage >= 5 && matches!(levels.first(), Some((_, _, _, 0)));
+        if separate_mips
+            && used.len() == 1
+            && let Some((_, first_mip, _, _)) = levels.first()
+        {
+            // The plane and its mip chain can each fit even when their sum exceeds one storage binding.
+            base_offsets.push(first_mip[0]);
+        }
+        let mut split = first_atlas_words(atlas_words, &base_offsets, limit, limits.max_storage_buffers_per_shader_stage)?;
         let atlas_bytes = u64::from(atlas_words) * 4;
         let magnitude_bound = accumulation_bound(batch, &inputs, &descriptors);
         let checked = !batch.stamps.is_empty() && !magnitude_bound.is_finite();
@@ -237,8 +248,7 @@ impl BlurDevice {
         let metadata = populate("FX-Map stamps and tiles", bytemuck::cast_slice(&words), Usage::STORAGE | Usage::COPY_SRC);
 
         // A single already sampled float plane can be bound directly, including streamed accumulators
-        let used: Vec<_> = descriptors.iter().enumerate().filter(|(_, description)| description[3] != 0).map(|(index, _)| index).collect();
-        let direct = if levels.is_empty() && used.len() == 1 {
+        let direct = if (levels.is_empty() || separate_mips) && used.len() == 1 {
             match inputs[used[0]]? {
                 MaterialInput::Host(image) => Some((super::upload_plane(device, "FX-Map input", image)?, super::plane_bytes(image) as u64, 0)),
                 MaterialInput::Device(image) => {
@@ -257,6 +267,12 @@ impl BlurDevice {
         } else {
             None
         };
+        if direct.is_some()
+            && let Some((_, first_mip, _, _)) = levels.first()
+        {
+            split = first_mip[0];
+        }
+
         let allocate = |words: u32| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("FX-Map input levels"),
@@ -341,21 +357,27 @@ impl BlurDevice {
             }
         }
         for (mut source, mut destination, maximum, background) in levels {
-            let (atlas, start) = binding(source[0]);
-            source[0] -= start;
+            if cancelled() {
+                return None;
+            }
+
+            let (target, start) = binding(destination[0]);
+            let external = source[0] < start;
+            if !external {
+                source[0] -= start;
+            }
             destination[0] -= start;
             let tiling = if background != 0 { u32::from(batch.tiling[0]) | (u32::from(batch.tiling[1]) << 1) } else { 0 };
-            let params = [source, destination, [maximum, background, tiling, 0]];
+            let params = [source, destination, [maximum, background, tiling, u32::from(external)]];
             let settings = populate("FX-Map input filtering", bytemuck::bytes_of(&params), Usage::UNIFORM);
-            let buffers = [&settings, atlas, &self.normalized];
+
+            // In-place reductions cannot also bind their writable atlas for read-only access
+            let base = if external { &atlas } else { &self.normalized };
+            let buffers = [&settings, base, target, &self.normalized];
             let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("FX-Map input filtering"),
                 layout: &pipelines.reduce.get_bind_group_layout(0),
-                entries: &buffers
-                    .iter()
-                    .enumerate()
-                    .map(|(slot, buffer)| wgpu::BindGroupEntry { binding: [0, 2, 3][slot], resource: buffer.as_entire_binding() })
-                    .collect::<Vec<_>>(),
+                entries: &std::array::from_fn::<_, 4, _>(|slot| wgpu::BindGroupEntry { binding: slot as u32, resource: buffers[slot].as_entire_binding() }),
             });
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&pipelines.reduce);

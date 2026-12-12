@@ -1,4 +1,5 @@
 mod directional_warp;
+mod levels;
 mod linked_direction;
 mod transform;
 mod unreadable;
@@ -1525,6 +1526,30 @@ fn device_function_value_feeds_a_resident_pixel_function() {
     let image = image.download().unwrap();
     let expected = output_precision::apply(Image::filled(8, 4, Kind::Color, [level, level, level, 1.0]), OutputFormat::U16);
     assert_eq!(image, expected.with_integer_sampling(true));
+}
+
+#[test]
+fn cancelled_sibling_leaves_while_the_device_remains_occupied() {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let (signal, busy) = mpsc::channel();
+    let executor = NativeFilters { force: true, contention: Some(signal), ..Default::default() };
+    let token = AtomicBool::new(false);
+    let (done, completed) = mpsc::channel();
+    thread::scope(|scope| {
+        let occupied = executor.device.state.lock().unwrap();
+        let worker = scope.spawn(|| {
+            let pass = MaterialPass::Uniform { color: [0.25; 4] };
+            let result = executor.material_pass(&pass, &[], [64; 2], Kind::Gray, OutputFormat::U16, Some(&token));
+            done.send(result.is_none()).unwrap();
+        });
+
+        busy.recv_timeout(Duration::from_secs(5)).unwrap();
+        token.store(true, Ordering::Relaxed);
+        assert!(completed.recv_timeout(Duration::from_secs(5)).unwrap());
+        drop(occupied);
+        worker.join().unwrap();
+    });
 }
 
 #[test]

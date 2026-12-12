@@ -1,9 +1,12 @@
 use materialcraft_core::{PatternGraph, PatternNodeKind, Value};
 
-use super::{raster, shape, tile_runs::UNIT_WINDOW};
+use super::{
+    raster, shape,
+    tile_runs::{TileCopies, UNIT_WINDOW},
+};
 use crate::{
     CookContext,
-    function::{flush_subnormal, pixel_divide},
+    function::{flush_subnormal, pixel_sin_cos, uniform_sin_cos_turns},
 };
 
 /// Raster constants for a complete quadrant tree composited in traversal order.
@@ -15,19 +18,53 @@ pub struct ResidentQuadrants {
     pub pattern: u32,
     pub variation: f32,
     pub extra: f32,
+    pub ordered_copies: bool,
+    /// Inverse root-child or grandchild permutation, four byte-sized ranks per word.
+    pub shallow_order: [u32; 4],
     pub sample_limit: u64,
     pub copy_limit: u64,
-    /// Horizontal and vertical coordinate scales, depth opacity and padding, indexed by visit depth.
+    /// Bounds sine and cosine for computed geometry, depth opacity and turns, indexed by depth.
     pub levels: Vec<[f32; 4]>,
+    /// Pixel sine and cosine, then the bounds sine and cosine for literal geometry.
+    pub axes: [[f32; 4]; 11],
+}
+
+impl ResidentQuadrants {
+    /// Parent endpoints, run ordering and batch capacities shared with the host planner.
+    pub fn submission_plans() -> [[[u32; 4]; 37]; 2] {
+        TileCopies::submission_plans()
+    }
+}
+
+// Only the final two levels draw. Each depth-seven parent emits five additive stamps
+pub(super) fn ordered_copies(graph: &PatternGraph, depth: u32) -> bool {
+    if depth != 8 {
+        return false;
+    }
+
+    let mut next = graph.root;
+    for level in 0..=depth {
+        let Some(node) = graph.nodes.iter().find(|node| Some(node.id) == next) else { return false };
+        let literal = |name| node.parameters.get(name).map_or(Some(0), Value::as_i32);
+        if level < 7 {
+            if literal("patterntype") != Some(0) {
+                return false;
+            }
+        } else if !matches!(literal("patterntype"), Some(2..=16)) || literal("blendingmode") != Some(0) {
+            return false;
+        }
+        next = node.children.first().copied().flatten();
+    }
+    true
 }
 
 pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth: u32) -> Option<ResidentQuadrants> {
     const RESIDENT_SIDE: std::ops::RangeInclusive<u32> = 64..=4096;
-    const FIRST_DRAW_DEPTH: u32 = 7;
+    let first_draw_depth = if depth >= 8 { 7 } else { 3 };
     const MAX_TREE_DEPTH: u32 = 10;
 
     let size = [context.w, context.h];
-    if !(FIRST_DRAW_DEPTH..=MAX_TREE_DEPTH).contains(&depth)
+    if !(4..=MAX_TREE_DEPTH).contains(&depth)
         || size.iter().any(|side| !side.is_power_of_two() || !RESIDENT_SIDE.contains(side))
         || context.b("color_mode")
         || context.b("cull_outside")
@@ -45,10 +82,12 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
         return None;
     }
 
-    // One definition per level guarantees at least 4^7 emitted draws whenever any level draws
+    // Each drawing level has one shared definition across all its visits
     let mut id = graph.root?;
     let mut drawing = None;
-    let mut scales = [[0.0; 2]; 11];
+    let mut draws = 0u32;
+    let mut levels = [[0.0; 4]; 11];
+    let mut axes = [[0.0; 4]; 11];
     for level in 0..=depth {
         let node = graph.nodes.iter().find(|node| node.id == id)?;
         if node.kind != PatternNodeKind::Quadrant {
@@ -70,48 +109,79 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
             continue;
         }
 
+        draws |= 1 << level;
         let mode = literal("blendingmode")?;
         let scalar = |name| node.parameters.get(name).map_or(Some(0.0), Value::as_f32);
         let variation = scalar("patternsuppl")?;
-        let size = match node.parameters.get("patternsize") {
-            Some(Value::Float2(size)) => *size,
-            None => [1.0; 2],
+        // Bound subpixel gradients and keep wrapped copies in separate tiles
+        let widths = 0.25..=10.0;
+        match node.parameters.get("patternsize") {
+            Some(Value::Float2(size)) if size.iter().all(|side| widths.contains(side)) => {}
+            Some(Value::Function(_)) | None => {}
             _ => return None,
-        };
-        // Integral authored widths give exact binary radii at each subdivision.
-        // Each stamp covers less than one half-window, including wrapped copies.
+        }
+
+        let dynamic_rotation = matches!(node.parameters.get("patternrotation"), Some(Value::Function(_)));
+        let rotation = if dynamic_rotation { 0.0 } else { scalar("patternrotation")? };
+        let angle = rotation * std::f32::consts::TAU;
         let key = (pattern, mode, variation.to_bits());
-        if level < FIRST_DRAW_DEPTH
+        if level < first_draw_depth
             || !(2..=16).contains(&pattern)
-            || size.iter().any(|side| !(1.0..=10.0).contains(side) || side.fract() != 0.0)
-            || scalar("patternrotation")? != 0.0
+            || !angle.is_finite()
             || !variation.is_finite()
             || !(0..=2).contains(&mode)
             || *drawing.get_or_insert(key) != key
         {
             return None;
         }
-        let extent = 1.0 / (1u32 << level) as f32;
-        scales[level as usize] = size.map(|side| pixel_divide(2.0, side * extent));
+
+        if dynamic_rotation {
+            // The shader computes the frame per visit instead of loading a fixed angle
+            levels[level as usize][3] = f32::INFINITY;
+            continue;
+        }
+
+        // Footprint uses pixel phase for sampling but folds literal bounds at double precision
+        let (sine, cosine) = if rotation == 0.0 { (0.0, 1.0) } else { pixel_sin_cos(angle) };
+        let bounds = if rotation == 0.0 { (0.0, 1.0) } else { uniform_sin_cos_turns(rotation) };
+        let literal = if (rotation * 4.0).fract() == 0.0 {
+            bounds
+        } else {
+            let (s, c) = f64::from(angle).sin_cos();
+            (s as f32, c as f32)
+        };
+        axes[level as usize] = [sine, cosine, literal.0, literal.1];
+        levels[level as usize] = [bounds.0, bounds.1, 0.0, rotation];
     }
 
     // A four-way root rules out a fork and maximum blends never reorder.
     // For additive trees the first depth-nine visit rules out both mixed and underfilled runs at depth ten.
     let (pattern, mode, bits) = drawing?;
+    let ordered_copies = ordered_copies(graph, depth);
     let variation = f32::from_bits(bits);
     let extra = if pattern == 11 { shape::wave_cycles(variation) } else { shape::inverse_width(pattern, variation) };
     // A hard half-bell needs exact positive-u spans from the general rasterizer.
-    if mode == 0 && depth != MAX_TREE_DEPTH || !extra.is_finite() || pattern == 12 && extra == 0.0 {
+    if mode == 0 && (8..MAX_TREE_DEPTH).contains(&depth) && !ordered_copies || !extra.is_finite() || pattern == 12 && extra == 0.0 {
         return None;
     }
 
+    let mut shallow_order = [0; 4];
+    if depth == 6 {
+        // The root's four children are submitted in reverse order.
+        shallow_order[0] = u32::from_le_bytes([3, 2, 1, 0]);
+    } else if depth == 7 && mode == 0 && matches!(draws, 0b1000_0000 | 0b1100_0000) {
+        for (rank, child) in super::evaluation::SEVEN_LEVEL_RUN_ORDER.into_iter().enumerate() {
+            shallow_order[child / 4] |= (rank as u32) << (8 * (child % 4));
+        }
+    }
+
     let weights = raster::depth_opacities(context.f("roughness"), depth, opacity).ok()?;
-    let mut levels = Vec::with_capacity(weights.len());
-    for (weight, [x, y]) in weights.into_iter().zip(scales) {
+    let mut levels = levels[..weights.len()].to_vec();
+    for (weight, level) in weights.into_iter().zip(&mut levels) {
         if !weight.is_finite() {
             return None;
         }
-        levels.push([x, y, flush_subnormal(weight), 0.0]);
+        level[2] = flush_subnormal(weight);
     }
 
     let (sample_limit, copy_limit) = raster::limits(size[0], size[1]);
@@ -123,6 +193,9 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
         pattern: pattern as u32,
         variation,
         extra,
+        axes,
+        ordered_copies,
+        shallow_order,
         sample_limit,
         copy_limit,
         levels,

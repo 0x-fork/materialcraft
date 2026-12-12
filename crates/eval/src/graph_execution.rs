@@ -47,7 +47,7 @@ pub(crate) async fn cook_graph<'a>(
     let mut prepared = PreparedGraph::new(package, graph, options, &variables);
     let mut device_graph = None;
     if let Some(roots) = &options.only
-        && let Some(properties) = crate::switch_plan::properties(package, graph_index, options, calls).await
+        && let Some(properties) = crate::switch_plan::properties(package, graph_index, &prepared, options, calls).await
     {
         crate::switch_plan::apply(&mut prepared, &properties);
         if !prepared.inactive.is_empty() {

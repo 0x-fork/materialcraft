@@ -82,6 +82,7 @@ pub fn levels_fn(v: f32, in_low: f32, in_mid: f32, in_high: f32, out_low: f32, o
     ChannelRange::new(in_low, in_mid, in_high, out_low, out_high).map(v, true)
 }
 
+#[derive(Clone)]
 struct ChannelRange {
     in_low: f32,
     scale: f32,

@@ -1,3 +1,5 @@
+mod levels_tables;
+
 use super::blur_device::{BlurDevice, WORKGROUP_SIDE};
 use super::buffer_plane::BufferPlane;
 use super::distance_device::DistanceDevice;
@@ -34,6 +36,7 @@ pub(super) struct MaterialDevice {
     pipeline: wgpu::ComputePipeline,
     empty: wgpu::Buffer,
     uploads: Vec<(ImageBacking, wgpu::Buffer)>,
+    levels: levels_tables::LevelsTables,
     reciprocal: wgpu::Buffer,
 }
 
@@ -133,7 +136,7 @@ impl MaterialDevice {
         while bytes > limit {
             bytes -= self.uploads.remove(0).1.size();
         }
-        limit - bytes
+        self.levels.trim(limit - bytes)
     }
 
     fn new(device: &wgpu::Device) -> Self {
@@ -175,6 +178,7 @@ impl MaterialDevice {
             pipeline,
             empty: buffer(device, "Unused material input", 16, Usage::STORAGE),
             uploads: Vec::new(),
+            levels: Default::default(),
             reciprocal,
         }
     }
@@ -412,12 +416,7 @@ impl BlurDevice {
                 ([13, u32::from(*vertical), u32::from(*tile), 0], [position.to_bits(), 0, 0, 0], load(1, input(1)?)?, (0, empty.clone()))
             }
             MaterialPass::Levels { curve } => {
-                let table = curve.table();
-                let b = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Material levels table"),
-                    contents: bytemuck::cast_slice(&table),
-                    usage: Usage::STORAGE,
-                });
+                let b = material.levels.bind(device, curve, &mut uploaded, &mut reused)?;
                 ([3, 0, 0, 0], [0; 4], (GRAY_FLOAT, b), (0, empty.clone()))
             }
             MaterialPass::Grayscale { weights, flatten, matte } => {

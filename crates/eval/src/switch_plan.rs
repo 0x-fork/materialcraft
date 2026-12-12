@@ -11,6 +11,20 @@ fn switch(node: &Node) -> bool {
             || node.functions.contains_key("mode"))
 }
 
+// These filters store every sample at their declared precision. A raw caller image can contain NaNs
+fn stores_samples(node: &Node) -> bool {
+    match node.def.as_str() {
+        "uniform" | "blend" | "directional_warp" | "warp" | "blur" | "levels" | "grayscale_conversion" => true,
+        "directional_blur" => {
+            // A one-texel blur can skip angle validation when its projected radius vanishes
+            !node.bindings.contains_key("angle")
+                && !node.functions.contains_key("angle")
+                && node.params.get("angle").and_then(Value::as_f32).is_none_or(|angle| (angle * std::f32::consts::TAU).is_finite())
+        }
+        _ => false,
+    }
+}
+
 // These image operations choose their output properties and scalar parameters before reading pixels
 // Inspect reachable instance definitions as well, including local references in an external package
 pub(crate) struct PropertyCache {
@@ -29,10 +43,12 @@ impl Default for PropertyCache {
         }
     }
 }
-fn image_only(registry: &Package, package: &Package, graph: &Graph, known: &Mutex<HashSet<usize>>) -> bool {
+
+fn image_only(registry: &Package, package: &Package, root: &Graph, prepared: &PreparedGraph<'_>, known: &Mutex<HashSet<usize>>) -> bool {
     let mut known = known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut seen = HashSet::new();
-    let mut pending = vec![(package, graph)];
+    let mut pending = vec![(package, root)];
+    let partial = prepared.order.len() != root.nodes.len();
     while let Some((source, graph)) = pending.pop() {
         let id = std::ptr::from_ref(graph) as usize;
         if known.contains(&id) || !seen.insert(id) {
@@ -41,30 +57,50 @@ fn image_only(registry: &Package, package: &Package, graph: &Graph, known: &Mute
         if !graph.input_images.is_empty() {
             return false;
         }
-        for node in &graph.nodes {
+        let supported = |node: &Node| {
             if node.disabled || !node.input_values.is_empty() {
                 return false;
             }
             match node.def.as_str() {
-                "input_grayscale" | "input_color" | "uniform" | "blend" | "directional_warp" | "output" => {}
+                "input_grayscale" | "input_color" | "output" => true,
                 "graph_instance" => {
                     let Some((child, _, graph)) = crate::graph_instance::resolve(registry, source, node) else { return false };
                     pending.push((child, graph));
+                    true
                 }
-                _ => return false,
+                _ => stores_samples(node),
             }
+        };
+        if partial && std::ptr::eq(graph, root) {
+            // A disconnected operation must neither veto the probe nor earn a whole-graph cache entry
+            if !prepared.order.iter().filter_map(|&id| prepared.index.node(id)).all(supported) {
+                return false;
+            }
+        } else if !graph.nodes.iter().all(supported) {
+            return false;
         }
+    }
+    if partial {
+        seen.remove(&(std::ptr::from_ref(root) as usize));
     }
     known.extend(seen);
     true
 }
 
-pub(crate) async fn properties(package: &Package, graph_index: usize, options: &Options<'_>, calls: &crate::graph_calls::GraphCalls<'_>) -> Option<Cooked> {
+pub(crate) async fn properties(
+    package: &Package,
+    graph_index: usize,
+    prepared: &PreparedGraph<'_>,
+    options: &Options<'_>,
+    calls: &crate::graph_calls::GraphCalls<'_>,
+) -> Option<Cooked> {
     let graph = package.graphs.get(graph_index)?;
-    if options.only.is_none()
+    // Editor thumbnails verify the original full-graph key, including both Switch inputs
+    if options.replay
+        || options.only.is_none()
         || options.max_size == Some(1)
-        || !graph.nodes.iter().any(switch)
-        || !image_only(options.registry.unwrap_or(package), package, graph, &calls.properties.image_only)
+        || !prepared.order.iter().filter_map(|&id| prepared.index.node(id)).any(switch)
+        || !image_only(options.registry.unwrap_or(package), package, graph, prepared, &calls.properties.image_only)
     {
         return None;
     }
@@ -110,8 +146,7 @@ fn normalized(format: OutputFormat) -> bool {
 
 fn stored_gray(prepared: &PreparedGraph<'_>, edge: &Connection, properties: &Cooked) -> Option<crate::ResolvedBaseParameters> {
     let node = prepared.index.node(edge.from)?;
-    // These producers store every sample at their declared precision. A raw caller image can contain NaNs
-    if !matches!(node.def.as_str(), "blend" | "directional_warp" | "uniform") || prepared.ports(node.id).1.first()?.id != edge.from_port {
+    if !stores_samples(node) || prepared.ports(node.id).1.first()?.id != edge.from_port {
         return None;
     }
     let result = properties.nodes.get(&node.id)?;

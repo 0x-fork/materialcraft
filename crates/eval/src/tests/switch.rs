@@ -10,7 +10,7 @@ fn a_switch_requests_just_its_selected_pixels_and_keeps_the_other_inputs_propert
     for (id, size, value) in [(fg, [3, 2], 0.25), (bg, [4, 3], 0.75)] {
         let node = graph.node_mut(id).unwrap();
         node.params.insert("color_mode".into(), Value::Bool(false));
-        node.params.insert("color".into(), Value::Float4([value; 4]));
+        node.params.insert("color".into(), Value::Color([value; 4]));
         node.base.size_mode = SizeMode::Absolute;
         node.base.size = size;
         node.base.format = if id == fg { OutputFormat::U16 } else { OutputFormat::U8 };
@@ -55,6 +55,96 @@ fn a_switch_requests_just_its_selected_pixels_and_keeps_the_other_inputs_propert
     package.graphs[0].disconnect(switch, "mask");
     package.graphs[0].node_mut(bg).unwrap().functions.insert("color".into(), FunctionGraph::constant(Value::Bool(true)));
     assert!(cook(&package, 0, &options, &cache).nodes[&bg].error.is_some());
+}
+
+#[test]
+fn quality_switch_skips_only_unrequested_blur_passes_and_reactivates_edited_inputs() {
+    let mut graph = Graph::new("Quality");
+    graph.size = [6; 2];
+    graph.format = OutputFormat::U16;
+    let input = graph.add_node("input_grayscale", [0.0; 2]);
+    graph.node_mut(input).unwrap().params.insert("identifier".into(), Value::Text("source".into()));
+    let shared = graph.add_node("directional_blur", [0.0; 2]);
+    let extra = graph.add_node("directional_blur", [0.0; 2]);
+    graph.node_mut(extra).unwrap().params.insert("angle".into(), Value::Float(0.25));
+    let combined = graph.add_node("blend", [0.0; 2]);
+    graph.node_mut(combined).unwrap().params.insert("opacity".into(), Value::Float(0.5));
+    let switch = graph.add_node("blend", [0.0; 2]);
+    let blend = graph.node_mut(switch).unwrap();
+    blend.params.insert("mode".into(), Value::Enum(7));
+    blend.functions.insert("opacity".into(), FunctionGraph::input("Quality", ValueType::Float));
+    let output = graph.add_node("output", [0.0; 2]);
+    graph.connect(input, "output", shared, "input").unwrap();
+    graph.connect(input, "output", extra, "input").unwrap();
+    graph.connect(extra, "output", combined, "background").unwrap();
+    graph.connect(shared, "output", combined, "foreground").unwrap();
+    graph.connect(combined, "output", switch, "foreground").unwrap();
+    graph.connect(shared, "output", switch, "background").unwrap();
+    graph.connect(switch, "output", output, "input").unwrap();
+    let mut package = Package::new("Filters");
+    package.graphs.push(graph);
+    let cache = Mutex::new(Cache::default());
+    let mut options = Options::new(&no_res);
+    options.inputs.insert("source".into(), Image::gray(64, 64, |_, y| if y == 0 { 1.0 } else { 0.0 }));
+    options.only = Some(vec![output]);
+    options.overrides.insert("Quality".into(), Value::Float(0.0));
+
+    let low = cook(&package, 0, &options, &cache);
+    assert!(low.nodes.contains_key(&shared));
+    assert!(!low.nodes.contains_key(&extra) && !low.nodes.contains_key(&combined));
+    assert_eq!(low.image(output, 0).unwrap(), low.image(shared, 0).unwrap());
+
+    // A disconnected value node cannot change the image dependencies
+    package.graphs[0].add_node("input_value", [0.0; 2]);
+    package.graphs[0].node_mut(extra).unwrap().params.insert("intensity".into(), Value::Float(24.0));
+    let edited = cook(&package, 0, &options, &cache);
+    assert!(edited.nodes[&switch].cached && !edited.nodes.contains_key(&extra));
+
+    for (quality, preview) in [(0.0, true), (1.0, false), (0.5, false)] {
+        options.overrides.insert("Quality".into(), Value::Float(quality));
+        options.only = None;
+        let eager = cook(&package, 0, &options, &Mutex::new(Cache::new(0)));
+        options.only = Some(if preview { vec![output, extra] } else { vec![output] });
+        let selected = cook(&package, 0, &options, &cache);
+
+        assert_eq!(selected.image(output, 0).unwrap(), eager.image(output, 0).unwrap());
+        assert_eq!(selected.image(extra, 0).unwrap(), eager.image(extra, 0).unwrap());
+        assert_eq!(selected.nodes.contains_key(&combined), quality > 0.0);
+        assert_eq!(selected.image(output, 0) != low.image(output, 0), quality > 0.0);
+    }
+
+    // The full-size kernel checks the angle even when the small probe has zero radius
+    options.overrides.insert("Quality".into(), Value::Float(0.0));
+    package.graphs[0].node_mut(extra).unwrap().params.insert("angle".into(), Value::Float(f32::MAX));
+    let invalid = cook(&package, 0, &options, &cache);
+    assert!(invalid.nodes[&extra].error.is_some());
+}
+
+#[test]
+fn preview_replay_keeps_the_full_graph_switch_key() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [4; 2];
+    let switch = graph.add_node("blend", [0.0; 2]);
+    graph.node_mut(switch).unwrap().params.insert("mode".into(), Value::Enum(7));
+    for (port, level) in [("background", 0.25), ("foreground", 0.75)] {
+        let source = graph.add_node("uniform", [0.0; 2]);
+        let node = graph.node_mut(source).unwrap();
+        node.params.insert("color_mode".into(), Value::Bool(false));
+        node.params.insert("color".into(), Value::Color([level; 4]));
+        graph.connect(source, "output", switch, port).unwrap();
+    }
+
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let cache = Mutex::new(Cache::new(0));
+    let mut options = Options::new(&no_res);
+    let full = cook(&package, 0, &options, &cache);
+    options.only = Some(vec![switch]);
+    options.replay = true;
+    let replay = cook(&package, 0, &options, &cache);
+
+    assert_eq!(replay.nodes[&switch].key, full.nodes[&switch].key);
+    assert_eq!(replay.image(switch, 0).unwrap(), full.image(switch, 0).unwrap());
 }
 
 #[test]
@@ -156,7 +246,8 @@ fn switch_property_probes_share_instance_digests_with_the_pixel_cook() {
     package.graphs.extend([parent, leaf]);
     let options = Options { only: Some(vec![blend]), ..Options::new(&no_res) };
     let calls = crate::graph_calls::GraphCalls::for_graph(&package.graphs[0], &[], Default::default(), Default::default());
-    assert!(pollster::block_on(crate::switch_plan::properties(&package, 0, &options, &calls)).is_some());
+    let prepared = crate::prepared_graph::PreparedGraph::new(&package, &package.graphs[0], &options, &Default::default());
+    assert!(pollster::block_on(crate::switch_plan::properties(&package, 0, &prepared, &options, &calls)).is_some());
     let hashed = calls.digests.lock().unwrap().bodies_hashed;
     assert!(hashed > 0);
     let cache = Mutex::new(Cache::default());

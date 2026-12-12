@@ -62,10 +62,11 @@ fn overlapping_quadrants(depth: usize) -> PatternGraph {
     let y = offset.add("rand", &[range], None);
     offset.output = Some(offset.add("vector2", &[x, y], None));
 
-    for node in &mut pattern.nodes[..7] {
+    let first = depth.min(7);
+    for node in &mut pattern.nodes[..first] {
         node.parameters.insert("patterntype".into(), Value::Int(0));
     }
-    for node in &mut pattern.nodes[7..] {
+    for node in &mut pattern.nodes[first..] {
         node.parameters = BTreeMap::from([
             ("patterntype".into(), Value::Int(11)),
             ("patternsize".into(), Value::Float2([3.0, 10.0])),
@@ -90,6 +91,52 @@ fn resident_quadrants_match_host_planned_raster_bit_for_bit() {
     params.insert("patterntype".into(), Value::Int(6));
     params.insert("patternsize".into(), Value::Float2([1.0, 5.0]));
     check(&gpu, pattern, OutputFormat::U16, [512, 128]);
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_fractional_quadrants_preserve_wrapped_additive_order() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    let mut size = FunctionGraph::default();
+    let minimum = size.add_constant(Value::Float(0.4));
+    let range = size.add_constant(Value::Float(1.6));
+    let x = size.add("rand", &[range], None);
+    let y = size.add("rand", &[range], None);
+    let width = size.add("add", &[minimum, x], None);
+    let height = size.add("add", &[minimum, y], None);
+    size.output = Some(size.add("vector2", &[width, height], None));
+
+    for (shape, rotation) in [(3, 0.0), (8, 0.25), (13, 0.25)] {
+        let mut pattern = overlapping_quadrants(8);
+        for node in &mut pattern.nodes[7..] {
+            node.parameters.insert("patterntype".into(), Value::Int(shape));
+            node.parameters.insert("patternrotation".into(), Value::Float(rotation));
+            node.parameters.insert("patternsize".into(), Value::Function(Box::new(size.clone())));
+            let Some(Value::Function(opacity)) = node.parameters.get_mut("opacity") else { panic!("expected animated opacity") };
+            let base = opacity.add_constant(Value::Float(1.0));
+            opacity.output = Some(opacity.add("add", &[base, opacity.output.unwrap()], None));
+        }
+        check(&gpu, pattern, OutputFormat::F32, [1024, 512]);
+    }
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_shallow_quadrants_keep_child_order_with_rotating_stamps() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    let mut turns = FunctionGraph::default();
+    let unit = turns.add_constant(Value::Float(1.0));
+    turns.output = Some(turns.add("rand", &[unit], None));
+    for (depth, rotation) in [(5, Value::Float(0.0)), (6, Value::Float(0.127)), (7, Value::Function(Box::new(turns)))] {
+        let mut pattern = overlapping_quadrants(depth);
+        let params = &mut pattern.nodes[depth].parameters;
+        params.insert("patterntype".into(), Value::Int(8));
+        params.insert("patternsize".into(), Value::Float2([5.0, 1.0]));
+        params.insert("patternrotation".into(), rotation);
+        check(&gpu, pattern, OutputFormat::F32, [128, 128]);
+    }
 }
 
 fn check(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w, h]: [u32; 2]) {

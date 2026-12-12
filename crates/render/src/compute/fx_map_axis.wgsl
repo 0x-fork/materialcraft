@@ -4,7 +4,12 @@ struct Projection {
     first: vec2u,
     origin_value: vec2f,
     gradient: vec2f,
+    cross_gradient: vec2f,
 }
+
+const ROTATED_PLANE = 0x80000000u;
+const SWAPPED_AXES = 0x40000000u;
+const FIRST_PIXEL = 0xffffu;
 
 fn axis_mantissa(value: f32) -> u32 {
     return (bitcast<u32>(value) & 0x7fffffu) | 0x800000u;
@@ -88,10 +93,9 @@ fn gradient_error(row: i32) -> i32 {
     return select(error, -error, row < 0);
 }
 
-fn axis_gradient(basis: f32, span: f32) -> f32 {
+fn gradient_product(basis: f32, span: f32) -> vec2u {
     let a = axis_mantissa(span);
     let b = i32(axis_mantissa(basis));
-    if a == 0x800000u || b == 0x800000 { return basis * span; }
 
     var error = gradient_error(i32(a & 1u) * b);
     var carry = 0;
@@ -103,19 +107,20 @@ fn axis_gradient(basis: f32, span: f32) -> f32 {
         error += gradient_error(select(row, -row, digit < 0));
         carry = pair >> 1u;
     }
-    let product = axis_add(axis_product(a, u32(b)), vec2u(u32(error + (1 << 20u)), 0u));
+    return axis_add(axis_product(a, u32(b)), vec2u(u32(error + (1 << 20u)), 0u));
+}
+
+fn axis_gradient(basis: f32, span: f32) -> f32 {
+    if axis_mantissa(span) == 0x800000u || axis_mantissa(basis) == 0x800000u { return basis * span; }
+    let product = gradient_product(basis, span);
     let top = (product.y << 9u) | (product.x >> 23u);
     return axis_float(top, axis_exponent(basis) + axis_exponent(span) - 254 - 23);
 }
 
-fn axis_origin(vertex: f32, offset: i32, gradient: f32) -> f32 {
-    if offset == 0 { return vertex; }
+fn offset_term(offset: i32, gradient: f32, scale: i32) -> i32 {
+    if offset == 0 || gradient == 0.0 { return 0; }
     let magnitude = u32(abs(offset));
     let leading = 31 - i32(countLeadingZeros(magnitude));
-    let scale = max(axis_exponent(vertex), axis_exponent(gradient) + leading);
-    let power = scale - 127 - 28;
-    let unit_inverse = bitcast<f32>(u32(127 - power) << 23u);
-    let fixed_vertex = i32(vertex * unit_inverse);
 
     // Discard low columns of each offset row before adding the rows
     let slope = axis_mantissa(gradient);
@@ -130,14 +135,23 @@ fn axis_origin(vertex: f32, offset: i32, gradient: f32) -> f32 {
     let product = axis_add(axis_product(magnitude, slope), axis_negate(vec2u(discarded, 0u)));
     let shift = scale - axis_exponent(gradient) - 5;
     var aligned = product.x << u32(max(0, -shift));
-    if shift > 0 { aligned = (product.x >> u32(shift)) | (product.y << (32u - u32(shift))); }
-    let sum = fixed_vertex + select(i32(aligned), -i32(aligned), offset < 0);
+    if shift >= 32 { aligned = product.y >> u32(min(shift - 32, 31)); }
+    else if shift > 0 { aligned = (product.x >> u32(shift)) | (product.y << (32u - u32(shift))); }
+    return select(i32(aligned), -i32(aligned), (offset < 0) != (gradient < 0.0));
+}
+
+fn axis_origin(vertex: f32, offset: i32, gradient: f32) -> f32 {
+    if offset == 0 { return vertex; }
+    let leading = 31 - i32(countLeadingZeros(u32(abs(offset))));
+    let scale = max(axis_exponent(vertex), axis_exponent(gradient) + leading);
+    let power = scale - 127 - 28;
+    let unit_inverse = bitcast<f32>(u32(127 - power) << 23u);
+    let sum = i32(vertex * unit_inverse) + offset_term(offset, gradient, scale);
     let value = axis_float(u32(abs(sum)), power);
     return select(value, -value, sum < 0);
 }
 
-fn project_stamp(center: vec2f, size: vec2f, dims: vec2u, scale: vec2f) -> Projection {
-    let radius = size * 0.5;
+fn project_stamp(center: vec2f, radius: vec2f, dims: vec2u, scale: vec2f, axes: vec2f) -> Projection {
     let pixels = vec2f(dims);
     let projected_low = (center - radius) * pixels - 0.5;
     let projected_high = (center + 3.0 * radius) * pixels - 0.5;
@@ -153,16 +167,28 @@ fn project_stamp(center: vec2f, size: vec2f, dims: vec2u, scale: vec2f) -> Proje
 
     let padded = (far - near) * 0.5;
     let reciprocal = area_reciprocal(padded.x * padded.y);
-    let low = (((near + 0.5 - projected_low) - 1.0) / pixels - radius) * scale;
-    let high = ((far - 0.5 - projected_high) / pixels + 3.0 * radius) * scale;
-    let vertex = select(low, high, use_far);
-    var projection: Projection;
-    projection.first = first;
+    let low = ((near + 0.5 - projected_low) - 1.0) / pixels - radius;
+    let high = (far - 0.5 - projected_high) / pixels + 3.0 * radius;
+    var basis: vec2f;
     for (var i = 0u; i < 2u; i++) {
         let product = axis_product(u32(far[1u - i] - near[1u - i]), axis_mantissa(reciprocal));
         // The integer triangle extent is twice the padded extent
-        let basis = axis_wide_float(product, axis_exponent(reciprocal) - 127 - 24);
-        let gradient = axis_gradient(basis, axis_span(high[i], low[i]));
+        basis[i] = axis_wide_float(product, axis_exponent(reciprocal) - 127 - 24);
+    }
+
+    let swapped = axes.y == 0.0 && abs(axes.x) == 1.0;
+    if !swapped && !(axes.x == 0.0 && abs(axes.y) == 1.0) {
+        let anchor = u32(use_far.x) + 2u * u32(use_far.y);
+        return oblique_projection(first, offset, anchor, padded.x == padded.y, low, high, basis, scale, axes);
+    }
+    let factors = select(scale, scale.yx, swapped);
+    let vertex = select(low, high, use_far) * factors;
+    var projection: Projection;
+    projection.first = first;
+    if swapped { projection.first.x |= SWAPPED_AXES; }
+    projection.cross_gradient = select(vec2f(axes.y), vec2f(-axes.x, axes.x), swapped);
+    for (var i = 0u; i < 2u; i++) {
+        let gradient = axis_gradient(basis[i], axis_span(high[i] * factors[i], low[i] * factors[i]));
         projection.gradient[i] = gradient;
         projection.origin_value[i] = axis_origin(vertex[i], offset[i], gradient);
     }
@@ -170,7 +196,7 @@ fn project_stamp(center: vec2f, size: vec2f, dims: vec2u, scale: vec2f) -> Proje
 }
 
 // Evaluate only pixels at or beyond first, so the half-step count is positive
-fn axis_sample(base: f32, gradient: f32, distance: u32) -> f32 {
+fn axis_sample(base: f32, gradient: f32, distance: u32, reverse: bool) -> f32 {
     // Keep 26 extra columns for cancellation near a clipped edge
     let product = axis_product(2u * distance + 1u, axis_mantissa(gradient));
     let delta = vec2u(product.x << 25u, (product.y << 25u) | (product.x >> 7u));
@@ -182,6 +208,8 @@ fn axis_sample(base: f32, gradient: f32, distance: u32) -> f32 {
     }
     if base < 0.0 { fixed_base = axis_negate(fixed_base); }
     var value = axis_add(fixed_base, delta);
+    // A quarter turn negates the horizontal coordinate before the sign-dependent bias
+    if reverse { value = axis_negate(value); }
     // Axis::sample biases negative values by one sixty-fourth of a gradient ulp
     if i32(value.y) < 0 { value = axis_add(value, vec2u(1u << 20u, 0u)); }
     let negative = i32(value.y) < 0;
@@ -192,9 +220,16 @@ fn axis_sample(base: f32, gradient: f32, distance: u32) -> f32 {
 }
 
 fn stamp_uv(proj: Projection, pixel: vec2u) -> vec2f {
-    let distance = pixel - (proj.first & vec2u(0xfffffffcu));
-    return vec2f(
-        axis_sample(proj.origin_value.x, proj.gradient.x, distance.x),
-        axis_sample(proj.origin_value.y, proj.gradient.y, distance.y),
+    let distance = pixel - (proj.first & vec2u(FIRST_PIXEL & 0xfffffffcu));
+    if (proj.first.x & ROTATED_PLANE) != 0u {
+        return vec2f(
+            oblique_sample(proj.origin_value.x, vec2f(proj.gradient.x, proj.cross_gradient.x), distance),
+            oblique_sample(proj.origin_value.y, vec2f(proj.cross_gradient.y, proj.gradient.y), distance),
+        );
+    }
+    let uv = vec2f(
+        axis_sample(proj.origin_value.x, proj.gradient.x, distance.x, proj.cross_gradient.x < 0.0),
+        axis_sample(proj.origin_value.y, proj.gradient.y, distance.y, proj.cross_gradient.y < 0.0),
     );
+    return select(uv, uv.yx, (proj.first.x & SWAPPED_AXES) != 0u);
 }

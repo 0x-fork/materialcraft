@@ -483,6 +483,55 @@ FX-Map traversal templates address nodes by their one-based storage slots.
 Renumbering editor IDs consistently preserves the template. Changing which
 child uses a slot must invalidate it because position affects the random seed.
 
+## 12 December 2026 · Keeping FX-Map ordering and filter inputs on the device
+
+The 2K editor replay uses a 256 → 2048 size change followed by seeds 17, 18
+and 19, with an independent process for each graph. The three direct comparisons
+use the previous Quadrants executable (`a3284bb89180`) and the updated executable
+(`d426ff6786e4`). Both are GPU builds. Times are median `cookMs` over the seeds.
+Readbacks cover instrumented graph operations. The two executable identifiers are
+SHA-256 prefixes.
+
+| Material | Previous (ms) | Updated (ms) | Previous readback (MiB) | Updated readback (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Cardboard 001 | 1,628.5 | 1,130.7 | 57.06 | 41.06 |
+| Concrete 002 | 1,130.3 | 858.9 | 56.70 | 51.37 |
+| Road | 460.5 | 57.2 | 11.25 | 0.58 |
+
+The channel means agreed on all four steps for these three graphs. The changes
+below were measured together, so the timings cannot isolate
+one optimization.
+
+- Road uses depth-eight additive quadrant trees. The GPU counts periodic copies,
+  computes the physical batch boundaries from the shared submission layouts, and
+  orders each tile before adding contributions. Only a completion and budget
+  record is read back on the resident path. A single-dispatch tree uses its
+  workgroup ID directly. An earlier intermediate build using a shared cursor
+  produced invalid visit records when different trees ran on the same device.
+  Preserve the sequential multi-shape test and the bitwise host-planned comparison.
+- Cardboard 001 and Concrete 002 each dropped from 24 to 12 directional blur
+  operations at seed 17. A switch can omit an unselected normalized gray branch
+  when the property probe can validate it. Preserve explicitly requested outputs,
+  replay keys and the complete route when selection or image properties are uncertain.
+- Reuse Levels tables by exact resolved curve parameters, including channel layout
+  and signed zeros. Trim them with the device storage budget. Upload counters now
+  include previously unreported table uploads. A waiting sibling can resume when
+  the device is released, with a timed wait for cancellation.
+
+Across all 36 materials, the median of the per-material 2K seed-change medians
+fell from 700.8 ms on the earlier GPU sweep (`b66d5e49`) to 307.2 ms on the
+measured build (SHA-256 prefix `d426ff6786e4`). This comparison spans multiple
+optimizations. Each material ran once with three seed changes. Background
+compilation overlapped some measurements. All 144 steps including resolution
+changes reported zero CPU image operations and no node errors. The recorded
+channel means matched the earlier sweep, which leaves pixel parity unverified.
+
+Subsequent work on shallow trees, oblique projection and direct bitmap mip inputs
+is outside this timing comparison. The resident route still has eligibility and
+resource checks. General bitmap stamps can require host planning even when their
+input, mip generation and rasterization stay on the GPU. Use transfer counters and
+pixel comparisons alongside the CPU image-operation count.
+
 ## Open regressions and coverage
 
 The opt-in test `worker_publishes_matching_mixed_previews_after_edit_and_undo` failed

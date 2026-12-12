@@ -13,6 +13,11 @@ struct Settings {
     samples_allowed: u32,
     copies_allowed: u32,
     levels: array<vec4f, 11>,
+    runs: u32,
+    padding: u32,
+    _padding: vec2u,
+    axes: array<vec4f, 11>,
+    shallow_order: vec4u,
 }
 struct Status {
     failed: atomic<u32>,
@@ -55,6 +60,7 @@ struct Records {
 @group(0) @binding(4) var<storage, read_write> links: array<vec2u>;
 @group(0) @binding(5) var<storage, read_write> pixels: array<f32>;
 @group(0) @binding(7) var<storage, read> unorm16: array<f32>;
+@group(0) @binding(8) var<uniform> reciprocals: array<vec4i, 128>;
 
 fn flush(value: f32) -> f32 {
     let bits = bitcast<u32>(value);
@@ -65,7 +71,7 @@ fn flush(value: f32) -> f32 {
 // the raster workgroup rebuilds the traversal order from record IDs.
 fn enqueue(tile: u32, index: u32) {
     let slot = atomicAdd(&state.allocated, 1u);
-    if slot >= arrayLength(&links) {
+    if slot >= arrayLength(&links) - select(0u, records.count, settings.runs != 0u) {
         atomicStore(&state.failed, 1u);
         return;
     }
@@ -85,17 +91,22 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     if index >= records.count || atomicLoad(&state.failed) != 0u { return; }
     let draw = records.entries[index];
     if draw.shape == 0u { return; }
+    let size = draw.size;
+    let stream_index = shallow_rank(index);
+    let extent = bitcast<f32>((127u - min(draw.depth, 10u)) << 23u);
+    let frame = draw_frame(draw);
+    let radius = draw_radius(draw, frame);
     if draw.depth > 10u || draw.shape != settings.pattern || draw.flags.x != settings.mode
-        || draw.rotation != 0.0 || draw.variation != settings.variation || !all(abs(draw.center) <= vec2f(4096.0)) {
+        || draw.variation != settings.variation || !all(radius < vec2f(0.25))
+        || !all(size >= vec2f(0.25 * extent)) || !all(size <= vec2f(10.0 * extent)) || !all(abs(draw.center) <= vec2f(4096.0)) {
         atomicStore(&state.failed, 1u);
         return;
     }
     // A non-finite center invalidates even a transparent draw.
     if draw.alpha != draw.alpha || flush(draw.alpha) == 0.0 { return; }
-    let radius = draw.size * 0.5;
     let dims = settings.dimensions;
     let tint = flush(flush(draw.red) * flush(flush(draw.alpha) * settings.levels[draw.depth].z));
-    let scale = settings.levels[draw.depth].xy;
+    let scale = resident_scale(size);
     if (bitcast<u32>(tint) & 0x7f800000u) == 0x7f800000u {
         atomicStore(&state.failed, 1u);
         return;
@@ -104,10 +115,9 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     // period. This preserves the rounding of copies on the opposite edge.
     let enabled = (vec2u(settings.tiling) & vec2u(1u, 2u)) != vec2u(0u);
     let anchor = floor(draw.center);
-    let next = draw.center < anchor + radius;
-    let wraps = enabled & (next | (draw.center > (anchor + 1.0) - radius));
+    let next = draw.center - anchor < radius;
     let outer = draw.center + select(vec2f(0.0), vec2f(next) - anchor, enabled);
-    let count = vec2u(1u) + vec2u(wraps);
+    let count = copy_count(draw, radius);
     let extra = count.x * count.y - 1u;
     if extra != 0u && (extra > settings.copies_allowed || atomicAdd(&state.copies, extra) > settings.copies_allowed - extra) {
         atomicStore(&state.failed, 1u);
@@ -122,27 +132,39 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
             var upper = vec2u(clamp(ceil((center + radius) * vec2f(dims)),vec2f(0.0),vec2f(dims)));
             if any(lower >= upper) { continue; }
             let extent = upper - lower;
-            let projection = project_stamp(center, draw.size, dims, scale);
-            lower = min(upper, max(lower, projection.first));
-            for (var axis = 0u; axis < 2u; axis++) {
-                let origin = projection.first[axis] & 0xfffffffcu;
+            let projection = project_stamp(center, radius, dims, scale, frame.xy);
+            lower = min(upper, max(lower, projection.first & vec2u(FIRST_PIXEL)));
+            // Oblique bounds are conservative. Individual samples reject pixels outside the rotated frame
+            for (var axis = 0u; axis < 2u && (projection.first.x & ROTATED_PLANE) == 0u; axis++) {
+                let origin = projection.first[axis] & (FIRST_PIXEL & 0xfffffffcu);
                 let base = projection.origin_value[axis];
                 let gradient = projection.gradient[axis];
-                while lower[axis] < upper[axis] && abs(axis_sample(base, gradient, lower[axis] - origin)) > 1.0 { lower[axis]++; }
-                while lower[axis] < upper[axis] && abs(axis_sample(base, gradient, upper[axis] - 1u - origin)) > 1.0 { upper[axis]--; }
+                let negative = projection.cross_gradient[axis] < 0.0;
+                while lower[axis] < upper[axis] && abs(axis_sample(base, gradient, lower[axis] - origin, negative)) > 1.0 { lower[axis]++; }
+                while lower[axis] < upper[axis] && abs(axis_sample(base, gradient, upper[axis] - 1u - origin, negative)) > 1.0 { upper[axis]--; }
             }
             let span = upper - lower;
             samples += max(span.x * span.y, max(extent.x, extent.y));
             if any(span == vec2u(0u)) { continue; }
-            stamps[4u * index + saved] = Stamp(projection, lower, upper, tint, 0u);
+            var rank = stream_index;
+            var slot = 4u * stream_index + saved;
+            if settings.runs != 0u {
+                rank = copy_rank(links[arrayLength(&links) - 1u - index].x, y * count.x + x);
+                slot = rank;
+                if slot >= arrayLength(&stamps) {
+                    atomicStore(&state.failed, 1u);
+                    return;
+                }
+            }
+            stamps[slot] = Stamp(projection, lower, upper, tint, 1u);
             saved++;
             for (var row = lower.y / 8u; row <= (upper.y - 1u) / 8u; row++) {
                 for (var column = lower.x / 8u; column <= (upper.x - 1u) / 8u; column++) {
-                    enqueue(row * (dims.x / 8u) + column, index);
+                    enqueue(row * (dims.x / 8u) + column, rank);
                 }
             }
         }
     }
-    if saved > 0u { stamps[4u * index].copies = saved; }
+    if settings.runs == 0u && saved > 0u { stamps[4u * stream_index].copies = saved; }
     if samples > settings.samples_allowed || atomicAdd(&state.samples, samples) > settings.samples_allowed - samples { atomicStore(&state.failed, 1u); }
 }

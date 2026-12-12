@@ -315,29 +315,26 @@ impl NativeFilters {
         // Keep small producers on the open viewport queue for direct binding
         let prefer_device = self.force || resident || self.gpu.is_some();
 
+        if cancelled() {
+            return None;
+        }
+
         // Wait for shared scratch buffers to avoid switching to CPU during contention
-        let slot = loop {
-            if cancelled() {
-                return None;
-            }
-
-            match self.device.state.try_lock() {
-                Ok(slot) => break slot,
-                Err(std::sync::TryLockError::WouldBlock) if prefer_device || pixels >= WARM_PIXELS => {
-                    #[cfg(test)]
-                    if let Some(signal) = &self.contention {
-                        let _ = signal.send(());
-                    }
-                    if cancel.is_none() {
-                        break self.device.state.lock().ok()?;
-                    }
-
-                    // Let a superseded branch leave while another submission waits on the GPU
-                    const CANCEL_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(2);
-                    std::thread::sleep(CANCEL_CHECK_INTERVAL);
+        let slot = match self.device.state.try_lock() {
+            Ok(slot) => slot,
+            Err(std::sync::TryLockError::WouldBlock) if prefer_device || pixels >= WARM_PIXELS => {
+                #[cfg(test)]
+                if let Some(signal) = &self.contention {
+                    let _ = signal.send(());
                 }
-                Err(_) => return None,
+
+                // Let a superseded branch leave while another submission waits on the GPU
+                match cancel {
+                    Some(token) => self.device.wait_for_device(token)?,
+                    None => self.device.state.lock().ok()?,
+                }
             }
+            Err(_) => return None,
         };
         self.device.with_state(slot, |slot| {
             let too_small = if slot.cold() { cold_work < COLD_PIXEL_PASSES } else { pixels < WARM_PIXELS };

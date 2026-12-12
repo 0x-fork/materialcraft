@@ -1,16 +1,19 @@
 struct Preparation { source: vec4<u32>, destination: vec4<u32>, options: vec4<u32> }
 @group(0) @binding(0) var<uniform> preparation: Preparation;
-@group(0) @binding(1) var<storage, read> packed: array<u32>;
+@group(0) @binding(1) var<storage, read> base_plane: array<u32>;
 @group(0) @binding(2) var<storage, read_write> texels: array<f32>;
 @group(0) @binding(3) var<storage, read> unorm16: array<f32>;
 
-fn atlas_texel(i: u32) -> f32 { return texels[i]; }
+fn atlas_texel(i: u32) -> f32 {
+    if preparation.options.w != 0u { return bitcast<f32>(base_plane[i]); }
+    return texels[i];
+}
 
 @compute @workgroup_size(8, 8)
 fn unpack_input(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= preparation.source.xy) { return; }
     let i = id.y * preparation.source.x + id.x;
-    let lo = packed[2u * i]; let hi = packed[2u * i + 1u];
+    let lo = base_plane[2u * i]; let hi = base_plane[2u * i + 1u];
     let offset = preparation.source.z + 4u * i;
     texels[offset] = unorm16[lo & 65535u]; texels[offset + 1u] = unorm16[lo >> 16u];
     texels[offset + 2u] = unorm16[hi & 65535u]; texels[offset + 3u] = unorm16[hi >> 16u];

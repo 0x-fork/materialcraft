@@ -93,6 +93,7 @@ pub use resolve_instances::{InstanceResolver, resolve_instances};
 pub(crate) use square_root::evaluate as pixel_sqrt;
 pub use square_root::gpu_coefficients as gpu_square_root_coefficients;
 pub use system_variable::SystemVariable;
+pub use trigonometry::gpu_rotation_coefficients;
 pub(crate) use trigonometry::{pixel_sin_cos, uniform_sin_cos_turns};
 pub use warnings::warnings;
 

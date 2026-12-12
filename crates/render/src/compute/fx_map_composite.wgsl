@@ -1,16 +1,18 @@
-// The largest traversal block has fewer than 44,032 visits. Two summary
-// levels let a tile skip empty ranges without changing F32 addition order.
-var<workgroup> visits: array<atomic<u32>, 1376>;
-var<workgroup> ranges: array<atomic<u32>, 43>;
-var<workgroup> pages: array<atomic<u32>, 2>;
+// Ordered blocks hold up to 96 Ki physical copies including wraps
+// Two summary levels skip empty ranges without changing F32 addition order
+var<workgroup> visits: array<atomic<u32>, 3072>;
+var<workgroup> ranges: array<atomic<u32>, 96>;
+var<workgroup> pages: array<atomic<u32>, 3>;
 
 fn paint(index: u32, pixel: vec2u, prior: f32) -> f32 {
-    let first = index * 4u;
+    let first = select(index * 4u, index, settings.runs != 0u);
     let n = stamps[first].copies;
     for (var i = 0u; i < n; i++) {
         let stamp = stamps[first + i];
         if any(pixel < stamp.lower) || any(pixel >= stamp.upper) { continue; }
-        let uv = clamp(stamp_uv(stamp.projection, pixel), vec2f(-1.0), vec2f(1.0));
+        let local = stamp_uv(stamp.projection, pixel);
+        if (stamp.projection.first.x & ROTATED_PLANE) != 0u && any(abs(local) > vec2f(1.0)) { continue; }
+        let uv = clamp(local, vec2f(-1.0), vec2f(1.0));
         let squared = fma(uv.y, uv.y, uv.x * uv.x);
         if circular_shape(settings.pattern) && squared > 1.0 { continue; }
         let coverage = shape_coverage(settings.pattern, uv.x, uv.y, squared, settings.variation, settings.extra, uv.x > 0.0);
@@ -40,7 +42,7 @@ fn composite(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) gr
     let pixel = id.y * settings.dimensions.x + id.x;
     let block = atomicLoad(&state.block);
     var result = select(pixels[pixel], settings.background, block == 1u);
-    for (var page = 0u; page < 2u; page++) {
+    for (var page = 0u; page < 3u; page++) {
         var occupied = atomicLoad(&pages[page]);
         while occupied != 0u {
             let range = page * 32u + firstTrailingBit(occupied);

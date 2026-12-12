@@ -41,9 +41,13 @@ fn descend(parent: Visit, slot: u32) -> Visit {
 }
 
 @compute @workgroup_size(64)
-fn traverse(@builtin(local_invocation_index) lane: u32) {
+fn traverse(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) group: vec3u) {
     if lane == 0u {
-        subtree = atomicAdd(&state.next_subtree, 1u);
+        if SUBTREES == QUADRANT_GROUPS {
+            subtree = group.x;
+        } else {
+            subtree = atomicAdd(&state.next_subtree, 1u);
+        }
     }
     workgroupBarrier();
 

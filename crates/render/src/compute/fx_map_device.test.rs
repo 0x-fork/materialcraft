@@ -430,6 +430,9 @@ fn fx_map_image_coordinates_and_split_mips_match_cpu() {
         let (actual, _, stats) = materialcraft_nodes::pattern::cook_with_executor(&context, &[], false, format, None, Some(&executor), None).unwrap();
 
         assert!(stats.is_some(), "{label} must use the GPU");
+        if !split && filtering == 0 {
+            assert_eq!(stats.unwrap().device_copy_bytes, 0, "the first mip should sample the uploaded image directly");
+        }
         assert!(reference.data().iter().any(|&v| v > 0.3), "{label} must cover pixels");
         compare(&actual.into_host().unwrap(), &reference, format, label);
     }
