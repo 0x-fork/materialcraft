@@ -1,6 +1,24 @@
 use super::{Program, ProgramCache, ProgramCode, ProgramKey, catalog, instruction::Instruction};
 use materialcraft_core::{FunctionGraph, ValueType};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, LazyLock, Mutex};
+
+const FUNCTION_CACHE_BYTES: usize = 16 * 1024 * 1024;
+static CACHE: LazyLock<Mutex<ProgramCache<Program>>> = LazyLock::new(|| Mutex::new(ProgramCache::new(FUNCTION_CACHE_BYTES)));
+
+fn cached(key: &ProgramKey, seed: u32) -> Option<Program> {
+    let program = CACHE.lock().ok()?.get(key)?;
+    Some(Program { seed, ..(*program).clone() })
+}
+
+fn remember(key: ProgramKey, program: &Program) {
+    // Charge each alias for the full program. It can outlive the canonical entry.
+    let ids = program.source_ids.as_deref().unwrap_or_default();
+    let bytes = program.cache_bytes().saturating_add(size_of::<Program>()).saturating_add(size_of_val(ids));
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.insert(key, Arc::new(program.clone()), bytes);
+    }
+}
 
 pub fn compile(graph: &FunctionGraph, seed: u32) -> Result<Program, String> {
     compile_with_literal_inputs(graph, seed, &[])
@@ -17,26 +35,32 @@ pub(super) fn compile_program(
     literal_inputs: &[String],
     pixel: Option<&super::EvaluationContext<'_>>,
 ) -> Result<Program, String> {
-    use std::sync::{Arc, LazyLock, Mutex};
-    const FUNCTION_CACHE_BYTES: usize = 16 * 1024 * 1024;
-    static CACHE: LazyLock<Mutex<ProgramCache<ProgramCode>>> = LazyLock::new(|| Mutex::new(ProgramCache::new(FUNCTION_CACHE_BYTES)));
+    let compile = |graph| Ok::<_, String>(Program { code: Arc::new(build(graph, literal_inputs, pixel)?), seed, source_ids: None });
+    let Some(key) = ProgramKey::function(graph, literal_inputs, pixel) else {
+        return compile(graph);
+    };
+    if let Some(program) = cached(&key, seed) {
+        return Ok(program);
+    }
 
-    let key = ProgramKey::function(graph, literal_inputs, pixel);
-    if let Some(key) = &key
-        && let Some(code) = CACHE.lock().ok().and_then(|cache| cache.get(key))
+    let program = if let Some((normalized, ids)) = super::canonical_graph::normalize(graph)
+        && let Some(canonical) = ProgramKey::function(&normalized, literal_inputs, pixel)
+        && canonical != key
     {
-        return Ok(Program { code, seed });
-    }
-
-    let code = Arc::new(build(graph, literal_inputs, pixel)?);
-    if let Some(key) = key {
-        let bytes = code.cache_bytes();
-        if let Ok(mut cache) = CACHE.lock() {
-            cache.insert(key, code.clone(), bytes);
-        }
-    }
-
-    Ok(Program { code, seed })
+        let mut program = if let Some(program) = cached(&canonical, seed) {
+            program
+        } else {
+            let program = compile(&normalized)?;
+            remember(canonical, &program);
+            program
+        };
+        program.source_ids = Some(ids);
+        program
+    } else {
+        compile(graph)?
+    };
+    remember(key, &program);
+    Ok(program)
 }
 
 fn build(graph: &FunctionGraph, literal_inputs: &[String], pixel: Option<&super::EvaluationContext<'_>>) -> Result<ProgramCode, String> {
@@ -197,8 +221,7 @@ fn compile_nested(graph: &FunctionGraph, seen: &mut BTreeSet<*const FunctionGrap
                     }
                 }
             }
-            let exports =
-                program.instructions.iter().any(|instruction| instruction.definition.id == "set" || instruction.call.as_ref().is_some_and(|call| call.exports));
+            let exports = program.exports_assignments();
             let pattern_arguments = super::function_call::PatternArguments::identify(&program, &names, &defaults, &inputs);
             Some(super::function_call::FunctionCall {
                 pattern_access: super::function_call::PatternAccess::identify(&program, &defaults),

@@ -16,6 +16,7 @@ mod assigned_product;
 mod binary_exponential;
 mod branch_assignments;
 mod branch_inputs;
+mod canonical_graph;
 mod catalog;
 mod compile;
 mod evaluation_context;

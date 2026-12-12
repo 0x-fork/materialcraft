@@ -4,9 +4,11 @@ use materialcraft_core::Value;
 use std::sync::Arc;
 
 /// A cook's random seed and a shared, immutable instruction stream.
+#[derive(Clone)]
 pub struct Program {
     pub(super) code: Arc<ProgramCode>,
     pub(super) seed: u32,
+    pub(super) source_ids: Option<super::canonical_graph::SourceIds>,
 }
 
 impl std::ops::Deref for Program {
@@ -23,6 +25,14 @@ pub type ValueImageSampler<'a> = dyn Fn(usize, [f32; 2], bool, bool) -> Result<O
 pub(super) const MAX_EVALUATION_STEPS: usize = 100_000;
 
 impl Program {
+    pub fn node_type(&self, id: u32) -> Option<u32> {
+        let id = match &self.source_ids {
+            Some(ids) => ids.iter().find(|(source, _)| *source == id)?.1,
+            None => id,
+        };
+        self.instructions.iter().find(|instruction| instruction.id == id).map(|instruction| instruction.type_code)
+    }
+
     pub fn evaluate(&self, context: &EvaluationContext<'_>, state: &mut EvaluationState) -> Result<Value, String> {
         self.evaluate_with_image_sampler(context, state, None)
     }
@@ -134,7 +144,7 @@ impl Program {
     ) -> Result<Value, String> {
         state.random = *random;
         let mut remaining = MAX_EVALUATION_STEPS.max(self.straight_line_steps);
-        let result = self.run(context, state, &mut remaining, None, sample);
+        let result = self.run(context, state, &mut remaining, None, sample, self.source_ids.as_deref().unwrap_or_default());
         *random = state.random;
         result
     }
@@ -154,6 +164,6 @@ impl Program {
         state.variables.clear();
         state.random = self.random_stream(context);
         let mut remaining = MAX_EVALUATION_STEPS.max(self.straight_line_steps);
-        self.run(context, state, &mut remaining, None, None)
+        self.run(context, state, &mut remaining, None, None, self.source_ids.as_deref().unwrap_or_default())
     }
 }

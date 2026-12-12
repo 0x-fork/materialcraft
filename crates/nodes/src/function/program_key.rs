@@ -117,6 +117,17 @@ impl ProgramKey {
         Some(key)
     }
 
+    pub(super) fn expression(&mut self, node: &materialcraft_core::FunctionNode) -> Option<()> {
+        self.word(node.type_code)?;
+        self.text(&node.op)?;
+        self.links(&node.inputs)?;
+        self.0.push(u8::from(node.value.is_some()));
+        if let Some(value) = &node.value {
+            self.value(value)?;
+        }
+        Some(())
+    }
+
     pub(crate) fn graph(&mut self, root: &FunctionGraph) -> Option<()> {
         // Number bodies by first occurrence so the key retains no pointers
         // Preserve sharing because compile_nested limits repeated work
@@ -133,13 +144,7 @@ impl ProgramKey {
                 }
 
                 self.word(node.id)?;
-                self.word(node.type_code)?;
-                self.text(&node.op)?;
-                self.links(&node.inputs)?;
-                self.0.push(u8::from(node.value.is_some()));
-                if let Some(value) = &node.value {
-                    self.value(value)?;
-                }
+                self.expression(node)?;
                 self.0.push(u8::from(node.instance.is_some()));
                 if let Some(call) = &node.instance {
                     let source = node.source.as_ref()?.as_ref().ok()?;

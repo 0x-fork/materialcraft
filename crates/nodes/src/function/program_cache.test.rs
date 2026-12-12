@@ -33,6 +33,64 @@ fn shared_pixel_code_rebinds_seed_and_parameters() {
 }
 
 #[test]
+fn equivalent_graphs_share_code_but_report_their_own_source_nodes() {
+    let mut shared = FunctionGraph::input("shared_amount", ValueType::Float);
+    let amount = shared.output.unwrap();
+    let expression = shared.add("abs", &[amount], None);
+    shared.output = Some(shared.add("add", &[expression, expression], None));
+
+    let mut expanded = FunctionGraph::constant(Value::Float(7.5));
+    let disconnected = expanded.output.unwrap();
+    let left = expanded.add("get_float1", &[], Some(Value::Text("shared_amount".into())));
+    let first = expanded.add("abs", &[left], None);
+    let right = expanded.add("get_float1", &[], Some(Value::Text("shared_amount".into())));
+    let second = expanded.add("abs", &[right], None);
+    expanded.output = Some(expanded.add("add", &[first, second], None));
+    expanded.nodes.reverse();
+
+    let original = compile(&shared, 0).unwrap();
+    let mut state = EvaluationState::default();
+    for seed in [11, 12] {
+        let reused = compile(&expanded, seed).unwrap();
+        assert!(Arc::ptr_eq(&original.code, &reused.code));
+        assert_eq!(reused.node_type(disconnected), None);
+        assert_eq!(reused.node_type(first), Some(original.output_type()));
+        assert_eq!(reused.node_type(second), Some(original.output_type()));
+        let values = BTreeMap::from([("shared_amount".into(), Value::Float(-1.5))]);
+        assert_eq!(reused.evaluate(&frame(&values), &mut state).unwrap(), Value::Float(3.0));
+
+        let invalid = BTreeMap::from([("shared_amount".into(), Value::Bool(true))]);
+        let error = reused.evaluate(&frame(&invalid), &mut state).unwrap_err();
+        assert!(error.contains(&format!("({left}):")), "{error}");
+        let error = original.evaluate(&frame(&invalid), &mut state).unwrap_err();
+        assert!(error.contains(&format!("({amount}):")), "{error}");
+    }
+
+    let duplicate = expanded.nodes.last().unwrap().clone();
+    expanded.nodes.push(duplicate);
+    assert!(compile(&expanded, 0).is_err());
+}
+
+#[test]
+fn canonicalization_preserves_input_order_and_independent_random_draws() {
+    let mut graph = FunctionGraph::constant(Value::Float(0.75));
+    let left = graph.output.unwrap();
+    let right = graph.add_constant(Value::Float(0.25));
+    graph.output = Some(graph.add("sub", &[left, right], None));
+    let evaluate = |graph: &FunctionGraph| compile(graph, 0).unwrap().evaluate(&frame(&BTreeMap::new()), &mut EvaluationState::default()).unwrap();
+    let difference = evaluate(&graph);
+    graph.nodes.last_mut().unwrap().inputs.reverse();
+    assert_ne!(evaluate(&graph), difference);
+
+    let first = graph.add("rand", &[left], None);
+    let second = graph.add("rand", &[left], None);
+    graph.output = Some(graph.add("sub", &[first, first], None));
+    let shared = evaluate(&graph);
+    graph.nodes.last_mut().unwrap().inputs[1] = Some(second);
+    assert_ne!(evaluate(&graph), shared);
+}
+
+#[test]
 fn literal_bindings_and_resolved_call_edits_invalidate_code() {
     let source = FunctionGraph::input("amount", ValueType::Float);
     assert!(!compile(&source, 0).unwrap().output_is_literal());

@@ -73,6 +73,11 @@ impl ProgramCode {
         }
     }
 
+    /// A linked call can write free variables in its caller
+    pub fn exports_assignments(&self) -> bool {
+        self.instructions.iter().any(|op| op.definition.id == "set" || op.call.as_ref().is_some_and(|call| call.exports))
+    }
+
     /// Whether the result depends only on literals and pure operations.
     pub fn output_is_literal(&self) -> bool {
         self.instructions.get(self.output).is_some_and(|instruction| instruction.literal)
@@ -143,10 +148,6 @@ impl ProgramCode {
         seen_sampler
     }
 
-    pub fn node_type(&self, id: u32) -> Option<u32> {
-        self.instructions.iter().find(|instruction| instruction.id == id).map(|instruction| instruction.type_code)
-    }
-
     fn instruction(&self, index: usize) -> Result<&Instruction, String> {
         self.instructions.get(index).ok_or_else(|| "invalid function instruction".into())
     }
@@ -164,6 +165,7 @@ impl ProgramCode {
         remaining_steps: &mut usize,
         bindings: Option<&CallBindings<'_>>,
         sample: Option<&ValueImageSampler<'_>>,
+        source_ids: &[(u32, u32)],
     ) -> Result<Value, String> {
         use EvaluationStep::*;
 
@@ -294,7 +296,7 @@ impl ProgramCode {
                         storage.random = state.random;
                         let depth = bindings.map_or(1, |scope| scope.depth + 1);
                         let child = CallBindings { call, caller_assignments: &state.assignments, parent: bindings, depth };
-                        let mut run = || call.program.run(context, storage, remaining_steps, Some(&child), sample);
+                        let mut run = || call.program.run(context, storage, remaining_steps, Some(&child), sample, &[]);
 
                         // Keep shallow calls in the per-pixel path allocation-free on WebAssembly
                         let result = if depth.is_multiple_of(8) { super::with_call_stack(run) } else { run() };
@@ -324,7 +326,10 @@ impl ProgramCode {
                             sample,
                         )
                     }
-                    .map_err(|error| format!("{} ({}): {error}", instruction.definition.label, instruction.id))?;
+                    .map_err(|error| {
+                        let id = source_ids.iter().find(|(_, id)| *id == instruction.id).map_or(instruction.id, |(source, _)| *source);
+                        format!("{} ({id}): {error}", instruction.definition.label)
+                    })?;
 
                     if instruction.definition.id == "set"
                         && let Some(Value::Text(name)) = &instruction.value
