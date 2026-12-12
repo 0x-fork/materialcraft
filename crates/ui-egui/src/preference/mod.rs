@@ -1,5 +1,5 @@
-//! Edit ▸ Preferences: the framework's preferences window over a staged copy of the preferences and the node
-//! creation shortcuts. Edits change only the copy; OK and Apply write it to `ui.prefs` and `ui.shortcut_overrides`
+//! Edit ▸ Preferences: the framework's preferences window over a staged copy of the preferences and the
+//! shortcuts. Edits change only the copy; OK and Apply write it to `ui.prefs` and `ui.shortcut_overrides`
 //! and push it into the session, Cancel (or closing the window) drops it. Language, theme and scale take effect on
 //! Apply, never as a preview.
 

@@ -95,8 +95,7 @@ fn every_shortcut_is_a_chord_and_the_catalog_wins_a_shared_chord() {
         let catalog = crate::commands::catalog(platform, &library.entries(&library.packages), 0);
         let map = Keymap::new(catalog.defs().to_vec(), Scopes::new(), platform);
         let mut owners = BTreeMap::new();
-        // Ctrl+Q is the framework's Quit (`window.quit`), which runs from text fields and dialogs too, as main's did
-        for (id, text) in shortcut_table().into_iter().filter(|(id, _)| *id != "ui.quit") {
+        for (id, text) in shortcut_table() {
             let chord = parse_shortcut(text).unwrap_or_else(|| panic!("{id}: {text}"));
             owners.entry(chord.effective(platform)).or_insert((id, chord));
         }
@@ -117,6 +116,33 @@ fn ctrl_in_a_shortcut_text_is_command_on_macos() {
 }
 
 /// Shortcut dispatch through the runtime: the app's own gating of each chord.
+#[test]
+fn old_keys_do_not_reappear_through_the_framework_or_the_engine() {
+    let mut harness = harness_of(sample_app());
+    let map = craft_ui::runtime::commands::keymap(&harness.ctx).unwrap();
+    for old in ["Ctrl+Shift+Z", "Ctrl+Shift+E", "Ctrl+Alt+S", "Ctrl+P", "Ctrl+X", "Ctrl+Q", "Ctrl+Shift+V", "Shift+F2", "Alt+ArrowLeft"] {
+        assert_eq!(map.holder(&parse_shortcut(old).unwrap()), None, "{old} should be free");
+    }
+
+    harness.state_mut().ui.shortcut_overrides.insert("edit.selectAll", Vec::new());
+    harness.state_mut().apply_prefs();
+    harness.run_steps(3);
+    let map = craft_ui::runtime::commands::keymap(&harness.ctx).unwrap();
+    assert_eq!(map.holder(&parse_shortcut("Ctrl+A").unwrap()), None, "a cleared key stays free");
+}
+
+#[test]
+fn command_e_follows_a_selected_linked_graph_by_default() {
+    let mut app = sample_app();
+    let (document, graph) = (app.session.document_id, app.session.graph().unwrap().sbs_path());
+    app.run("file.new", json!({"template": "empty", "name": "Second"})).unwrap();
+    let instance = app.run("graph.instance.add", json!({"document": document, "graph": graph})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.select", json!({"ids": [instance]})).unwrap();
+    let mut harness = harness_of(app);
+    press(&mut harness, Modifiers::COMMAND, Key::E);
+    assert_eq!(harness.state().session.document_id, document, "the shortcut follows the source package");
+}
+
 #[test]
 fn a_shortcut_needs_exactly_its_modifiers() {
     // Ctrl+N runs New graph
@@ -189,8 +215,9 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     assert!(node_keys.clone().count() > 0);
     assert!(node_keys.into_iter().all(|def| !app.command_states.get(&def.command).is_some_and(|state| state.is_enabled())), "the node keys are off");
 
-    // Ctrl+E on a linked graph instance does nothing by key; the menu row still opens its graph
+    // With the linked-graph shortcut disabled the menu still opens the source
     let mut app = sample_app();
+    app.ui.prefs.edit_linked_graphs = false;
     let (document, graph) = (app.session.document_id, app.session.graph().unwrap().sbs_path());
     app.run("file.new", json!({"template": "empty", "name": "Second"})).unwrap();
     let instance = app.run("graph.instance.add", json!({"document": document, "graph": graph})).unwrap()["id"].as_u64().unwrap();
@@ -245,7 +272,7 @@ fn delete_waits_behind_the_unsaved_prompt() {
     press(&mut harness, Modifiers::NONE, Key::Delete);
     assert_eq!(nodes(&harness), count, "Delete does not edit the package behind the prompt");
     assert_eq!(harness.state().session.graph().unwrap().connections.len(), wires, "nor does it delete the selected wire");
-    press(&mut harness, Modifiers::COMMAND | Modifiers::SHIFT, Key::E);
+    press(&mut harness, Modifiers::COMMAND, Key::B);
     assert!(!harness.state().ui.windows.export, "Export waits");
     let ctx = harness.ctx.clone();
     invoke(harness.state_mut(), &ctx, "ui.export");
@@ -432,4 +459,107 @@ fn every_help_link_row_asks_to_open_its_page() {
             .collect();
         assert_eq!(opened, vec![url.to_string()], "{id}");
     }
+}
+
+#[test]
+fn graph_alignment_keys_move_only_the_selection_and_undo_as_one_edit() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let mut ids = Vec::new();
+    for at in [[13, 25], [247, 221], [490, 379]] {
+        ids.push(app.run("graph.node.add", json!({"def": "uniform", "at": at})).unwrap()["id"].as_u64().unwrap());
+    }
+    app.run("graph.select", json!({"ids": &ids[..2]})).unwrap();
+    let mut harness = harness_of(app);
+    let positions = |h: &Harness<'_, MaterialCraftApp>| h.state().session.graph().unwrap().nodes.iter().map(|node| node.pos).collect::<Vec<_>>();
+    let before = positions(&harness);
+
+    press(&mut harness, Modifiers::NONE, Key::H);
+    let horizontal = positions(&harness);
+    assert_eq!(horizontal[0][1], horizontal[1][1]);
+    assert_eq!(horizontal[0][0], before[0][0]);
+    assert_eq!(horizontal[2], before[2]);
+    press(&mut harness, Modifiers::COMMAND, Key::Z);
+    assert_eq!(positions(&harness), before);
+
+    press(&mut harness, Modifiers::NONE, Key::V);
+    let vertical = positions(&harness);
+    assert_eq!(vertical[0][0], vertical[1][0]);
+    assert_eq!(vertical[1][1], before[1][1]);
+    press(&mut harness, Modifiers::COMMAND, Key::Z);
+    assert_eq!(positions(&harness), before);
+
+    press(&mut harness, Modifiers::NONE, Key::S);
+    let snapped = positions(&harness);
+    let grid = harness.state().session.grid_size;
+    for i in 0..2 {
+        assert_eq!(snapped[i], materialcraft_engine::graph_grid::snap_position(before[i], Some(grid)));
+    }
+    assert_eq!(snapped[2], before[2]);
+}
+
+#[test]
+fn maximizing_the_panel_under_the_pointer_preserves_the_layout() {
+    let mut harness = harness_of(sample_app());
+    let before = harness.state().graph.view;
+    let saved = serde_json::to_value(&harness.state().ui.dock).unwrap();
+    harness.event(Event::PointerMoved(before.center()));
+    harness.run_steps(2);
+
+    hold(&mut harness, Modifiers::SHIFT, Key::Space);
+    harness.run_steps(2);
+
+    assert!(harness.state().graph.view.height() > before.height());
+    assert_eq!(serde_json::to_value(&harness.state().ui.dock).unwrap(), saved);
+    press(&mut harness, Modifiers::SHIFT, Key::Space);
+    harness.run_steps(2);
+    assert_eq!(harness.state().graph.view, before);
+}
+
+#[test]
+fn graph_find_takes_text_focus_and_selects_existing_nodes() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let id = app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.node.rename", json!({"id": id, "label": "Violet"})).unwrap();
+    app.run("graph.node.add", json!({"def": "blur"})).unwrap();
+    let mut harness = harness_of(app);
+    let before = nodes(&harness);
+
+    press(&mut harness, Modifiers::COMMAND, Key::F);
+    assert!(harness.get_by_label("Find nodes").accesskit_node().is_focused());
+    harness.event(Event::Text("violet".into()));
+    harness.run_steps(2);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+
+    assert_eq!(harness.state().session.selection, [materialcraft_engine::core::NodeId(id)]);
+    assert_eq!(nodes(&harness), before);
+}
+
+#[test]
+fn modified_right_drags_zoom_and_pan_without_opening_the_menu() {
+    let mut harness = harness_of(sample_app());
+    let at = harness.state().graph.view.center();
+    let drag = |harness: &mut Harness<'static, MaterialCraftApp>, modifiers| {
+        harness.event(Event::PointerMoved(at));
+        harness.run_steps(2);
+        assert_eq!(harness.state().ui.dock.hovered, Some(crate::docking::Panel::Graph));
+        let to = at - egui::vec2(30.0, 45.0);
+        harness.event(Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers });
+        harness.step();
+        assert!(harness.state().navigation_drag.is_some());
+        for step in 1..=6 {
+            harness.event(Event::PointerMoved(at.lerp(to, step as f32 / 6.0)));
+            harness.step();
+        }
+        harness.event(Event::PointerButton { pos: to, button: egui::PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE });
+        harness.run_steps(3);
+    };
+    let before = harness.state().ui.graph_camera;
+    drag(&mut harness, Modifiers::ALT);
+    let zoomed = harness.state().ui.graph_camera;
+    assert!(zoomed.zoom > before.zoom);
+    drag(&mut harness, Modifiers::COMMAND);
+    let panned = harness.state().ui.graph_camera;
+    assert_ne!(zoomed.pan, panned.pan);
+    assert_eq!(zoomed.zoom, panned.zoom);
+    assert!(harness.state().navigation_drag.is_none());
 }

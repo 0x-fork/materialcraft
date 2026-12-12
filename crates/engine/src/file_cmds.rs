@@ -32,12 +32,12 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             open
         ),
         cmd!("file.save", "Save", ["File"], Some("Ctrl+S"), "{path?} saves .sbs with adjacent resources or an independent .mcraft archive", has_package, save),
-        cmd!("file.saveAs", "Save as...", ["File"], Some("Ctrl+Shift+S"), "{path} saves the package under a new name", has_package, save),
+        cmd!("file.saveAs", "Save as...", ["File"], None, "{path} saves the package under a new name", has_package, save),
         cmd!(
             "file.export",
             "Export outputs...",
             ["File"],
-            Some("Ctrl+Shift+E"),
+            None,
             "{dir, format? (png|jpg|tga|bmp|webp|exr|hdr), pattern? ($(graph)_$(identifier)), depth? (8|16|32), size? (px of the larger side, or [width, height]; rounded down to powers of two, 16..8192; default the graph's size, keeping its proportions), outputs? ([identifier]: default every connected output), colorSpaces? ({identifier: srgb|linear|raw}: default sRGB for color usages, raw for data; linear and raw write values unchanged), graph?, profile? (maps|materialx), preset?, values? {parameter: value}, inputs? {identifier: image path}, normalFormat? (opengl|directx), displacementScale?} cooks the selected outputs and writes the requested export",
             has_graph,
             export

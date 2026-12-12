@@ -11,7 +11,7 @@ pub(crate) const GRAPH: &str = "graph";
 pub(crate) const VIEW3D: &str = "view3d";
 /// Library: previews, their cache and the layout.
 pub(crate) const LIBRARY: &str = "library";
-/// Shortcuts: node creation shortcuts.
+/// Application and node creation shortcuts.
 pub(crate) const SHORTCUTS: &str = "shortcuts";
 /// AI Agents: agents in the open window, shown on the desktop; it follows the others.
 pub(crate) const AGENTS: &str = "agents";

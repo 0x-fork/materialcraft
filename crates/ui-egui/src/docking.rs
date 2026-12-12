@@ -161,6 +161,9 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
 pub struct Dock {
     /// One `Arc` kept across frames, so the dock area sees a new revision only when the layout changed.
     workspace: Arc<Workspace>,
+    // Maximize changes only the presented layout. The saved workspace keeps its splits and tabs
+    maximized: Option<(Panel, Arc<Workspace>)>,
+    pub(crate) hovered: Option<Panel>,
     /// A panel to bring in front of the other floating windows on the next pass.
     raise: Option<Panel>,
     /// A panel whose group takes key focus and shows its tab on the next pass.
@@ -196,7 +199,7 @@ impl PanelSpecs<Panel> for Specs {
 
 impl Default for Dock {
     fn default() -> Self {
-        Dock { workspace: Arc::new(default_workspace()), raise: None, focus: None, specs: Tracked::default() }
+        Dock { workspace: Arc::new(default_workspace()), maximized: None, hovered: None, raise: None, focus: None, specs: Tracked::default() }
     }
 }
 
@@ -229,7 +232,7 @@ impl Dock {
         if validate(&workspace).is_err() {
             return Dock::default();
         }
-        Dock { workspace: Arc::new(workspace), raise: None, focus: None, specs: Tracked::default() }
+        Dock { workspace: Arc::new(workspace), maximized: None, hovered: None, raise: None, focus: None, specs: Tracked::default() }
     }
 
     pub fn workspace(&self) -> &Workspace {
@@ -250,16 +253,36 @@ impl Dock {
         let mut next = Workspace::clone(&self.workspace);
         next.replace(default_workspace());
         self.workspace = Arc::new(next);
+        self.maximized = None;
         self.raise = None;
         self.focus = None;
     }
 
+    pub(crate) fn is_maximized(&self) -> bool {
+        self.maximized.is_some()
+    }
+
+    pub(crate) fn toggle_maximized(&mut self) {
+        if let Some((panel, _)) = self.maximized.take() {
+            self.focus = Some(panel);
+            return;
+        }
+
+        let panel = self.hovered.filter(|panel| self.is_visible(*panel)).unwrap_or(Panel::Graph);
+        let mut layout = Workspace::clone(&self.workspace);
+        layout.replace(Workspace::from_parts(Layout::new(Some(tabs(&[panel])), Vec::new()), Vec::new(), Vec::new()));
+        self.maximized = Some((panel, Arc::new(layout)));
+        self.focus = Some(panel);
+    }
+
     /// Hide a visible panel, otherwise bring it up.
     pub fn toggle(&mut self, p: Panel) {
+        self.maximized = None;
         if self.is_visible(p) { self.close(p) } else { self.focus(p) }
     }
 
     pub fn close(&mut self, p: Panel) {
+        self.maximized = None;
         let mut next = Workspace::clone(&self.workspace);
         match next.set_visible(p, false, None, false, permissions) {
             Ok(()) => self.workspace = Arc::new(next),
@@ -270,6 +293,9 @@ impl Dock {
     /// Open `p` (where it was when closed, else where it lives by default), bring it to the
     /// front and give its group key focus on the next pass.
     pub fn focus(&mut self, p: Panel) {
+        if self.maximized.as_ref().is_some_and(|(shown, _)| *shown != p) {
+            self.maximized = None;
+        }
         let mut next = Workspace::clone(&self.workspace);
         match next.set_visible(p, true, None, false, permissions) {
             Ok(()) if validate(&next).is_ok() => {
@@ -285,6 +311,14 @@ impl Dock {
     /// One change from the dock area. A change that is rejected, or that would break the graph's
     /// rules, leaves the layout as it was.
     fn apply(&mut self, action: Action<Panel>) {
+        if self.maximized.is_some() {
+            // Activation belongs to the temporary one-panel layout. Closing its only tab restores the rest.
+            match action {
+                Action::Activate { .. } => return,
+                Action::Close { panel, .. } => return self.close(panel),
+                _ => self.maximized = None,
+            }
+        }
         let mut next = Workspace::clone(&self.workspace);
         match next.apply(action, false, permissions) {
             Ok(_) if validate(&next).is_ok() => self.workspace = Arc::new(next),
@@ -324,7 +358,9 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         .native_windows(app.control.is_none());
     // The area gets a clone of the layout and never writes it: every change goes through `Dock::apply`,
     // which holds the graph's rules. The specs leave `app` for the pass, as the bodies borrow it.
-    let shown = Arc::clone(&app.ui.dock.workspace);
+    let dock = &mut app.ui.dock;
+    let shown = Arc::clone(dock.maximized.as_ref().map_or(&dock.workspace, |(_, layout)| layout));
+    dock.hovered = None;
     let (focus, raise) = (app.ui.dock.focus.take(), app.ui.dock.raise.take());
     let specs = std::mem::take(&mut app.ui.dock.specs);
     let mut panels = Panels { app: &mut *app };
@@ -361,6 +397,10 @@ struct Panels<'a> {
 impl DockPanels<Panel> for Panels<'_> {
     fn body(&mut self, panel: &Panel, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
         let app = &mut *self.app;
+        // The canvas has its own child layer. The host layer alone misses the pointer over it.
+        if ui.ctx().pointer_hover_pos().is_some_and(|pos| ui.clip_rect().contains(pos) && ui.max_rect().contains(pos)) {
+            app.ui.dock.hovered = Some(*panel);
+        }
         match panel {
             Panel::Graph => crate::graph::show(app, ui),
             Panel::View3d => crate::view3d::show(app, ui),

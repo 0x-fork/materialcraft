@@ -168,6 +168,10 @@ fn close_with_focused_graph_text(native_close: bool) {
     package.graphs.push(function);
     let app = MaterialCraftApp::headless(Session::new(package), UiState::default());
     let mut harness = app_harness(app, false);
+    if !native_close {
+        harness.state_mut().ui.shortcut_overrides.insert("window.quit", vec!["Cmd+Q".into()]);
+        harness.state_mut().apply_prefs();
+    }
     select(&mut harness, "Helper");
     type_field(&mut harness, "Label", "Pending label");
     assert!(!harness.state().session.modified);

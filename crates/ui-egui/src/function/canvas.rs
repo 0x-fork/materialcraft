@@ -15,7 +15,7 @@ use craft_behavior::canvas::CanvasView;
 use craft_behavior::kurbo::{Point, Rect as DocRect, Vec2 as DocVec};
 use craft_behavior::value::EditEvent;
 use craft_behavior::{Selection, SelectionModel as _};
-use craft_ui::canvas::{Canvas, NavigationOptions, ViewTarget, WheelScheme, canvas_space};
+use craft_ui::canvas::{Canvas, ViewTarget, canvas_space};
 use craft_ui::canvas_controls::CanvasGrid;
 use craft_ui::contract::{Bind, CollectionEvent, DropAt, DropKind, DropPayload, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::graph::{AnnotationEvent, Node, NodeEvent, NodeGraph, NodeId, NodeKind, PortLabels, PortRef, PortSide, Wire, WireEvent, wire_controls};
@@ -68,7 +68,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     // A copy, so the kinds borrow the graph while the pass's events edit the session.
     let Some(graph) = editor.current(app).cloned() else { return };
     let shown_key = crate::graph::shown_key(app, &ui.ctx().clone());
-    let snap = app.ui.prefs.snap_to_grid;
+    let snap = app.ui.prefs.snap_to_grid && !app.graph.drag_modifiers.command;
     // The drawn grid is the one nodes snap to
     let step = f64::from(app.session.grid_size);
     let viewport = ui.available_rect_before_wrap();
@@ -153,10 +153,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
 
     let given = given_selection(&editor.selection, &positions);
     let queued = std::mem::take(&mut editor.queued);
-    let mut navigation = NavigationOptions::default();
-    navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
-    navigation.wheel = WheelScheme::Zoom;
-    navigation.pinch_zooms = true;
+    let navigation = crate::canvas_navigation::graph_navigation(ui.ctx(), app.ui.prefs.invert_zoom);
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
     let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
     let source = crate::graph::CanvasNodes(ids.len());
@@ -239,14 +236,18 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                 NodeEvent::Wired { from, to, detached, .. } => {
                     let (Some(&from), Some(&to_id)) = (ids.get(from.node.0 as usize), ids.get(to.node.0 as usize)) else { continue };
                     // The node's drop target already refuses a wire from a node onto itself.
-                    if let Some(wire) = detached.and_then(wire_of) {
-                        disconnect(app, editor, wire);
+                    if !app.graph.drag_modifiers.command
+                        && let Some(wire) = detached.and_then(wire_of)
+                    {
+                        disconnect(app, editor, &[wire]);
                     }
                     editor.edit(app, FunctionEdit::Connect { from, to: to_id, input: to.port }, false);
                 }
                 NodeEvent::WireEnded { op: None, from, detached, loose, .. } => {
-                    if let Some(wire) = detached.and_then(wire_of) {
-                        disconnect(app, editor, wire);
+                    if !app.graph.drag_modifiers.command
+                        && let Some(wire) = detached.and_then(wire_of)
+                    {
+                        disconnect(app, editor, &[wire]);
                     }
                     // A refused port ends the wire without opening search, matching production's loose-release path.
                     if let Some(at) = loose
@@ -262,9 +263,19 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                         search::open(app, EditorTarget::Function, *at, Some(wire));
                     }
                 }
-                _ => {
-                    let _ = key;
+                NodeEvent::Clicked { port: Some(port), mods, .. } if mods.alt => {
+                    let (Some(&id), Some(node)) = (ids.get(key.0 as usize), graph.nodes.get(key.0 as usize)) else { continue };
+                    let output = *port == FunctionKind::output_port_of(node);
+                    let links: Vec<_> = live
+                        .iter()
+                        .filter(|wire| if output { wire.from == id } else { wire.to == id && wire.input == *port })
+                        .map(|wire| wire.wire.clone())
+                        .collect();
+                    if !links.is_empty() {
+                        disconnect(app, editor, &links);
+                    }
                 }
+                _ => {}
             },
             CollectionEvent::Dropped { at: DropAt::Spot { at, .. }, payload, .. } => dropped(app, editor, payload, *at, snap),
             CollectionEvent::EmptyActivated { at, .. } => {
@@ -335,12 +346,11 @@ fn moved(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, edit: &EditEve
     }
 }
 
-/// Takes `wire` off its input.
-fn disconnect(app: &mut MaterialCraftApp, editor: &FunctionEditor, wire: WireRef) {
+/// Disconnect the links at one port in one edit.
+fn disconnect(app: &mut MaterialCraftApp, editor: &FunctionEditor, wires: &[WireRef]) {
     let target = editor.command_target().map(materialcraft_engine::SelectionTarget::Function);
-    let wires = vec![wire];
     let mut selected = Selection::default();
-    crate::graph::wire_actions::edit(app, &wires, &mut selected, target, "graph.wire.delete");
+    crate::graph::wire_actions::edit(app, wires, &mut selected, target, "graph.wire.delete");
 }
 
 /// A drop from outside the canvas at graph point `at`: a library function or operation, a graph from the Explorer as

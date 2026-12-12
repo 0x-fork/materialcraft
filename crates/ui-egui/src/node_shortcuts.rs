@@ -17,16 +17,12 @@ pub(crate) fn bindable(entry: &LibraryEntry) -> bool {
     entry.missing.is_none() && CATEGORIES.contains(&entry.category.as_str())
 }
 
-/// Preserve the stored syntax where Ctrl means Command on macOS
-pub(crate) fn text(chord: Chord) -> String {
-    chord.portable().replace("Ctrl+", "Control+").replace("Cmd+", "Ctrl+")
-}
-
 /// The saved node-shortcut map (entry id to shortcut text, `Ctrl` meaning Command on macOS) as overrides for
 /// `node.add.<id>`. A chord the app catalog already holds on `platform`, at app scope or on the graph canvas, is
 /// dropped, as the Preferences refused it when it was set; so is a text that does not parse.
 pub(crate) fn migrate(old: &BTreeMap<String, String>, platform: Platform) -> Overrides {
-    let app = crate::menus::shortcut_table().into_iter().map(|(_, text)| text);
+    // Export acquired Ctrl+B after these maps were written. Keep a user's older node key.
+    let app = crate::menus::shortcut_table().into_iter().filter(|(id, _)| *id != "ui.export").map(|(_, text)| text);
     let graph = crate::commands::GRAPH_DEFAULTS.iter().map(|key| key.chord);
     let held: Vec<Chord> = app.chain(graph).filter_map(crate::menus::parse_shortcut).map(|chord| chord.effective(platform)).collect();
 

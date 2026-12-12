@@ -120,6 +120,10 @@ pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcra
 pub(crate) fn fired(app: &mut MaterialCraftApp, id: &str) -> bool {
     let Some(command) = id.strip_prefix("view2d.") else { return false };
     match command {
+        "actualPixels" => {
+            app.ui.image_camera.zoom = 1.0;
+            app.ui.image_camera.fit = false;
+        }
         "fit" => app.ui.image_camera = ImageCamera::default(),
         "tiled" => {
             let tiled = app.session.view2d.tiled;

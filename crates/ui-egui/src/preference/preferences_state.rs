@@ -84,7 +84,9 @@ pub(crate) struct State {
     pub(super) shortcut_key_search: String,
     /// The Shortcuts page lists only entries with a shortcut.
     pub(super) only_assigned: bool,
-    /// The library entry whose shortcut field waits for keys.
+    /// The active list on the Shortcuts page.
+    pub(super) shortcut_tab: super::shortcuts_page::ShortcutTab,
+    /// The command whose shortcut field waits for keys.
     pub(super) capturing: Option<String>,
     /// The staged copy, while the window is open.
     pub(super) draft: Option<Draft>,

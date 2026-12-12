@@ -90,7 +90,7 @@ pub struct MaterialCraftApp {
     #[cfg(not(target_arch = "wasm32"))]
     file_panels: Option<craft_dialogs::service::FilePanels>,
     /// The open Shortcuts list.
-    pub(crate) shortcuts: Option<craft_menu::shortcuts::DialogState>,
+    pub(crate) shortcuts: Option<crate::shortcuts_list::Editor>,
     /// The window's notices.
     pub(crate) notices: craft_ui::notices::NoticeCenter,
     /// The settings document.
@@ -115,6 +115,7 @@ pub struct MaterialCraftApp {
     pub(crate) library_rows: Option<Arc<crate::library::LibraryRows>>,
     /// The graph editor's gesture state
     pub graph: graph::GraphView,
+    pub(crate) navigation_drag: Option<crate::canvas_navigation::Drag>,
     pub view3d: view3d::View3dState,
     pub view2d: view2d::View2dState,
     /// Embedded graph editors in the main graph panel
@@ -215,7 +216,7 @@ impl MaterialCraftApp {
         let legacy = options.legacy_settings.into_iter().map(crate::settings::eframe_legacy).collect();
         let (settings, report) = craft_settings::SettingsStore::open_with(craft_settings::OpenOptions::new(options.settings).legacy(legacy));
         log::info!("settings loaded from {:?}", report.source);
-        let mut app = MaterialCraftApp::headless(session, settings.get().clone());
+        let mut app = Self::for_platform(session, settings.get().clone(), craft_ui::runtime::windows::os_of(&cc.egui_ctx));
         app.settings = settings;
         app.frame = options.frame;
         app.ui.windows.home = app.ui.prefs.show_home && app.session.path.is_none();
@@ -267,12 +268,16 @@ impl MaterialCraftApp {
 
     /// An app without eframe (offscreen snapshots and tests): no runtime and no `Context`; jobs run inline and the
     /// settings live in memory. A test installs the runtime on its own context with [`Self::install_headless_runtime`].
-    pub fn headless(mut session: Session, mut ui: UiState) -> MaterialCraftApp {
+    pub fn headless(session: Session, ui: UiState) -> MaterialCraftApp {
+        Self::for_platform(session, ui, craft_keymap::Platform::current())
+    }
+
+    pub(crate) fn for_platform(mut session: Session, mut ui: UiState, platform: craft_keymap::Platform) -> MaterialCraftApp {
         session.install_blur_factory(materialcraft_render::blur_executor);
         ui.windows = crate::state::Windows::default();
         ui.frame_all = true;
         i18n::set_language(&ui.prefs.language);
-        let catalog = commands::catalog(craft_keymap::Platform::current(), &session.library_entries(), session.library_generation());
+        let catalog = commands::catalog(platform, &session.library_entries(), session.library_generation());
         let mut app = MaterialCraftApp {
             session,
             ui,
@@ -312,6 +317,7 @@ impl MaterialCraftApp {
             thumbs: thumbs::Thumbs::default(),
             library_rows: None,
             graph: graph::GraphView::default(),
+            navigation_drag: None,
             view3d: view3d::View3dState::default(),
             view2d: view2d::View2dState::default(),
             function_editor: None,
@@ -621,6 +627,7 @@ impl eframe::App for MaterialCraftApp {
     /// Once per frame, before its passes: hands the runtime the app's root env, command states, overrides, catalog
     /// and Host, and takes the commands fired since the last frame for `step` to run.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::canvas_navigation::route(self, ctx, raw);
         crate::menus::release_submenu_hover(ctx, raw);
         craft_ui::shell::embed::before_input(ctx, |output| {
             self.fired.extend(output.fired);
@@ -703,7 +710,7 @@ impl MaterialCraftApp {
 
         // The catalog's generation follows the library's (sh.A13), so a new node list rebuilds the node commands.
         if self.catalog.generation() != self.session.library_generation() {
-            self.catalog = commands::catalog(craft_keymap::Platform::current(), &self.session.library_entries(), self.session.library_generation());
+            self.catalog = commands::catalog(craft_ui::runtime::windows::os_of(ctx), &self.session.library_entries(), self.session.library_generation());
         }
         let fired = std::mem::take(&mut self.fired);
         commands::run_fired(self, ctx, &fired);

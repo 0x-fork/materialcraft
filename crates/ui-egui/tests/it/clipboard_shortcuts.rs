@@ -86,6 +86,9 @@ fn desktop_clipboard_events_copy_paste_and_cut_nodes_with_their_wires() {
     deliver(&mut harness);
     assert_eq!((node_count(&harness), wire_count(&harness)), (4, 2));
 
+    harness.state_mut().ui.shortcut_overrides.insert("edit.cut", vec!["Cmd+X".into()]);
+    harness.state_mut().apply_prefs();
+    harness.run_steps(2);
     harness.event(Event::Cut);
     deliver(&mut harness);
     assert_eq!(node_count(&harness), 2);

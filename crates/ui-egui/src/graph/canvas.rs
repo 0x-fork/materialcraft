@@ -14,7 +14,7 @@ use crate::state::{GraphCamera, graph_zoom};
 use craft_behavior::kurbo::{Point, Rect as DocRect, Vec2 as DocVec};
 use craft_behavior::{CanvasView, Selection};
 use craft_theme::variant::Tone;
-use craft_ui::canvas::{Canvas, NavigationOptions, ViewCommands, ViewRequest, ViewTarget, WheelScheme, canvas_space};
+use craft_ui::canvas::{Canvas, ViewCommands, ViewRequest, ViewTarget, canvas_space};
 use craft_ui::canvas_controls::CanvasGrid;
 use craft_ui::contract::{Bind, DropKind, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _, SpaceAction};
 use craft_ui::display::Text;
@@ -33,6 +33,11 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.inspected_folder = None;
     }
 
+    ui.input(|input| {
+        if input.pointer.primary_pressed() || input.pointer.primary_down() {
+            app.graph.drag_modifiers = input.modifiers;
+        }
+    });
     app.reconcile_editors();
     if !crate::pattern::active(app) {
         app.pattern_editor = None;
@@ -48,6 +53,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     crate::annotation::activate(app, crate::annotation::target(app));
     super::toolbar::show(app, ui);
+    super::find::show(app, ui);
     if app.function_editor.is_some() {
         crate::function::show_graph(app, ui);
         return;
@@ -119,7 +125,11 @@ fn node_list(app: &mut MaterialCraftApp, layers: &AnnotationLayers, moving: Opti
         let kind = MaterialKind::new(app, node, ins.clone(), outs.clone());
         let mut pos = node.pos;
         if let Some(by) = moving.filter(|_| selected.contains(&node.id)) {
-            pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(app.ui.prefs.snap_to_grid));
+            pos = materialcraft_engine::graph_grid::translate(
+                pos,
+                by.into(),
+                app.session.snap_grid(app.ui.prefs.snap_to_grid && !app.graph.drag_modifiers.command),
+            );
         }
         let mut rect = kind.rect(pos);
         if let Some((_, by)) = carried.as_ref().filter(|(nodes, _)| nodes.contains(&node.id)) {
@@ -204,10 +214,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let picked = selection.items.iter().filter_map(|id| list.positions.get(id.0 as usize)).copied().fold(Rect::NOTHING, Rect::union);
     let room = given.rect.size();
     let layer_bounds = || Some(layers_frame(if picked.is_positive() { doc_rect(picked) } else { list.extent }, room));
-    let mut navigation = NavigationOptions::default();
-    navigation.wheel = WheelScheme::Zoom;
-    navigation.pinch_zooms = true;
-    navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
+    let navigation = crate::canvas_navigation::graph_navigation(ui.ctx(), app.ui.prefs.invert_zoom);
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
     let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
     let shown_key = super::shown_key(app, &ui.ctx().clone());

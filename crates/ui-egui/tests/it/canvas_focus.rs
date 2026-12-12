@@ -130,6 +130,8 @@ fn shortcuts_run_with_the_canvas_focused() {
 #[ignore = "Ctrl+Q fires the framework's window.quit here, but the harness never shows the root Close it sends; to be checked in the running app"]
 fn ctrl_q_quits_from_a_text_field() {
     let mut harness = harness(materialcraft_engine::sample_session());
+    harness.state_mut().ui.shortcut_overrides.insert("window.quit", vec!["Cmd+Q".into()]);
+    harness.state_mut().apply_prefs();
     // An edit, so the quit asks about the unsaved package rather than closing the test's window at once.
     harness.state_mut().run("graph.node.add", serde_json::json!({"def": "uniform", "at": [0, 0]})).expect("a node is added");
     harness.run_steps(3);
@@ -156,6 +158,7 @@ fn ctrl_q_quits_from_a_text_field() {
 #[test]
 fn tab_with_the_pointer_over_the_canvas_opens_the_search() {
     let mut harness = harness(materialcraft_engine::new_session());
+    harness.state_mut().ui.prefs.tab_opens_node_search = true;
     let pos = harness.state().graph.view.center();
     harness.hover_at(pos);
     harness.run_steps(2);

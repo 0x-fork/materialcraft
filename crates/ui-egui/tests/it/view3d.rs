@@ -182,13 +182,13 @@ fn dragging_moves_the_camera_the_environment_and_the_light() {
     assert!(panned.target != orbited.target, "the middle button pans");
     assert_eq!((panned.yaw, panned.distance), (orbited.yaw, orbited.distance));
 
-    drag(&mut harness, PointerButton::Secondary, Modifiers::NONE, from, to);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::ALT, from, to);
     let zoomed = view(&harness).clone();
     assert!(zoomed.distance > panned.distance, "dragging the secondary button down moves away");
     assert_eq!(zoomed.target, panned.target);
 
-    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT, from, to);
-    assert!(view(&harness).env_rotation != zoomed.env_rotation, "Shift turns the environment");
+    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT | Modifiers::CTRL, from, to);
+    assert!(view(&harness).env_rotation != zoomed.env_rotation, "Control+Shift turns the environment");
     assert_eq!(view(&harness).distance, zoomed.distance);
 
     // The Light tool moves the first point light and switches it on
@@ -227,6 +227,14 @@ fn clicks_select_the_mesh_and_keys_act_on_the_focused_picture() {
     press(&mut harness, PointerButton::Primary, corner, false);
     assert!(!harness.state().view3d.selected, "a click beside the mesh selects nothing");
 
+    let previous = harness.state().view3d.tool;
+    harness.key_press(Key::L);
+    harness.run_steps(2);
+    assert_eq!(harness.state().view3d.tool, previous, "tool selection is unbound by default");
+    harness.state_mut().ui.shortcut_overrides.insert("view3d.tool.light", vec!["L".into()]);
+    harness.state_mut().ui.shortcut_overrides.insert("view3d.tool.camera", vec!["C".into()]);
+    harness.state_mut().apply_prefs();
+    harness.run_steps(2);
     harness.key_press(Key::L);
     harness.run_steps(2);
     assert_eq!(harness.state().view3d.tool, Tool::Light);
@@ -276,4 +284,22 @@ fn clicks_select_the_mesh_and_keys_act_on_the_focused_picture() {
     });
     harness.run_steps(30);
     assert!(view(&harness).distance < before, "Invert Wheel Zoom makes the same notch zoom in");
+}
+
+#[test]
+fn temporary_light_controls_leave_control_shift_drag_for_the_environment() {
+    let mut harness = harness();
+    let from = picture(&harness).center();
+    let to = from + vec2(60.0, 30.0);
+    let start = view(&harness).clone();
+    drag(&mut harness, PointerButton::Primary, Modifiers::SHIFT, from, to);
+    let lit = view(&harness).lights[0];
+    assert!(lit.enabled && lit.yaw != start.lights[0].yaw);
+    assert_eq!(view(&harness).yaw, start.yaw);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT, from, to);
+    let moved = view(&harness).lights[0];
+    assert!(moved.distance > lit.distance);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT | Modifiers::CTRL, from, to);
+    assert_ne!(view(&harness).env_rotation, start.env_rotation);
+    assert_eq!(view(&harness).lights[0], moved);
 }

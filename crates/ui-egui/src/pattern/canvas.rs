@@ -12,7 +12,7 @@ use craft_behavior::canvas::CanvasView;
 use craft_behavior::kurbo::{Point, Rect as DocRect, Vec2 as DocVec};
 use craft_behavior::value::EditEvent;
 use craft_behavior::{Selection, SelectionModel as _};
-use craft_ui::canvas::{Canvas, NavigationOptions, ViewCommands, ViewRequest, ViewTarget, WheelScheme, canvas_space};
+use craft_ui::canvas::{Canvas, ViewCommands, ViewRequest, ViewTarget, canvas_space};
 use craft_ui::canvas_controls::CanvasGrid;
 use craft_ui::contract::{Bind, CollectionEvent, DropAt, DropKind, DropPayload, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::graph::{
@@ -79,7 +79,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     let moving = app.graph.drag_offset(ui.ctx(), &editor.view);
     // Borrowed until the nodes' rects, kinds and wires are built; the pass's events edit the session after that.
     let Some(graph) = editor.current(app) else { return };
-    let snap = app.ui.prefs.snap_to_grid;
+    let snap = app.ui.prefs.snap_to_grid && !app.graph.drag_modifiers.command;
     // The drawn grid is the one nodes snap to
     let step = f64::from(app.session.grid_size);
     let viewport = ui.available_rect_before_wrap();
@@ -153,10 +153,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
 
     let given = given_selection(&editor.selection, &positions);
     let queued = std::mem::take(&mut editor.queued);
-    let mut navigation = NavigationOptions::default();
-    navigation.wheel = WheelScheme::Zoom;
-    navigation.pinch_zooms = true;
-    navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
+    let navigation = crate::canvas_navigation::graph_navigation(ui.ctx(), app.ui.prefs.invert_zoom);
     let source = crate::graph::CanvasNodes(ids.len());
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
     let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());

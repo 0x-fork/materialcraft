@@ -246,9 +246,9 @@ fn shortcuts_wait_while_the_prompt_is_open() {
             offer(app.updates_rt.updater.as_mut().unwrap());
         }
         let mut harness = window(app);
-        harness.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::E);
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::B);
         harness.run_steps(2);
-        assert_eq!(harness.state().ui.windows.export, !prompt, "Ctrl+Shift+E opens Export only without the prompt (prompt: {prompt})");
+        assert_eq!(harness.state().ui.windows.export, !prompt, "Ctrl+B opens Export only without the prompt (prompt: {prompt})");
     }
 }
 

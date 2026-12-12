@@ -104,6 +104,29 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, target: Exp
     }
 }
 
+pub(crate) fn package_shortcut(id: &str) -> Option<&'static str> {
+    match id {
+        "ui.explorer.close" => Some("package.close"),
+        "ui.explorer.reload" => Some("file.reload"),
+        _ => None,
+    }
+}
+
+/// Target the highlighted row's package, including an inactive one. Close and reload keep the unsaved guard.
+pub(crate) fn run_package_shortcut(app: &mut MaterialCraftApp, action: &str) {
+    let document = app.ui.explorer.selected.as_ref().map_or(app.session.document_id, ExplorerTarget::document);
+    if app.session.package(document).is_err() {
+        return;
+    }
+
+    if action == "file.reload" && !app.session.open_packages().iter().any(|(id, _, path, _)| *id == document && path.is_some()) {
+        app.toast(tr("Save the package before reloading it"), true);
+        return;
+    }
+
+    actions::invoke(app, ExplorerTarget::Package { document }, action);
+}
+
 /// The toolbar: each button fires the registered command the menus run.
 fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
     let has_package = app.session.has_package();
@@ -123,7 +146,12 @@ fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
 /// Draw open packages and dispatch selection, resource and context-menu actions.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     toolbar(app, ui);
-    let output = explorer_tree::show(app, ui);
+    let output = craft_ui::layout_components::Stack::new()
+        .fill()
+        .command_scope(crate::commands::EXPLORER_SCOPE)
+        .show(ui, |ui, _| explorer_tree::show(app, ui))
+        .inner
+        .unwrap_or_default();
     if let Some(target) = output.inspected_graph {
         inspect_graph(app, target);
     }
@@ -212,6 +240,38 @@ mod tests {
         let names: Vec<String> = harness.state().session.pkg.graphs.iter().map(|graph| graph.name.clone()).collect();
         assert!(!names.contains(&first), "the right-clicked graph is removed");
         assert!(names.contains(&open), "the open graph stays");
+    }
+
+    #[test]
+    fn closing_from_the_explorer_asks_before_discarding_edits() {
+        use craft_host::target::Os;
+        use egui::{Key, Modifiers};
+        for (os, key, modifiers) in [
+            (Os::Mac, Key::W, Modifiers::MAC_CMD | Modifiers::COMMAND),
+            (Os::Windows, Key::F4, Modifiers::CTRL | Modifiers::COMMAND),
+            (Os::Linux, Key::F4, Modifiers::CTRL | Modifiers::COMMAND),
+        ] {
+            let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
+                MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+                craft_ui::testing::windows::set_os(&cc.egui_ctx, os);
+                let mut app = MaterialCraftApp::for_platform(materialcraft_engine::new_session(), UiState::default(), os);
+                app.run("graph.node.add", json!({"def": "uniform"})).unwrap();
+                app
+            });
+            harness.run_steps(6);
+            let graph = harness.state().session.pkg.graphs[0].name.clone();
+            harness.get(row(&graph)).click();
+            harness.run_steps(4);
+            if os == Os::Mac {
+                harness.key_press_modifiers(Modifiers::CTRL, key);
+                harness.run_steps(3);
+                assert!(harness.state().unsaved.is_none(), "Physical Control must not close a package");
+            }
+            harness.key_press_modifiers(modifiers, key);
+            harness.run_steps(3);
+            assert!(harness.state().unsaved.is_some(), "Close should prompt on {os:?}");
+            assert!(harness.state().session.has_package());
+        }
     }
 
     /// Enter, F2 and Delete act on the selected graph once the Explorer's list has focus, through the whole app's key routing.

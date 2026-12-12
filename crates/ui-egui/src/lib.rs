@@ -11,6 +11,7 @@ mod autosave;
 #[cfg(test)]
 #[path = "../build_i18n_dir.rs"]
 mod build_i18n_dir;
+mod canvas_navigation;
 mod commands;
 pub mod control;
 mod control_hooks;

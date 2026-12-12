@@ -81,6 +81,7 @@ fn nodes(frames: &Frames) -> Vec<(u32, String, Vec<Option<u32>>)> {
 fn space_tab_and_double_click_open_the_search_and_enter_adds() {
     let (mut frames, _) = function_canvas();
     // The canvas's keys follow focus, which a press gives it (S-H12, S-V8)
+    frames.app.ui.prefs.tab_opens_node_search = true;
     for key in [Key::Space, Key::Tab] {
         frames.click(empty(&frames), Modifiers::NONE);
         frames.run(vec![press(key)], Modifiers::NONE);

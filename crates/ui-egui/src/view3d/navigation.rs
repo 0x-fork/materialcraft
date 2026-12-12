@@ -1,6 +1,6 @@
 //! The pointer and the keys over the 3D view: dragging orbits the camera, the middle button (or
-//! Alt, or Ctrl with the right button) pans, the wheel and the right button zoom, Shift turns the
-//! environment and Ctrl+Shift (or the Light tool) moves the first point light. A Shift+click, or
+//! Command/Ctrl with the right button) pans, the wheel and Alt+right zoom, Ctrl+Shift+right turns the
+//! environment and Shift (or the Light tool) moves the first point light. A Shift+click, or
 //! a click with the Select tool, selects the mesh. The gestures are a [`CanvasTool`]; the keys are
 //! command rows run through [`fired`], but Escape, which the canvas hands its tool, clears the selection there.
 
@@ -67,24 +67,24 @@ impl CanvasTool for ViewTool<'_> {
         self.app.view3d.press = Press { last: Some(pointer.pos), dragged: true };
 
         let mods = pointer.mods;
-        let control = mods.cmd || mods.ctrl;
-        let on_light = self.app.view3d.tool == Tool::Light || (control && mods.shift);
+        let control = if craft_ui::runtime::windows::os_of(&self.ctx).is_mac() { mods.ctrl } else { mods.cmd };
+        let on_light = self.app.view3d.tool == Tool::Light;
         let (primary, secondary) = (pointer.button == PointerButton::Primary, pointer.button == PointerButton::Secondary);
 
-        if on_light && primary {
-            turn_light(self.app, delta);
-        } else if on_light && secondary {
-            move_light(self.app, delta);
-        } else if pointer.button == PointerButton::Middle || (primary && mods.alt) || (secondary && control) {
-            pan(self.app, delta, self.area);
-        } else if mods.shift && (primary || secondary) {
+        if secondary && mods.shift && control {
             let view = &mut self.app.session.view3d;
             view.env_rotation = (view.env_rotation + delta.x * ENVIRONMENT_SPEED).rem_euclid(360.0);
+        } else if (on_light || mods.shift) && primary {
+            turn_light(self.app, delta);
+        } else if (on_light || mods.shift) && secondary {
+            move_light(self.app, delta);
+        } else if pointer.button == PointerButton::Middle || (secondary && mods.cmd) {
+            pan(self.app, delta, self.area);
         } else if primary {
             let view = &mut self.app.session.view3d;
             view.yaw = (view.yaw - delta.x * ORBIT_SPEED).rem_euclid(360.0);
             view.pitch = (view.pitch + delta.y * ORBIT_SPEED).clamp(-89.0, 89.0);
-        } else if secondary {
+        } else if secondary && mods.alt {
             zoom(&mut self.app.session.view3d, delta.y * DRAG_ZOOM);
         }
     }
