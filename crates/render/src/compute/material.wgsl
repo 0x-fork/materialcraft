@@ -106,7 +106,6 @@ fn blend_channel(mode: u32, bg: f32, fg: f32) -> f32 {
             if fg >= 1.0 { return select(0.0, 1.0, bg > 0.0); }
             return min(1.0, bg / (1.0 - fg));
         }
-        case 15u: { pixel = first(i); }
         case 14u: {
             if fg <= 0.0 { return select(0.0, 1.0, bg >= 1.0); }
             return 1.0 - min(1.0, (1.0 - bg) / fg);
@@ -160,7 +159,14 @@ fn blend_pixel(i: u32) -> vec4<f32> {
 
 fn gradient_pixel(i: u32) -> vec4<f32> {
     let width = settings.parameters.x;
-    let gray = first_gray(i);
+    var gray: f32;
+    if all(settings.source_sizes.xy == settings.size.xy) {
+        gray = first_gray(i);
+    } else {
+        let pos = vec2u(i % settings.size.x, i / settings.size.x);
+        let point = (vec2f(pos) + 0.5) * (vec2f(1.0) / vec2f(settings.size.xy));
+        gray = sample_image(point, settings.source_sizes.xy, settings.operation.y != 0u, false).x;
+    }
     let uv = (clamp(gray, 0.0, 1.0) * f32(width - 1u) + 0.5) / f32(width);
     let tap = axis(uv, width, false);
     let left = vec4<u32>(clamp(second(tap.x), vec4<f32>(0.0), vec4<f32>(1.0)) * 65535.0 + 0.5);
@@ -207,7 +213,8 @@ fn material(@builtin(global_invocation_id) id: vec3<u32>) {
             let repeat = vec2<bool>((settings.operation.w & 4u) != 0u, (settings.operation.w & 8u) != 0u);
             pixel = sample_material(st, settings.operation.yz, repeat, (settings.operation.w & 1u) != 0u);
         }
-        case 15u: {
+        case 15u: { pixel = first(i); }
+        case 16u: {
             let uv = (vec2f(id.xy) + 0.5) / vec2f(settings.size.xy);
             let columns = bitcast<vec4f>(settings.parameters);
             // Match the CPU's rounded first column, fused second column and final translation

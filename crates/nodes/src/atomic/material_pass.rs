@@ -7,7 +7,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 /// Normalized material filters accepted by the native executor.
 pub enum MaterialPass {
     Blend { mode: i32, opacity: f32, alpha: bool, color_blending: i32 },
-    Gradient { table: Image },
+    Gradient { table: Image, tile: bool },
     Curve { table: Image },
     GradientDynamic { position: f32, vertical: bool },
     Blur { passes: [super::BlurAxis; 2] },
@@ -243,6 +243,8 @@ impl MaterialPass {
                 match definition {
                     "warp" | "directional_warp" => !direct_sample(source, size),
                     "gradient_dynamic" => index != 1,
+                    // Non-integer reductions and upscales use Image::sample at pixel centers.
+                    "gradient_map" => source.into_iter().zip(size).all(|(from, to)| from.is_multiple_of(to)),
                     // Image::resize uses a box reduction for integer ratios. Four taps cover at most 2x2
                     "channels_shuffle" => {
                         source.into_iter().zip(size).all(|(from, to)| from.is_multiple_of(to))
@@ -282,7 +284,7 @@ impl MaterialPass {
             "gradient_map" if input(0)?.kind() == Kind::Gray => {
                 let gray = !context.b("color_mode");
                 let table = super::gradient_map::lookup_table(context.gradient("gradient"), context.i("interpolation") == 1, context.format, gray).ok()?;
-                Some((Self::Gradient { table }, if gray { Kind::Gray } else { Kind::Color }))
+                Some((Self::Gradient { table, tile: context.tile }, if gray { Kind::Gray } else { Kind::Color }))
             }
             "blur" => {
                 let kind = input(0)?.kind();

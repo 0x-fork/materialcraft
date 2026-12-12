@@ -637,9 +637,9 @@ impl BlurDevice {
                 let mask = if let Some(input) = input(2) { load(2, input)? } else { (0, empty.clone()) };
                 ([0, *mode as u32, u32::from(*alpha), *color_blending as u32], [opacity.to_bits(), 0, 0, 0], bg, mask)
             }
-            MaterialPass::Gradient { table, .. } => {
+            MaterialPass::Gradient { table, tile } => {
                 let b = super::upload_plane(device, "Material gradient table", table)?;
-                ([1, 0, 0, 0], [table.width(), 0, 0, 0], (RGBA_FLOAT, b), (0, empty.clone()))
+                ([1, u32::from(*tile), 0, 0], [table.width(), 0, 0, 0], (RGBA_FLOAT, b), (0, empty.clone()))
             }
             MaterialPass::Curve { table } => {
                 let b = super::upload_plane(device, "Material curve table", table)?;
@@ -696,7 +696,7 @@ impl BlurDevice {
                 (0, empty.clone()),
             ),
             MaterialPass::AffineTransform { nearest, matrix, translation } => (
-                [15, translation[0].to_bits(), translation[1].to_bits(), u32::from(*nearest)],
+                [16, translation[0].to_bits(), translation[1].to_bits(), u32::from(*nearest)],
                 matrix.map(f32::to_bits),
                 (0, empty.clone()),
                 (0, empty.clone()),

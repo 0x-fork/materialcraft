@@ -1027,7 +1027,7 @@ fn gradient_clamps_each_tap_before_interpolation() {
     let normalized = table.map(Kind::Color, |pixel| pixel.map(|v| v.clamp(0.0, 1.0))).with_integer_sampling(true);
     let expected = normalized.sample_stored((level * 255.0 + 0.5) / 256.0, 0.5, false);
 
-    let (plane, _) = executor.material_pass(&MaterialPass::Gradient { table }, &inputs, [8; 2], Kind::Color, OutputFormat::U16, None).unwrap();
+    let (plane, _) = executor.material_pass(&MaterialPass::Gradient { table, tile: false }, &inputs, [8; 2], Kind::Color, OutputFormat::U16, None).unwrap();
 
     assert_eq!(plane.download().unwrap().get(0, 0, false), expected);
 }
@@ -1248,6 +1248,7 @@ fn mixed_grid_material_filters_preserve_stored_pixels_without_host_copies() {
             ),
             ("levels", BTreeMap::from([("in_mid".into(), Value::Float4([0.37; 4]))]), vec![field(256, 128, Kind::Gray)]),
             ("levels", BTreeMap::new(), vec![small.clone()]),
+            ("gradient_map", BTreeMap::from([("color_mode".into(), Value::Bool(false))]), vec![small.clone()]),
             ("blur", BTreeMap::from([("intensity".into(), Value::Float(0.0))]), vec![small.clone()]),
             ("blur", BTreeMap::from([("intensity".into(), Value::Float(32.0))]), vec![large.clone()]),
             ("directional_blur", BTreeMap::from([("angle".into(), Value::Float(0.0625)), ("intensity".into(), Value::Float(32.0))]), vec![large.clone()]),
