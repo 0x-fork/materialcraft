@@ -144,8 +144,6 @@ mod tests {
     use materialcraft_engine::View2d;
     use materialcraft_engine::core::OutputFormat;
     use materialcraft_engine::image::Kind;
-    use materialcraft_engine::nodes::atomic::{MaterialInput, MaterialPass};
-    use materialcraft_engine::nodes::function::PixelShader;
 
     use crate::view2d::image_source::{Backdrop, ImageSource};
 
@@ -158,32 +156,21 @@ mod tests {
             return None;
         }
 
-        // The hosted test adapter can be software. Production Auto still declines software cooks.
-        let info = opened.adapter.get_info();
-        let executor = materialcraft_render::presentation_test_executor(opened.device.clone(), opened.queue.clone(), info.clone(), opened.health.clone());
-
-        // Use the same plane size for the hardware and software fixtures
+        // Test the display with real resident buffers without requiring a material cooker on its adapter.
         let size = [512, 512];
-        let shader = PixelShader {
-            source: "fn evaluate_pixel(p: vec2f) -> f32 { return fract(p.x * 4.0 + p.y * 3.0) * 1.2 - 0.1; }".into(),
-            uniforms: Vec::new(),
-            images: Vec::new(),
-            grey: true,
-        };
-        let (gray, _) = executor.pixel_processor(&shader, size, OutputFormat::U16, None).unwrap_or_else(|| {
-            panic!("the display fixture could not cook on {:?} / {} ({:?}): {:?}", info.backend, info.name, info.device_type, opened.health.fault())
-        });
         let code = |n: u32| (n % 65536) as f32 / 65535.0;
+        let gray = Image::generate(size[0], size[1], Kind::Gray, |x, y| {
+            let value = code(x * 521 + y * 389);
+            [value, value, value, 1.0]
+        });
         let color = Image::generate(size[0], size[1], Kind::Color, |x, y| {
             let alpha = if x % 5 == 0 { 1.0 } else { code(x * 263 + y * 977) };
             [code(x * 271 + y * 1189), code(x * 37), code(y * 613), alpha]
-        })
-        .with_integer_sampling(true);
-        let (color, _) = executor
-            .material_pass(&MaterialPass::Hsl { shifts: [0.5; 3] }, &[Some(MaterialInput::Host(&color))], size, Kind::Color, OutputFormat::U16, None)
-            .expect("an admitted adapter runs the HSL pass");
-        let images =
-            [(gray, Kind::Gray), (color, Kind::Color)].map(|(plane, kind)| Arc::new(MaterialImage::new(size, kind, OutputFormat::U16, plane, || None)));
+        });
+        let images = [gray, color].map(|image| {
+            let plane = materialcraft_render::resident_test_plane(&opened.device, &opened.queue, opened.health.clone(), &image);
+            Arc::new(MaterialImage::new(size, image.kind(), OutputFormat::U16, plane, || None))
+        });
         let display = ImageDisplay::new(&opened.device, &opened.queue, opened.health.clone()).expect("a compute adapter writes storage textures");
         let renderer = Arc::new(RwLock::new(Renderer::new(&opened.device, wgpu::TextureFormat::Rgba8Unorm, Default::default())));
         let window = DeviceDisplay::new(&opened.device, &opened.queue, renderer, opened.health.clone()).expect("a compute adapter writes storage textures");

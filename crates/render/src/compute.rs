@@ -79,12 +79,6 @@ pub fn presentation_executor(device: wgpu::Device, queue: wgpu::Queue, info: wgp
     new_executor(Some(FilterGpu { device, queue, info, health }))
 }
 
-/// Builds resident display fixtures on the selected adapter, including software in hosted CI.
-#[cfg(feature = "test-support")]
-pub fn presentation_test_executor(device: wgpu::Device, queue: wgpu::Queue, info: wgpu::AdapterInfo, health: crate::DeviceHealth) -> Arc<dyn BlurExecutor> {
-    Arc::new(NativeFilters::new(true, Some(FilterGpu { device, queue, info, health })))
-}
-
 fn new_executor(gpu: Option<FilterGpu>) -> Option<Arc<dyn BlurExecutor>> {
     let preference = std::env::var("MATERIALCRAFT_COMPUTE").unwrap_or_default();
     (preference != "cpu").then(|| {

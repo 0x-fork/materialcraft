@@ -60,9 +60,28 @@ pub(super) fn test_plane(
     kind: Kind,
     values: &[f32],
 ) -> Arc<dyn MaterialPlane> {
+    test_plane_bytes(device, queue, health, size, kind, bytemuck::cast_slice(values))
+}
+
+/// Uploads a display fixture in the same buffer layout as a resident U16 cook.
+#[cfg(feature = "test-support")]
+pub fn resident_test_plane(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHealth, image: &Image) -> Arc<dyn MaterialPlane> {
+    let size = [image.width(), image.height()];
+    let kind = image.kind();
+    if image.is_gray() {
+        return test_plane_bytes(device, queue, health, size, kind, bytemuck::cast_slice(image.data()));
+    }
+
+    let scale = f32::from(u16::MAX);
+    let codes: Vec<u16> = image.data().iter().map(|&sample| (sample.clamp(0.0, 1.0) * scale).round() as u16).collect();
+    test_plane_bytes(device, queue, health, size, kind, bytemuck::cast_slice(&codes))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn test_plane_bytes(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHealth, size: [u32; 2], kind: Kind, bytes: &[u8]) -> Arc<dyn MaterialPlane> {
     let stored = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Test plane"),
-        contents: bytemuck::cast_slice(values),
+        contents: bytes,
         usage: Usage::STORAGE | Usage::COPY_SRC,
     });
     Arc::new(BufferPlane {

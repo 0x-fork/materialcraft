@@ -39,7 +39,7 @@ static NATIVE_ADAPTER_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(not(target_arch = "wasm32"))]
 pub use compute::presentation_executor;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
-pub use compute::presentation_test_executor;
+pub use compute::material_device::resident_test_plane;
 #[cfg(not(target_arch = "wasm32"))]
 pub use craft_gpu_device::DeviceHealth;
 
