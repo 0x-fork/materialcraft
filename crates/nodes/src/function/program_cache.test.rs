@@ -52,7 +52,7 @@ fn literal_bindings_and_resolved_call_edits_invalidate_code() {
     });
     node.source = Some(Ok(Arc::new(source)));
 
-    let eval = |graph| compile(graph, 0).unwrap().evaluate(&frame(&BTreeMap::new()), &mut EvaluationState::default()).unwrap();
+    let eval = |graph: &FunctionGraph| compile(graph, 0).unwrap().evaluate(&frame(&BTreeMap::new()), &mut EvaluationState::default()).unwrap();
     assert_eq!(eval(&graph), Value::Float(0.25));
     graph.nodes[0].instance.as_mut().unwrap().defaults.insert("amount".into(), Value::Float(0.75));
     assert_eq!(eval(&graph), Value::Float(0.75));
