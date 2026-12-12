@@ -1,5 +1,9 @@
 # Measure and verify performance
 
+The [MaterialCraft preview replay](gpu-preview-replay.md) separates startup, cook,
+presentation and exact inspection. Keep the same query sequence on both revisions.
+Normalize node ID types across live responses and saved JSON before comparing keyed results.
+
 ## Define the workload and boundaries
 
 Describe the actual entry point, input or generator, settings, sequence, initial state and expected result. Record the timestamps that matter. An interactive workload might start at input and end at visible output, then continue to full quality and durable save. A server workload might start at scheduled arrival and end when the caller can parse its response. A batch workload might end when publish or durability succeeds. Measure intermediate spans to explain where time went.

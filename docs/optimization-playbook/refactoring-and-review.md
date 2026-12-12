@@ -1,5 +1,9 @@
 # Refactor and review the existing project
 
+For a MaterialCraft preview change, link the applicable [prior findings](gpu-preview-history.md)
+in the review. Show the matched replay, old and new outcomes, and any residual risk.
+Preserve known failing inputs even if one route has since moved to a different crate.
+
 ## Audit reachability, duplication and style
 
 Review production code, tests, generated or embedded code, scripting, entry points, build helpers and configuration that affect shipped behavior or developer workflows. Start with duplicate work that a profile or trace detects. Also look for superseded implementations, inert config, redundant validation, inconsistent errors or ordering, obsolete workarounds and avoidable complexity. The project's current style and layering rules apply to the refactor.

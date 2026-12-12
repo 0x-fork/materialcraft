@@ -1,5 +1,10 @@
 # Caching and incremental recomputation
 
+For MaterialCraft, replay a local edit, a rewire, a same-size seed change and a
+resolution round trip. A new copy in the package registry can represent an unchanged
+dependency. Verify linked instances separately. Count card reuse, full-image reuse and
+reconstruction independently. [Cache decisions and prior failure cases](gpu-preview-history.md)
+
 ## Inventory reuse and repeated work
 
 Trace the expensive operations that repeat on edits, requests, view or context changes, launches, retries and builds. Count what gets rebuilt and why. Look for already-computed intermediate or final results, overlapping inputs, identical in-flight work, reusable compiled artifacts and places where independent consumers need the same answer. Measure the existing behavior before introducing another cache.

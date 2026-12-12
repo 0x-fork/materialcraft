@@ -1,5 +1,10 @@
 # Deep memory and resource ownership
 
+For MaterialCraft, inspect the [ownership history](gpu-preview-history.md) and
+measure simultaneous old and new graph revisions. Report adapter use, process
+residency, published planes, optional images and host history separately. Include
+a low-budget replay and check whether the next edit stays correct after eviction.
+
 Follow each large allocation or scarce resource through creation, use, sharing and release. Memory analysis should explain the live owners at a peak, how often they allocate, what stays resident after cleanup, and what happens under sustained pressure.
 
 ## Measure distinct quantities

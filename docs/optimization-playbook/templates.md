@@ -69,3 +69,12 @@ For caching, include the relevant layer and identity, whether each lookup built,
 - Report the most important wins, regressions, inconclusive effects and trade-offs against the original baseline. Cite operation, configuration and output evidence for each material claim. Include isolated comparisons that explain the mechanism.
 - List checks that ran and those still unverified, with the claim or decision each gap affects. Include existing defects confirmed on the baseline.
 - Record rejected experiments and the next validation step for deferred project work. Include the short summary of upstream recommendations from the audit. When changes will be deployed, include rollout signals and the rollback or recovery plan.
+
+## Prior findings and regression evidence
+
+| Prior observation and revision | Affected caller and current owner | Replay and comparison boundary | Outcome and new evidence | Remaining gap or superseding decision |
+| --- | --- | --- | --- | --- |
+| [MaterialCraft GPU history](gpu-preview-history.md) | | | | |
+
+Link the old evidence when a finding changes. Keep the old reproduction steps and state
+what changed in the code, hardware, driver, workload or measurement.

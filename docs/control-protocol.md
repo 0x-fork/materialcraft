@@ -265,6 +265,14 @@ editor and material graph outputs (`planes`) and their storage size (`bytes`). S
 once. This includes compact GPU thumbnails and excludes temporary buffers, viewport textures,
 allocator overhead and other processes.
 
+For the active native editor graph, `cachePlanes` and `cacheBytes` describe the optional
+full-resolution subset. `cacheBudgetBytes` is its current allowance. Required material
+outputs and selected images can remain resident at zero allowance. These counters
+exclude separate renderer upload and scratch reuse. To constrain the graph cache,
+set `MATERIALCRAFT_GPU_CACHE_MIB` to a non-negative integer before launching the
+forced GPU editor. Zero disables optional full-image retention. The setting can only
+lower the dynamic allowance. See [GPU cache policy](optimization-playbook/gpu-preview-history.md).
+
 In the native GPU editor, `node.cooked.thumbnailOnly` indicates that the first output keeps a
 small image for the node card. Its `size` and `kind` still describe the full output. Selecting
 the node for display recovers the full image on the cook worker. Inspection can take extra time

@@ -1,5 +1,10 @@
 # GPU and other accelerators
 
+For MaterialCraft, use the [GPU replay matrix](gpu-preview-replay.md). Separate FX-Map
+traversal, rasterization, graph calls, GPU operations and the displayed result.
+Exercise timeout recovery and a second successful edit on the same device. Keep
+pending viewport readers out of compute scratch reuse.
+
 ## Implement GPU execution during a refactor
 
 Start with an operation a caller can name and an observable result. Trace where its data is produced, transformed, cached and consumed. A GPU-backed display can present data computed entirely on the CPU. Record which stages actually execute today, which ones the brief asks to accelerate, which inputs and targets they must support, and what happens elsewhere. Keep the whole-project inventory open as implementation proceeds. [GPU coverage record](templates.md#gpu-implementation-coverage)

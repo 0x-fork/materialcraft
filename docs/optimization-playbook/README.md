@@ -1,5 +1,10 @@
 # Project-wide optimization playbook
 
+**MaterialCraft maintainers.** Start a preview, cache, renderer or graph refactor with
+[GPU preview history](gpu-preview-history.md) and its [replay matrix](gpu-preview-replay.md).
+Carry forward the failure cases that intersect your changes. Add new measurements and
+explain which earlier conclusions they confirm or supersede.
+
 Copy this entire folder anywhere in the target repository and start here. The playbook uses the target project's architecture, supported environments, engineering rules and existing tools. Choose a location in that project for the pass brief, workload definitions and results.
 
 By default, a **project-wide pass** retrospectively investigates the whole existing project. Review the baseline code, shipped behavior, tests and tooling, including areas outside the current change set and paths that predate the latest feature work. Give every subsystem a disposition and trace substantial costs through shared dependencies. A pass focused on topics such as CPU and caching still investigates them across the project. Narrow the subsystem inventory when the brief explicitly limits it. Screen for repeated work and cache state during discovery. Read the cache guide in full if caching could affect correctness or the measurement.

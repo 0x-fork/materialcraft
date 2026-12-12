@@ -1,5 +1,10 @@
 # Plan and execute an optimization pass
 
+For MaterialCraft, include a **prior findings** column in the inventory. Check the
+[GPU preview history](gpu-preview-history.md) before choosing workloads. For each
+affected finding record the regression case, current owner and outcome. When a case
+can no longer be replayed, record the missing evidence and a replacement workload.
+
 Follow the host project's engineering and approval rules. Define whether the deliverable is an assessment, an implementation, or a review. Identify existing or ongoing work that overlaps and begin from a pinned starting revision. Use the [pass brief](templates.md#pass-brief) to capture the goal and constraints.
 
 ## 1. Map user journeys and system boundaries
