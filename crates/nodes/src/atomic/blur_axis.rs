@@ -115,6 +115,17 @@ pub trait BlurExecutor: Send + Sync {
         false
     }
 
+    /// Keep a compatible traversal, its tile lists and rasterization on one device.
+    fn fx_map_resident(
+        &self,
+        _job: &crate::pattern::GpuTraversal<'_>,
+        _params: &crate::pattern::ResidentQuadrants,
+        _format: OutputFormat,
+        _cancel: Option<&AtomicBool>,
+    ) -> Option<(Arc<dyn super::MaterialPlane>, super::BlurExecution)> {
+        None
+    }
+
     /// Execute an FX-Map traversal and return compact draw records for raster planning.
     fn fx_map_traversal(
         &self,

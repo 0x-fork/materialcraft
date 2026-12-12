@@ -39,20 +39,16 @@ pub(super) struct RasterWork {
     mipmaps: bitmap::Mipmaps,
 }
 
+pub(super) fn limits(width: u32, height: u32) -> (u64, u64) {
+    let (width, height) = craft_texture::clamp_size(width, height);
+    let pixels = u64::from(width) * u64::from(height);
+    (REFERENCE_SAMPLES * pixels.max(REFERENCE_PIXELS) / REFERENCE_PIXELS, MAX_STAMP_COPIES)
+}
+
 impl RasterWork {
     pub fn new(width: u32, height: u32) -> Self {
-        let (width, height) = craft_texture::clamp_size(width, height);
-        let pixels = u64::from(width) * u64::from(height);
-        let samples_left = REFERENCE_SAMPLES * pixels.max(REFERENCE_PIXELS) / REFERENCE_PIXELS;
-        Self {
-            background: None,
-            device_background: None,
-            device_execution: None,
-            streaming: false,
-            samples_left,
-            copies_left: MAX_STAMP_COPIES,
-            mipmaps: bitmap::Mipmaps::new(),
-        }
+        let (samples_left, copies_left) = limits(width, height);
+        Self { background: None, device_background: None, device_execution: None, streaming: false, samples_left, copies_left, mipmaps: bitmap::Mipmaps::new() }
     }
 
     fn charge_samples(&mut self, samples: u64) -> Result<(), &'static str> {

@@ -1,0 +1,126 @@
+use crate::compute::NativeFilters;
+use craft_texture::{Image, Kind};
+use materialcraft_core::{FunctionGraph, OutputFormat, PatternGraph, PatternNodeKind, Value};
+use materialcraft_nodes::{
+    CookContext,
+    atomic::{BlurAxis, BlurExecution, BlurExecutor, ComputedImage, MaterialPlane},
+    find,
+    pattern::{GpuRaster, GpuTraversal, ResidentQuadrants, TRAVERSAL_WORDS, cook_with_material_inputs},
+    resolve_params,
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, atomic::AtomicBool},
+};
+
+// Exhaust the resident budget to exercise the host-planned raster on the same adapter.
+struct HostPlanned<'a>(&'a NativeFilters);
+
+impl BlurExecutor for HostPlanned<'_> {
+    fn execute(&self, image: &Image, passes: &[BlurAxis], destination: OutputFormat, cancel: Option<&AtomicBool>) -> Option<(Image, BlurExecution)> {
+        self.0.execute(image, passes, destination, cancel)
+    }
+
+    fn require_fx_map_gpu(&self) -> bool {
+        true
+    }
+
+    fn fx_map_resident(
+        &self,
+        job: &GpuTraversal<'_>,
+        params: &ResidentQuadrants,
+        format: OutputFormat,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
+        let limited = ResidentQuadrants { sample_limit: 0, levels: params.levels.clone(), ..*params };
+        assert!(self.0.fx_map_resident(job, &limited, format, cancel).is_none(), "published a partial image after exceeding the sample budget");
+        None
+    }
+
+    fn fx_map_traversal(&self, job: &GpuTraversal<'_>, cancel: Option<&AtomicBool>) -> Option<(Vec<[u32; TRAVERSAL_WORDS]>, BlurExecution)> {
+        self.0.fx_map_traversal(job, cancel)
+    }
+
+    fn fx_map(&self, batch: &GpuRaster<'_>, format: OutputFormat, cancel: Option<&AtomicBool>) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
+        self.0.fx_map(batch, format, cancel)
+    }
+}
+
+fn overlapping_quadrants(depth: usize) -> PatternGraph {
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    for parent in 0..depth {
+        let child = pattern.add(PatternNodeKind::Quadrant).unwrap();
+        pattern.nodes[parent].children.fill(Some(child));
+    }
+
+    let mut opacity = FunctionGraph::default();
+    let unit = opacity.add_constant(Value::Float(1.0));
+    opacity.output = Some(opacity.add("rand", &[unit], None));
+    let mut offset = FunctionGraph::default();
+    let range = offset.add_constant(Value::Float(0.75));
+    let x = offset.add("rand", &[range], None);
+    let y = offset.add("rand", &[range], None);
+    offset.output = Some(offset.add("vector2", &[x, y], None));
+
+    for node in &mut pattern.nodes[..7] {
+        node.parameters.insert("patterntype".into(), Value::Int(0));
+    }
+    for node in &mut pattern.nodes[7..] {
+        node.parameters = BTreeMap::from([
+            ("patterntype".into(), Value::Int(11)),
+            ("patternsize".into(), Value::Float2([3.0, 10.0])),
+            ("opacity".into(), Value::Function(Box::new(opacity.clone()))),
+            ("frameoffset".into(), Value::Function(Box::new(offset.clone()))),
+        ]);
+    }
+
+    pattern
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_quadrants_match_host_planned_raster_bit_for_bit() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    check(&gpu, overlapping_quadrants(10), OutputFormat::F32, [256, 64]);
+    // The shorter tree uses a maximum blend and covers both sides of the wrap.
+    let mut pattern = overlapping_quadrants(7);
+    let params = &mut pattern.nodes[7].parameters;
+    params.insert("blendingmode".into(), Value::Int(1));
+    params.insert("patterntype".into(), Value::Int(6));
+    params.insert("patternsize".into(), Value::Float2([1.0, 5.0]));
+    check(&gpu, pattern, OutputFormat::U16, [512, 128]);
+}
+
+fn check(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w, h]: [u32; 2]) {
+    let params = resolve_params(
+        find("fx_map").unwrap(),
+        &BTreeMap::from([
+            ("pattern".into(), Value::PatternGraph(Box::new(pattern))),
+            ("color_mode".into(), Value::Bool(false)),
+            ("opacity".into(), Value::Float(0.265924)),
+        ]),
+    );
+    let vars = BTreeMap::new();
+    let context = CookContext { w, h, seed: 17, format, tile: true, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
+    let render = |executor: &dyn BlurExecutor| {
+        let (output, _, stats) = cook_with_material_inputs(&context, &[], false, format, &[], Some(executor), None).unwrap();
+        let ComputedImage::Device(plane) = output else { panic!("expected GPU raster") };
+        let image = plane.download().unwrap();
+        assert_eq!((image.width(), image.height(), image.kind()), (context.w, context.h, Kind::Gray));
+        (image, stats.unwrap().readback_bytes)
+    };
+
+    let (reference, host_bytes) = render(&HostPlanned(gpu));
+    let (actual, resident_bytes) = render(gpu);
+
+    let image_bytes = std::mem::size_of_val(reference.data()) as u64;
+    assert!(host_bytes > image_bytes, "expected traversal records, got {host_bytes} bytes");
+    assert!(resident_bytes < image_bytes, "resident path read back {resident_bytes} bytes");
+    assert!(reference.data().windows(2).any(|pair| pair[0] != pair[1]), "expected varying stamp contributions");
+    let mut differences = actual.data().iter().zip(reference.data()).enumerate().filter(|(_, (a, b))| a.to_bits() != b.to_bits());
+    if let Some((index, (a, b))) = differences.next() {
+        let width = context.w as usize;
+        panic!("{} mismatches, first at ({}, {}), resident={a:?}, host-planned={b:?}", 1 + differences.count(), index % width, index / width);
+    }
+}

@@ -1,3 +1,5 @@
+#[path = "fx_map_resident.test.rs"]
+mod resident;
 #[path = "test_log.rs"]
 mod test_log;
 #[path = "fx_map_traversal_device.test.rs"]

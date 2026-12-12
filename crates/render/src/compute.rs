@@ -11,6 +11,7 @@ mod function_device;
 mod fx_map_device;
 mod fx_map_float_plane;
 mod fx_map_pipelines;
+mod fx_map_resident;
 mod fx_map_traversal_device;
 pub(crate) mod material_device;
 mod pixel_device;
@@ -189,6 +190,16 @@ impl BlurExecutor for NativeFilters {
 
     fn require_fx_map_gpu(&self) -> bool {
         self.force
+    }
+
+    fn fx_map_resident(
+        &self,
+        job: &GpuTraversal<'_>,
+        params: &materialcraft_nodes::pattern::ResidentQuadrants,
+        format: OutputFormat,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
+        self.run(0, 0, false, true, cancel, |device, cancelled| device.resident_quadrants(job, params, fx_map_device::precision(format), cancelled))
     }
 
     fn fx_map_traversal(&self, job: &GpuTraversal<'_>, cancel: Option<&AtomicBool>) -> Option<(Vec<[u32; TRAVERSAL_WORDS]>, BlurExecution)> {

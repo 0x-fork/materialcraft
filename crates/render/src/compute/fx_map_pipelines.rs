@@ -1,5 +1,5 @@
 pub(super) struct FxMapPipelines {
-    exponentials: wgpu::Buffer,
+    pub(super) exponentials: wgpu::Buffer,
     draw: [[Option<wgpu::ComputePipeline>; 2]; 2],
     pub upload: wgpu::ComputePipeline,
     pub reduce: wgpu::ComputePipeline,
@@ -19,7 +19,9 @@ fn pipeline(device: &wgpu::Device, code: &str, entry: &str) -> wgpu::ComputePipe
 
 const DRAW: &str = concat!(
     include_str!("fx_map.wgsl"),
+    include_str!("fx_map_store.wgsl"),
     include_str!("fx_map_texture.wgsl"),
+    include_str!("fx_map_wave.wgsl"),
     include_str!("fx_map_shape.wgsl"),
     include_str!("pixel_math.wgsl"),
     include_str!("normalized.wgsl")
@@ -64,7 +66,12 @@ impl FxMapPipelines {
             contents: bytemuck::cast_slice(&coefficients),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let prepare = concat!(include_str!("fx_map_prepare.wgsl"), include_str!("fx_map_texture.wgsl"), include_str!("normalized.wgsl"));
+        let prepare = concat!(
+            include_str!("fx_map_prepare.wgsl"),
+            include_str!("fx_map_store.wgsl"),
+            include_str!("fx_map_texture.wgsl"),
+            include_str!("normalized.wgsl")
+        );
         Self { exponentials, draw: Default::default(), upload: pipeline(device, prepare, "unpack_input"), reduce: pipeline(device, prepare, "reduce_input") }
     }
 }

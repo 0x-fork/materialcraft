@@ -33,19 +33,6 @@ fn descending_fade(position: f32, inverse_width: f32) -> f32 {
     return fma(t * t, fma(2.0, t, -3.0), 1.0);
 }
 
-fn wave_coverage(x: f32, cycles: f32) -> f32 {
-    // Preserve the phase bits that the CPU gets from its widened product
-    let phase = x * cycles;
-    let low = fma(x, cycles, -phase);
-    let distance = abs((phase - round(phase)) + (low - round(low)));
-    let fraction = min(distance, 1.0 - distance);
-    let triangle = 1.0 - 4.0 * fraction;
-    let parabola = fma(-abs(triangle), triangle, 2.0 * triangle);
-    let correction = 0.22393668;
-    let wave = parabola * fma(correction, abs(parabola), 1.0 - correction);
-    return 0.5 * wave + 0.5;
-}
-
 fn shape_coverage(pattern: u32, u: f32, v: f32, radius_squared: f32, variation: f32, extra: f32, positive_u: bool) -> f32 {
     let radial = max(0.0, 1.0 - radius_squared);
     switch pattern {

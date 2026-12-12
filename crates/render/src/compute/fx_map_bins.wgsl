@@ -1,0 +1,148 @@
+// The traversal writes a complete depth-first interval. No stamp may affect
+// a tile twice: eligible extents are smaller than half the unit window.
+struct Settings {
+    dimensions: vec2u,
+    tiling: u32,
+    mode: u32,
+    background: f32,
+    extra: f32,
+    maximum: u32,
+    blocks: u32,
+    pattern: u32,
+    variation: f32,
+    samples_allowed: u32,
+    copies_allowed: u32,
+    levels: array<vec4f, 11>,
+}
+struct Status {
+    failed: atomic<u32>,
+    copies: atomic<u32>,
+    samples: atomic<u32>,
+    block: atomic<u32>,
+    allocated: atomic<u32>,
+    heads: array<atomic<u32>>,
+}
+struct Stamp {
+    projection: Projection,
+    lower: vec2u,
+    upper: vec2u,
+    tint: f32,
+    copies: u32,
+}
+struct Draw {
+    center: vec2f,
+    size: vec2f,
+    rotation: f32,
+    red: f32,
+    green: f32,
+    blue: f32,
+    alpha: f32,
+    depth: u32,
+    shape: u32,
+    variation: f32,
+    flags: vec4u,
+}
+struct Records {
+    count: u32,
+    status: u32,
+    padding: array<u32, 14>,
+    entries: array<Draw>,
+}
+@group(0) @binding(0) var<uniform> settings: Settings;
+@group(0) @binding(1) var<storage, read> records: Records;
+@group(0) @binding(2) var<storage, read_write> state: Status;
+@group(0) @binding(3) var<storage, read_write> stamps: array<Stamp>;
+@group(0) @binding(4) var<storage, read_write> links: array<vec2u>;
+@group(0) @binding(5) var<storage, read_write> pixels: array<f32>;
+@group(0) @binding(7) var<storage, read> unorm16: array<f32>;
+
+fn flush(value: f32) -> f32 {
+    let bits = bitcast<u32>(value);
+    return select(bitcast<f32>(bits & 0x80000000u), value, (bits & 0x7f800000u) != 0u);
+}
+
+// A tile has eight independent chains. Atomic insertion order is irrelevant:
+// the raster workgroup rebuilds the traversal order from record IDs.
+fn enqueue(tile: u32, index: u32) {
+    let slot = atomicAdd(&state.allocated, 1u);
+    if slot >= arrayLength(&links) {
+        atomicStore(&state.failed, 1u);
+        return;
+    }
+    let previous = atomicExchange(&state.heads[tile * 8u + (index & 7u)], slot + 1u);
+    links[slot] = vec2u(index, previous);
+}
+
+@compute @workgroup_size(64)
+fn prepare(@builtin(global_invocation_id) id: vec3u) {
+    let index = id.x;
+    if index == 0u {
+        let block = atomicAdd(&state.block, 1u) + 1u;
+        if records.status != select(2u, 1u, block == settings.blocks) || records.count == 0u || records.count > arrayLength(&records.entries) {
+            atomicStore(&state.failed, 1u);
+        }
+    }
+    if index >= records.count || atomicLoad(&state.failed) != 0u { return; }
+    let draw = records.entries[index];
+    if draw.shape == 0u { return; }
+    if draw.depth > 10u || draw.shape != settings.pattern || draw.flags.x != settings.mode
+        || draw.rotation != 0.0 || draw.variation != settings.variation || !all(abs(draw.center) <= vec2f(4096.0)) {
+        atomicStore(&state.failed, 1u);
+        return;
+    }
+    // A non-finite center invalidates even a transparent draw.
+    if draw.alpha != draw.alpha || flush(draw.alpha) == 0.0 { return; }
+    let radius = draw.size * 0.5;
+    let dims = settings.dimensions;
+    let tint = flush(flush(draw.red) * flush(flush(draw.alpha) * settings.levels[draw.depth].z));
+    let scale = settings.levels[draw.depth].xy;
+    if (bitcast<u32>(tint) & 0x7f800000u) == 0x7f800000u {
+        atomicStore(&state.failed, 1u);
+        return;
+    }
+    // Compute the first wrapped center before stepping backwards by one
+    // period. This preserves the rounding of copies on the opposite edge.
+    let enabled = (vec2u(settings.tiling) & vec2u(1u, 2u)) != vec2u(0u);
+    let anchor = floor(draw.center);
+    let next = draw.center < anchor + radius;
+    let wraps = enabled & (next | (draw.center > (anchor + 1.0) - radius));
+    let outer = draw.center + select(vec2f(0.0), vec2f(next) - anchor, enabled);
+    let count = vec2u(1u) + vec2u(wraps);
+    let extra = count.x * count.y - 1u;
+    if extra != 0u && (extra > settings.copies_allowed || atomicAdd(&state.copies, extra) > settings.copies_allowed - extra) {
+        atomicStore(&state.failed, 1u);
+        return;
+    }
+    var samples = 0u;
+    var saved = 0u;
+    for (var y = 0u; y < count.y; y++) {
+        for (var x = 0u; x < count.x; x++) {
+            let center = outer - vec2f(f32(x), f32(y));
+            var lower = vec2u(clamp(floor((center - radius) * vec2f(dims)),vec2f(0.0),vec2f(dims)));
+            var upper = vec2u(clamp(ceil((center + radius) * vec2f(dims)),vec2f(0.0),vec2f(dims)));
+            if any(lower >= upper) { continue; }
+            let extent = upper - lower;
+            let projection = project_stamp(center, draw.size, dims, scale);
+            lower = min(upper, max(lower, projection.first));
+            for (var axis = 0u; axis < 2u; axis++) {
+                let origin = projection.first[axis] & 0xfffffffcu;
+                let base = projection.origin_value[axis];
+                let gradient = projection.gradient[axis];
+                while lower[axis] < upper[axis] && abs(axis_sample(base, gradient, lower[axis] - origin)) > 1.0 { lower[axis]++; }
+                while lower[axis] < upper[axis] && abs(axis_sample(base, gradient, upper[axis] - 1u - origin)) > 1.0 { upper[axis]--; }
+            }
+            let span = upper - lower;
+            samples += max(span.x * span.y, max(extent.x, extent.y));
+            if any(span == vec2u(0u)) { continue; }
+            stamps[4u * index + saved] = Stamp(projection, lower, upper, tint, 0u);
+            saved++;
+            for (var row = lower.y / 8u; row <= (upper.y - 1u) / 8u; row++) {
+                for (var column = lower.x / 8u; column <= (upper.x - 1u) / 8u; column++) {
+                    enqueue(row * (dims.x / 8u) + column, index);
+                }
+            }
+        }
+    }
+    if saved > 0u { stamps[4u * index].copies = saved; }
+    if samples > settings.samples_allowed || atomicAdd(&state.samples, samples) > settings.samples_allowed - samples { atomicStore(&state.failed, 1u); }
+}

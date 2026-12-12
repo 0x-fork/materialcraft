@@ -528,6 +528,16 @@ fn evaluate(
             device_inputs,
         )
         .ok_or("FX-Map GPU property compilation failed")?;
+        if job.quadrant_groups > 0
+            && background.is_none()
+            && device_inputs.iter().all(Option::is_none)
+            && job.sampled_images.is_empty()
+            && let Some(params) = super::resident_quadrants::parameters(context, graph, opacity_depth)
+            && let Some((image, mut execution)) = executor.fx_map_resident(&job, &params, format, cancel)
+        {
+            execution.readback_bytes = execution.readback_bytes.saturating_add(probe_bytes.get());
+            return Ok((ComputedImage::Device(image), variables.bound_draw, Some(execution)));
+        }
         let (records, mut execution) = executor.fx_map_traversal(&job, cancel).ok_or_else(|| {
             if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                 "cook cancelled"
