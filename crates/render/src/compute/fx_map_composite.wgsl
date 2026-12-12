@@ -13,12 +13,7 @@ fn paint(index: u32, pixel: vec2u, prior: f32) -> f32 {
         let local = stamp_uv(stamp.projection, pixel);
         if (stamp.projection.first.x & ROTATED_PLANE) != 0u && any(abs(local) > vec2f(1.0)) { continue; }
         let uv = clamp(local, vec2f(-1.0), vec2f(1.0));
-        let squared = fma(uv.y, uv.y, uv.x * uv.x);
-        if circular_shape(settings.pattern) && squared > 1.0 { continue; }
-        let coverage = shape_coverage(settings.pattern, uv.x, uv.y, squared, settings.variation, settings.extra, uv.x > 0.0);
-        let value = flush(coverage * stamp.tint);
-        if settings.mode != 0u { return max(prior, value); }
-        if value != 0.0 { return prior + value; }
+        return contribution(stamp, uv, pixel, prior);
     }
     return prior;
 }

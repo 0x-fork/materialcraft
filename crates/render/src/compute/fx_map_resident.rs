@@ -12,7 +12,7 @@ const ORDERED_CAPACITY: u32 = 96 * 1024;
 const SUBTREES: usize = 64;
 const MAX_RUNS: usize = 36;
 const ORDER_WORDS: usize = SUBTREES / 4 + MAX_RUNS;
-const HEAD_OFFSET: u64 = 20;
+const HEAD_OFFSET: u64 = 24;
 
 pub(super) struct QuadrantPipelines {
     count: wgpu::ComputePipeline,
@@ -22,27 +22,43 @@ pub(super) struct QuadrantPipelines {
     rotations: wgpu::Buffer,
     prepare: wgpu::ComputePipeline,
     composite: wgpu::ComputePipeline,
+    bitmap: Option<wgpu::ComputePipeline>,
     finish: wgpu::ComputePipeline,
 }
 
 impl QuadrantPipelines {
+    const SOURCE: &'static str = concat!(
+        include_str!("fx_map_bins.wgsl"),
+        include_str!("fx_map_order.wgsl"),
+        include_str!("fx_map_rank.wgsl"),
+        include_str!("fx_map_scale.wgsl"),
+        include_str!("fx_map_axis.wgsl"),
+        include_str!("fx_map_rotation.wgsl"),
+        include_str!("fx_map_oblique.wgsl"),
+        include_str!("fx_map_shallow.wgsl"),
+        include_str!("fx_map_wave.wgsl"),
+        include_str!("fx_map_shape.wgsl"),
+        include_str!("pixel_math.wgsl"),
+        include_str!("fx_map_composite.wgsl"),
+        include_str!("fx_map_store.wgsl"),
+        include_str!("normalized.wgsl")
+    );
+    fn bitmap_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
+        let source = [Self::SOURCE, include_str!("fx_map_bitmap.wgsl"), include_str!("fx_map_texture.wgsl")].concat();
+        let module = device
+            .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("FX-Map resident bitmap"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("FX-Map resident bitmap"),
+            layout: None,
+            module: &module,
+            entry_point: Some("composite"),
+            compilation_options: Default::default(),
+            cache: None,
+        })
+    }
+
     fn new(device: &wgpu::Device) -> Self {
-        let source = concat!(
-            include_str!("fx_map_bins.wgsl"),
-            include_str!("fx_map_order.wgsl"),
-            include_str!("fx_map_rank.wgsl"),
-            include_str!("fx_map_scale.wgsl"),
-            include_str!("fx_map_axis.wgsl"),
-            include_str!("fx_map_rotation.wgsl"),
-            include_str!("fx_map_oblique.wgsl"),
-            include_str!("fx_map_shallow.wgsl"),
-            include_str!("fx_map_wave.wgsl"),
-            include_str!("fx_map_shape.wgsl"),
-            include_str!("pixel_math.wgsl"),
-            include_str!("fx_map_composite.wgsl"),
-            include_str!("fx_map_store.wgsl"),
-            include_str!("normalized.wgsl")
-        );
+        let source = [Self::SOURCE, include_str!("fx_map_analytic.wgsl")].concat();
         let module =
             device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("FX-Map resident"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let pipeline = |entry| {
@@ -79,6 +95,7 @@ impl QuadrantPipelines {
             rotations,
             prepare: pipeline("prepare"),
             composite: pipeline("composite"),
+            bitmap: None,
             finish: pipeline("finish"),
         }
     }
@@ -106,18 +123,26 @@ impl BlurDevice {
     ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
         let start = Instant::now();
         let depth = u32::try_from(params.levels.len()).ok()?.checked_sub(1)?;
-        if !(4..=10).contains(&depth) || job.quadrant_groups == 0 || !job.sampled_images.is_empty() || cancelled() {
+        let bitmap = params.bitmap.is_some();
+        if !job.sampled_images.is_empty() || cancelled() {
             return None;
         }
-        let subtrees = 1u32 << (2 * (depth - 3));
-        let visits = ((1u32 << (2 * (depth + 1))) - 1) / 3;
-        let blocks = subtrees.checked_div(job.quadrant_groups)?;
+        let repeated = depth == 0 && job.quadrant_groups == 0;
+        let (subtrees, visits) = if repeated {
+            (1, 1)
+        } else if !bitmap && (4..=10).contains(&depth) && job.quadrant_groups != 0 {
+            (1u32 << (2 * (depth - 3)), ((1u32 << (2 * (depth + 1))) - 1) / 3)
+        } else {
+            return None;
+        };
+        let lanes = job.quadrant_groups.max(1);
+        let mut blocks = subtrees / lanes;
         let [w, h] = params.size;
         let groups = [w / 8, h / 8];
         let count = job.max_records.checked_sub(1)?;
         if visits as usize > job.visit_limit
             || blocks == 0
-            || !subtrees.is_multiple_of(job.quadrant_groups)
+            || !subtrees.is_multiple_of(lanes)
             || if params.ordered_copies { depth != 8 || blocks != 1 || count != visits } else { !(1..=44_032).contains(&count) }
             || params.size.iter().any(|side| !(64..=4096).contains(side) || !side.is_power_of_two())
         {
@@ -137,12 +162,12 @@ impl BlurDevice {
         let state_bytes = HEAD_OFFSET + pixels / 64 * 8 * 4;
         let link_bytes = (pixels * 2).clamp(512 * 1024, 2 * 1024 * 1024) * 8;
         let constants = bytemuck::cast_slice(&job.constants);
-        if limits.max_storage_buffers_per_shader_stage < 4
+        if limits.max_storage_buffers_per_shader_stage < (if bitmap { 7 } else { 4 })
             || [records_bytes, stamp_bytes, state_bytes, link_bytes, pixels * 4, constants.len() as u64].into_iter().any(|n| n > limit)
         {
             return None;
         }
-        let mut settings = [[0u32; 4]; 27];
+        let mut settings = [[0u32; 4]; 28];
         settings[0] = [w, h, u32::from(params.tiling[0]) + 2 * u32::from(params.tiling[1]), params.blend];
         settings[1] = [params.background.to_bits(), params.extra.to_bits(), maximum, blocks];
         settings[2] = [params.pattern, params.variation.to_bits(), u32::try_from(params.sample_limit).ok()?, u32::try_from(params.copy_limit).ok()?];
@@ -150,6 +175,7 @@ impl BlurDevice {
             *row = level.map(f32::to_bits);
         }
         settings[14][0] = u32::from(params.ordered_copies);
+        settings[14][2] = u32::from(repeated);
         for (row, axis) in settings[15..26].iter_mut().zip(params.axes) {
             *row = axis.map(f32::to_bits);
         }
@@ -159,10 +185,10 @@ impl BlurDevice {
             self.quadrants = scoped(device, || Some(QuadrantPipelines::new(device)));
         }
         let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
-        let upload_settings = |settings: &[[u32; 4]; 27]| initialized_buffer(device, "FX-Map raster parameters", Usage::UNIFORM, bytemuck::bytes_of(settings));
+        let upload_settings = |settings: &[[u32; 4]; 28]| initialized_buffer(device, "FX-Map raster parameters", Usage::UNIFORM, bytemuck::bytes_of(settings));
         let (records, state, traverse, links) = scoped(device, || {
             let input = initialized_buffer(device, "FX-Map constants", Usage::STORAGE, constants)?;
-            let records = buffer("FX-Map visits", records_bytes, Usage::STORAGE | Usage::COPY_DST);
+            let records = buffer("FX-Map visits", records_bytes, Usage::STORAGE | Usage::COPY_DST | Usage::COPY_SRC);
             let state = buffer("FX-Map tile heads", state_bytes, Usage::STORAGE | Usage::COPY_DST | Usage::COPY_SRC);
 
             // The common traversal layout reserves the last two bindings for image lookups
@@ -171,9 +197,56 @@ impl BlurDevice {
             Some((records, state, traverse, links))
         })?;
 
-        let exponentials = &self.fx_map_pipeline.get_or_insert_with(|| super::fx_map_pipelines::FxMapPipelines::new(device)).exponentials;
-        let pipelines = self.quadrants.as_ref()?;
+        // The root computes the iteration count. Only the dispatch length crosses the bus.
+        // Keep the first block and the continuation on device for the prepare pass.
+        let mut length_wait = std::time::Duration::ZERO;
+        if repeated {
+            let (encoder, length) = scoped(device, || {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                let length = buffer("FX-Map iteration count", 4, Usage::COPY_DST | Usage::MAP_READ);
+                encoder.clear_buffer(&records, 0, None);
+                dispatch(&mut encoder, &traversal, &traverse, [1, 1]);
+                encoder.copy_buffer_to_buffer(&records, 64, &length, 0, 4);
+                Some((encoder, length))
+            })?;
+            let wait = Instant::now();
+            let iterations = self.read_checked(encoder, &length, cancelled, |bytes| Some(u32::from_ne_bytes(bytes.try_into().ok()?)))?;
+            length_wait = wait.elapsed();
+            let visits = iterations.checked_add(1)?;
+            if visits as usize > job.visit_limit / 2 || u64::from(visits) > params.copy_limit {
+                return None;
+            }
+            blocks = visits.div_ceil(count);
+            settings[1][3] = blocks;
+        }
+        let mut stats = BlurExecution {
+            adapter: self.name.clone(),
+            dispatches: blocks * 3 + 1 + 2 * u32::from(params.ordered_copies),
+            input_upload_bytes: (constants.len() + size_of_val(&settings)) as u64,
+            reused_input_bytes: 0,
+            device_copy_bytes: 0,
+            readback_bytes: if repeated { 20 } else { 16 },
+            window_uploads: 0,
+            setup_ms: 0.0,
+            encode_ms: 0.0,
+            submit_to_host_ms: 0.0,
+            device_pass_ms: None,
+        };
+        let fx = self.fx_map_pipeline.get_or_insert_with(|| super::fx_map_pipelines::FxMapPipelines::new(device));
+        let pipelines = self.quadrants.as_mut()?;
+        if bitmap && pipelines.bitmap.is_none() {
+            pipelines.bitmap = scoped(device, || Some(QuadrantPipelines::bitmap_pipeline(device)));
+        }
         let (encoder, readback, output) = scoped(device, || {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let images = if let Some((input, format, base)) = params.bitmap {
+                let (original, mips, desc) = super::fx_map_bitmap::bitmap_levels(device, &mut encoder, fx, &self.normalized, input, format, !base, &mut stats)?;
+                settings[14][1] = u32::from(base);
+                settings[27] = desc;
+                Some((original, mips))
+            } else {
+                None
+            };
             let config = upload_settings(&settings)?;
             let order = buffer("FX-Map copy ranks", (ORDER_WORDS * size_of::<[u32; 4]>()) as u64, Usage::STORAGE | Usage::UNIFORM);
             let stamps = buffer("FX-Map aligned stamps", stamp_bytes, Usage::STORAGE);
@@ -184,9 +257,23 @@ impl BlurDevice {
                 &pipelines.prepare,
                 &[(0, &config), (1, &records), (2, &state), (3, &stamps), (4, &links), (8, &pipelines.reciprocals), (9, &order), (12, &pipelines.rotations)],
             );
-            let composite = bind(device, &pipelines.composite, &[(0, &config), (2, &state), (3, &stamps), (4, &links), (5, &output), (6, exponentials)]);
+            let (paint, composite) = if let Some((original, mips)) = &images {
+                let paint = pipelines.bitmap.as_ref()?;
+                (
+                    paint,
+                    bind(
+                        device,
+                        paint,
+                        &[(0, &config), (2, &state), (3, &stamps), (4, &links), (5, &output), (7, &self.normalized), (13, original), (14, mips)],
+                    ),
+                )
+            } else {
+                (
+                    &pipelines.composite,
+                    bind(device, &pipelines.composite, &[(0, &config), (2, &state), (3, &stamps), (4, &links), (5, &output), (6, &fx.exponentials)]),
+                )
+            };
             let finish = bind(device, &pipelines.finish, &[(0, &config), (5, &output), (7, &self.normalized)]);
-            let mut encoder = device.create_command_encoder(&Default::default());
             if params.ordered_copies {
                 // Reuse the tile heads for subtree counts until the submission order is ready.
                 let count = bind(device, &pipelines.count, &[(0, &config), (1, &records), (2, &state), (4, &links), (12, &pipelines.rotations)]);
@@ -197,42 +284,31 @@ impl BlurDevice {
                 dispatch(&mut encoder, &pipelines.count, &count, [SUBTREES as u32, 1]);
                 dispatch(&mut encoder, &pipelines.rank, &rank, [1, 1]);
             }
-            for _ in 0..blocks {
+            for block in 0..blocks {
                 if cancelled() {
                     return None;
                 }
                 // Reset the traversal header, link allocator and heads. Keep the
-                // subtree cursor and the four status words across all blocks.
-                encoder.clear_buffer(&state, 16, None);
-                if !params.ordered_copies {
+                // subtree cursor and the status words and draw mode across all blocks.
+                encoder.clear_buffer(&state, HEAD_OFFSET - 4, None);
+                if !params.ordered_copies && (!repeated || block > 0) {
                     encoder.clear_buffer(&records, 0, Some(64));
-                    dispatch(&mut encoder, &traversal, &traverse, [job.quadrant_groups, 1]);
+                    dispatch(&mut encoder, &traversal, &traverse, [lanes, 1]);
                 }
                 dispatch(&mut encoder, &pipelines.prepare, &prepare, [count.div_ceil(64), 1]);
-                dispatch(&mut encoder, &pipelines.composite, &composite, groups);
+                dispatch(&mut encoder, paint, &composite, groups);
             }
             dispatch(&mut encoder, &pipelines.finish, &finish, groups);
             encoder.copy_buffer_to_buffer(&state, 0, &readback, 0, 16);
             Some((encoder, readback, output))
         })?;
-        let encoded = start.elapsed();
+        let encoded = start.elapsed() - length_wait;
         self.read_checked(encoder, &readback, cancelled, |bytes| {
             let &[failed, copies, samples, completed] = bytemuck::try_from_bytes::<[u32; 4]>(bytes).ok()?;
             (failed == 0 && u64::from(copies) <= params.copy_limit && u64::from(samples) <= params.sample_limit && completed == blocks).then_some(())
         })?;
-        let stats = BlurExecution {
-            adapter: self.name.clone(),
-            dispatches: blocks * 3 + 1 + 2 * u32::from(params.ordered_copies),
-            input_upload_bytes: (constants.len() + size_of_val(&settings)) as u64,
-            reused_input_bytes: 0,
-            device_copy_bytes: 0,
-            readback_bytes: 16,
-            window_uploads: 0,
-            setup_ms: 0.0,
-            encode_ms: encoded.as_secs_f64() * 1000.0,
-            submit_to_host_ms: (start.elapsed() - encoded).as_secs_f64() * 1000.0,
-            device_pass_ms: None,
-        };
+        stats.encode_ms = encoded.as_secs_f64() * 1000.0;
+        stats.submit_to_host_ms = (start.elapsed() - encoded).as_secs_f64() * 1000.0;
         let plane = self.device_plane(output, params.size, Kind::Gray);
         let plane: Arc<dyn MaterialPlane> = if maximum <= 16 {
             Arc::new(FxMapFloatPlane { stored: plane, size: params.size, kind: Kind::Gray, magnitude_bound: f64::INFINITY })

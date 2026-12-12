@@ -140,6 +140,42 @@ fn resident_shallow_quadrants_keep_child_order_with_rotating_stamps() {
 }
 
 fn check(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w, h]: [u32; 2]) {
+    compare(gpu, pattern, format, [w, h], &[]);
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_bitmap_iterations_keep_rotated_draws_on_device_across_blocks() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Iterate);
+    let leaf = pattern.add(PatternNodeKind::Quadrant).unwrap();
+    pattern.nodes[0].children[1] = Some(leaf);
+    pattern.nodes[0].parameters.insert("numberadded".into(), Value::Int(16800));
+    let mut rotation = FunctionGraph::default();
+    let unit = rotation.add_constant(Value::Float(1.0));
+    rotation.output = Some(rotation.add("rand", &[unit], None));
+    let mut offset = FunctionGraph::default();
+    let range = offset.add_constant(Value::Float(1.0));
+    let x = offset.add("rand", &[range], None);
+    let y = offset.add("rand", &[range], None);
+    offset.output = Some(offset.add("vector2", &[x, y], None));
+    pattern.nodes[1].parameters = BTreeMap::from([
+        ("patterntype".into(), Value::Int(1)),
+        ("patternsize".into(), Value::Float2([0.009, 0.008])),
+        ("patternrotation".into(), Value::Function(Box::new(rotation))),
+        ("frameoffset".into(), Value::Function(Box::new(offset))),
+        ("blendingmode".into(), Value::Int(2)),
+        ("imagefiltering".into(), Value::Int(0)),
+    ]);
+    let mut shapes = pattern.clone();
+    shapes.nodes[1].parameters.insert("patterntype".into(), Value::Int(8));
+    compare(&gpu, shapes, OutputFormat::U16, [256, 256], &[]);
+    let image = Image::filled(128, 128, Kind::Gray, [0.75; 4]);
+    compare(&gpu, pattern, OutputFormat::U16, [256, 256], &[None, Some(image)]);
+}
+
+fn compare(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w, h]: [u32; 2], inputs: &[Option<Image>]) {
     let params = resolve_params(
         find("fx_map").unwrap(),
         &BTreeMap::from([
@@ -149,7 +185,7 @@ fn check(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w, h
         ]),
     );
     let vars = BTreeMap::new();
-    let context = CookContext { w, h, seed: 17, format, tile: true, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
+    let context = CookContext { w, h, seed: 17, format, tile: true, inputs, input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
     let render = |executor: &dyn BlurExecutor| {
         let (output, _, stats) = cook_with_material_inputs(&context, &[], false, format, &[], Some(executor), None).unwrap();
         let ComputedImage::Device(plane) = output else { panic!("expected GPU raster") };

@@ -405,7 +405,7 @@ fn regular_quadrants(graph: &PatternGraph, ids: &BTreeMap<u32, u32>) -> Option<u
 }
 
 // Only the repeated leaf may draw, and no visit may pass variables to another
-fn independent_iterations(graph: &PatternGraph) -> bool {
+pub(super) fn independent_iterations(graph: &PatternGraph) -> bool {
     let Some(root) = graph.nodes.iter().find(|node| Some(node.id) == graph.root) else { return false };
     if root.kind != PatternNodeKind::Iterate || root.children.first().copied().flatten().is_some() {
         return false;

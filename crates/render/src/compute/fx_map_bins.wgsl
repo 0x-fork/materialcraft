@@ -14,16 +14,19 @@ struct Settings {
     copies_allowed: u32,
     levels: array<vec4f, 11>,
     runs: u32,
-    padding: u32,
-    _padding: vec2u,
+    base_only: u32,
+    repeated: u32,
+    _padding: u32,
     axes: array<vec4f, 11>,
     shallow_order: vec4u,
+    bitmap: vec4u,
 }
 struct Status {
     failed: atomic<u32>,
     copies: atomic<u32>,
     samples: atomic<u32>,
     block: atomic<u32>,
+    draw_modes: atomic<u32>,
     allocated: atomic<u32>,
     heads: array<atomic<u32>>,
 }
@@ -91,19 +94,31 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     if index >= records.count || atomicLoad(&state.failed) != 0u { return; }
     let draw = records.entries[index];
     if draw.shape == 0u { return; }
+    let bitmap = settings.pattern >= 256u;
     let size = draw.size;
+    if settings.repeated != 0u && any(abs(size) < vec2f(1e-8)) { return; }
+    if bitmap {
+        if draw.depth != 0u || draw.flags.x > 2u || draw.flags.y > 2u {
+            atomicStore(&state.failed, 1u);
+            return;
+        }
+        // Only a common filter and blend rank preserve traversal order across blocks.
+        let mode = 1u << (draw.flags.y * 2u + u32(draw.flags.x != 0u));
+        let other = atomicOr(&state.draw_modes, mode);
+        if other != 0u && other != mode { atomicStore(&state.failed, 1u); return; }
+    }
     let stream_index = shallow_rank(index);
     let extent = bitcast<f32>((127u - min(draw.depth, 10u)) << 23u);
     let frame = draw_frame(draw);
     let radius = draw_radius(draw, frame);
-    if draw.depth > 10u || draw.shape != settings.pattern || draw.flags.x != settings.mode
-        || draw.variation != settings.variation || !all(radius < vec2f(0.25))
-        || !all(size >= vec2f(0.25 * extent)) || !all(size <= vec2f(10.0 * extent)) || !all(abs(draw.center) <= vec2f(4096.0)) {
+    let incompatible = draw.flags.x != settings.mode || draw.variation != settings.variation || (settings.repeated == 0u && !all(size >= vec2f(0.25 * extent)));
+    if draw.depth > 10u || draw.shape != settings.pattern || (!bitmap && incompatible)
+        || !all(radius < vec2f(0.25)) || !all(size > vec2f(0.0)) || !all(size <= vec2f(10.0 * extent)) || !all(abs(draw.center) <= vec2f(4096.0)) {
         atomicStore(&state.failed, 1u);
         return;
     }
     // A non-finite center invalidates even a transparent draw.
-    if draw.alpha != draw.alpha || flush(draw.alpha) == 0.0 { return; }
+    if draw.alpha != draw.alpha || (!bitmap && flush(draw.alpha) == 0.0) { return; }
     let dims = settings.dimensions;
     let tint = flush(flush(draw.red) * flush(flush(draw.alpha) * settings.levels[draw.depth].z));
     let scale = resident_scale(size);
@@ -118,7 +133,7 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     let next = draw.center - anchor < radius;
     let outer = draw.center + select(vec2f(0.0), vec2f(next) - anchor, enabled);
     let count = copy_count(draw, radius);
-    let extra = count.x * count.y - 1u;
+    let extra = count.x * count.y - u32(settings.repeated == 0u);
     if extra != 0u && (extra > settings.copies_allowed || atomicAdd(&state.copies, extra) > settings.copies_allowed - extra) {
         atomicStore(&state.failed, 1u);
         return;

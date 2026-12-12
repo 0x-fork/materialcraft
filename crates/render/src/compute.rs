@@ -8,6 +8,7 @@ mod distance_device;
 mod filter_device_state;
 mod filter_gpu;
 mod function_device;
+mod fx_map_bitmap;
 mod fx_map_device;
 mod fx_map_float_plane;
 mod fx_map_pipelines;

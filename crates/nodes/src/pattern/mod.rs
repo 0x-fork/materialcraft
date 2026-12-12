@@ -15,6 +15,7 @@ mod raster;
 mod raster_bounds;
 mod raster_plan;
 mod region;
+mod resident_iterations;
 mod resident_quadrants;
 pub use resident_quadrants::ResidentQuadrants;
 mod repeated_quadrants;

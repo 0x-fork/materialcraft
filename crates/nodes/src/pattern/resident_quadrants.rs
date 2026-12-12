@@ -9,8 +9,10 @@ use crate::{
     function::{flush_subnormal, pixel_sin_cos, uniform_sin_cos_turns},
 };
 
-/// Raster constants for a complete quadrant tree composited in traversal order.
-pub struct ResidentQuadrants {
+/// Raster constants for a quadrant tree or repeated leaf composited in traversal order.
+pub struct ResidentQuadrants<'a> {
+    /// One repeated bitmap leaf, its source precision and whether sampling is restricted to the base level.
+    pub bitmap: Option<(crate::atomic::MaterialInput<'a>, materialcraft_core::OutputFormat, bool)>,
     pub size: [u32; 2],
     pub background: f32,
     pub tiling: [bool; 2],
@@ -29,7 +31,7 @@ pub struct ResidentQuadrants {
     pub axes: [[f32; 4]; 11],
 }
 
-impl ResidentQuadrants {
+impl ResidentQuadrants<'_> {
     /// Parent endpoints, run ordering and batch capacities shared with the host planner.
     pub fn submission_plans() -> [[[u32; 4]; 37]; 2] {
         TileCopies::submission_plans()
@@ -58,7 +60,7 @@ pub(super) fn ordered_copies(graph: &PatternGraph, depth: u32) -> bool {
     true
 }
 
-pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth: u32) -> Option<ResidentQuadrants> {
+pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth: u32) -> Option<ResidentQuadrants<'static>> {
     const RESIDENT_SIDE: std::ops::RangeInclusive<u32> = 64..=4096;
     let first_draw_depth = if depth >= 8 { 7 } else { 3 };
     const MAX_TREE_DEPTH: u32 = 10;
@@ -121,37 +123,13 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
             _ => return None,
         }
 
-        let dynamic_rotation = matches!(node.parameters.get("patternrotation"), Some(Value::Function(_)));
-        let rotation = if dynamic_rotation { 0.0 } else { scalar("patternrotation")? };
-        let angle = rotation * std::f32::consts::TAU;
         let key = (pattern, mode, variation.to_bits());
-        if level < first_draw_depth
-            || !(2..=16).contains(&pattern)
-            || !angle.is_finite()
-            || !variation.is_finite()
-            || !(0..=2).contains(&mode)
-            || *drawing.get_or_insert(key) != key
+        if level < first_draw_depth || !(2..=16).contains(&pattern) || !variation.is_finite() || !(0..=2).contains(&mode) || *drawing.get_or_insert(key) != key
         {
             return None;
         }
 
-        if dynamic_rotation {
-            // The shader computes the frame per visit instead of loading a fixed angle
-            levels[level as usize][3] = f32::INFINITY;
-            continue;
-        }
-
-        // Footprint uses pixel phase for sampling but folds literal bounds at double precision
-        let (sine, cosine) = if rotation == 0.0 { (0.0, 1.0) } else { pixel_sin_cos(angle) };
-        let bounds = if rotation == 0.0 { (0.0, 1.0) } else { uniform_sin_cos_turns(rotation) };
-        let literal = if (rotation * 4.0).fract() == 0.0 {
-            bounds
-        } else {
-            let (s, c) = f64::from(angle).sin_cos();
-            (s as f32, c as f32)
-        };
-        axes[level as usize] = [sine, cosine, literal.0, literal.1];
-        levels[level as usize] = [bounds.0, bounds.1, 0.0, rotation];
+        (levels[level as usize], axes[level as usize]) = frame(node.parameters.get("patternrotation"))?;
     }
 
     // A four-way root rules out a fork and maximum blends never reorder.
@@ -186,6 +164,7 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
 
     let (sample_limit, copy_limit) = raster::limits(size[0], size[1]);
     Some(ResidentQuadrants {
+        bitmap: None,
         size,
         background,
         tiling: context.tiling_axes(),
@@ -200,4 +179,26 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
         copy_limit,
         levels,
     })
+}
+
+pub(super) fn frame(turns: Option<&Value>) -> Option<([f32; 4], [f32; 4])> {
+    let rotation = match turns {
+        Some(Value::Function(_)) => return Some(([0.0, 0.0, 0.0, f32::INFINITY], [0.0; 4])),
+        Some(value) => value.as_f32()?,
+        None => 0.0,
+    };
+    let angle = rotation * std::f32::consts::TAU;
+    if !angle.is_finite() {
+        return None;
+    }
+    // Footprint uses pixel phase for sampling but folds literal bounds at double precision
+    let (sine, cosine) = if rotation == 0.0 { (0.0, 1.0) } else { pixel_sin_cos(angle) };
+    let bounds = if rotation == 0.0 { (0.0, 1.0) } else { uniform_sin_cos_turns(rotation) };
+    let literal = if (rotation * 4.0).fract() == 0.0 {
+        bounds
+    } else {
+        let (s, c) = f64::from(angle).sin_cos();
+        (s as f32, c as f32)
+    };
+    Some(([bounds.0, bounds.1, 0.0, rotation], [sine, cosine, literal.0, literal.1]))
 }
