@@ -193,10 +193,6 @@ fn build(
             let source = if name == "opacity" {
                 match kind {
                     Float => format!("vec4f(1.0, 1.0, 1.0, {expression})"),
-                    Float4 if grayscale && function.is_none() => {
-                        writeln!(body, "            let tint = {expression};").ok()?;
-                        "vec4f(1.0, 1.0, 1.0, ((tint.x + tint.y) + tint.z) / 3.0)".into()
-                    }
                     Float4 => expression,
                     _ => return None,
                 }
@@ -314,6 +310,15 @@ fn build(
                     }
                 } else {
                     writeln!(bodies, "                if !finite4(draw_color) {{ invalid = true; }}").ok()?;
+                    if grayscale {
+                        let parameter = definition.params.iter().find(|p| p.id == "opacity")?;
+                        let literal = node.parameters.get("opacity").unwrap_or(&parameter.default);
+                        if materialcraft_core::ValueType::of(literal) == Some(materialcraft_core::ValueType::Float4) {
+                            writeln!(bodies, "                let luminance = ((draw_color.x + draw_color.y) + draw_color.z) / 3.0;").ok()?;
+                            writeln!(bodies, "                if !finite4(vec4f(luminance)) {{ invalid = true; }}").ok()?;
+                            writeln!(bodies, "                draw_color = vec4f(1.0, 1.0, 1.0, luminance);").ok()?;
+                        }
+                    }
                 }
                 writeln!(bodies, "                stamp(visit.center + branchoffset + frameoffset, patternsize * visit.extent, patternrotation, draw_color, shape, patternsuppl, blendingmode, filtering, premul, {literal_geometry});\n            }}\n            }}").ok()?;
                 writeln!(
