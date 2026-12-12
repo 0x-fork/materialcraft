@@ -30,6 +30,7 @@ var<private> pending_count: u32;
 var<private> visit: Visit;
 var<private> count: u32;
 var<private> invalid: bool;
+var<private> runtime_selector: bool;
 var<private> shared_random: u32;
 var<private> random_state: u32;
 var<private> random_parameters: vec3u;
@@ -209,8 +210,11 @@ fn pattern_gray(slot: u32, uv: vec2f, mode: u32) -> f32 {
     return value_gray(pixel);
 }
 
+const ITERATION_FACTOR = 8532665u;
+const ITERATION_INCREMENT = 14533u;
+
 fn iteration_seed(seed: u32) -> u32 {
-    return (seed * 8532665u + 14533u) & 0xffffffu;
+    return (seed * ITERATION_FACTOR + ITERATION_INCREMENT) & 0xffffffu;
 }
 
 fn push(next: Visit) {
@@ -259,43 +263,4 @@ fn stamp(center: vec2f, size: vec2f, angle: f32, tint: vec4f, shape: i32, variat
         bitcast<u32>(tint.w), visit.depth, bitcast<u32>(shape), bitcast<u32>(variation),
         bitcast<u32>(blend), bitcast<u32>(filtering), u32(premul), u32(literal)
     );
-}
-
-@compute @workgroup_size(1)
-fn traverse() {
-    if state.started == 0u {
-        push(Visit(vec2f(0.5), 1.0, 0u, 0u, constants[0].x, ROOT, 0u));
-        state.started = 1u;
-    } else {
-        pending_count = state.remaining;
-    }
-    for (var i = 1u; i < RECORDS; i += 1u) {
-        if pending_count == 0u || invalid { break; }
-        pending_count -= 1u;
-        visit = state.pending[pending_count];
-        resume_scopes();
-        let siblings = pending_count;
-        let repeating = visit.repeats != 0u;
-        let node = visit.node;
-        if repeating {
-            var next = visit;
-            next.repeats -= 1u;
-            next.number += 1u;
-            next.seed = iteration_seed(next.seed);
-            push(next);
-            visit.repeats = 0u;
-        }
-        count = i;
-        // Routing visits carry no shape. They delimit compositing runs even when a subtree emits no stamps.
-        state.records[i].words[9] = visit.depth;
-        state.records[i].words[10] = 0u;
-        state.records[i].words[14] = 0u;
-        state.records[i].words[15] = 0u;
-        step(repeating);
-        state.records[i].words[14] |= (siblings << 2u) | (u32(repeating) << 1u);
-        state.records[i].words[15] |= node << 1u;
-    }
-    state.remaining = pending_count;
-    state.records[0].words[0] = count;
-    state.records[0].words[1] = select(select(1u, 2u, pending_count != 0u), 0u, invalid);
 }

@@ -1,5 +1,7 @@
 #[path = "test_log.rs"]
 mod test_log;
+#[path = "fx_map_traversal_device.test.rs"]
+mod traversal;
 use crate::compute::NativeFilters;
 use test_log::logs;
 

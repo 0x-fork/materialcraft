@@ -288,7 +288,7 @@ fn build(
                     writeln!(bodies, "            if {condition} {{").ok()?;
 
                     // Track whether a runtime selector actually executed, including those with no visible stamps
-                    writeln!(bodies, "            state.records[0].words[2] = 1u;").ok()?;
+                    writeln!(bodies, "            runtime_selector = true;").ok()?;
                     if let Some(last) = slots.last() {
                         writeln!(bodies, "            shape = {};", last + 256).ok()?;
                         for &slot in slots.iter().rev() {
@@ -344,8 +344,10 @@ fn build(
     let capacity = u32::try_from(graph.nodes.len()).ok()?.checked_mul(3)?.checked_add(1)?;
     let state_bytes = u64::from(capacity) * 32 + 16 + u64::try_from(shader.scope_bytes).ok()?;
     let traversal = include_str!("gpu_traversal.wgsl").replace("// SCOPE_FIELDS", &shader.scope_fields);
+    let entry =
+        if shader.scope_bytes == 0 && independent_iterations(graph) { include_str!("parallel_iterations.wgsl") } else { include_str!("serial_traversal.wgsl") };
     let source = format!(
-        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\n{}\n{}\n{}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
+        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\n{}\n{}\n{}\n{entry}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
         traversal,
         include_str!("../function/value_sampler.wgsl"),
         shader.source
@@ -357,6 +359,17 @@ fn build(
         max_records: records,
         state_bytes,
     })
+}
+
+// Only the repeated leaf may draw, and no visit may pass variables to another
+fn independent_iterations(graph: &PatternGraph) -> bool {
+    let Some(root) = graph.nodes.iter().find(|node| Some(node.id) == graph.root) else { return false };
+    if root.kind != PatternNodeKind::Iterate || root.children.first().copied().flatten().is_some() {
+        return false;
+    }
+
+    let Some(leaf) = root.children.get(1).copied().flatten() else { return false };
+    graph.nodes.iter().any(|node| node.id == leaf && node.kind == PatternNodeKind::Quadrant && node.children.iter().all(Option::is_none))
 }
 
 fn visit_bounds(graph: &PatternGraph) -> BTreeMap<u32, u32> {
