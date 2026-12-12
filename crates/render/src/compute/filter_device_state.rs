@@ -1,4 +1,4 @@
-use super::blur_device::BlurDevice;
+use super::blur_device::{BlurDevice, FilterGpu};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
@@ -45,8 +45,11 @@ impl FilterDeviceState {
         true
     }
 
-    pub fn acquire(&mut self, force: bool, warp: bool) -> Option<(&mut BlurDevice, f64)> {
-        self.acquire_with(force, warp, BlurDevice::open)
+    pub fn acquire(&mut self, force: bool, warp: bool, gpu: Option<&FilterGpu>) -> Option<(&mut BlurDevice, f64)> {
+        self.acquire_with(force, warp && gpu.is_none(), |force| match gpu {
+            Some(gpu) => BlurDevice::from_gpu(gpu.clone(), force),
+            None => BlurDevice::open(force),
+        })
     }
 
     pub(super) fn acquire_with(

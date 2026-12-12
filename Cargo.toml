@@ -99,6 +99,7 @@ getrandom = "0.3"
 # Shared Craft egui components from storytold/craft-libs
 # MIT OR Apache-2.0
 egui_kittest = "0.37"
+craft-material-graph = { git = "https://github.com/storytold/craft-libs", rev = "9a911790dd5b763e9f44b8998cc0332eb25446c4" }
 craft-materialx = { git = "https://github.com/storytold/craft-libs", rev = "9a911790dd5b763e9f44b8998cc0332eb25446c4" }
 # MCMAT v3 uses its merged archive revision and the matching ZIP crate
 craft-mcmat = { git = "https://github.com/storytold/craft-libs", rev = "9a911790dd5b763e9f44b8998cc0332eb25446c4" }

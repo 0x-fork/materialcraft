@@ -264,11 +264,44 @@ the read).
 The editor status bar shows that route for the selected node. While an updated result is pending,
 the selection reads “Awaiting result”. The graph progress shows completed GPU operations,
 including work in nested graphs. The last compute readout shows the graph total after completion.
+Pure scalar Pixel Processor programs that generate normalized grayscale images without input
+image sampling can use native GPU compute. The shared WGSL compiler binds the already resolved
+position-independent values as parameters. Unsupported programs continue through the CPU evaluator.
+Eligible FX-Maps rasterize grayscale and color procedural or image stamps on the native GPU,
+including additive and alpha blending, nearest/bilinear/automatic image filtering and normalized
+or floating point outputs. Connected same-device backgrounds and image stamps stay resident;
+input resizing and mip levels are computed on the device. Large ordered stamp streams retain
+their full precision accumulator between device batches and apply output precision only at the end.
+GPU traversal handles deep quadrant trees, switches, repetitions, scoped assignments, nested
+function calls and loops. Parameters can sample resident images. The traversal stack and local
+values persist across dispatches. The host uses compact visit records to preserve compositing
+order and build tile lists. A single constant stamp needs only rasterization.
+With GPU filters enabled and `MATERIALCRAFT_COMPUTE=gpu`, the native evaluator reports an FX-Map
+error if the program cannot compile, exceeds the work budget or cannot execute on the device.
+In this mode, resident images release their CPU retry closures so a final output cannot keep
+all upstream GPU buffers alive. A failed download returns no image. A local readback deadline
+leaves the shared device available for subsequent cooks unless the driver reports a fault.
+Automatic mode retains the CPU evaluator for unavailable
+devices and unsupported jobs. Explicit CPU mode remains available for reference comparisons.
 The `gpuOperations` object in `graph.cook` counts completed GPU evaluations by node definition
 across the entire traversal, including nested graph instances. An unchanged cook can return an empty object.
 The `gpuDispatches` count includes each completed kernel in a multi-pass filter and counts a resident group once per kernel.
-The `gpuTransfers` object totals `inputUploadBytes`, `reusedInputBytes` and `readbackBytes` for those
-evaluations. A shared input already on the device counts once per operation that consumes it.
+The `gpuTransfers` object totals `inputUploadBytes`, `reusedInputBytes`, `deviceCopyBytes` and `readbackBytes`
+for those evaluations. A shared input already on the device counts once per operation that consumes it.
+`deviceCopyBytes` counts copies between device buffers. Blur reads its input and its first axis in place
+and reports zero, except on an adapter with fewer than five storage buffers per shader stage.
+Native normalized filters can share device images between nodes and across graph instances.
+For power-of-two grids, Blend can resize color, grayscale and mask inputs. Warp and Directional
+Warp sample source and displacement grids independently. A larger displacement grid keeps
+its own texel spacing. Levels can use a resized input. Tiled nearest and bilinear transforms
+can sample diagonal or axis-swapping matrices. Grayscale Blur also handles positive subpixel
+radii. Emboss can combine same-size grayscale height with a grayscale or color image.
+The graph input cache checks the upstream key and image properties before requesting pixels.
+Supported Uniform nodes can create a device image directly. The shader stores the
+node's integer output precision before the next stage samples it. A CPU consumer requests a full
+readback. Native node thumbnails use a separate small device readback. A device operation with a
+deferred result records its dispatch and uploads immediately. The cook counts the readback when the
+evaluator first requests the host image.
 `outputs_export` reports `gpuOperations` and `gpuDispatches` for the full-resolution cook that supplied its written maps.
 A completed device filter includes a `gpu` object with its adapter, dispatch count, input upload
 and readback bytes, and the number of sampling-window uploads. `setupMs` counts synchronous device
@@ -277,6 +310,11 @@ ends when the stored pixels are available on the host. Set `MATERIALCRAFT_COMPUT
 before launch to collect `devicePassMs` on adapters supporting timestamp queries. Other routes
 return `gpu: null`. A graph instance reports its own host orchestration. Cook its source graph
 to inspect the child nodes individually. A node's existing `error` field reports evaluation failures.
+
+In the desktop window, `ui.inspect` reports the displayed 3D frame's `render3dBackend`
+(`gpu`, `cpu`, or `none`), its render time in `render3dMs`, `render3dFrames`,
+`render3dGpuFrames` and whether a frame or relief mesh is still in flight (`render3dBusy`).
+These fields describe the live view without downloading its pixels.
 
 ## Node library
 

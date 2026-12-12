@@ -1413,6 +1413,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-material-graph"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=9a911790dd5b763e9f44b8998cc0332eb25446c4#9a911790dd5b763e9f44b8998cc0332eb25446c4"
+dependencies = [
+ "libm",
+ "rayon",
+]
+
+[[package]]
 name = "craft-materialx"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=9a911790dd5b763e9f44b8998cc0332eb25446c4#9a911790dd5b763e9f44b8998cc0332eb25446c4"
@@ -4230,6 +4239,7 @@ name = "materialcraft-nodes"
 version = "0.5.0"
 dependencies = [
  "craft-font-catalog",
+ "craft-material-graph",
  "craft-texture",
  "half",
  "harfrust 0.13.3",
@@ -4250,6 +4260,7 @@ dependencies = [
  "bytemuck",
  "craft-gpu-device",
  "craft-texture",
+ "half",
  "log",
  "materialcraft-core",
  "materialcraft-geom",
@@ -4269,6 +4280,7 @@ dependencies = [
  "craft-color-ui",
  "craft-control",
  "craft-dialogs",
+ "craft-gpu-device",
  "craft-host",
  "craft-i18n",
  "craft-i18n-build",

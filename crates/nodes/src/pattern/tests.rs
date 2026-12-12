@@ -3947,3 +3947,43 @@ fn a_pixel_on_the_seam_of_two_patterns_is_drawn_once() {
     assert_eq!(image.get(0, 0, false)[0], 1.0);
     assert_eq!(image.get(1, 1, false)[0], 1.0);
 }
+
+#[test]
+fn explicit_gpu_mode_reports_a_declined_traversal_without_replaying_on_cpu() {
+    struct Unavailable;
+    impl crate::atomic::BlurExecutor for Unavailable {
+        fn execute(
+            &self,
+            _: &craft_texture::Image,
+            _: &[crate::atomic::BlurAxis],
+            _: materialcraft_core::OutputFormat,
+            _: Option<&std::sync::atomic::AtomicBool>,
+        ) -> Option<(craft_texture::Image, crate::atomic::BlurExecution)> {
+            None
+        }
+        fn require_fx_map_gpu(&self) -> bool {
+            true
+        }
+    }
+    let mut graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    let child = graph.add(PatternNodeKind::Quadrant).unwrap();
+    graph.nodes[0].children[0] = Some(child);
+    graph.nodes[1].parameters.insert("patterntype".into(), Value::Int(2));
+    let params = resolve_params(find("fx_map").unwrap(), &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(graph)))]));
+    let vars = BTreeMap::new();
+    let context = CookContext {
+        w: 8,
+        h: 8,
+        seed: 1,
+        format: materialcraft_core::OutputFormat::U16,
+        tile: false,
+        inputs: &[],
+        input_formats: &[],
+        params: &params,
+        vars: &vars,
+        resource: &|_| None,
+    };
+    assert!(super::cook(&context).is_ok());
+    let result = super::cook_with_material_inputs(&context, &[], false, context.format, &[], Some(&Unavailable), None);
+    assert!(matches!(result, Err(error) if error.contains("GPU traversal")));
+}

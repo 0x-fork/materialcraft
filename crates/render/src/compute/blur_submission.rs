@@ -1,8 +1,6 @@
-use craft_gpu_device::Opened;
+use super::blur_device::FilterGpu;
 use craft_texture::{Image, Kind, Limits};
 use std::{sync::mpsc, time::Duration};
-
-const READBACK_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) struct BlurSubmission {
     pub plane_bytes: u64,
@@ -10,30 +8,33 @@ pub(super) struct BlurSubmission {
     pub dispatches: u32,
     pub input_upload_bytes: u64,
     pub reused_input_bytes: u64,
+    pub device_copy_bytes: u64,
     pub window_uploads: u32,
     pub index: wgpu::SubmissionIndex,
-    pub readback: wgpu::Buffer,
+    pub readback: Option<wgpu::Buffer>,
     pub output: wgpu::Buffer,
 }
 
 impl BlurSubmission {
-    pub fn finish(self, device: &Opened, width: u32, height: u32, kind: Kind, cancelled: impl Fn() -> bool) -> Option<(Image, wgpu::Buffer, Option<f64>)> {
+    pub fn finish(self, device: &FilterGpu, width: u32, height: u32, kind: Kind, cancelled: impl Fn() -> bool) -> Option<(Image, wgpu::Buffer, Option<f64>)> {
         if device.health.fault().is_some() {
             return None;
         }
 
         let (tx, rx) = mpsc::channel();
-        let slice = self.readback.slice(..);
+        let readback = self.readback?;
+        let slice = readback.slice(..);
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
         });
 
         // Drain submitted work before releasing scratch, even when an edit cancels publication
-        if !device.health.wait_timeout(&device.device, self.index, READBACK_TIMEOUT) || cancelled() || device.health.fault().is_some() {
+        if !crate::gpu_wait::wait(&device.health, &device.device, self.index, crate::gpu_wait::COOK_WAIT, || false) || cancelled() {
             return None;
         }
 
-        rx.try_recv().ok()?.ok()?;
+        // A concurrent device poll may still be delivering this map callback.
+        rx.recv_timeout(Duration::from_secs(1)).ok()?.ok()?;
         let mapped = slice.get_mapped_range().ok()?;
         let (plane, timestamps) = mapped.split_at(usize::try_from(self.plane_bytes).ok()?);
         let data = bytemuck::try_cast_slice::<_, f32>(plane).ok()?.to_vec();
@@ -42,7 +43,7 @@ impl BlurSubmission {
             _ => None,
         };
         drop(mapped);
-        self.readback.unmap();
+        readback.unmap();
 
         let image = Image::from_data(width, height, kind, data, &Limits::default()).ok()?.with_integer_sampling(true);
         Some((image, self.output, device_ms))

@@ -25,6 +25,17 @@ without repeating cross-crate LTO for every test executable. The existing test
 selection and ignore attributes still apply. Keep the target directory between
 runs so Cargo can reuse unchanged build artifacts.
 
+On Windows MSVC, `.cargo/config.toml` selects Rust's bundled `rust-lld.exe`.
+The Visual C++ build tools and Windows SDK still supply the native libraries.
+Build artifacts default to `../target`, outside the checkout; `CARGO_TARGET_DIR`
+can select another persistent cache.
+Use `cargo build-fast -p materialcraft -j 16` for an optimized desktop build and
+`cargo test-fast -p <crate> -j 16` for local tests. These aliases select `verify`;
+incremental compilation reuses unchanged workspace code between edits.
+The normal release profile still performs cross-crate ThinLTO for final release
+validation and matched performance measurements. Switching linker or profile can
+require a first rebuild; subsequent runs reuse that configuration's artifacts.
+
 To compile the normal application binaries alongside the test binaries before
 running them:
 

@@ -1,13 +1,16 @@
+use std::sync::Arc;
+
 use materialcraft_engine::core::{NodeId, OutputFormat};
-use materialcraft_engine::image::Image;
+use materialcraft_engine::eval::NodeOutput;
 
 use super::picture_source::{PictureSource, picture};
+use super::shown_image::ShownImage;
 use crate::MaterialCraftApp;
 
 /// The image the 2D view shows this frame
 pub(super) struct Shown {
     pub(super) node: NodeId,
-    pub(super) image: Image,
+    pub(super) image: ShownImage,
     /// Display and navigation extent for the current request. The cooked image retains its original size
     pub(super) size: [u32; 2],
     /// Identifies the cooked image: its result, its size and its port
@@ -21,11 +24,32 @@ pub(super) struct Shown {
 }
 
 impl Shown {
+    fn image_port(outputs: &[NodeOutput], port: usize) -> usize {
+        if outputs.get(port).is_some_and(|output| !output.is_value()) { port } else { 0 }
+    }
+
+    /// Asks for the host pixels of a device image the window cannot draw on its device; one it can draw stays there
+    pub(super) fn request_host(app: &MaterialCraftApp, ctx: &egui::Context) {
+        let Some((node, port)) = app.session.view2d_target() else { return };
+        let Some((result, _)) = picture(app, node, port) else { return };
+        if let Some(NodeOutput::Device(image)) = result.outputs.get(Self::image_port(&result.outputs, port))
+            && !app.view2d.device_shows(image)
+        {
+            let ctx = ctx.clone();
+            image.request_host(move || ctx.request_repaint());
+        }
+    }
+
     pub(super) fn current(app: &MaterialCraftApp) -> Option<Shown> {
         let (node, port) = app.session.view2d_target()?;
         let (result, source) = picture(app, node, port)?;
-        let get = |port: usize| result.outputs.get(port)?.as_image().map(|image| (port, image));
-        let (port, image) = get(port).or_else(|| get(0))?;
+        // A device image the window draws on its own device is shown without waiting for its host pixels
+        let port = Self::image_port(&result.outputs, port);
+        let image = match result.outputs.get(port)? {
+            NodeOutput::Device(image) if app.view2d.device_shows(image) => ShownImage::Device(Arc::clone(image)),
+            output => ShownImage::Host(output.ready_image()?.clone()),
+        };
+        let pixels = image.size();
         let base = result.output_base(port)?;
         let format = base.format;
         let levels = match format {
@@ -34,10 +58,9 @@ impl Shown {
             OutputFormat::F16 | OutputFormat::F32 => None,
         };
         // The cooked key alone does not name the size or the port
-        let key = result.key ^ u64::from(image.width()).rotate_left(16) ^ u64::from(image.height()) ^ (port as u64).wrapping_mul(0x9e37);
+        let key = result.key ^ u64::from(pixels[0]).rotate_left(16) ^ u64::from(pixels[1]) ^ (port as u64).wrapping_mul(0x9e37);
 
         let parent = app.session.graph().ok()?.parent_size_px();
-        let pixels = [image.width(), image.height()];
         let (size, refining_to) = if source == PictureSource::Exact {
             (pixels, None)
         } else if source == PictureSource::Draft {
@@ -50,7 +73,7 @@ impl Shown {
         } else {
             (pixels, None)
         };
-        Some(Shown { node, image: image.clone(), size, key, levels, bits: format.bits(), refining_to, draft: source == PictureSource::Draft })
+        Some(Shown { node, image, size, key, levels, bits: format.bits(), refining_to, draft: source == PictureSource::Draft })
     }
 
     /// Bits per channel a histogram of this image counts in by default
@@ -97,7 +120,7 @@ mod tests {
             app.session.view2d.port = port;
             let shown = Shown::current(&app).unwrap();
             let exact = oracle.image(instance, port).unwrap();
-            assert_eq!([shown.image.width(), shown.image.height()], [16, 8], "both source textures had the same extent");
+            assert_eq!(shown.image.size(), [16, 8], "both source textures had the same extent");
             assert_eq!(shown.size, [exact.width(), exact.height()]);
             assert_eq!(shown.refining_to, Some([16, 32]));
         }
@@ -121,8 +144,8 @@ mod tests {
         let exact = oracle.image(source, 0).unwrap();
 
         assert_eq!(preview.size, [exact.width(), exact.height()]);
-        assert_eq!(preview.size[0], preview.image.width());
-        assert!(preview.size[1] > preview.image.height());
+        assert_eq!(preview.size[0], preview.image.size()[0]);
+        assert!(preview.size[1] > preview.image.size()[1]);
     }
 
     #[test]
@@ -146,7 +169,7 @@ mod tests {
             app.session.view2d.node = Some(id);
             let preview = Shown::current(&app).unwrap();
             let exact = oracle.image(id, 0).unwrap();
-            assert!(exact.width() < preview.image.width());
+            assert!(exact.width() < preview.image.size()[0]);
             assert_eq!(preview.size, [exact.width(), exact.height()]);
         }
     }

@@ -37,7 +37,7 @@ fn transformation(context: &CookContext) -> CookResult {
         let target = if matrix[0] == 0.0 { [context.h, context.w] } else { [context.w, context.h] };
         resize_intermediate_levels(input, target, source_format, context.format, tiling)
     } else {
-        let levels = mip_level(&input, matrix, context);
+        let levels = mip_level([input.width(), input.height()], matrix, context);
         let sample_format = if levels > 0 && (input.width() > 1 || input.height() > 1) { context.format } else { source_format };
         (reduce_mip(input, levels, source_format, context.format), sample_format)
     };
@@ -88,7 +88,7 @@ fn resize_intermediate_levels(
     (input, source_format)
 }
 
-fn mip_level(input: &Image, matrix: [f32; 4], context: &CookContext) -> u32 {
+pub(super) fn mip_level(size: [u32; 2], matrix: [f32; 4], context: &CookContext) -> u32 {
     // Thirteen reductions cover the maximum supported side of 8192 texels.
     if context.i("mip_mode") == 1 {
         return context.i("mip_level").clamp(0, 13) as u32;
@@ -101,8 +101,8 @@ fn mip_level(input: &Image, matrix: [f32; 4], context: &CookContext) -> u32 {
         let y = dy * (size as f32 / height);
         x * x + y * y
     };
-    let u = gradient_squared(matrix[0], matrix[2], input.width());
-    let v = gradient_squared(matrix[1], matrix[3], input.height());
+    let u = gradient_squared(matrix[0], matrix[2], size[0]);
+    let v = gradient_squared(matrix[1], matrix[3], size[1]);
     // Round the natural log of the squared footprint before converting it to a mip level.
     let log_footprint = f64::from(u.max(v).max(1.0)).ln() as f32;
     let level = 0.5 * (log_footprint / std::f32::consts::LN_2);

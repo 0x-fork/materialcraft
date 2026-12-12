@@ -5,6 +5,8 @@ mod conditional_tint;
 mod coordinates;
 mod evaluation;
 mod footprint;
+mod gpu_raster;
+mod gpu_traversal;
 mod mixed_depth_runs;
 mod pattern_stamp;
 mod pattern_visit;
@@ -21,9 +23,12 @@ mod underfilled_quadrants;
 mod variables;
 
 pub use crate::atomic::input_resize::direct_background_sample;
+pub use crate::texture_sampler::next_filter_size;
 pub use catalog::{definition, definitions};
-pub(crate) use evaluation::cook;
-pub use evaluation::{cook_with_base_level_inputs, cook_with_bound_properties, cook_with_image_dependencies};
+pub(crate) use evaluation::{accumulate_execution, cook};
+pub use evaluation::{cook_with_base_level_inputs, cook_with_bound_properties, cook_with_executor, cook_with_image_dependencies, cook_with_material_inputs};
+pub use gpu_raster::{GpuRaster, TILE_SIDE};
+pub use gpu_traversal::{GpuTraversal, TRAVERSAL_WORDS};
 
 #[cfg(test)]
 mod tests;

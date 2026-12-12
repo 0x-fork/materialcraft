@@ -26,18 +26,20 @@ impl CookResources {
     pub const MAX_CACHE_MIB: u32 = 2048;
 }
 
-pub(crate) type BlurFactory = fn() -> Option<Arc<dyn BlurExecutor>>;
+pub(crate) type BlurFactory = Arc<dyn Fn() -> Option<Arc<dyn BlurExecutor>> + Send + Sync>;
 
 impl Session {
     /// A caller supplies its lazy compute factory. A bare engine session is CPU-only.
-    pub fn install_blur_factory(&mut self, factory: fn() -> Option<Arc<dyn BlurExecutor>>) {
-        self.blur_factory = Some(factory);
+    pub fn install_blur_factory(&mut self, factory: impl Fn() -> Option<Arc<dyn BlurExecutor>> + Send + Sync + 'static) {
+        // The editor replaces its headless executor once the presentation device is available.
+        self.blur_factory = Some(Arc::new(factory));
+        self.blur_executor = None;
         self.acquire_cook_executor();
     }
 
     pub(crate) fn acquire_cook_executor(&mut self) {
         if self.document_open && self.cook_resources.gpu_filters && self.blur_executor.is_none() {
-            self.blur_executor = self.blur_factory.and_then(|factory| factory());
+            self.blur_executor = self.blur_factory.as_ref().and_then(|factory| factory());
         }
     }
 
@@ -74,18 +76,22 @@ fn configure(session: &mut Session, values: &Value) -> crate::Result<Value> {
     if let Some(value) = values.get("gpuFilters") {
         prefs.gpu_filters = value.as_bool().ok_or_else(|| bad("session.resources", "gpuFilters must be a boolean"))?;
     }
-    let previous = std::mem::replace(&mut session.cook_resources, prefs);
-    if prefs.gpu_filters != previous.gpu_filters {
-        if prefs.gpu_filters {
-            session.acquire_cook_executor();
-        } else {
-            session.blur_executor = None;
-        }
+    let backend_changed = prefs.gpu_filters != session.cook_resources.gpu_filters;
+    let cache_changed = prefs.cache_mib != session.cook_resources.cache_mib;
+    session.cook_resources = prefs;
+    if backend_changed {
+        // Active previews own device images. Drop them with the executor and cancel obsolete work.
+        session.cooked = Default::default();
+        session.cooked_graph = None;
+        session.material_cooked.clear();
+        session.release_cook_resources();
+        session.acquire_cook_executor();
+        session.dirty = true;
+        session.cook_epoch = session.cook_epoch.wrapping_add(1);
+    } else if cache_changed {
+        session.cache.lock().unwrap_or_else(PoisonError::into_inner).set_limit((prefs.cache_mib as usize) << 20);
     }
-    let mut cache = session.cache.lock().unwrap_or_else(PoisonError::into_inner);
-    if prefs.cache_mib != previous.cache_mib {
-        cache.set_limit((prefs.cache_mib as usize) << 20);
-    }
+    let cache = session.cache.lock().unwrap_or_else(PoisonError::into_inner);
     Ok(json!({"cacheMib": prefs.cache_mib, "gpuFilters": prefs.gpu_filters, "retainedBytes": cache.bytes(), "entries": cache.len()}))
 }
 
@@ -130,6 +136,9 @@ mod tests {
         }
         let mut session = crate::sample_session();
         session.install_blur_factory(|| Some(Arc::new(Device)));
+        let initial = Arc::downgrade(session.blur_executor.as_ref().unwrap());
+        session.install_blur_factory(|| Some(Arc::new(Device)));
+        assert!(initial.upgrade().is_none(), "installing the presentation factory must retire the headless executor");
         let device = Arc::downgrade(session.blur_executor.as_ref().unwrap());
         let package = session.pkg.clone();
         crate::execute(&mut session, "package.close", &json!({"discard": true})).unwrap();

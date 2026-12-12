@@ -1,4 +1,4 @@
-use materialcraft_core::{PatternNode, PatternNodeKind, Value, ValueType};
+use materialcraft_core::{PatternGraph, PatternNode, PatternNodeKind, Value, ValueType};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::conditional_tint::{ConditionalStamps, ConditionalTint, DrawingExpressions};
@@ -7,7 +7,13 @@ use super::stamp_cache::{self, StampCache, Storage};
 use super::{catalog, footprint::SampleGrid, pattern_stamp::PatternStamp, pattern_visit::PatternVisit, raster, variables::PatternVariables};
 use crate::function::{EvaluationContext, EvaluationState, Program, compile_with_literal_inputs};
 use crate::random::FunctionRandom;
-use crate::{CookContext, CookResult};
+use crate::{
+    CookContext, CookResult,
+    atomic::{BlurExecution, BlurExecutor, ComputedImage, MaterialImage},
+};
+use materialcraft_core::OutputFormat;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // A 512-by-512 quadtree takes 349,525 visits. Retained, discarded and streamed
 // draws have bounded allowances. At most four terminal draws share a parent's
@@ -147,7 +153,7 @@ fn uniform_deep_draws(root: Option<u32>, nodes: &PatternNodes) -> bool {
     order.is_some()
 }
 
-fn quadrant_mode(kind: PatternNodeKind, name: &str) -> bool {
+pub(super) fn quadrant_mode(kind: PatternNodeKind, name: &str) -> bool {
     kind == PatternNodeKind::Quadrant && matches!(name, "patterntype" | "blendingmode" | "imagefiltering" | "imagepremul" | "randominherited")
 }
 
@@ -296,6 +302,98 @@ impl SevenLevelRuns {
     }
 }
 
+/// Order metadata is shared by the CPU oracle and GPU-generated visit records.
+struct DrawOrder {
+    quadrant_fork: Option<super::quadrant_fork::QuadrantFork>,
+    underfilled: Option<super::underfilled_quadrants::UnderfilledQuadrants>,
+    seven_level_runs: Option<SevenLevelRuns>,
+    terminal_quadrants: Option<super::terminal_quadrants::TerminalQuadrants>,
+    sparse_runs: Option<super::tile_runs::SparseQuadrantRuns>,
+    mixed_depth_runs: Option<MixedDepthRuns>,
+    repeated_six_level: Option<super::repeated_six_level::RepeatedSixLevelRuns>,
+}
+
+impl DrawOrder {
+    fn visit(&mut self, node: &PatternNode, depth: u32, retained: usize) {
+        if self.quadrant_fork.as_mut().is_some_and(|fork| !fork.visit(node, depth, retained)) {
+            self.quadrant_fork = None;
+        }
+        if self.underfilled.as_mut().is_some_and(|runs| !runs.visit(node, depth, retained)) {
+            self.underfilled = None;
+        }
+        if self.seven_level_runs.as_mut().is_some_and(|runs| !runs.visit(node, depth, retained)) {
+            self.seven_level_runs = None;
+        }
+        if self.terminal_quadrants.as_mut().is_some_and(|runs| !runs.visit(node, depth, retained)) {
+            self.terminal_quadrants = None;
+        }
+        if self.sparse_runs.as_ref().is_some_and(|runs| !runs.visit(node, depth)) {
+            self.sparse_runs = None;
+        }
+        if self.mixed_depth_runs.as_mut().is_some_and(|runs| !runs.visit(node, depth, retained)) {
+            self.mixed_depth_runs = None;
+        }
+    }
+
+    fn draw(&mut self, stamp: &PatternStamp, retained: usize, has_background: bool, weights: &[f32], grid: Option<&SampleGrid>) -> bool {
+        if self.quadrant_fork.as_mut().is_some_and(|fork| !fork.draw(stamp, weights, grid)) {
+            self.quadrant_fork = None;
+        }
+        // A draw that misses the sample grid still belongs to its grandchild's run.
+        if self.seven_level_runs.as_mut().is_some_and(|runs| !runs.draw(stamp)) {
+            self.seven_level_runs = None;
+        }
+        // Evaluate every property before discarding a stamp. Its assignments can reach
+        // later visits. Keep the first stamp so raster setup still validates depth weights.
+        let missed = (retained != 0 || has_background) && grid.is_some_and(|grid| grid.misses(stamp));
+        if self.underfilled.as_mut().is_some_and(|runs| !runs.draw(stamp, weights, grid, retained, !missed)) {
+            self.underfilled = None;
+        }
+        if self.sparse_runs.as_mut().is_some_and(|runs| runs.draw(stamp, weights, !missed).is_none()) {
+            self.sparse_runs = None;
+        }
+        if self.mixed_depth_runs.as_mut().is_some_and(|runs| !runs.draw(stamp, weights, !missed)) {
+            self.mixed_depth_runs = None;
+        }
+        if self.repeated_six_level.as_mut().is_some_and(|runs| runs.record(stamp, weights, grid, !missed).is_none()) {
+            self.repeated_six_level = None;
+        }
+        if self.terminal_quadrants.as_mut().is_some_and(|runs| !runs.draw(stamp, weights, grid, !missed)) {
+            self.terminal_quadrants = None;
+        }
+        missed
+    }
+
+    fn iteration(
+        &mut self,
+        graph: &PatternGraph,
+        node: &PatternNode,
+        depth: u32,
+        count: u32,
+        grayscale: bool,
+        six_level: bool,
+        repeated_roots: &mut Option<usize>,
+    ) {
+        if grayscale
+            && Some(node.id) == graph.root
+            && node.children.first() == Some(&None)
+            && !graph.nodes.iter().any(|other| other.id != node.id && other.kind == PatternNodeKind::Iterate)
+        {
+            *repeated_roots = Some(0);
+            if six_level && count > 1 {
+                self.repeated_six_level = Some(super::repeated_six_level::RepeatedSixLevelRuns::default());
+            }
+        }
+        let initial = node.children.first().is_some_and(Option::is_some);
+        if depth > 0 && count > 0 && (count > 1 || initial) && node.children.get(1).is_some_and(Option::is_some) {
+            self.seven_level_runs = None;
+            if initial || self.mixed_depth_runs.as_mut().is_some_and(|runs| !runs.repeat_parent(depth, count - 1)) {
+                self.mixed_depth_runs = None;
+            }
+        }
+    }
+}
+
 pub(crate) fn cook(context: &CookContext) -> CookResult {
     cook_with_base_level_inputs(context, &[])
 }
@@ -312,14 +410,73 @@ pub fn cook_with_bound_properties(context: &CookContext, base_level_only: &[bool
 
 /// Cook the image and report live drawing inputs for a downstream pattern.
 pub fn cook_with_image_dependencies(context: &CookContext, base_level_only: &[bool], bound_property: bool) -> Result<(craft_texture::Image, bool), String> {
-    evaluate(context, base_level_only, MAX_VISITS, bound_property)
+    let (image, bound, _) = cook_with_executor(context, base_level_only, bound_property, OutputFormat::Inherit, None, None, None)?;
+    Ok((image.into_host().ok_or("pattern rasterizer returned no host image")?, bound))
+}
+
+/// CPU oracle for placement with an optional device rasterizer. Native graph evaluation
+/// uses cook_with_material_inputs to execute the placement program on the device as well.
+pub fn cook_with_executor(
+    context: &CookContext,
+    base_level_only: &[bool],
+    bound_property: bool,
+    format: OutputFormat,
+    background: Option<&MaterialImage>,
+    executor: Option<&dyn BlurExecutor>,
+    cancel: Option<&AtomicBool>,
+) -> Result<(ComputedImage, bool, Option<BlurExecution>), String> {
+    evaluate(context, base_level_only, MAX_VISITS, bound_property, format, background, executor, cancel, &[], false)
+}
+
+/// Execute the graph program, image sampling and rasterization on the cook device.
+pub fn cook_with_material_inputs(
+    context: &CookContext,
+    base_level_only: &[bool],
+    bound_property: bool,
+    format: OutputFormat,
+    device_inputs: &[Option<&MaterialImage>],
+    executor: Option<&dyn BlurExecutor>,
+    cancel: Option<&AtomicBool>,
+) -> Result<(ComputedImage, bool, Option<BlurExecution>), String> {
+    if let Some(executor) = executor {
+        let result = evaluate(context, base_level_only, MAX_VISITS, bound_property, format, None, Some(executor), cancel, device_inputs, true);
+        if result.is_ok() || executor.require_fx_map_gpu() {
+            return result;
+        }
+    }
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err("cook cancelled".into());
+    }
+    let mut inputs = context.inputs.to_vec();
+    inputs.resize(inputs.len().max(device_inputs.len()), None);
+    for (index, image) in device_inputs.iter().enumerate() {
+        if inputs[index].is_none()
+            && let Some(image) = image
+        {
+            inputs[index] = Some(image.host().ok_or("pattern input could not be read")?.clone());
+        }
+    }
+    let context = CookContext { inputs: &inputs, ..*context };
+    evaluate(&context, base_level_only, MAX_VISITS, bound_property, format, None, executor, cancel, device_inputs, false)
 }
 
 pub(super) fn cook_with_visit_limit(context: &CookContext, base_level_only: &[bool], visit_limit: usize, bound_property: bool) -> CookResult {
-    evaluate(context, base_level_only, visit_limit, bound_property).map(|(image, _)| vec![image])
+    let (image, _, _) = evaluate(context, base_level_only, visit_limit, bound_property, OutputFormat::Inherit, None, None, None, &[], false)?;
+    Ok(vec![image.into_host().ok_or("pattern rasterizer returned no host image")?])
 }
 
-fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize, bound_property: bool) -> Result<(craft_texture::Image, bool), String> {
+fn evaluate(
+    context: &CookContext,
+    base_level_only: &[bool],
+    visit_limit: usize,
+    bound_property: bool,
+    format: OutputFormat,
+    background: Option<&MaterialImage>,
+    executor: Option<&dyn BlurExecutor>,
+    cancel: Option<&AtomicBool>,
+    device_inputs: &[Option<&MaterialImage>],
+    device_traversal: bool,
+) -> Result<(ComputedImage, bool, Option<BlurExecution>), String> {
     let Some(Value::PatternGraph(graph)) = context.params.get("pattern") else {
         return Err("missing pattern graph".into());
     };
@@ -389,8 +546,10 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
     let mut conditional_stamps = ConditionalStamps::default();
     let mut expressions = DrawingExpressions::default();
 
-    let image_slots: Vec<_> =
-        context.inputs.iter().skip(1).take(crate::MAX_IMAGE_INPUTS).enumerate().filter_map(|(i, image)| image.as_ref().map(|_| i as i32)).collect();
+    let image_slots: Vec<_> = (0..crate::MAX_IMAGE_INPUTS)
+        .filter(|&i| context.input(i + 1).is_some() || device_inputs.get(i + 1).is_some_and(Option::is_some))
+        .map(|i| i as i32)
+        .collect();
     let mut pending = Vec::new();
     if let Some(root) = graph.root {
         pending.push((PatternVisit { node: root, center: [0.5; 2], extent: 1.0, depth: 0, number: 0, seed: context.seed }, 0_u32));
@@ -407,6 +566,40 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
     variables.bound_draw =
         bound_property || (context.vars.keys().any(|name| !name.starts_with('$')) && has_bound_draw(graph.root, &nodes, &functions, context, &variables.modes));
     let separate_child_variables = opacity_depth == 6 && has_locals && graph.root.is_some_and(|root| has_uniform_quadrant_leaves(root, opacity_depth, &nodes));
+    let mut traversal_stats = None;
+    // A single literal leaf already is an immutable draw description. It has no graph program.
+    let mut records = if device_traversal && graph.root.is_some() && (!functions.is_empty() || graph.nodes.len() > 1) {
+        let executor = executor.ok_or("FX-Map GPU executor unavailable")?;
+        let job = super::gpu_traversal::plan(
+            context,
+            graph,
+            &functions,
+            opacity_depth,
+            separate_child_variables,
+            variables.bound_draw,
+            visit_limit * 2,
+            device_inputs,
+        )
+        .ok_or("FX-Map GPU property compilation failed")?;
+        let (records, execution) = executor.fx_map_traversal(&job, cancel).ok_or_else(|| {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                "cook cancelled"
+            } else {
+                "FX-Map GPU traversal failed or exceeded its execution budget"
+            }
+        })?;
+        let mut records = records.into_iter();
+        let header = records.next().ok_or("missing FX-Map GPU traversal header")?;
+        if header[1] != 1 || header[0] as usize != records.len() {
+            return Err("incomplete FX-Map GPU traversal".into());
+        }
+        runtime_image_selector = header[2] != 0;
+        traversal_stats = Some(execution);
+        pending.clear();
+        Some(records)
+    } else {
+        None
+    };
     let mut max_depth = 0;
     let mut state = EvaluationState::default();
     let mut terminal_siblings: Option<TerminalSiblings> = None;
@@ -421,15 +614,16 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
     let stream_chunk = (visit_limit / 4).clamp(1, 4_096);
     let mut uniform_order = None;
     let mut raster_work = raster::RasterWork::new(context.w, context.h);
+    raster_work.device_execution = traversal_stats;
     let mut repeated_roots = None;
-    let mut quadrant_fork = (grayscale && opacity_depth > 6 && !context.b("cull_outside")).then(|| super::quadrant_fork::QuadrantFork::new(opacity_depth - 6));
-    let mut repeated_six_level: Option<super::repeated_six_level::RepeatedSixLevelRuns> = None;
-    let mut terminal_quadrants = (grayscale && opacity_depth == 8 && !context.b("cull_outside")).then(super::terminal_quadrants::TerminalQuadrants::default);
-    let mut seven_level_runs = (grayscale && opacity_depth == 7).then(SevenLevelRuns::default);
-    let mut underfilled =
+    let quadrant_fork = (grayscale && opacity_depth > 6 && !context.b("cull_outside")).then(|| super::quadrant_fork::QuadrantFork::new(opacity_depth - 6));
+    let repeated_six_level: Option<super::repeated_six_level::RepeatedSixLevelRuns> = None;
+    let terminal_quadrants = (grayscale && opacity_depth == 8 && !context.b("cull_outside")).then(super::terminal_quadrants::TerminalQuadrants::default);
+    let seven_level_runs = (grayscale && opacity_depth == 7).then(SevenLevelRuns::default);
+    let underfilled =
         (grayscale && opacity_depth >= 8 && !context.b("cull_outside")).then(|| super::underfilled_quadrants::UnderfilledQuadrants::new(opacity_depth));
-    let mut sparse_runs = if grayscale && opacity_depth == 8 { super::tile_runs::SparseQuadrantRuns::new(context) } else { None };
-    let mut mixed_depth_runs = if grayscale && matches!(opacity_depth, 8..=10) {
+    let sparse_runs = if grayscale && opacity_depth == 8 { super::tile_runs::SparseQuadrantRuns::new(context) } else { None };
+    let mixed_depth_runs = if grayscale && matches!(opacity_depth, 8..=10) {
         // A single tiling axis can order fixed-image draws differently from analytic draws.
         let [tile_x, tile_y] = context.tiling_axes();
         let fixed_image =
@@ -438,6 +632,7 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
     } else {
         None
     };
+    let mut order = DrawOrder { quadrant_fork, underfilled, seven_level_runs, terminal_quadrants, sparse_runs, mixed_depth_runs, repeated_six_level };
     // A grayscale opacity expression can produce an infinity or NaN which participates in the blend.
     let opacity = context.value("opacity").and_then(Value::as_f32).unwrap_or(0.0);
     let nonfinite_gray_opacity = grayscale && !opacity.is_finite();
@@ -447,14 +642,51 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
     let mut children = Vec::new();
     let mut empty_switches = BTreeSet::new();
     let mut immediate = None;
-    while let Some((mut visit, repeats_left)) = immediate.take().or_else(|| pending.pop()) {
-        // Returning below the previous stack size starts the next child of the root.
-        if pending.len() < root_children_pending {
-            root_children_pending = pending.len();
-            if let Some(slot) = root_siblings.and_then(|siblings| pending.len().checked_sub(siblings)).and_then(|slot| branch_starts.get_mut(slot)) {
+    loop {
+        let record = records.as_mut().and_then(Iterator::next);
+        let stack = record.as_ref().map_or_else(|| pending.len().saturating_sub(usize::from(immediate.is_none())), |data| (data[14] >> 2) as usize);
+        if record.is_none() && immediate.is_none() && pending.is_empty() {
+            break;
+        }
+        if stack < root_children_pending {
+            root_children_pending = stack;
+            if let Some(slot) = root_siblings.and_then(|siblings| stack.checked_sub(siblings)).and_then(|slot| branch_starts.get_mut(slot)) {
                 *slot = Some(stamps.len());
             }
         }
+        if let Some(data) = record {
+            let node = graph.nodes.get((data[15] >> 1).wrapping_sub(1) as usize).ok_or("invalid FX-Map GPU visit")?;
+            let depth = data[9];
+            max_depth = max_depth.max(depth);
+            order.visit(node, depth, stamps.len());
+            if node.kind == PatternNodeKind::Iterate {
+                order.iteration(graph, node, depth, data[0], grayscale, opacity_depth == 6 && !context.b("cull_outside"), &mut repeated_roots);
+            }
+            if node.kind == PatternNodeKind::Quadrant && depth == 0 {
+                if let Some(active) = &mut repeated_roots {
+                    *active += 1;
+                }
+                if grayscale && (Some(node.id) == graph.root || opacity_depth == 6) {
+                    if root_siblings.is_some() {
+                        branch_starts.fill(None);
+                        root_children_pending = 0;
+                    } else {
+                        // A repetition queues its next sibling before visiting this root.
+                        let queued = stack + usize::from(data[14] & 2 != 0);
+                        root_siblings = Some(queued);
+                        root_children_pending = queued + node.children.iter().flatten().count();
+                    }
+                }
+            }
+            if data[10] != 0 {
+                let stamp = super::gpu_traversal::decode(data);
+                if !order.draw(&stamp, stamps.len(), false, opacities.as_deref().unwrap_or_default(), grid.as_ref()) {
+                    stamps.push(stamp);
+                }
+            }
+            continue;
+        }
+        let Some((mut visit, repeats_left)) = immediate.take().or_else(|| pending.pop()) else { break };
         variables.resume(pending.len());
         if separate_child_variables && visit.depth == 1 {
             variables.start_root_child();
@@ -471,24 +703,7 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
             pending.push((next, repeats_left - 1));
         }
         let &(node, literal_geometry, quadrant_children) = nodes.get(&visit.node).ok_or("missing pattern node")?;
-        if quadrant_fork.as_mut().is_some_and(|fork| !fork.visit(node, visit.depth, stamps.len())) {
-            quadrant_fork = None;
-        }
-        if underfilled.as_mut().is_some_and(|runs| !runs.visit(node, visit.depth, stamps.len())) {
-            underfilled = None;
-        }
-        if seven_level_runs.as_mut().is_some_and(|runs| !runs.visit(node, visit.depth, stamps.len())) {
-            seven_level_runs = None;
-        }
-        if terminal_quadrants.as_mut().is_some_and(|runs| !runs.visit(node, visit.depth, stamps.len())) {
-            terminal_quadrants = None;
-        }
-        if sparse_runs.as_ref().is_some_and(|runs| !runs.visit(node, visit.depth)) {
-            sparse_runs = None;
-        }
-        if mixed_depth_runs.as_mut().is_some_and(|runs| !runs.visit(node, visit.depth, stamps.len())) {
-            mixed_depth_runs = None;
-        }
+        order.visit(node, visit.depth, stamps.len());
         if node.kind == PatternNodeKind::Dot {
             if let Some(Some(child)) = node.children.first() {
                 visit.node = *child;
@@ -707,37 +922,7 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
                         stamp
                     };
                     stamp.center = [visit.center[0] + stamp.center[0], visit.center[1] + stamp.center[1]];
-                    if quadrant_fork.as_mut().is_some_and(|fork| !fork.draw(&stamp, opacities.as_deref().unwrap_or_default(), grid.as_ref())) {
-                        quadrant_fork = None;
-                    }
-                    // A draw that misses the sample grid still belongs to its grandchild's run.
-                    if seven_level_runs.as_mut().is_some_and(|runs| !runs.draw(&stamp)) {
-                        seven_level_runs = None;
-                    }
-                    // Evaluate every property before discarding a stamp. Its assignments can reach
-                    // later visits. Keep the first stamp so raster setup still validates depth weights.
-                    let missed = (!stamps.is_empty() || raster_work.background.is_some()) && grid.as_ref().is_some_and(|grid| grid.misses(&stamp));
-                    if underfilled
-                        .as_mut()
-                        .is_some_and(|runs| !runs.draw(&stamp, opacities.as_deref().unwrap_or_default(), grid.as_ref(), stamps.len(), !missed))
-                    {
-                        underfilled = None;
-                    }
-                    if sparse_runs.as_mut().is_some_and(|runs| runs.draw(&stamp, opacities.as_deref().unwrap_or_default(), !missed).is_none()) {
-                        sparse_runs = None;
-                    }
-                    if mixed_depth_runs.as_mut().is_some_and(|runs| !runs.draw(&stamp, opacities.as_deref().unwrap_or_default(), !missed)) {
-                        mixed_depth_runs = None;
-                    }
-                    if repeated_six_level
-                        .as_mut()
-                        .is_some_and(|runs| runs.record(&stamp, opacities.as_deref().unwrap_or_default(), grid.as_ref(), !missed).is_none())
-                    {
-                        repeated_six_level = None;
-                    }
-                    if terminal_quadrants.as_mut().is_some_and(|runs| !runs.draw(&stamp, opacities.as_deref().unwrap_or_default(), grid.as_ref(), !missed)) {
-                        terminal_quadrants = None;
-                    }
+                    let missed = order.draw(&stamp, stamps.len(), raster_work.background.is_some(), opacities.as_deref().unwrap_or_default(), grid.as_ref());
                     if missed {
                         let reusable_parent = scale.is_some() || matches!(cache, Some((_, Storage::BranchTint { .. } | Storage::Geometry { .. })));
                         // These siblings have no children. Each has already evaluated its own
@@ -809,16 +994,8 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
             PatternNodeKind::Iterate => {
                 let count = u32::try_from(integer("numberadded")).map_err(|_| "iteration count cannot be negative")?;
 
-                if grayscale
-                    && Some(node.id) == graph.root
-                    && node.children.first() == Some(&None)
-                    && !graph.nodes.iter().any(|other| other.id != node.id && other.kind == PatternNodeKind::Iterate)
-                {
-                    repeated_roots = Some(0_usize);
-                    if opacity_depth == 6 && count > 1 && !context.b("cull_outside") {
-                        repeated_six_level = Some(super::repeated_six_level::RepeatedSixLevelRuns::default());
-                    }
-                }
+                let active_count = if node.children.get(1).copied().flatten().is_some_and(|id| empty_switches.contains(&id)) { 0 } else { count };
+                order.iteration(graph, node, visit.depth, active_count, grayscale, opacity_depth == 6 && !context.b("cull_outside"), &mut repeated_roots);
                 if let Some(Some(child)) = node.children.first() {
                     // The initial branch keeps the enclosing iteration's number and seed.
                     children.push(PatternVisit { node: *child, seed: incoming_seed, ..visit.clone() });
@@ -827,12 +1004,6 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
                     && let Some(Some(child)) = node.children.get(1)
                     && !empty_switches.contains(child)
                 {
-                    if visit.depth > 0 && (repeats_left != 0 || !children.is_empty()) {
-                        seven_level_runs = None;
-                        if !children.is_empty() || mixed_depth_runs.as_mut().is_some_and(|runs| !runs.repeat_parent(visit.depth, repeats_left)) {
-                            mixed_depth_runs = None;
-                        }
-                    }
                     // Each connected visit costs at least one unit, even if its stamp is discarded.
                     // A fixed switch can discover an empty branch on its first visit and skip the rest.
                     if count as usize > remaining + discard_allowance && !fixed_switches.contains(child) {
@@ -887,22 +1058,57 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
         // immediately in traversal order. Reuse their storage and preserve all F32 adds.
         if stamps.len() >= stream_chunk
             && max_depth > 6
-            && mixed_depth_runs.is_none()
-            && terminal_quadrants.is_none()
-            && sparse_runs.is_none()
-            && underfilled.is_none()
-            && seven_level_runs.is_none()
-            && repeated_six_level.is_none()
+            && order.mixed_depth_runs.is_none()
+            && order.terminal_quadrants.is_none()
+            && order.sparse_runs.is_none()
+            && order.underfilled.is_none()
+            && order.seven_level_runs.is_none()
+            && order.repeated_six_level.is_none()
             && *uniform_order.get_or_insert_with(|| uniform_deep_draws(graph.root, &nodes))
         {
             // Other cached draws, including direct repetitions, have a separate bounded allowance.
             let cached_credit = (stamps.len() - accounted_stamps).min(cached_stream_allowance);
             // These stamps have already been composited when the next chunk starts.
-            quadrant_fork = None;
+            order.quadrant_fork = None;
             raster_work.streaming = true;
             let group = [super::pattern_stamp::DrawRun::whole(&stamps)];
-            let image = raster::render(context, &group, &opacities, nonfinite_gray_opacity, base_level_only, runtime_image_selector, &mut raster_work)?;
-            raster_work.background = Some(image);
+            if raster_work.background.is_none()
+                && !nonfinite_gray_opacity
+                && let Some(executor) = executor
+                && let Some((plane, execution)) = raster::render_gpu(
+                    context,
+                    background,
+                    &group,
+                    &opacities,
+                    OutputFormat::F32,
+                    executor,
+                    cancel,
+                    base_level_only,
+                    runtime_image_selector,
+                    &mut raster_work,
+                    device_inputs,
+                )
+            {
+                let kind = if grayscale { craft_texture::Kind::Gray } else { craft_texture::Kind::Color };
+                raster_work.device_background = Some(Arc::new(MaterialImage::new([context.w, context.h], kind, OutputFormat::F32, plane, || None)));
+                accumulate_execution(&mut raster_work.device_execution, execution);
+            } else {
+                if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    return Err("cook cancelled".into());
+                }
+                let image = raster::render(
+                    context,
+                    background,
+                    &group,
+                    &opacities,
+                    nonfinite_gray_opacity,
+                    base_level_only,
+                    runtime_image_selector,
+                    &mut raster_work,
+                    device_inputs,
+                )?;
+                raster_work.background = Some(image);
+            }
             cached_stream_allowance -= cached_credit;
             remaining = remaining.saturating_add(accounted_stamps + cached_credit);
             accounted_stamps = 0;
@@ -935,7 +1141,7 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
     }
 
     let mut groups = [&[][..]; SEVEN_LEVEL_RUN_ORDER.len()];
-    if let Some(run_starts) = seven_level_runs.and_then(|runs| runs.finish(stamps.len())) {
+    if let Some(run_starts) = order.seven_level_runs.and_then(|runs| runs.finish(stamps.len())) {
         for (group, run) in groups.iter_mut().zip(SEVEN_LEVEL_RUN_ORDER) {
             *group = stamps.get(run_starts[run]..run_starts[run + 1]).ok_or("invalid pattern draw range")?;
         }
@@ -953,22 +1159,69 @@ fn evaluate(context: &CookContext, base_level_only: &[bool], visit_limit: usize,
         groups[0] = prefix;
     }
     let groups = groups.map(super::pattern_stamp::DrawRun::whole);
-    let mixed_groups = mixed_depth_runs
+    let mixed_groups = order
+        .mixed_depth_runs
         .and_then(|runs| runs.finish(&stamps))
-        .or_else(|| terminal_quadrants.and_then(|runs| runs.finish(&stamps)))
-        .or_else(|| sparse_runs.and_then(|runs| runs.finish(&stamps)))
-        .or_else(|| underfilled.and_then(|runs| runs.finish(&stamps)))
-        .or_else(|| repeated_six_level.and_then(|runs| runs.finish(&stamps, repeated_roots.unwrap_or_default())))
+        .or_else(|| order.terminal_quadrants.and_then(|runs| runs.finish(&stamps)))
+        .or_else(|| order.sparse_runs.and_then(|runs| runs.finish(&stamps)))
+        .or_else(|| order.underfilled.and_then(|runs| runs.finish(&stamps)))
+        .or_else(|| order.repeated_six_level.and_then(|runs| runs.finish(&stamps, repeated_roots.unwrap_or_default())))
         .or_else(|| repeated_roots.and_then(|repeats| super::repeated_quadrants::runs(context, &stamps, repeats, max_depth)))
-        .or_else(|| quadrant_fork.and_then(|fork| fork.runs(&stamps)));
+        .or_else(|| order.quadrant_fork.and_then(|fork| fork.runs(&stamps)));
+    let groups = mixed_groups.as_deref().unwrap_or(&groups);
+    if (!raster_work.streaming || raster_work.device_background.is_some())
+        && !nonfinite_gray_opacity
+        && let Some(executor) = executor
+        && let Some((image, execution)) = raster::render_gpu(
+            context,
+            background,
+            groups,
+            &opacities,
+            format,
+            executor,
+            cancel,
+            base_level_only,
+            runtime_image_selector,
+            &mut raster_work,
+            device_inputs,
+        )
+    {
+        accumulate_execution(&mut raster_work.device_execution, execution);
+        return Ok((ComputedImage::Device(image), variables.bound_draw, raster_work.device_execution));
+    }
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err("cook cancelled".into());
+    }
+    if device_traversal {
+        return Err("FX-Map GPU rasterization failed".into());
+    }
     let image = raster::render(
         context,
-        mixed_groups.as_deref().unwrap_or(&groups),
+        background,
+        groups,
         &opacities,
         nonfinite_gray_opacity,
         base_level_only,
         runtime_image_selector,
         &mut raster_work,
+        device_inputs,
     )?;
-    Ok((image, variables.bound_draw))
+    Ok((ComputedImage::Host(image), variables.bound_draw, None))
+}
+
+pub(crate) fn accumulate_execution(total: &mut Option<BlurExecution>, execution: BlurExecution) {
+    if let Some(total) = total {
+        total.dispatches += execution.dispatches;
+        total.input_upload_bytes += execution.input_upload_bytes;
+        total.reused_input_bytes += execution.reused_input_bytes;
+        total.device_copy_bytes += execution.device_copy_bytes;
+        total.readback_bytes += execution.readback_bytes;
+        total.window_uploads += execution.window_uploads;
+        total.setup_ms += execution.setup_ms;
+        total.encode_ms += execution.encode_ms;
+        total.submit_to_host_ms += execution.submit_to_host_ms;
+        total.device_pass_ms = total.device_pass_ms.zip(execution.device_pass_ms).map(|(a, b)| a + b);
+    } else {
+        *total = Some(execution);
+    }
 }

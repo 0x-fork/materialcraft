@@ -1,0 +1,120 @@
+fn fx_store(value: f32, maximum: u32) -> f32 {
+    if maximum > 16u { return store_channel(value, maximum); }
+    if maximum == 0u { return value; }
+    let bounded = clamp(value, -65504.0, 65504.0);
+    var code = pack2x16float(vec2<f32>(bounded, 0.0)) & 65535u;
+    if abs(unpack2x16float(code).x) > abs(bounded) { code -= 1u; }
+    return unpack2x16float(code).x;
+}
+
+fn input_texel(image: vec4<u32>, point: vec2<i32>, tiling: u32, border: bool) -> vec4<f32> {
+    let size = vec2<i32>(image.yz);
+    if border && (any(point < vec2<i32>(0)) || any(point >= size)) { return vec4<f32>(0.0); }
+    var p = clamp(point, vec2<i32>(0), size - 1);
+    if (tiling & 1u) != 0u { p.x = ((point.x % size.x) + size.x) % size.x; }
+    if (tiling & 2u) != 0u { p.y = ((point.y % size.y) + size.y) % size.y; }
+    let channels = image.w & 7u;
+    let offset = image.x + (u32(p.y) * image.y + u32(p.x)) * channels;
+    if channels == 1u { return vec4<f32>(vec3<f32>(texels[offset]), 1.0); }
+    return vec4<f32>(texels[offset], texels[offset + 1u], texels[offset + 2u], texels[offset + 3u]);
+}
+
+fn filter_values(image: vec4<u32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, weights: vec4<u32>) -> vec4<f32> {
+    if (image.w & 8u) != 0u {
+        // Match the source sampler's f32 accumulation, including its rounding before division
+        let av = floor(clamp(a, vec4<f32>(0.0), vec4<f32>(1.0)) * 65535.0 + 0.5);
+        let bv = floor(clamp(b, vec4<f32>(0.0), vec4<f32>(1.0)) * 65535.0 + 0.5);
+        let cv = floor(clamp(c, vec4<f32>(0.0), vec4<f32>(1.0)) * 65535.0 + 0.5);
+        let dv = floor(clamp(d, vec4<f32>(0.0), vec4<f32>(1.0)) * 65535.0 + 0.5);
+        let sum = ((av * f32(weights.x) + bv * f32(weights.y)) + cv * f32(weights.z)) + dv * f32(weights.w);
+        let code = vec4<u32>(floor(sum / 256.0 + 0.5));
+        return vec4<f32>(unorm16[code.x], unorm16[code.y], unorm16[code.z], unorm16[code.w]);
+    }
+    if (image.w >> 4u) == 1u {
+        // Half precision taps fit their four guard bits and eight-bit weights in a signed word
+        var result: vec4<f32>;
+        for (var channel = 0u; channel < 4u; channel++) {
+            let values = vec4<f32>(a[channel], b[channel], c[channel], d[channel]);
+            let taps = select(vec4<f32>(0.0), values, weights != vec4<u32>(0u));
+            let magnitude = max(max(abs(taps.x), abs(taps.y)), max(abs(taps.z), abs(taps.w)));
+            if magnitude == 0.0 {
+                let negative = (bitcast<vec4<u32>>(values) & vec4<u32>(0x80000000u)) != vec4<u32>(0u);
+                result[channel] = bitcast<f32>(select(0u, 0x80000000u, all(negative | (weights == vec4<u32>(0u)))));
+                continue;
+            }
+            let exponent = i32((bitcast<u32>(magnitude) >> 23u) & 255u) - 127;
+            let scale = exp2(f32(14 - exponent));
+            let fixed = vec4<i32>(trunc(taps * scale)) * vec4<i32>(weights);
+            let sum = ((fixed.x + fixed.y) + fixed.z) + fixed.w;
+            let absolute = u32(abs(sum));
+            if absolute == 0u { result[channel] = 0.0; continue; }
+            let shift = u32(max(max(i32(31u - countLeadingZeros(absolute)) - 10, -2 - exponent), 0));
+            var stored = absolute;
+            if shift != 0u { stored = ((absolute + (1u << (shift - 1u))) >> shift) << shift; }
+            result[channel] = select(1.0, -1.0, sum < 0) * (f32(stored) / (256.0 * scale));
+        }
+        return result;
+    }
+    var result = vec4<f32>(0.0);
+    if weights.x != 0u { result = a * (f32(weights.x) / 256.0); }
+    if weights.y != 0u { result += b * (f32(weights.y) / 256.0); }
+    if weights.z != 0u { result += c * (f32(weights.z) / 256.0); }
+    if weights.w != 0u { result += d * (f32(weights.w) / 256.0); }
+    return result;
+}
+
+fn filter_axis(uv: f32, extent: u32, tile: bool) -> vec2<i32> {
+    let bounded = select(clamp(uv, -1.0, 2.0), uv - trunc(uv), tile);
+    let scaled = bounded * f32(extent * 256u);
+    let whole = i32(scaled);
+    let tail = scaled - f32(whole);
+    let q = whole + i32(tail >= 0.5) - i32(tail < -0.5) - 128;
+    return vec2<i32>(q >> 8u, q & 255);
+}
+
+fn filtered_input(image: vec4<u32>, uv: vec2<f32>, tiling: u32, border: bool) -> vec4<f32> {
+    let x = filter_axis(uv.x, image.y, (tiling & 1u) != 0u);
+    let y = filter_axis(uv.y, image.z, (tiling & 2u) != 0u);
+    let diagonal = (u32(x.y * y.y) + 128u) / 256u;
+    let bottom = u32(y.y) - diagonal;
+    let weights = vec4<u32>(256u - u32(x.y) - bottom, u32(x.y) - diagonal, bottom, diagonal);
+    return filter_values(image,
+        input_texel(image, vec2<i32>(x.x, y.x), tiling, border), input_texel(image, vec2<i32>(x.x + 1, y.x), tiling, border),
+        input_texel(image, vec2<i32>(x.x, y.x + 1), tiling, border), input_texel(image, vec2<i32>(x.x + 1, y.x + 1), tiling, border), weights);
+}
+
+fn derivative_truncate(value: f32) -> f32 { return bitcast<f32>(bitcast<u32>(value) & 0xffffc000u); }
+fn derivative_parts(value: f32) -> vec2<f32> {
+    let bits = bitcast<u32>(value);
+    return vec2<f32>(f32(512u + ((bits >> 14u) & 511u)), bitcast<f32>(bits & 0x7f800000u) / 512.0);
+}
+fn axis_footprint(v: vec2<f32>) -> f32 {
+    let minor = derivative_parts(min(abs(v.x), abs(v.y)));
+    return max(abs(v.x), abs(v.y)) + f32((11u * u32(minor.x) + 4u) >> 5u) * minor.y;
+}
+fn diagonal_align(value: f32, shared_exponent: u32) -> f32 {
+    let gap = shared_exponent - ((bitcast<u32>(value) >> 23u) & 255u);
+    if gap <= 1u { return value; }
+    if gap <= 10u { return bitcast<f32>(bitcast<u32>(value) & (0xffffffffu << (13u + gap))); }
+    return 0.0;
+}
+fn diagonal_pair(a: f32, b: f32) -> vec2<f32> {
+    let shared_exponent = max((bitcast<u32>(a) >> 23u) & 255u, (bitcast<u32>(b) >> 23u) & 255u);
+    let x = diagonal_align(a, shared_exponent); let y = diagonal_align(b, shared_exponent);
+    return vec2<f32>(x + y, x - y);
+}
+fn diagonal_footprint(u: f32, v: f32) -> f32 {
+    let major = max(abs(u), abs(v));
+    let unit = derivative_parts(major).y;
+    let minor = derivative_parts(min(abs(u), abs(v)));
+    let weighted_major = derivative_truncate(derivative_truncate(major) * (11.0 / 16.0) + unit * 0.25);
+    return weighted_major + f32((121u * u32(minor.x) + 32u) >> 9u) * minor.y;
+}
+fn image_mip(size: vec2<u32>, dx: vec2<f32>, dy: vec2<f32>) -> u32 {
+    let x = vec2<f32>(derivative_truncate(dx.x * f32(size.x)), derivative_truncate(dx.y * f32(size.y)));
+    let y = vec2<f32>(derivative_truncate(dy.x * f32(size.x)), derivative_truncate(dy.y * f32(size.y)));
+    let u = diagonal_pair(x.x, y.x); let v = diagonal_pair(x.y, y.y);
+    let diagonal = max(diagonal_footprint(u.x, v.x), diagonal_footprint(u.y, v.y));
+    let bits = bitcast<u32>(max(max(axis_footprint(x), axis_footprint(y)), max(diagonal, 1.0)));
+    return min((bits >> 23u) - 127u + u32((bits & 0x7fffffu) >= (53u << 16u)), 13u);
+}

@@ -1,0 +1,325 @@
+use std::{collections::BTreeMap, fmt::Write};
+
+use materialcraft_core::{OutputFormat, PatternGraph, PatternNodeKind, Value};
+
+use super::{
+    catalog,
+    evaluation::{self, PropertyPrograms},
+    pattern_stamp::PatternStamp,
+    variables::PatternVariables,
+};
+use crate::{
+    CookContext, MAX_IMAGE_INPUTS,
+    atomic::{MaterialImage, MaterialInput},
+    function::{EvaluationContext, EvaluationState, FunctionScope, PatternShader},
+    random::FunctionRandom,
+};
+
+pub const TRAVERSAL_WORDS: usize = 16;
+const VISITS_PER_DISPATCH: u32 = 8192;
+
+pub struct GpuTraversal<'a> {
+    pub source: String,
+    pub constants: Vec<[u32; 4]>,
+    pub sampled_images: Vec<(usize, MaterialInput<'a>, OutputFormat)>,
+    pub max_records: u32,
+    pub state_bytes: u64,
+    pub visit_limit: usize,
+}
+
+pub(super) fn plan<'a>(
+    context: &'a CookContext<'a>,
+    graph: &PatternGraph,
+    functions: &PropertyPrograms<'_>,
+    opacity_depth: u32,
+    separate_children: bool,
+    bound_draw: bool,
+    visit_limit: usize,
+    inputs: &[Option<&'a MaterialImage>],
+) -> Option<GpuTraversal<'a>> {
+    let variables = PatternVariables::new(context.vars.graph_values());
+    let mut seed_variables = variables.drawing.clone();
+    for (name, value) in variables.seed_integers(context.vars.assigned_integers()) {
+        seed_variables.insert(name.to_owned(), Value::Int((value as f32).to_bits() as i32));
+    }
+    let records = visit_bound(graph).clamp(1, VISITS_PER_DISPATCH) + 1;
+    let images: Vec<_> = (0..MAX_IMAGE_INPUTS)
+        .map(|slot| context.input(slot + 1).map(MaterialInput::Host).or_else(|| inputs.get(slot + 1).copied().flatten().map(MaterialInput::Device)))
+        .collect();
+    let slots: Vec<_> = images.iter().enumerate().filter_map(|(slot, image)| image.is_some().then_some(slot)).collect();
+    let mut shader = PatternShader::default();
+    let ids = graph.nodes.iter().enumerate().map(|(index, node)| (node.id, index as u32 + 1)).collect::<BTreeMap<_, _>>();
+    let root = *ids.get(&graph.root?)?;
+    // Seed is a datum so seed edits can reuse the same compiled pipeline.
+    shader.constants.push([context.seed, 0, 0, 0]);
+    let mut coefficients = [[0_u32; 4]; 16];
+    for (depth, entry) in coefficients.iter_mut().enumerate() {
+        let b = crate::random::quadrant_child(&mut 0, depth as u32);
+        let a = crate::random::quadrant_child(&mut 1, depth as u32).wrapping_sub(b) & 0x00ff_ffff;
+        *entry = [a, b, 0, 0];
+    }
+    shader.constants.extend(coefficients);
+    shader.declare_scopes(functions.values().map(|(_, names)| names), opacity_depth, bound_draw)?;
+    let mut bodies = String::new();
+    let mut state = EvaluationState::default();
+    for node in &graph.nodes {
+        let id = ids[&node.id];
+        let child = |index: usize| node.children.get(index).copied().flatten().and_then(|id| ids.get(&id)).copied().unwrap_or_default();
+        writeln!(bodies, "        case {id}u: {{").ok()?;
+        if node.kind == PatternNodeKind::Dot {
+            writeln!(bodies, "            visit.node = {}u;\n            push(visit);\n        }}", child(0)).ok()?;
+            continue;
+        }
+
+        let literal_geometry =
+            ["patternsize", "patternrotation"].into_iter().all(|name| functions.get(&(node.id, name)).is_none_or(|(program, _)| program.output_is_literal()));
+        let definition = catalog::definition(node.kind)?;
+        let grayscale = !context.b("color_mode");
+        let mut field = |name: &str, body: &mut String| -> Option<()> {
+            let parameter = definition.params.iter().find(|p| p.id == name)?;
+            let function = functions.get(&(node.id, name)).map(|(program, _)| program);
+            let modes = evaluation::quadrant_mode(node.kind, name);
+            let scope = if name == "randomseed" { FunctionScope::FxMapRandomSeed } else { FunctionScope::FxMap };
+            let frame = EvaluationContext {
+                scope,
+                position: [0.0; 2],
+                size: [context.w as f32, context.h as f32],
+                images: &[],
+                image_formats: &[],
+                tile: context.tile,
+                variables: if modes {
+                    &variables.modes
+                } else if name == "randomseed" {
+                    &seed_variables
+                } else {
+                    &variables.drawing
+                },
+            };
+            let default = &parameter.default;
+            let direct = function.and_then(|program| program.input_identifier()).filter(|n| !n.starts_with('$'));
+            let binding = direct.filter(|n| frame.variables.contains_key(*n) == modes).and_then(|n| shader.binding(n, modes));
+            let unbound = binding.is_none() && direct.is_some_and(|n| !frame.variables.contains_key(n));
+            let mut computed = false;
+            let (expression, kind) = if let Some(program) = function.filter(|_| !unbound) {
+                computed = true;
+                let kind = materialcraft_core::ValueType::from_code(program.output_type())?;
+                let random = match name {
+                    "randomseed" => Some(FunctionRandom::uniform(0)),
+                    "randominherited" => Some(FunctionRandom::image(0)),
+                    _ => FunctionRandom::pattern(0, name),
+                };
+                let expression = if program.output_is_literal() {
+                    let value = program.evaluate_with_random(&frame, &mut state, &mut FunctionRandom::default()).ok()?;
+                    shader.constant(&value)?
+                } else {
+                    if let Some(random) = random {
+                        let [a, b, uniform] = random.parameters();
+                        let seed = if matches!(name, "randomseed" | "randominherited") { "incoming_seed" } else { "visit.seed" };
+                        writeln!(body, "            begin_random({seed}, {a}u, {b}u, {uniform}u);").ok()?;
+                    } else {
+                        writeln!(body, "            restore_shared_random();").ok()?;
+                    }
+                    let name = shader.program(program, &frame, modes)?;
+                    format!("{name}()")
+                };
+                (expression, kind)
+            } else {
+                let value = if unbound { default } else { node.parameters.get(name).unwrap_or(default) };
+                (shader.constant(value)?, materialcraft_core::ValueType::of(value)?)
+            };
+            use materialcraft_core::ValueType::{Boolean, Float, Float2, Float4, Integer};
+            let source = if name == "opacity" {
+                match kind {
+                    Float => format!("vec4f(1.0, 1.0, 1.0, {expression})"),
+                    Float4 if grayscale => {
+                        writeln!(body, "            let tint = {expression};").ok()?;
+                        let value = if function.is_some() { "tint.w" } else { "((tint.x + tint.y) + tint.z) / 3.0" };
+                        format!("vec4f(1.0, 1.0, 1.0, {value})")
+                    }
+                    Float4 => expression,
+                    _ => return None,
+                }
+            } else {
+                let expected = materialcraft_core::ValueType::of(default)?;
+                match (expected, kind) {
+                    (Float, Float) | (Float2, Float2) | (Integer, Integer) | (Boolean, Boolean) => expression,
+                    (Boolean, Integer) => format!("({expression} != 0)"),
+                    _ => return None,
+                }
+            };
+            let source = if let Some(defined) = binding {
+                let fallback = if name == "opacity" { "vec4f(1.0)".to_owned() } else { shader.constant(default)? };
+                format!("select({fallback}, {source}, {defined})")
+            } else {
+                source
+            };
+            let field_name = if name == "switch" { "select_branch" } else { name };
+            writeln!(body, "            let {field_name} = {source};").ok()?;
+            if computed
+                && function.is_some_and(|program| !program.output_is_literal())
+                && !matches!(name, "randomseed" | "randominherited")
+                && FunctionRandom::pattern(0, name).is_none()
+            {
+                writeln!(body, "            shared_random = random_state;").ok()?;
+            }
+            let width = match name {
+                "opacity" => 4,
+                _ => match kind {
+                    Float => 1,
+                    Float2 => 2,
+                    _ => 0,
+                },
+            };
+            if name == "opacity" && function.is_some() {
+                // Computed NaN opacity can represent an undefined local. Raster rules discard its stamp.
+                writeln!(body, "            if any((bitcast<vec4u>(opacity) & vec4u(0x7fffffffu)) == vec4u(0x7f800000u)) {{ invalid = true; }}").ok()?;
+            } else if width > 0 {
+                writeln!(body, "            if !finite{width}({name}) {{ invalid = true; }}").ok()?;
+            }
+            Some(())
+        };
+        writeln!(bodies, "            let incoming_seed = visit.seed;").ok()?;
+        field("randomseed", &mut bodies)?;
+        field("randominherited", &mut bodies)?;
+        writeln!(
+            bodies,
+            "            visit.seed = select(0u, incoming_seed, randominherited) + bitcast<u32>(randomseed);\n            shared_random = visit.seed;"
+        )
+        .ok()?;
+        match node.kind {
+            PatternNodeKind::Dot => return None,
+            PatternNodeKind::Switch => {
+                field("switch", &mut bodies)?;
+                writeln!(bodies, "            visit.node = select({}u, {}u, select_branch);\n            push(visit);", child(0), child(1)).ok()?;
+            }
+            PatternNodeKind::Iterate => {
+                field("numberadded", &mut bodies)?;
+                writeln!(bodies, "            state.records[count].words[0] = u32(numberadded); if numberadded < 0 {{ invalid = true; }}").ok()?;
+                if child(1) != 0 {
+                    writeln!(bodies, "            if numberadded > 0 {{ push(Visit(visit.center, visit.extent, visit.depth, 0u, iteration_seed(visit.seed), {}u, u32(numberadded) - 1u)); }}", child(1)).ok()?;
+                }
+                writeln!(bodies, "            visit.seed = incoming_seed;\n            visit.node = {}u;\n            push(visit);", child(0)).ok()?;
+            }
+            PatternNodeKind::Quadrant => {
+                field("patterntype", &mut bodies)?;
+                // Opacity precedes branch placement in the CPU evaluator, even for an image with no wired slot.
+                writeln!(bodies, "            var draw_color = vec4f(0.0);\n            if patterntype != 0 {{").ok()?;
+                field("opacity", &mut bodies)?;
+                writeln!(bodies, "            draw_color = opacity;\n            }}").ok()?;
+                field("branchoffset", &mut bodies)?;
+                writeln!(bodies, "            if patterntype != 0 {{").ok()?;
+                for name in ["frameoffset", "patternsize", "patternrotation", "patternsuppl", "blendingmode"] {
+                    field(name, &mut bodies)?;
+                }
+                writeln!(bodies, "            var shape = patterntype;\n            var filtering = 0;\n            var premul = false;\n            if shape == 1 || (shape >= 256 && shape < {}) {{", 256 + MAX_IMAGE_INPUTS).ok()?;
+                for name in ["imagefiltering", "imagepremul", "imageindex"] {
+                    field(name, &mut bodies)?;
+                }
+                let runtime = functions.get(&(node.id, "imageindex")).and_then(|(program, _)| shader.runtime_selector(program, &variables.drawing));
+                if let Some(condition) = &runtime {
+                    writeln!(bodies, "            if {condition} {{").ok()?;
+                    // Track whether a runtime selector actually executed, including those with no visible stamps.
+                    writeln!(bodies, "            state.records[0].words[2] = 1u;").ok()?;
+                    if let Some(last) = slots.last() {
+                        writeln!(bodies, "            shape = {};", last + 256).ok()?;
+                        for &slot in slots.iter().rev() {
+                            writeln!(bodies, "            if imageindex <= {slot} {{ shape = {}; }}", slot + 256).ok()?;
+                        }
+                    } else {
+                        writeln!(bodies, "            shape = 0;").ok()?;
+                    }
+                    writeln!(bodies, "            }} else {{").ok()?;
+                }
+                writeln!(bodies, "            shape = select(0, select(imageindex + 256, max(shape, 256), imageindex == 0), imageindex >= 0);\n            if imageindex > 2147483391 {{ shape = 2147483647; }}").ok()?;
+                if runtime.is_some() {
+                    writeln!(bodies, "            }}").ok()?;
+                }
+                writeln!(bodies, "            filtering = imagefiltering;\n            premul = imagepremul;\n            }}").ok()?;
+                writeln!(bodies, "            if shape != 0 {{\n                stamp(visit.center + branchoffset + frameoffset, patternsize * visit.extent, patternrotation, draw_color, shape, patternsuppl, blendingmode, filtering, premul, {literal_geometry});\n            }}\n            }}").ok()?;
+                writeln!(
+                    bodies,
+                    "            visit.center += branchoffset;\n            quadrants(vec4u({}u, {}u, {}u, {}u));",
+                    child(0),
+                    child(1),
+                    child(2),
+                    child(3)
+                )
+                .ok()?;
+            }
+        }
+        writeln!(bodies, "        }}").ok()?;
+    }
+    // A branch queues at most three siblings, or one continuation for an iteration.
+    let capacity = u32::try_from(graph.nodes.len()).ok()?.checked_mul(3)?.checked_add(1)?;
+    let state_bytes = u64::from(capacity) * 32 + 16 + u64::try_from(shader.scope_bytes).ok()?;
+    let traversal = include_str!("gpu_traversal.wgsl").replace("// SCOPE_FIELDS", &shader.scope_fields);
+    let source = format!(
+        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\n{}\n{}\n{}\nfn step() {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
+        traversal,
+        include_str!("../function/value_sampler.wgsl"),
+        shader.source
+    );
+    let sampled_images = images
+        .into_iter()
+        .enumerate()
+        .filter_map(|(slot, image)| {
+            if !shader.sampled_slots.contains(&slot) {
+                return None;
+            }
+            let format = context.input_formats.get(slot + 1).copied().unwrap_or(OutputFormat::F32);
+            Some((slot, image?, format))
+        })
+        .collect();
+    Some(GpuTraversal { source, constants: shader.constants, sampled_images, max_records: records, state_bytes, visit_limit })
+}
+
+fn visit_bound(graph: &PatternGraph) -> u32 {
+    // Size only the next block. Iterative postorder also handles long chains of routing nodes.
+    let nodes: BTreeMap<_, _> = graph.nodes.iter().map(|n| (n.id, n)).collect();
+    let mut bounds = BTreeMap::new();
+    let Some(root) = graph.root else { return 0 };
+    let mut pending = vec![(root, false)];
+    while let Some((id, ready)) = pending.pop() {
+        if bounds.contains_key(&id) {
+            continue;
+        }
+        let node = nodes[&id];
+        if !ready {
+            pending.push((id, true));
+            pending.extend(node.children.iter().flatten().map(|&id| (id, false)));
+            continue;
+        }
+        let mut children = node.children.iter().map(|child| child.map_or(0u32, |id| bounds[&id]));
+        let count = match node.kind {
+            PatternNodeKind::Switch => children.max().unwrap_or_default(),
+            PatternNodeKind::Iterate => {
+                let count = match node.parameters.get("numberadded") {
+                    Some(Value::Function(_)) => VISITS_PER_DISPATCH,
+                    Some(value) => value.as_i32().unwrap_or_default().max(0) as u32,
+                    None => 1,
+                };
+                children.next().unwrap_or_default().saturating_add(children.next().unwrap_or_default().saturating_mul(count))
+            }
+            _ => children.fold(0_u32, u32::saturating_add),
+        };
+        let count = count.saturating_add(1).min(VISITS_PER_DISPATCH);
+        bounds.insert(id, count);
+    }
+    bounds[&root]
+}
+
+pub(super) fn decode([x, y, w, h, rotation, r, g, b, a, depth, shape, variation, blend, filter, premul, literal]: [u32; TRAVERSAL_WORDS]) -> PatternStamp {
+    PatternStamp {
+        center: [x, y].map(f32::from_bits),
+        size: [w, h].map(f32::from_bits),
+        rotation: f32::from_bits(rotation),
+        color: [r, g, b, a].map(f32::from_bits),
+        depth,
+        pattern: shape as i32,
+        variation: f32::from_bits(variation),
+        blend: blend as i32,
+        filtering: filter as i32,
+        premultiplied: premul & 1 != 0,
+        literal_geometry: literal & 1 != 0,
+    }
+}

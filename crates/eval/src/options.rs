@@ -11,6 +11,8 @@ pub struct Options<'a> {
     /// Live count of completed device operations in the observed graph and its instances
     pub gpu_progress: Option<&'a std::sync::atomic::AtomicUsize>,
     pub blur_executor: Option<&'a dyn materialcraft_nodes::atomic::BlurExecutor>,
+    /// The desktop viewport can sample a material output on the cook device
+    pub keep_device_outputs: bool,
     pub(crate) device_work: Option<&'a std::sync::Mutex<crate::GpuWork>>,
     pub environment: materialcraft_core::EvaluationEnvironment,
     pub parent_tiling: Option<[bool; 2]>,
@@ -22,6 +24,8 @@ pub struct Options<'a> {
     pub only: Option<Vec<NodeId>>,
     /// Images for the graph's input nodes, by identifier (graph instances)
     pub inputs: BTreeMap<String, Image>,
+    /// GPU image arguments and their producer keys, carried through nested graphs.
+    pub(crate) device_inputs: BTreeMap<String, (crate::NodeOutput, u64)>,
     /// Upstream storage precision for caller-supplied images. Unspecified floating inputs use full precision.
     pub input_formats: BTreeMap<String, OutputFormat>,
     /// Resolved source properties for each image wired to a graph instance.
@@ -65,6 +69,7 @@ impl<'a> Options<'a> {
             observer: None,
             gpu_progress: None,
             blur_executor: None,
+            keep_device_outputs: false,
             device_work: None,
             environment: Default::default(),
             parent_tiling: None,
@@ -73,6 +78,7 @@ impl<'a> Options<'a> {
             max_size: None,
             only: None,
             inputs: BTreeMap::new(),
+            device_inputs: BTreeMap::new(),
             input_formats: BTreeMap::new(),
             input_bases: BTreeMap::new(),
             base_level_inputs: BTreeSet::new(),
