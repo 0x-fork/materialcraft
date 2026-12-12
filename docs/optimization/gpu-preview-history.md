@@ -532,6 +532,32 @@ resource checks. General bitmap stamps can require host planning even when their
 input, mip generation and rasterization stay on the GPU. Use transfer counters and
 pixel comparisons alongside the CPU image-operation count.
 
+## 13 December 2026 · Repeated stamps and filter parameters
+
+A zero host image-operation count can still hide a draw-record round trip.
+For a root Iterate with one repeated grayscale leaf, keep eligible bitmap and
+analytic projections, periodic copies, tile lists and compositing on the GPU.
+The host reads the iteration count (4 bytes) to schedule bounded blocks and a
+final status (16 bytes). Image sampling uses the original plane and a separate
+mip chain. Mixed draw ranks, multiple bitmap slots, color and unsupported
+geometry can still use the general host planner. Preserve the comparison with
+host-planned rasterization across more than one traversal block.
+
+Concrete 002 at 2048 x 2048 used the same Windows Vulkan setup and seeds as the
+previous sweep. With repeated bitmap draws, the three cooks took 892, 801 and
+768 ms. The median fell from 859 to 801 ms and readback from 51.37 to 44.29 MiB
+per cook. All nine output means matched at each step. This sample predates the
+extension to repeated analytic shapes. The outer graph instance's backend label
+does not identify the execution device of its children.
+
+Uniform, HSL, normal, sharpen, dynamic gradient and grayscale conversion can
+consume supported parameter programs directly in device settings. Stateful
+programs and controls needed by host scheduling still require separate handling.
+A blur may reuse its private upload or unpacked input after the final read.
+Never overwrite a published plane. Avoiding one full float plane saves 16 MiB
+for 2K grayscale or 64 MiB for 2K RGBA in eligible passes. Peak adapter memory
+was not measured in this run.
+
 ## Open regressions and coverage
 
 The opt-in test `worker_publishes_matching_mixed_previews_after_edit_and_undo` failed

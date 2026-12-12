@@ -29,6 +29,11 @@ impl ScratchPlanes {
     }
 
     pub fn recycle(&mut self, plane: Buffer) {
+        // A mapped host upload reused as an axis destination cannot receive a later queue write
+        if !plane.usage().contains(Usage::COPY_DST) {
+            return;
+        }
+
         // Keep at most a pyramid and one spare axis, capped at one 2K gray plane in total
         const MAX_BYTES: u64 = 2048 * 2048 * size_of::<f32>() as u64;
         if self.0.len() < 2 && self.0.iter().map(Buffer::size).sum::<u64>() + plane.size() <= MAX_BYTES {
@@ -72,4 +77,24 @@ fn queued_blurs_reuse_scratch_without_overwriting_pending_results() {
     let state = slot.state.lock().unwrap();
     let super::FilterDeviceState::Ready(device) = &*state else { panic!("device should remain available") };
     assert!(device.scratch.0.is_empty());
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn private_blur_input_becomes_output_without_entering_the_scratch_cache() {
+    use super::{BlurAxis, BlurDevice, Image, blur_source::BlurSource, upload_plane};
+
+    let mut device = BlurDevice::open(true).unwrap();
+    let passes = [true, false].map(|horizontal| BlurAxis { reach: 7.25, horizontal, tile: true });
+    let image = Image::gray(64, 32, |x, y| if x == y { 1.0 } else { 0.0 }).with_integer_sampling(true);
+    let expected = device.filter(&image, &passes, 65535, || false).unwrap().0;
+    let input = upload_plane(&device.opened.device, "Private blur input", &image).unwrap();
+    let source = BlurSource::Resident { buffer: &input, private: true, uv_slope: None };
+
+    let job = device.submit_source([64, 32], image.kind(), source, &passes, 65535, &|| false).unwrap();
+
+    assert_eq!(job.output, input);
+    assert!(!device.scratch.0.contains(&input));
+    let actual = device.device_plane(job.output, [64, 32], image.kind()).download().unwrap();
+    assert_eq!(actual.data(), expected.data());
 }

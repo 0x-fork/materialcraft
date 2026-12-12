@@ -225,11 +225,9 @@ pub(crate) async fn cook_node<'a>(
     {
         let same_size = sources.iter().flatten().all(|source| source.size() == [w, h]);
         match node.def.as_str() {
-            "blend" if same_size && node.functions.len() == 1 => &["opacity"],
-            "warp" if same_size => &["intensity"],
-            "directional_warp" => &["intensity", "angle"],
-            "transformation" => &["offset"],
-            _ => &[],
+            "blend" if !same_size || node.functions.len() != 1 => &[],
+            "warp" if !same_size => &[],
+            definition => MaterialPass::function_parameters(definition),
         }
     } else {
         &[]
@@ -348,7 +346,7 @@ pub(crate) async fn cook_node<'a>(
     ));
     for (name, (shader, _)) in &gpu_functions {
         let inputs = shader.uniforms.iter().map(|value| value.map(f32::to_bits)).collect::<Vec<_>>();
-        key = hash_of(&(key, name, &shader.source, inputs));
+        key = hash_of(&(key, name, &shader.source, shader.fixed_uniform_color, inputs));
     }
 
     if options.previous_sampling.is_some() && (input_image.is_some() || device_input.is_some() && direct_device_input.is_none()) {

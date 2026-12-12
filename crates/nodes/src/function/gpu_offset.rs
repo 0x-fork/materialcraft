@@ -35,6 +35,7 @@ pub(super) fn lower(program: &Program, frame: &EvaluationContext<'_>) -> Option<
         bindings: Vec::new(),
         kind: ValueType::Float2,
         magnitude,
+        fixed_uniform_color: false,
         reads_graph_parameter: program.reads_graph_parameter(frame.variables),
     })
 }

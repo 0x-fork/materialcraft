@@ -64,6 +64,37 @@ fn automatic_preview_releases_shared_inputs_before_image_and_value_recovery() {
 }
 
 #[test]
+fn nested_uniform_retries_vector_functions_with_current_bindings() {
+    let mut graph = Graph::new("Uniform");
+    graph.size = [4; 2];
+    let uniform = graph.add_node("uniform", [0.0; 2]);
+    let node = graph.node_mut(uniform).unwrap();
+    node.params.insert("color_mode".into(), Value::Bool(false));
+    let mut function = FunctionGraph::input("rgba", materialcraft_core::ValueType::Float4);
+    let zero = function.add_constant(Value::Float4([0.0; 4]));
+    function.output = Some(function.add("max", &[function.output.unwrap(), zero], None));
+    node.functions.insert("color".into(), function);
+    let mut package = Package::new("Uniform");
+    package.graphs.push(graph);
+    let cache = Mutex::new(Cache::default());
+    let executor = TestExecutor { retry_failed_downloads: true, ..Default::default() };
+    let mut options = Options::new(&|_| None);
+    options.depth = 1;
+    options.blur_executor = Some(&executor);
+    options.keep_device_outputs = true;
+
+    for rgba in [[0.25, -0.5, 0.125, 1.0], [1.0, 0.5, 0.75, 0.25]] {
+        options.overrides.insert("rgba".into(), Value::Float4(rgba));
+        let result = cook(&package, 0, &options, &cache);
+        let oracle = cook(&package, 0, &Options { blur_executor: None, ..options.clone() }, &Mutex::new(Cache::default()));
+
+        assert!(matches!(result.nodes[&uniform].outputs[0], NodeOutput::Device(_)));
+        assert!(!result.nodes[&uniform].parameters.contains_key("color"));
+        assert_eq!(result.image(uniform, 0).unwrap(), oracle.image(uniform, 0).unwrap());
+    }
+}
+
+#[test]
 fn nested_blend_retries_opacity_on_failed_readback_and_invalidates_changed_inputs() {
     use materialcraft_core::ValueType;
 

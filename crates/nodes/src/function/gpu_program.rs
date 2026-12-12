@@ -167,7 +167,15 @@ impl GpuProgram {
             uniforms.extend(coefficients.map(|[a, b, c]| [a, b, c, 0].map(|v| f32::from_bits(v as u32))));
         }
         let reads_graph_parameter = program.reads_graph_parameter(frame.variables);
-        Some(GpuFunction { source: self.source.clone(), uniforms, bindings: self.bindings.clone(), kind: self.kind, magnitude, reads_graph_parameter })
+        Some(GpuFunction {
+            source: self.source.clone(),
+            uniforms,
+            bindings: self.bindings.clone(),
+            kind: self.kind,
+            magnitude,
+            reads_graph_parameter,
+            fixed_uniform_color: false,
+        })
     }
 }
 

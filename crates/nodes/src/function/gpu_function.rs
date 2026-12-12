@@ -28,6 +28,8 @@ pub struct GpuFunction {
     pub kind: ValueType,
     pub magnitude: f32,
     pub reads_graph_parameter: bool,
+    /// Fixed colors average their channels before scaling to gray
+    pub fixed_uniform_color: bool,
 }
 
 fn lanes(kind: ValueType) -> Option<usize> {
@@ -72,9 +74,11 @@ pub fn gpu_parameter(program: &Program, frame: &EvaluationContext<'_>) -> Option
         return None;
     }
 
-    gpu_offset::lower(program, frame)
-        .or_else(|| gpu_linked::lower(program, frame))
+    let mut shader = gpu_offset::lower(program, frame)
         .or_else(|| bind_program(program, frame, &[], &BTreeMap::new(), None, || None))
+        .or_else(|| gpu_linked::lower(program, frame))?;
+    shader.fixed_uniform_color = shader.kind == ValueType::Float4 && program.uses_fixed_uniform_color(frame.variables);
+    Some(shader)
 }
 
 fn bind_program(

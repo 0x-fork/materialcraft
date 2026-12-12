@@ -27,7 +27,7 @@ impl FunctionDevice {
         encoder: &mut wgpu::CommandEncoder,
         shader: &GpuFunction,
         settings: &wgpu::Buffer,
-        warp_angle: bool,
+        property: &str,
     ) -> Option<()> {
         use wgpu::util::DeviceExt;
 
@@ -37,6 +37,7 @@ impl FunctionDevice {
             return None;
         }
 
+        let warp_angle = property == "angle";
         let angle_source;
         let source = if warp_angle {
             angle_source = [include_str!("warp_angle.wgsl"), &shader.source].join("\n");
@@ -47,9 +48,25 @@ impl FunctionDevice {
         let entry = if warp_angle { "warp_angle" } else { "material_scalar" };
         let pipeline = self.pipeline(device, source, 2, entry, || [include_str!("material_scalar.wgsl"), source].join("\n"))?;
 
-        // Function uniforms start after the slot reserved for pixel dimensions
+        // The property pass reuses the slot otherwise reserved for pixel dimensions
+        let lane = match property {
+            "hue" | "red" | "scalar" | "intensity" | "angle" | "position" | "color" => 0.0,
+            "saturation" | "green" => 1.0,
+            "lightness" | "blue" => 2.0,
+            "alpha" => 3.0,
+            "weights" => 4.0,
+            "matte" => 5.0,
+            _ => return None,
+        };
+        let width = match shader.kind {
+            materialcraft_core::ValueType::Float => 1.0,
+            materialcraft_core::ValueType::Float2 => 2.0,
+            materialcraft_core::ValueType::Float3 => 3.0,
+            materialcraft_core::ValueType::Float4 => 4.0,
+            _ => return None,
+        };
         let mut uniforms = Vec::with_capacity(shader.uniforms.len() + 1);
-        uniforms.push([0.0; 4]);
+        uniforms.push([lane, width, f32::from(shader.fixed_uniform_color), 0.0]);
         uniforms.extend_from_slice(&shader.uniforms);
         let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Material scalar inputs"),

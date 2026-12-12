@@ -80,7 +80,8 @@ impl BlurExecutor for TestExecutor {
         } else {
             matches!(
                 pass,
-                MaterialPass::DynamicBlend { .. }
+                MaterialPass::DynamicProperties { .. }
+                    | MaterialPass::DynamicBlend { .. }
                     | MaterialPass::DynamicWarp { .. }
                     | MaterialPass::DynamicDirectionalWarp { .. }
                     | MaterialPass::DynamicTransform { .. }

@@ -1,6 +1,7 @@
 mod directional_warp;
 mod levels;
 mod linked_direction;
+mod properties;
 mod transform;
 mod unreadable;
 

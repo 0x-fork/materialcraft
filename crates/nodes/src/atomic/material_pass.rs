@@ -10,6 +10,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 
 /// Normalized material filters accepted by the native executor.
 pub enum MaterialPass {
+    DynamicProperties { filter: Box<MaterialPass>, functions: BTreeMap<String, crate::function::GpuFunction> },
     Blend { mode: i32, opacity: f32, alpha: bool, color_blending: i32 },
     DynamicBlend { mode: i32, opacity: crate::function::GpuFunction, alpha: bool, color_blending: i32 },
     Gradient { table: Image, tile: bool },
@@ -283,6 +284,21 @@ impl MaterialPass {
         Some((kind, plane, stats?))
     }
 
+    /// Controls consumed by the device before the associated filter dispatch.
+    pub fn function_parameters(definition: &str) -> &'static [&'static str] {
+        match definition {
+            "blend" => &["opacity"],
+            "uniform" => &["color"],
+            "hsl" => &["hue", "saturation", "lightness"],
+            "gradient_dynamic" => &["position"],
+            "warp" | "normal" | "sharpen" => &["intensity"],
+            "grayscale_conversion" => &["weights", "red", "green", "blue", "alpha", "matte"],
+            "directional_warp" => &["intensity", "angle"],
+            "transformation" => &["offset"],
+            _ => &[],
+        }
+    }
+
     /// Feed device functions directly to a material filter.
     pub fn with_functions(
         definition: &str,
@@ -292,19 +308,22 @@ impl MaterialPass {
         executor: &dyn BlurExecutor,
         cancel: Option<&AtomicBool>,
     ) -> Option<(Kind, Arc<dyn MaterialPlane>, BlurExecution)> {
-        if matches!(definition, "transformation" | "directional_warp") {
-            if functions.is_empty()
-                || functions.keys().any(|key| !matches!((definition, key.as_str()), ("transformation", "offset") | ("directional_warp", "angle" | "intensity")))
-            {
-                return None;
-            }
+        let supported = Self::function_parameters(definition);
+        if functions.is_empty() || functions.keys().any(|name| !supported.contains(&name.as_str())) {
+            return None;
+        }
 
+        if matches!(definition, "transformation" | "directional_warp") {
             return Self::execute_impl(definition, context, inputs, functions, executor, cancel);
         }
 
         let size = [context.w, context.h];
         let (pass, kind) = Self::prepare(definition, context, inputs)?;
         let pass = match pass {
+            Self::Uniform { .. } if definition == "uniform" => Self::DynamicProperties { filter: Box::new(pass), functions },
+            Self::Hsl { .. } | Self::GradientDynamic { .. } | Self::Normal { .. } | Self::Sharpen { .. } | Self::Grayscale { .. } => {
+                Self::DynamicProperties { filter: Box::new(pass), functions }
+            }
             Self::Blend { mode: mode @ 0..=8, alpha, color_blending, .. } => {
                 Self::DynamicBlend { mode, opacity: functions.remove("opacity")?, alpha, color_blending }
             }

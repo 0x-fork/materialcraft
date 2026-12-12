@@ -123,6 +123,9 @@ pub(crate) fn resolve_parameters(
             && let Some(definition) = definition
             && let Some(shader) = crate::parameter_function::material_scalar(&program, variables, base, definition, &parameters, parameter)
         {
+            if matches!(mode, ParameterMode::UniformColor) {
+                uniform_color = None;
+            }
             gpu_functions.insert(parameter.clone(), (shader, program));
             parameters.remove(parameter);
             continue;

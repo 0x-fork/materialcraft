@@ -1,6 +1,7 @@
 mod levels_tables;
 
 use super::blur_device::{BlurDevice, WORKGROUP_SIDE};
+use super::blur_source::BlurSource;
 use super::buffer_plane::BufferPlane;
 use super::distance_device::DistanceDevice;
 use craft_gpu_device::DeviceHealth;
@@ -263,6 +264,10 @@ impl BlurDevice {
         cancelled: &dyn Fn() -> bool,
     ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
         let start = Instant::now();
+        let (pass, properties) = match pass {
+            MaterialPass::DynamicProperties { filter, functions } => (filter.as_ref(), Some(functions)),
+            _ => (pass, None),
+        };
         let blur = match pass {
             MaterialPass::Blur { passes } => Some((passes.as_slice(), None)),
             MaterialPass::AxisBlur { axis } => Some((std::slice::from_ref(axis), None)),
@@ -278,7 +283,7 @@ impl BlurDevice {
             // Check the larger working layout before allocating or unpacking an RGBA plane
             let (bytes, _) = self.blur_sizes(size, kind, passes, uv_slope.is_some())?;
             let unpack = kind == Kind::Color && matches!(input, MaterialInput::Device(_));
-            let (buffer, uploaded, reused) = match input {
+            let (buffer, private, uploaded, reused) = match input {
                 MaterialInput::Device(input) => {
                     let plane = input.plane.as_any().downcast_ref::<BufferPlane>()?;
                     if plane.device != self.opened.device || input.kind != plane.kind || plane.size != size {
@@ -286,21 +291,19 @@ impl BlurDevice {
                     }
 
                     let source = if unpack { self.convert_color(size, &plane.buffer, false, cancelled)? } else { plane.buffer.clone() };
-                    (source, 0, plane.buffer.size())
+                    (source, unpack, 0, plane.buffer.size())
                 }
                 MaterialInput::Host(image) if image.integer_sampling() && image.is_portable_unorm() => {
                     if let Some(resident) = self.resident(image) {
-                        (resident.clone(), 0, resident.size())
+                        (resident.clone(), false, 0, resident.size())
                     } else {
-                        (super::upload_plane(&self.opened.device, "Blur input", image)?, bytes, 0)
+                        (super::upload_plane(&self.opened.device, "Blur input", image)?, true, bytes, 0)
                     }
                 }
                 MaterialInput::Host(_) => return None,
             };
-            let job = self.submit_resident(size, kind, &buffer, passes, uv_slope, maximum, cancelled)?;
-            if unpack {
-                self.scratch.recycle(buffer);
-            }
+            let source = BlurSource::Resident { buffer: &buffer, private, uv_slope };
+            let job = self.submit_source(size, kind, source, passes, maximum, cancelled)?;
             let output = if kind == Kind::Color {
                 let packed = self.convert_color(size, &job.output, true, cancelled)?;
                 self.scratch.recycle(job.output);
@@ -380,7 +383,9 @@ impl BlurDevice {
         };
         let (a_mode, a) = if let Some(source) = input(0) { load(0, source)? } else { (0, empty.clone()) };
         let (operation, parameters, (b_mode, b), (mask_mode, mask)) = match pass {
-            MaterialPass::Blur { .. } | MaterialPass::AxisBlur { .. } | MaterialPass::ShearedBlur { .. } => return None,
+            MaterialPass::DynamicProperties { .. } | MaterialPass::Blur { .. } | MaterialPass::AxisBlur { .. } | MaterialPass::ShearedBlur { .. } => {
+                return None;
+            }
             MaterialPass::Distance { radius, tile, units, metric, combine, .. } => {
                 let source = if let Some(input) = input(1) { load(1, input)? } else { (0, empty.clone()) };
                 let tiling = u32::from(tile[0]) | (u32::from(tile[1]) << 1);
@@ -513,7 +518,7 @@ impl BlurDevice {
             MaterialPass::DynamicTransform { offset, .. } => (Some(offset), None),
             _ => (None, None),
         };
-        let parameter_passes = u32::from(scalar.is_some()) + u32::from(angle.is_some());
+        let parameter_passes = u32::from(scalar.is_some()) + u32::from(angle.is_some()) + properties.map_or(0, |values| values.len() as u32);
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Material filter settings"),
             contents: bytemuck::cast_slice(&settings),
@@ -521,11 +526,16 @@ impl BlurDevice {
         });
         let output = buffer(device, "Material intermediate", bytes, Usage::STORAGE | Usage::COPY_SRC);
         let mut encoder = device.create_command_encoder(&Default::default());
+        if let Some(properties) = properties {
+            for (name, shader) in properties {
+                material.scalar.encode_scalar(device, &mut encoder, shader, &uniform, name)?;
+            }
+        }
         if let Some(shader) = scalar {
-            material.scalar.encode_scalar(device, &mut encoder, shader, &uniform, false)?;
+            material.scalar.encode_scalar(device, &mut encoder, shader, &uniform, "scalar")?;
         }
         if let Some(shader) = angle {
-            material.scalar.encode_scalar(device, &mut encoder, shader, &uniform, true)?;
+            material.scalar.encode_scalar(device, &mut encoder, shader, &uniform, "angle")?;
         }
 
         let (mask, coefficients, dispatches, storage) = if let MaterialPass::Distance { jumps, .. } = pass {

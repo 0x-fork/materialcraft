@@ -1,4 +1,4 @@
-//! Inline pure, straight-line scalar calls in a node property. Each argument
+//! Inline pure, straight-line calls in a node property. Each argument
 //! remains a register in the caller's shader. No intermediate value is read back.
 use super::{BTreeMap, EvaluationContext, GpuBindingStep, GpuFunction, Program, Value, ValueType, Write, expression};
 use crate::function::{ProgramCode, SystemVariable, operation};
@@ -13,7 +13,11 @@ struct Register {
 }
 
 pub(super) fn lower(program: &Program, frame: &EvaluationContext<'_>) -> Option<GpuFunction> {
-    if program.output_type() != ValueType::Float as u32 || !program.instructions.iter().any(|op| op.call.is_some()) {
+    let kind = ValueType::from_code(program.output_type())?;
+    let width = super::lanes(kind)?;
+    if !program.instructions.iter().any(|op| {
+        op.call.is_some() || matches!(op.definition.id, "rand" | "div" | "lerp" | "sqrt" | "sin" | "cos" | "atan2" | "floor" | "ceil" | "min" | "max")
+    }) {
         return None;
     }
 
@@ -21,13 +25,28 @@ pub(super) fn lower(program: &Program, frame: &EvaluationContext<'_>) -> Option<
         source: [include_str!("value_sampler.wgsl"), include_str!("uniform_math.wgsl"), "fn evaluate_function(pos: vec2f) -> vec4f {\n"].concat(),
         uniforms: Vec::new(),
         bindings: Vec::new(),
-        kind: ValueType::Float,
+        kind,
         magnitude: 0.0,
+        fixed_uniform_color: false,
         reads_graph_parameter: program.reads_graph_parameter(frame.variables),
     };
+    // One draw has no ordering dependency. Multiple draws can be reordered by the evaluator
+    let mut draws = program.instructions.iter().filter(|op| op.definition.id == "rand" && op.inputs.len() < 2);
+    if draws.next().is_some() {
+        if draws.next().is_some() {
+            return None;
+        }
+
+        let seed = frame.variables.get("$randomseed").and_then(Value::as_i32).map_or(program.seed, |value| value as u32);
+        let [multiplier, increment, _] = crate::random::FunctionRandom::uniform(seed).parameters();
+        shader.uniforms.push([(seed & 0x00ff_ffff) as f32, multiplier as f32, increment as f32, 0.0]);
+        shader.source.push_str("    let stream = vec3u(parameters[1].xyz);\n    let draw = f32((stream.x * stream.y + stream.z) & 0xffffffu) / 16777216.0;\n");
+    }
+
     let output = emit(program, frame, &BTreeMap::new(), &mut shader, &mut 0, 0)?;
     shader.magnitude = output.magnitude;
-    writeln!(shader.source, "    return vec4f(r{}, 0.0, 0.0, 0.0);\n}}", output.index).ok()?;
+    let padding = ", 0.0".repeat(4 - width);
+    writeln!(shader.source, "    return vec4f(r{}{padding});\n}}", output.index).ok()?;
     Some(shader)
 }
 
@@ -72,7 +91,16 @@ fn emit(
         }
 
         let id = op.definition.id;
-        let (source, magnitude, exact) = if id.starts_with("get_") && depth > 0 {
+        let (source, magnitude, exact) = if id == "rand" && depth == 0 && kind == ValueType::Float {
+            match inputs.as_slice() {
+                [] => ("draw".into(), 1.0, false),
+                [range] if range.kind == kind => (format!("draw * r{}", range.index), range.magnitude, false),
+                [range, unit] if range.kind == kind && unit.kind == kind => {
+                    (format!("r{} * r{}", unit.index, range.index), range.magnitude * unit.magnitude, false)
+                }
+                _ => return None,
+            }
+        } else if id.starts_with("get_") && depth > 0 {
             let Some(Value::Text(name)) = &op.value else { return None };
             let argument = *arguments.get(name)?;
             if argument.kind != kind || SystemVariable::named(name).is_some() {
@@ -80,6 +108,16 @@ fn emit(
             }
             registers.push(argument);
             continue;
+        } else if (id.starts_with("get_float") || id.starts_with("const_float")) && matches!(kind, ValueType::Float2 | ValueType::Float3 | ValueType::Float4) {
+            let value = operation::evaluate(op, &[], &mut BTreeMap::new(), &mut Default::default(), frame, None, None).ok()?;
+            let components = crate::function::value_type::floats(&value).ok()?;
+            if components.iter().any(|value| !value.is_finite() || value.is_subnormal()) {
+                return None;
+            }
+
+            shader.uniforms.push(components);
+            let read = format!("parameters[{}]{}", shader.uniforms.len(), super::suffix(kind)?);
+            (read, components.into_iter().map(f32::abs).fold(0.0, f32::max), false)
         } else if matches!(id, "get_float1" | "const_float1" | "get_integer1" | "const_int1") {
             let value = operation::evaluate(op, &[], &mut BTreeMap::new(), &mut Default::default(), frame, None, None).ok()?;
             let component = match value {
@@ -130,8 +168,16 @@ fn arithmetic(id: &str, value: Option<&Value>, kind: ValueType, inputs: &[Regist
         }
     }
 
-    if !matches!(kind, Float | Float2) || literal && matches!(id, "add" | "sub") {
+    if super::lanes(kind).is_none() || literal && matches!(id, "add" | "sub") {
         return None;
+    }
+
+    match (id, types.as_slice()) {
+        ("floor" | "ceil", [input]) if *input == kind => return Some((format!("{id}({x})"), a.ceil(), false)),
+        ("min" | "max", [left, right]) if *left == kind && *right == kind => {
+            return Some((format!("{id}({x}, {})", read(1)?), a.max(inputs[1].magnitude), false));
+        }
+        _ => {}
     }
 
     let (source, step) = expression(id, value, kind, &types, read, literal)?;

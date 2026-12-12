@@ -45,14 +45,24 @@ pub(crate) fn material_scalar(
 
     let frame = node_frame(variables, base.size);
     let shader = gpu_parameter(program, &frame)?;
-    let expected = if (definition.id, parameter) == ("transformation", "offset") { ValueType::Float2 } else { ValueType::Float };
-    if shader.kind != expected || !shader.bindings.is_empty() {
+    let expected = ValueType::of(parameters.get(parameter)?)?;
+    let uniform = (definition.id, parameter) == ("uniform", "color");
+    if !(shader.kind == expected || uniform && matches!(shader.kind, ValueType::Float | ValueType::Float3)) || !shader.bindings.is_empty() {
+        return None;
+    }
+
+    // Combined weights take precedence over individual channel values
+    if definition.id == "grayscale_conversion" && parameters.contains_key("weights") && matches!(parameter, "red" | "green" | "blue" | "alpha") {
         return None;
     }
 
     // These controls consume the raw function result without a shader clamp
-    if definition.id == "warp" || (definition.id, parameter) == ("directional_warp", "angle") {
-        let (lo, hi) = definition.params.iter().find(|setting| setting.id == parameter)?.hard_limits();
+    if matches!(definition.id, "warp" | "hsl" | "sharpen" | "normal" | "gradient_dynamic" | "grayscale_conversion")
+        || (definition.id, parameter) == ("directional_warp", "angle")
+    {
+        // The combined weights vector shares the hard limits of each channel
+        let control = if parameter == "weights" { "red" } else { parameter };
+        let (lo, hi) = definition.params.iter().find(|setting| setting.id == control)?.hard_limits();
         if !shader.magnitude.is_finite() || -shader.magnitude < lo || shader.magnitude > hi {
             return None;
         }
@@ -70,6 +80,10 @@ pub(crate) fn restore_scalar(
     parameters: &mut BTreeMap<String, Value>,
 ) -> Result<(), String> {
     let value = program.evaluate(&node_frame(variables, size), &mut EvaluationState::default())?;
+    let value = match value {
+        Value::Float4(rgba) if definition.id == "uniform" && program.uses_fixed_uniform_color(variables) => Value::Color(rgba),
+        value => value,
+    };
     parameters.insert(parameter.into(), value);
     clamp_params(definition, parameters);
     Ok(())

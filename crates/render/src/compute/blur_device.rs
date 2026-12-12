@@ -342,23 +342,6 @@ impl BlurDevice {
         self.submit_source([image.width(), image.height()], image.kind(), source, passes, maximum, &cancelled)
     }
 
-    pub(super) fn submit_resident(
-        &mut self,
-        size: [u32; 2],
-        kind: Kind,
-        source: &wgpu::Buffer,
-        passes: &[BlurAxis],
-        uv_slope: Option<f32>,
-        maximum: u32,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Option<BlurSubmission> {
-        let input = match uv_slope {
-            Some(uv_slope) => BlurSource::Sheared { buffer: source, uv_slope },
-            None => BlurSource::Resident(source),
-        };
-        self.submit_source(size, kind, input, passes, maximum, cancelled)
-    }
-
     // Each RGBA texel uses four floats in the pyramid but two packed words on output
     pub(super) fn convert_color(&mut self, size: [u32; 2], source: &wgpu::Buffer, pack: bool, cancelled: &dyn Fn() -> bool) -> Option<wgpu::Buffer> {
         let device = &self.opened.device;
@@ -419,7 +402,7 @@ impl BlurDevice {
             .then_some((bytes, pyramid_bytes))
     }
 
-    fn submit_source(
+    pub(super) fn submit_source(
         &mut self,
         [width, height]: [u32; 2],
         kind: Kind,
@@ -432,7 +415,11 @@ impl BlurDevice {
             return None;
         }
 
-        let sheared = matches!(source, BlurSource::Sheared { .. });
+        let (uv_slope, private) = match source {
+            BlurSource::Resident { buffer, private, uv_slope } => (uv_slope, private.then_some(buffer)),
+            _ => (None, None),
+        };
+        let sheared = uv_slope.is_some();
         let (bytes, pyramid_bytes) = self.blur_sizes([width, height], kind, passes, sheared)?;
         let limits = self.opened.device.limits();
         let device = &self.opened.device;
@@ -446,13 +433,14 @@ impl BlurDevice {
         let mut scratch = std::mem::take(&mut self.scratch);
         let pyramid = scratch.take(device, "Blur pyramid", (pyramid_bytes - level_zero).max(4).next_multiple_of(4));
         let mut plane = |label| scratch.take(device, label, bytes);
-        let mut output = plane("Blur output");
-        let timestamps_fit = bytes + 2 * wgpu::QUERY_SIZE as u64 <= limits.max_buffer_size;
-        let uv_slope = match source {
-            BlurSource::Sheared { uv_slope, .. } => Some(uv_slope),
-            _ => None,
+
+        // A shear or level-zero copy consumes the private source before the first axis writes
+        let mut output = match private {
+            Some(buffer) if sheared || !bound => buffer.clone(),
+            _ => plane("Blur output"),
         };
-        let download = !matches!(source, BlurSource::Resident(_) | BlurSource::Sheared { .. });
+        let timestamps_fit = bytes + 2 * wgpu::QUERY_SIZE as u64 <= limits.max_buffer_size;
+        let download = !matches!(source, BlurSource::Resident { .. });
         let queries = (download && timestamps_fit && device.features().contains(wgpu::Features::TIMESTAMP_QUERY))
             .then(|| device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("Blur pass timestamps"), ty: wgpu::QueryType::Timestamp, count: 2 }));
         let timestamp_bytes = if queries.is_some() { 2 * wgpu::QUERY_SIZE as u64 } else { 0 };
@@ -463,23 +451,23 @@ impl BlurDevice {
         let mut window_uploads = 0;
         let mut dispatches = 0;
 
-        // A device source is only read, since other consumers may share it
+        // Published planes stay read-only since other consumers may share them
         // A level zero plane this job fills itself is free for the next axis to write
         let (mut base, mut base_owned) = match source {
-            BlurSource::Device(previous) | BlurSource::Resident(previous) => {
+            BlurSource::Device(previous) | BlurSource::Resident { buffer: previous, uv_slope: None, .. } => {
                 if previous.size() < bytes {
                     return None;
                 }
 
                 if bound {
-                    (previous.clone(), false)
+                    (previous.clone(), private.is_some())
                 } else {
                     encoder.copy_buffer_to_buffer(previous, 0, &pyramid, 0, bytes);
                     device_copy_bytes += bytes;
                     (pyramid.clone(), false)
                 }
             }
-            BlurSource::Sheared { buffer, uv_slope } => {
+            BlurSource::Resident { buffer, uv_slope: Some(uv_slope), .. } => {
                 let base = if bound { plane("Directional blur sheared base") } else { pyramid.clone() };
                 Self::encode_shear(
                     &mut self.shear_pipeline,
