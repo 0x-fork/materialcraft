@@ -80,10 +80,16 @@ fn bind_program(
     let value_scope = frame.scope != FunctionScope::PixelProcessor;
 
     // A direct link may have a stored fallback
-    // Device arithmetic may flush subnormal intermediates that folded comparisons need
-    if frame.scope == FunctionScope::Node
-        && (program.instructions.len() <= 1
-            || program.instructions.iter().any(|op| op.literal && matches!(op.definition.id, "add" | "sub" | "mul" | "mulscalar")))
+    if frame.scope == FunctionScope::Node && program.instructions.len() <= 1 {
+        return None;
+    }
+
+    // Some devices flush subnormal products or differences before a comparison
+    // Reject the affected programs before looking up a previously compiled shader
+    let folded_arithmetic = program.instructions.iter().any(|op| op.literal && matches!(op.definition.id, "add" | "sub" | "mul" | "mulscalar"));
+    if folded_arithmetic
+        && (frame.scope == FunctionScope::Node
+            || program.instructions.iter().any(|op| matches!(op.definition.id, "gt" | "gteq" | "lr" | "lreq" | "eq" | "noteq")))
     {
         return None;
     }

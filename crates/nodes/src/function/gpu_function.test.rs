@@ -64,7 +64,7 @@ fn fused_pixel_calls_reuse_code_and_recheck_linked_bodies_and_bindings() {
 }
 
 #[test]
-fn node_opacity_declines_lossy_comparisons_even_after_caching() {
+fn gpu_lowering_declines_lossy_comparisons_even_after_caching() {
     let mut graph = FunctionGraph::input("amount", ValueType::Float);
     let amount = graph.output.unwrap();
     let half = graph.add_constant(Value::Float(0.5));
@@ -72,9 +72,9 @@ fn node_opacity_declines_lossy_comparisons_even_after_caching() {
     let zero = graph.add_constant(Value::Float(0.0));
     let positive = graph.add("gt", &[scaled, zero], None);
     graph.output = Some(graph.add("ifelse", &[positive, half, zero], None));
-    let lower = |value, fixed: &[String]| {
+    let lower = |scope, value, fixed: &[String]| {
         let frame = EvaluationContext {
-            scope: FunctionScope::Node,
+            scope,
             position: [0.5; 2],
             size: [8.0; 2],
             images: &[],
@@ -82,16 +82,19 @@ fn node_opacity_declines_lossy_comparisons_even_after_caching() {
             tile: true,
             variables: &BTreeMap::from([("amount".into(), Value::Float(value))]),
         };
-        compile_gpu_function(&graph, 0, fixed, &frame, &[], &BTreeMap::new(), None)
+        let color = (scope == FunctionScope::PixelProcessor).then_some(false);
+        compile_gpu_function(&graph, 0, fixed, &frame, &[], &BTreeMap::new(), color)
     };
 
-    assert!(lower(1.0, &[]).is_some());
-    assert!(lower(f32::NAN, &[]).is_none());
-    assert!(lower(f32::from_bits(1), &[]).is_none());
+    for scope in [FunctionScope::Node, FunctionScope::ValueProcessor, FunctionScope::PixelProcessor] {
+        assert!(lower(scope, 1.0, &[]).is_some());
+        assert!(lower(scope, f32::NAN, &[]).is_none());
+        assert!(lower(scope, f32::from_bits(1), &[]).is_none());
 
-    // At runtime the product flushes to zero. A folded product stays positive
-    assert!(lower(f32::MIN_POSITIVE, &[]).is_some());
-    assert!(lower(f32::MIN_POSITIVE, &["amount".into()]).is_none());
+        // At runtime the product flushes to zero. A folded product stays positive
+        assert!(lower(scope, f32::MIN_POSITIVE, &[]).is_some());
+        assert!(lower(scope, f32::MIN_POSITIVE, &["amount".into()]).is_none(), "{scope:?}");
+    }
 }
 
 #[test]
