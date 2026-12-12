@@ -1,9 +1,21 @@
-use super::{EvaluationContext, FunctionScope, Program, operation, value_type};
+use super::{EvaluationContext, FunctionScope, Program, ProgramCache, ProgramKey, value_type};
 use craft_texture::Kind;
 use materialcraft_core::{FunctionGraph, OutputFormat, Value, ValueType};
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::BTreeMap,
+    fmt::Write,
+    sync::{Arc, LazyLock, RwLock},
+};
 
-#[derive(PartialEq, Eq)]
+#[path = "gpu_program.rs"]
+mod gpu_program;
+use gpu_program::GpuProgram;
+
+#[path = "gpu_binding_step.rs"]
+mod gpu_binding_step;
+use gpu_binding_step::Step;
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum GpuFunctionBinding {
     Image(usize),
     Value(String),
@@ -21,12 +33,6 @@ pub struct GpuFunction {
     pub bindings: Vec<GpuFunctionBinding>,
     pub kind: ValueType,
     pub magnitude: f32,
-}
-
-#[derive(Clone, Copy)]
-struct Register {
-    kind: ValueType,
-    magnitude: f32,
 }
 
 fn lanes(kind: ValueType) -> Option<usize> {
@@ -49,10 +55,10 @@ fn suffix(kind: ValueType) -> Option<&'static str> {
     })
 }
 
-impl GpuFunction {
-    fn uniform(&mut self, data: [f32; 4]) -> usize {
-        self.uniforms.push(data);
-        self.uniforms.len()
+impl GpuProgram {
+    fn uniform(&mut self) -> usize {
+        self.uniforms += 1;
+        self.uniforms
     }
 
     fn binding(&mut self, binding: GpuFunctionBinding) -> Option<(usize, bool)> {
@@ -65,10 +71,10 @@ impl GpuFunction {
         Some((slot, true))
     }
 
-    fn image(&mut self, index: usize, size: [u32; 2], kind: Kind) -> Option<usize> {
+    fn image(&mut self, index: usize) -> Option<(usize, bool)> {
         let (slot, new) = self.binding(GpuFunctionBinding::Image(index))?;
         if new {
-            let param = self.uniform([size[0] as f32, size[1] as f32, f32::from(kind == Kind::Color), 0.0]);
+            let param = self.uniform();
             writeln!(
                 self.source,
                 "fn load_{slot}(p: vec2i) -> vec4f {{
@@ -97,7 +103,7 @@ fn sample_{slot}(uv: vec2f, mode: u32, scale: vec2f) -> vec4f {{
             )
             .ok()?;
         }
-        Some(slot)
+        Some((slot, new))
     }
 }
 
@@ -114,10 +120,40 @@ pub fn compile_gpu_function(
 ) -> Option<GpuFunction> {
     let value_scope = frame.scope == FunctionScope::ValueProcessor;
     let program: Program = super::compile::compile_program(graph, seed, literal_inputs, (!value_scope).then_some(frame)).ok()?;
+    const GPU_PROGRAM_BYTES: usize = 4 * 1024 * 1024;
+    static CACHE: LazyLock<RwLock<ProgramCache<GpuProgram>>> = LazyLock::new(|| RwLock::new(ProgramCache::new(GPU_PROGRAM_BYTES)));
+
+    let key = GpuProgram::key(&program, value_scope, images, resident, pixel_color);
+    let cached = key.as_ref().and_then(|key| CACHE.read().ok()?.get(key));
+    if let Some(compiled) = cached {
+        return compiled.bind(&program, frame, images, resident);
+    }
+
+    let compiled = build(&program, value_scope, images, resident, pixel_color)?;
+    let shader = compiled.bind(&program, frame, images, resident)?;
+    if let Some(key) = key
+        && let Ok(mut cache) = CACHE.write()
+    {
+        let bytes = compiled.cache_bytes();
+        cache.insert(key, Arc::new(compiled), bytes);
+    }
+    Some(shader)
+}
+
+fn build(
+    program: &Program,
+    value_scope: bool,
+    images: &[Option<([u32; 2], Kind)>],
+    resident: &BTreeMap<&str, (ValueType, f32)>,
+    pixel_color: Option<bool>,
+) -> Option<GpuProgram> {
+    #[cfg(test)]
+    COMPILES.with(|count| count.set(count.get() + 1));
+
     let kind = ValueType::from_code(program.output_type())?;
     lanes(kind)?;
-    let mut shader = GpuFunction { source: String::new(), uniforms: Vec::new(), bindings: Vec::new(), kind, magnitude: 0.0 };
-    let mut registers: Vec<Register> = Vec::with_capacity(program.instructions.len());
+    let mut shader = GpuProgram { source: String::new(), uniforms: 0, bindings: Vec::new(), kind, steps: Vec::with_capacity(program.instructions.len()) };
+    let mut registers = Vec::with_capacity(program.instructions.len());
     let mut body = String::new();
     for (index, op) in program.instructions.iter().enumerate() {
         if op.call.is_some()
@@ -134,74 +170,52 @@ pub fn compile_gpu_function(
         let id = op.definition.id;
         let inputs = op.inputs.iter().map(|&i| registers.get(i).copied()).collect::<Option<Vec<_>>>()?;
         let read = |slot: usize| Some(format!("r{}", op.inputs.get(slot)?));
-        let (expression, magnitude) = if id.starts_with("get_")
-            && let Some(&(input_kind, magnitude)) = resident.get(name)
+        let (expression, step) = if id.starts_with("get_")
+            && let Some(&(input_kind, _)) = resident.get(name)
         {
             if kind != input_kind {
                 return None;
             }
             let (slot, _) = shader.binding(GpuFunctionBinding::Value(name.into()))?;
-            (format!("bitcast<vec4f>(vec4u(input_{slot}[0], input_{slot}[1], input_{slot}[2], input_{slot}[3])){}", suffix(kind)?), magnitude)
+            (format!("bitcast<vec4f>(vec4u(input_{slot}[0], input_{slot}[1], input_{slot}[2], input_{slot}[3])){}", suffix(kind)?), Step::Resident(slot))
         } else if id == "get_float2" && name == "$pos" && !value_scope {
-            ("pos".into(), 1.0)
+            ("pos".into(), Step::Position)
         } else if id.starts_with("const_") || id.starts_with("get_") {
-            let value = operation::evaluate(op, &[], &mut BTreeMap::new(), &mut crate::random::FunctionRandom::default(), frame, None, None).ok()?;
-            let (components, magnitude) = match value {
-                Value::Bool(value) => ([f32::from(value), 0.0, 0.0, 0.0], 1.0),
-                value => {
-                    let components = value_type::floats(&value).ok()?;
-                    if components.iter().any(|v| !v.is_finite() || v.is_subnormal()) {
-                        return None;
-                    }
-                    (components, components.into_iter().map(f32::abs).fold(0.0, f32::max))
-                }
-            };
-            let slot = shader.uniform(components);
+            let slot = shader.uniform();
             let expression = format!("parameters[{slot}]{}", suffix(kind)?);
-            (if kind == ValueType::Boolean { format!("{expression} != 0.0") } else { expression }, magnitude)
-        } else if matches!(id, "samplelum" | "samplecol") && value_scope && matches!(inputs.as_slice(), [Register { kind: ValueType::Float2, .. }]) {
-            if inputs[0].magnitude > f32::MAX / craft_texture::MAX_SIDE as f32 {
-                return None;
-            }
+            (if kind == ValueType::Boolean { format!("{expression} != 0.0") } else { expression }, Step::Uniform)
+        } else if matches!(id, "samplelum" | "samplecol") && value_scope && matches!(inputs.as_slice(), [ValueType::Float2]) {
             let settings = op.value.as_ref().map(value_type::integers).transpose().ok()?.unwrap_or([0; 4]);
             let image = usize::try_from(settings[0]).ok()?;
-            let (size, image_kind) = images.get(image).copied().flatten()?;
-            if !size.into_iter().all(u32::is_power_of_two) {
-                return None;
-            }
-            let slot = shader.image(image, size, image_kind)?;
+            let (_, image_kind) = images.get(image).copied().flatten()?;
+            let (slot, dimensions) = shader.image(image)?;
+            let step = Step::Sample { image, dimensions };
             let mode = match settings[1] {
                 0 => 2,
                 2 => 0,
                 3 => 1,
                 _ => 3,
             };
-            let maximum = match frame.image_formats.get(image) {
-                Some(OutputFormat::U8) => 255.0_f32,
-                Some(OutputFormat::U16) => 65535.0,
-                _ => 0.0,
-            };
-            let param = shader.uniform([maximum, if maximum == 0.0 { 0.0 } else { maximum.recip() }, 0.0, 0.0]);
+            let param = shader.uniform();
             let sample = format!("sample_{slot}({}, {mode}u, parameters[{param}].xy)", read(0)?);
             if id == "samplecol" {
-                (sample, 1.000_001)
+                (sample, step)
             } else if image_kind == Kind::Gray {
-                (format!("{sample}.x"), 1.000_001)
+                (format!("{sample}.x"), step)
             } else {
-                (format!("value_gray({sample})"), 1.000_001)
+                (format!("value_gray({sample})"), step)
             }
         } else {
-            let (expression, bound) = expression(id, op.value.as_ref(), kind, &inputs, read, op.literal)?;
-            (expression, bound)
+            expression(id, op.value.as_ref(), kind, &inputs, read, op.literal)?
         };
-        registers.push(Register { kind, magnitude });
+        registers.push(kind);
+        shader.steps.push(step);
         writeln!(body, "    let r{index} = {expression};").ok()?;
     }
     // A CPU-only expression has no GPU dependency and can stay on the ordinary evaluator.
     if shader.bindings.is_empty() {
         return None;
     }
-    shader.magnitude = registers.get(program.output)?.magnitude;
     let result = format!("r{}", program.output);
     let packed = match (pixel_color, lanes(kind)?) {
         (None, 1) => format!("vec4f({result}, 0.0, 0.0, 0.0)"),
@@ -225,17 +239,17 @@ fn expression(
     id: &str,
     setting: Option<&Value>,
     kind: ValueType,
-    inputs: &[Register],
+    inputs: &[ValueType],
     read: impl Fn(usize) -> Option<String>,
     literal: bool,
-) -> Option<(String, f32)> {
+) -> Option<(String, Step)> {
     use ValueType::{Boolean, Float};
     let [a, rest @ ..] = inputs else { return None };
     let x = read(0)?;
     let result = match (id, rest) {
-        ("passthrough", []) if a.kind == kind => (x, a.magnitude),
-        ("abs" | "neg", []) if a.kind == kind && lanes(kind).is_some() => (if id == "abs" { format!("abs({x})") } else { format!("-{x}") }, a.magnitude),
-        ("add" | "sub" | "mul" | "mulscalar", [b]) if a.kind == kind && (b.kind == kind || id == "mulscalar" && b.kind == Float) => {
+        ("passthrough", []) if *a == kind => (x, Step::Forward),
+        ("abs" | "neg", []) if *a == kind && lanes(kind).is_some() => (if id == "abs" { format!("abs({x})") } else { format!("-{x}") }, Step::Forward),
+        ("add" | "sub" | "mul" | "mulscalar", [b]) if *a == kind && (*b == kind || id == "mulscalar" && *b == Float) => {
             let count = lanes(kind)?;
             let y = read(1)?;
             let operator = match id {
@@ -243,20 +257,16 @@ fn expression(
                 "sub" => "-",
                 _ => "*",
             };
-            let magnitude = if operator == "*" { a.magnitude * b.magnitude } else { a.magnitude + b.magnitude };
-            if !magnitude.is_finite() || !magnitude.next_up().is_finite() {
-                return None;
-            }
             let convert = |name: &str, count| if literal { name.to_owned() } else { format!("value_flush{count}({name})") };
-            let rhs_lanes = lanes(b.kind)?;
+            let rhs_lanes = lanes(*b)?;
             let arithmetic = format!("{} {operator} {}", convert(&x, count), convert(&y, rhs_lanes));
-            (convert(&format!("({arithmetic})"), count), magnitude.next_up())
+            (convert(&format!("({arithmetic})"), count), Step::Arithmetic { multiply: operator == "*" })
         }
-        ("min" | "max", [b]) if kind == a.kind && kind == b.kind && lanes(kind).is_some() => (format!("{id}({x}, {})", read(1)?), a.magnitude.max(b.magnitude)),
+        ("min" | "max", [b]) if kind == *a && kind == *b && lanes(kind).is_some() => (format!("{id}({x}, {})", read(1)?), Step::Maximum(0, 1)),
         ("swizzle1" | "swizzle2" | "swizzle3" | "swizzle4", []) => {
             let setting = value_type::integers(setting?).ok()?;
             let width = lanes(kind)?;
-            let source_width = lanes(a.kind)?;
+            let source_width = lanes(*a)?;
             let components = setting
                 .into_iter()
                 .take(width)
@@ -275,15 +285,13 @@ fn expression(
                 })
                 .collect::<Option<Vec<_>>>()?;
             let swizzle = if width == 1 { components.first()?.clone() } else { format!("vec{width}f({})", components.join(", ")) };
-            (swizzle, a.magnitude)
+            (swizzle, Step::Forward)
         }
-        ("vector2" | "vector3" | "vector4", [b]) if lanes(a.kind)? + lanes(b.kind)? == lanes(kind)? => {
-            (format!("vec{}f({x}, {})", lanes(kind)?, read(1)?), a.magnitude.max(b.magnitude))
+        ("vector2" | "vector3" | "vector4", [b]) if lanes(*a)? + lanes(*b)? == lanes(kind)? => {
+            (format!("vec{}f({x}, {})", lanes(kind)?, read(1)?), Step::Maximum(0, 1))
         }
-        ("ifelse", [b, c]) if a.kind == Boolean && b.kind == kind && c.kind == kind => {
-            (format!("select({}, {}, {x})", read(2)?, read(1)?), b.magnitude.max(c.magnitude))
-        }
-        ("gt" | "gteq" | "lr" | "lreq" | "eq" | "noteq", [b]) if a.kind == Float && b.kind == Float && kind == Boolean => {
+        ("ifelse", [b, c]) if *a == Boolean && *b == kind && *c == kind => (format!("select({}, {}, {x})", read(2)?, read(1)?), Step::Maximum(1, 2)),
+        ("gt" | "gteq" | "lr" | "lreq" | "eq" | "noteq", [b]) if *a == Float && *b == Float && kind == Boolean => {
             let operator = match id {
                 "gt" => ">",
                 "gteq" => ">=",
@@ -292,13 +300,22 @@ fn expression(
                 "eq" => "==",
                 _ => "!=",
             };
-            (format!("{x} {operator} {}", read(1)?), 1.0)
+            (format!("{x} {operator} {}", read(1)?), Step::Boolean)
         }
-        ("and" | "or", [b]) if a.kind == Boolean && b.kind == Boolean && kind == Boolean => {
-            (format!("{x} {} {}", if id == "and" { "&&" } else { "||" }, read(1)?), 1.0)
+        ("and" | "or", [b]) if *a == Boolean && *b == Boolean && kind == Boolean => {
+            (format!("{x} {} {}", if id == "and" { "&&" } else { "||" }, read(1)?), Step::Boolean)
         }
-        ("not", []) if a.kind == Boolean && kind == Boolean => (format!("!{x}"), 1.0),
+        ("not", []) if *a == Boolean && kind == Boolean => (format!("!{x}"), Step::Boolean),
         _ => return None,
     };
     Some(result)
 }
+
+#[cfg(test)]
+thread_local! {
+    static COMPILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[path = "gpu_function.test.rs"]
+mod tests;

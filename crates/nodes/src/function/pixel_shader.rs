@@ -1,12 +1,19 @@
 //! Adapt the portable pixel compiler to the verified subset of MaterialCraft programs.
 
-use super::{EvaluationContext, FunctionScope, Program, instruction::Instruction, operation, value_type};
+use super::{EvaluationContext, FunctionScope, Program, ProgramCache, ProgramKey, instruction::Instruction, operation, value_type};
 use craft_material_graph::{
     func::{FnEnv, Prog, Value as ShaderValue},
     graph::{Graph, Node},
 };
 use materialcraft_core::{Value, ValueType};
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, LazyLock, RwLock},
+};
+
+#[path = "pixel_program.rs"]
+mod pixel_program;
+use pixel_program::PixelProgram;
 
 pub use craft_material_graph::func::PixelShader;
 
@@ -27,6 +34,29 @@ pub fn compile_pixel_shader(program: &Program, frame: &EvaluationContext<'_>) ->
         return None;
     }
 
+    const PIXEL_PROGRAM_BYTES: usize = 2 * 1024 * 1024;
+    static CACHE: LazyLock<RwLock<ProgramCache<PixelProgram>>> = LazyLock::new(|| RwLock::new(ProgramCache::new(PIXEL_PROGRAM_BYTES)));
+    let key = ProgramKey::shader(program, true);
+    let cached = key.as_ref().and_then(|key| CACHE.read().ok()?.get(key));
+    if let Some(compiled) = cached {
+        return compiled.bind(program, frame);
+    }
+
+    let (shader, compiled) = build(program, frame)?;
+    if let Some(key) = key
+        && let Some(compiled) = compiled
+        && let Ok(mut cache) = CACHE.write()
+    {
+        let bytes = compiled.cache_bytes();
+        cache.insert(key, Arc::new(compiled), bytes);
+    }
+    Some(shader)
+}
+
+fn build(program: &Program, frame: &EvaluationContext<'_>) -> Option<(PixelShader, Option<PixelProgram>)> {
+    #[cfg(test)]
+    COMPILES.with(|count| count.set(count.get() + 1));
+
     let mut registers = Vec::with_capacity(program.instructions.len());
     for instruction in &program.instructions {
         registers.push(lower(instruction, &registers, frame)?);
@@ -40,19 +70,35 @@ pub fn compile_pixel_shader(program: &Program, frame: &EvaluationContext<'_>) ->
     let mut environment = FnEnv::new(frame.size.map(f64::from));
     let result = u32::try_from(program.output).ok()?;
     let mut pending = vec![result];
+    let mut uniforms = Vec::new();
     while let Some(index) = pending.pop() {
         if graph.nodes.contains_key(&index) {
             continue;
         }
         let node = match &registers.get(index as usize)?.source {
-            Source::Constant(value) => uniform(index, value, &mut environment)?,
-            Source::Pixel(node) => node.clone(),
+            Source::Constant(value) => {
+                uniforms.push(index as usize);
+                uniform(index, value, &mut environment)?
+            }
+            Source::Pixel(node) => {
+                // The portable compiler visits inputs depth-first in slot order
+                for &input in program.instructions.get(index as usize)?.inputs.iter().rev() {
+                    pending.push(u32::try_from(input).ok()?);
+                }
+                node.clone()
+            }
         };
-        pending.extend(node.ins.values().copied());
         graph.nodes.insert(index, node);
     }
     graph.nodes.insert(u32::try_from(registers.len()).ok()?, linked("f_out", &["in"], &[program.output])?);
-    Prog::compile(&graph, &BTreeMap::new()).ok()?.pixel_shader(&environment).filter(|shader| shader.grey && shader.images.is_empty())
+    let shader = Prog::compile(&graph, &BTreeMap::new()).ok()?.pixel_shader(&environment).filter(|shader| shader.grey && shader.images.is_empty())?;
+    let compiled = PixelProgram::new(&shader, &registers, uniforms);
+    Some((shader, compiled))
+}
+
+#[cfg(test)]
+thread_local! {
+    static COMPILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn lower(instruction: &Instruction, prior: &[Register], frame: &EvaluationContext<'_>) -> Option<Register> {
@@ -166,16 +212,24 @@ fn float_lanes(kind: ValueType) -> Option<usize> {
     })
 }
 
+fn uniform_words(value: &Value) -> Option<[f32; 4]> {
+    if let Value::Bool(value) = value {
+        return Some([f32::from(*value), 0.0, 0.0, 0.0]);
+    }
+
+    let mut components = value_type::floats(value).ok()?;
+    // The portable compiler clears unused lanes when binding an input
+    let lanes = float_lanes(ValueType::of(value)?)?;
+    components[lanes..].fill(0.0);
+    components.iter().all(|value| value.is_finite() && !value.is_subnormal()).then_some(components)
+}
+
 fn uniform(index: u32, value: &Value, environment: &mut FnEnv<'_>) -> Option<Node> {
     let (kind, value) = match value {
         Value::Bool(value) => (2.0, ShaderValue::Bool(*value)),
         value => {
             let lanes = float_lanes(ValueType::of(value)?)?;
-            let components = value_type::floats(value).ok()?;
-            if components.iter().any(|value| !value.is_finite() || value.is_subnormal()) {
-                return None;
-            }
-            (if lanes == 1 { 0.0 } else { (lanes + 1) as f32 }, ShaderValue::vec(lanes as u8, components.map(f64::from)))
+            (if lanes == 1 { 0.0 } else { (lanes + 1) as f32 }, ShaderValue::vec(lanes as u8, uniform_words(value)?.map(f64::from)))
         }
     };
     let name = format!("uniform_{index}");
@@ -227,7 +281,17 @@ mod tests {
         let first = context(&first);
         let second = context(&second);
         let first_shader = compile_pixel_shader(&program, &first).unwrap();
+        let mut alternate = graph.clone();
+        alternate.nodes.iter_mut().find(|node| node.id == x).unwrap().value = Some(Value::Int(1));
+        let other = compile_pixel_shader(&compile(&alternate, 7).unwrap(), &first).unwrap();
+        assert_ne!(other.source, first_shader.source);
+
+        let before = COMPILES.with(std::cell::Cell::get);
         let second_shader = compile_pixel_shader(&program, &second).unwrap();
+        assert_eq!(COMPILES.with(std::cell::Cell::get), before);
+        let fresh = build(&program, &second).unwrap().0;
+        assert_eq!(second_shader.uniforms, fresh.uniforms);
+        assert_eq!(second_shader.source, fresh.source);
         let mut state = EvaluationState::default();
 
         assert_eq!(program.evaluate_pixel(&first, &mut state).unwrap(), Value::Float(0.0));

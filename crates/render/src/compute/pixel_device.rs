@@ -26,28 +26,13 @@ impl BlurDevice {
             return None;
         }
 
-        if self.pixel_pipeline.as_ref().is_none_or(|(source, _)| *source != shader.source) {
-            let code = [include_str!("pixel_processor.wgsl"), include_str!("normalized.wgsl"), &shader.source].join("\n");
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("MaterialCraft Pixel Processor"),
-                source: wgpu::ShaderSource::Wgsl(code.into()),
-            });
-            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("MaterialCraft Pixel Processor"),
-                layout: None,
-                module: &module,
-                entry_point: Some("cook_pixels"),
-                compilation_options: Default::default(),
-                cache: None,
-            });
-            if self.opened.health.fault().is_some() {
-                return None;
-            }
-
-            self.pixel_pipeline = Some((shader.source.clone(), pipeline));
+        let pipeline = self.pixel_pipelines.pipeline(device, &shader.source, 3, "cook_pixels", || {
+            [include_str!("pixel_processor.wgsl"), include_str!("normalized.wgsl"), &shader.source].join("\n")
+        })?;
+        if self.opened.health.fault().is_some() {
+            return None;
         }
 
-        let (_, pipeline) = self.pixel_pipeline.as_ref()?;
         let mut parameters = Vec::with_capacity(shader.uniforms.len() + 1);
         parameters.push([width as f32, height as f32, maximum as f32, 0.0]);
         parameters.extend_from_slice(&shader.uniforms);
@@ -68,7 +53,7 @@ impl BlurDevice {
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Cook Pixel Processor"), timestamp_writes: None });
-            pass.set_pipeline(pipeline);
+            pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &bindings, &[]);
             pass.dispatch_workgroups(groups[0], groups[1], 1);
         }
@@ -93,4 +78,35 @@ impl BlurDevice {
         };
         Some((self.device_plane(output, [width, height], Kind::Gray), stats))
     }
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn alternating_pixel_processors_reuse_pipelines_and_rebind_parameters() {
+    let mut device = BlurDevice::open(true).unwrap();
+    let mut shader = PixelShader {
+        source: "fn evaluate_pixel(p: vec2f) -> f32 { return parameters[1].x; }".into(),
+        uniforms: vec![[0.25; 4]],
+        images: Vec::new(),
+        grey: true,
+    };
+    let cook = |device: &mut BlurDevice, shader: &PixelShader| {
+        let (plane, _) = device.pixel_processor(shader, [8; 2], 65535, &|| false).unwrap();
+        plane.download().unwrap().data()[0]
+    };
+    let first = cook(&mut device, &shader);
+    let source = std::mem::replace(&mut shader.source, "fn evaluate_pixel(p: vec2f) -> f32 { return 1.0 - parameters[1].x; }".into());
+    let alternate = cook(&mut device, &shader);
+    assert!(alternate > first);
+
+    shader.source = source;
+    let mut missed = false;
+    let cached = device.pixel_pipelines.pipeline(&device.opened.device, &shader.source, 3, "cook_pixels", || {
+        missed = true;
+        String::new()
+    });
+    assert!(cached.is_some() && !missed);
+    shader.uniforms[0][0] = 0.5;
+    let next = cook(&mut device, &shader);
+    assert!(first < next && next < alternate);
 }
