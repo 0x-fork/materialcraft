@@ -1,11 +1,6 @@
 use super::{
-    blur_device::BlurDevice,
-    function_device::scoped,
-    fx_map_float_plane::FxMapFloatPlane,
-    fx_map_pipelines::FxMapPipelines,
-    initialized_buffer,
-    material_device::BufferPlane,
-    upload_plane,
+    blur_device::BlurDevice, function_device::scoped, fx_map_float_plane::FxMapFloatPlane, fx_map_pipelines::FxMapPipelines, initialized_buffer,
+    material_device::BufferPlane, upload_plane,
 };
 use craft_texture::Kind;
 use materialcraft_core::OutputFormat;

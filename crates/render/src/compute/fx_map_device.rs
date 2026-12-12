@@ -346,9 +346,7 @@ impl BlurDevice {
                 mapped_at_creation: false,
             });
             encoder.copy_buffer_to_buffer(&metadata, 0, &readback, 0, 4);
-            self.read_checked(encoder, &readback, cancelled, |bytes| {
-                (bytes == [0; 4] && !cancelled()).then_some(())
-            })?;
+            self.read_checked(encoder, &readback, cancelled, |bytes| (bytes == [0; 4] && !cancelled()).then_some(()))?;
         } else {
             self.submit_plane(encoder, output.size() + atlas_bytes, cancelled)?;
         }
