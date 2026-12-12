@@ -55,26 +55,24 @@ Relevant code lives in [reader accounting](../../crates/eval/src/readers.rs),
 
 ## Sample sweep and resolution changes
 
-The December 12 follow-up used the 30 bundled PBR materials and the seven material
-graphs in `templates.sbs`. At 2048 × 2048, the development build based on
-`accbfdd9` completed seed 17 for 33 of the 37 materials without a reported
-host image operation. The four others still had explicit errors. Fencing,
-Fabric 009 and Paper 005 contain singular transforms. Wood American Cherry
-uses an unsupported motion blur definition. The separate processing templates
-are outside this count. Check errors and host operations separately. Neither
-counter proves equality with the CPU reference.
+The current sweep includes 29 of the 30 bundled PBR materials and all seven
+material graphs in `templates.sbs`. One material with an unsupported input is
+outside the test set. At 2048 × 2048, the December 12 build based on `accbfdd9`
+completed seed 17 for 33 of those 36 materials without a reported host image
+operation. Fencing, Fabric 009 and Paper 005 contain singular transforms.
+The separate processing templates are outside this count. Check errors and
+host operations separately. Neither counter proves equality with the CPU reference.
 
-A targeted retest covered all four failing materials and the failing template.
+A targeted retest included the three failing materials in this set and the failing template.
 Fencing, Fabric 009 and Paper 005 now complete with 177, 489 and 612 GPU image
 operations respectively and no reported host image operations. Each transform
 holds one source coordinate constant. The direct output-to-input UV calculation
 can sample that row or column without inverting the matrix. Keep rejecting
 non-finite inputs, two constant coordinates and nearly dependent nonzero rows.
 
-Combined coverage is 36 of 37 materials. Wood American Cherry still reports
-unsupported `motionblur` at node 53 and seven host image operations. The
-separate Material Composite Shadows template still lacks the `ShadedBG` source
-output. The targeted retest did not repeat the successful cases.
+All 36 selected materials completed across the original run and the retest.
+The separate Material Composite Shadows template still lacks the `ShadedBG`
+source output. The targeted retest did not repeat the successful cases.
 
 Reproduce the memory failure with Tiles 003 in native automatic mode. Open
 the material, set 2048 × 2048 and change the seed through 17, 18, 19 and 17.
@@ -125,7 +123,7 @@ If that matches, compare the traversal records in order before touching the rast
 kernel. Check a short sequence that moves an offset forward and back. Algebraic
 cancellation of those moves can change the stored center by one rounding step.
 
-The 37 materials reach 1,992 authored dynamic parameter fields, 492 embedded
+The 36 selected materials reach 1,976 authored dynamic parameter fields, 492 embedded
 FX-Map functions, nine Pixel Processor bodies and 23 called function definitions.
 These are static counts including inactive branches. Sharing immutable code
 must keep per-call bindings, output types, system variables and the exact linked
@@ -136,13 +134,138 @@ the same getter name as the compiler, including a leading reference marker.
 
 Nested filters can bind a supported scalar expression directly to a device
 settings buffer. Reuse the compiled program and bind the current input values.
-The current paths cover eligible Blend opacity and plain Warp intensity.
-Directional Warp angle and intensity need different math. A static scan of
+Eligible nested properties include Blend opacity, Warp intensity, transform
+offsets and Directional Warp angle and intensity. The two directional controls
+can be bound independently. Keep the original variable frame available when
+a later linked expression assigns a value that an earlier getter reads. A static scan of
 the expanded samples found 4,608 paired expressions within non-uniform blur.
 A switch probe can already evaluate those properties before the image pass.
 Count actual evaluations before assuming that moving the final arithmetic
 saves that work. If a device scalar is declined, restore its property and
 retry the image filter with the resident inputs.
+
+### Program reuse and its limits
+
+The function compiler shares immutable instructions in a 16 MiB cache. GPU
+function lowering keeps 4 MiB of reusable shader source and binding plans.
+FX-Map traversal keeps an 8 MiB cache of programs. These limits apply to host
+memory. The renderer separately retains pipelines on the current GPU device.
+The traversal key includes dimensions, graph values, input slots and linked
+bodies. Rebind the seed and sampled images for each cook. Changing dimensions
+or a baked graph value can still require another program. Never reuse a
+previous run's random stream or draw records as the result for a new seed.
+
+The 2K GPU sweep on `b66d5e49` used 29 PBR materials and seven material
+templates. For each, the editor ran a size change followed by seeds 17, 18
+and 19. All 108 seed changes completed without reported host image operations.
+The median of the 36 per-material median cook times was 701 ms. CPU parameter
+evaluation, graph scheduling and draw preparation can still occur.
+
+The slowest two materials, Old Painted Planks (3,911 ms) and Metal 003
+(3,885 ms), both call Wood Fibers 2. In an isolated test its FX-Map 7
+took 3,501 ms at 1024 × 256 and 2,604 ms at 256 × 64, medians over
+seeds 18, 19 and 20. Both sizes read back 89,664,192 bytes per seed.
+A complete four-way tree through depth ten needs 1,398,101 visits.
+With 8,192 visits per block, traversal reads 171 blocks of 8,193 records
+including the header. Each record occupies 64 bytes. Compiling this program
+once still leaves all 171 transfers and the host work for draw ordering.
+Check visit count and transfer volume alongside the visible node count.
+
+In separate 2K controls, disable only the Wood Fibers 2 instance and run
+the same seeds. Restore the instance and repeat. Old Painted Planks took
+1,223 ms disabled and 4,000 ms enabled. Metal 003 took 606 ms disabled
+and 3,829 ms enabled. Disabling the instance changes the image and downstream
+work, including one host filter in each material. The final channel means
+after restoring it matched the original sweep at each seed.
+
+### Parallel traversal of regular quadrant trees
+
+For a complete tree of depth 5 through 10, each non-leaf must point all four
+slots at the same next node. Shared mutable scopes exclude this path. One
+64-lane workgroup evaluates four levels (85 visits) and replays its ancestor
+path for seed and position. Only the first descendant writes each ancestor.
+Depth-first offsets and pending sibling counts are derived from the base-four
+path. GPU scheduling can then vary without changing compositing order.
+
+Compare the parallel records with the serial GPU traversal across block
+boundaries. Check routing depth, pending siblings, node identity and every
+word of an emitted draw. Exercise random branch offsets and reject a job one
+visit short of its budget. Wood Fibers 2 now takes 32 traversal blocks and
+reads back 89,485,312 bytes at depth ten. The number of waits falls while
+almost all the draw data still crosses the device boundary.
+
+In a separate Wood Fibers 2 replay at 1024 × 512, FX-Map 7 ran at 1024 × 256.
+For seeds 18, 19 and 20, median node time fell from 3,459 to 2,746 ms.
+The accumulated submit-to-host interval fell from 846 to 78 ms. It includes
+synchronization and transfers. No device-only timer was available. Uploads
+held at 377,738,928 bytes. The host still processes visits and prepares
+ordered stamp and tile lists for the rasterizer. Profile that stage separately
+before attributing all remaining time to either processor.
+
+| Full material, 2K | Before this change | Parallel traversal and program sharing |
+| --- | ---: | ---: |
+| Old Painted Planks | 3,346 ms | 2,972 ms |
+| Metal 003 | 3,335 ms | 3,143 ms |
+| Bricks 001 | 796 ms | 684 ms |
+
+These are local GPU builds on the same PR branch. Both include the earlier
+parameter changes. The metric is median editor cook time for seeds 17, 18
+and 19 on RTX 5090, Vulkan, eight Rayon threads, 2,032 MiB host cache,
+displacement and tessellation enabled. All instances were active. The size
+change and first open are excluded. Channel means and sizes matched for every
+seed. A separate pixel comparison is required to establish full image parity.
+
+### Keeping the drawing data on the GPU
+
+The parallel traversal still spent most of its time preparing the next pass.
+A diagnostic build timed the 341 host batches in Wood Fibers 2, FX-Map 7
+at 1024 × 256. Packing the CPU stamp descriptors took about 1.5 s per cook.
+Populating tile lists took about 0.18 s. Checking order took only a few
+milliseconds. These timers add overhead. Use the uninstrumented builds below
+for the performance comparison.
+
+For eligible regular grayscale trees, keep one traversal block on device.
+Project the aligned stamps and their periodic copies there. Assign the
+covered 8 × 8 tiles using unordered chains. Each tile workgroup turns the
+record IDs into a bit set and visits set bits in ascending depth-first order.
+This preserves the order of F32 additions regardless of GPU scheduling.
+Accumulate across blocks at full precision and convert once at the end.
+The host checks four words for failure, extra copies, sample cost and
+completion. Reject an incomplete block or an exhausted pool. The previous
+planner remains available when the resident job cannot run.
+
+The current path requires a full unit window, power-of-two dimensions from
+64 to 4096, one procedural shape and blend, fixed positive integer stamp
+sizes and no rotation or image inputs. The first draw must be at depth
+seven or later. Additive trees also require depth ten to rule out special
+subtree orders. Keep the general planner for other graphs. Test additions
+against the host-planned GPU raster for every pixel, including wrapped copies,
+subpixel stamps, maximum blends and final precision conversion.
+
+| Full material, 2K | Parallel traversal | Resident planning | Median upload, MiB | Median readback, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Old Painted Planks | 2,972 ms | 985 ms | 545.1 to 184.8 | 131.1 to 45.7 |
+| Metal 003 | 3,143 ms | 485 ms | 437.3 to 67.0 | 105.8 to 20.5 |
+| Bricks 001 | 684 ms | 727 ms | 89.8 to 89.8 | 25.1 to 25.1 |
+
+Same local GPU setup and seed medians as above. Bricks 001 was a control.
+Repeating in new, previous, previous, new order produced medians of 694 ms
+for the previous build and 703 ms for the new build over six changes each.
+The ranges overlap. Each run retained the same output dimensions and means
+and reported no host image operations. Neither statistic proves pixel parity.
+
+Separately, FX-Map 7 at 1024 × 256 took 11.9 ms versus 2,746 ms for the
+previous planner. Its median upload fell from 377,738,928 to 3,616 bytes
+and its readback from 89,485,312 to 16 bytes. A local replay of this graph
+compared all 262,144 pixels per seed on the two GPU paths for seeds 18
+and 20 at U16 and seed 19 at F32. All matched bit for bit. Do not extrapolate
+this result to CPU parity or to every material.
+
+After adding in-shader budget checks, the final local verification repeated
+the same seeds and sizes. The full 2K medians were 962 ms for Old Painted
+Planks, 518 ms for Metal 003 and 704 ms for Bricks 001. The isolated FX-Map
+median was 10.7 ms. The same three pixel comparisons passed again. Keep the
+two series separate to show run-to-run variation.
 
 ## How the editor chooses images
 
@@ -182,6 +305,23 @@ These values are starting heuristics. Retained uploads and reusable scratch shar
 a separate allowance of one eighth of the preview budget. Check the effective
 upload limit when profiling. Required images, small cards, active work and
 allocator reservations have separate lifetimes.
+
+### Missing adapter readings during a 4K edit
+
+A temporarily unavailable VRAM sample can coincide with a large allocator
+reservation. The small-adapter fallback can then reach zero. Keep retention
+and admission separate. While a reading is missing, only identical, reused
+planes may keep their previous charge above the fallback. Fresh pressure,
+including a valid zero allowance, still wins. The scratch pool follows the
+admission limit. Never let a discarded plane fund a replacement from stale
+headroom.
+
+In Bricks 001 at 4096 × 4096, the second Blend 126 edit had previously taken
+2,214 ms with 18 hits and 612 GPU operations. In a targeted run with the
+retention guard, all 144 retirement checks lacked a fresh reading. The same
+edit took 74 ms with 136 hits and 17 operations. These are individual runs.
+Use a simulated missing sample and an explicit low-memory reading to test
+correctness independently of driver timing.
 
 ### Regression checks from the review of #418
 
@@ -327,6 +467,21 @@ change an embedded literal, resolved call, input format or function body and
 check the result against a fresh compilation. Include cache eviction with a live
 borrower. Retaining an image or graph through the program cache would defeat
 the last-reader release policy.
+
+### Equivalent function graphs
+
+After an exact cache miss, walk eligible pure expressions from their output in
+operand order. Assign registers in evaluation order and map them back to the
+caller's node IDs for type queries and diagnostics. This allows reordered
+nodes, different editor IDs and disconnected nodes to share instructions.
+Merge duplicate expressions only when the entire reachable graph uses constants,
+getters and simple operations whose rounding is independent of reader counts.
+Keep independent random draws, assignments, sampling, calls and control flow
+on the exact cache path. Never reorder operands to improve the hit rate.
+
+FX-Map traversal templates address nodes by their one-based storage slots.
+Renumbering editor IDs consistently preserves the template. Changing which
+child uses a slot must invalidate it because position affects the random seed.
 
 ## Open regressions and coverage
 

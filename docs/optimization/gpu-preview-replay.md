@@ -126,9 +126,12 @@ development builds. This summary does not establish pixel equality.
 For a separate placement test, start at seed 17 and set `Nb_X` on node 12
 to 14, 70 and 140. Leave `Nb_Y` at 120. After each edit set seed 18 and
 then seed 17. Check the original output after restoring 140 columns.
-The 37-material timing sweep stopped at 18 complete pairs before the
+The original timing comparison stopped at 18 complete pairs before the
 parallel change. Six older runs contained graph errors. Keep those out of
 speedup aggregates and keep this targeted rerun separate from that sweep.
+The [GPU-only follow-up](gpu-preview-history.md#program-reuse-and-its-limits)
+uses one PR build across 36 materials. It cannot establish a speedup relative
+to the base revision.
 
 ## Before and after PR 418, 12 December 2026
 
