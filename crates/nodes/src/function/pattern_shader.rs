@@ -457,7 +457,8 @@ fn arithmetic(op: &super::instruction::Instruction, kind: ValueType, args: &[Val
         let expressions = (0..n).map(|lane| expression(scalar(0, lane), if args.len() > 1 { scalar(1, lane) } else { String::new() })).collect::<Vec<_>>();
         format!("{ty}({})", expressions.join(", "))
     };
-    let floating = matches!(kind, Float | Float2 | ValueType::Float3 | ValueType::Float4);
+    let is_float = |kind| matches!(kind, Float | Float2 | ValueType::Float3 | ValueType::Float4);
+    let floating = is_float(kind);
     let arithmetic = match (id, args) {
         ("passthrough", [a]) if *a == kind => "a0".into(),
         ("rand", []) if kind == Float => "pattern_rand()".into(),
@@ -540,7 +541,7 @@ fn arithmetic(op: &super::instruction::Instruction, kind: ValueType, args: &[Val
         {
             format!("{ty}(a0, a1)")
         }
-        (id, [a]) if id.contains("swizzle") && integer(*a) == integer(kind) && !matches!(a, Boolean) => {
+        (id, [a]) if id.contains("swizzle") && ((floating && is_float(*a)) || (integer(kind) && integer(*a))) => {
             let swizzle = op.value.as_ref().map(value_type::integers).transpose().ok()?.unwrap_or([0; 4]);
             let values = swizzle[..n]
                 .iter()

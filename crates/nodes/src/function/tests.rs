@@ -26,7 +26,7 @@ fn operation(name: &str, arguments: &[Value], setting: Option<Value>) -> Result<
 }
 
 #[test]
-fn pattern_shader_only_compares_strings_for_equality() {
+fn pattern_shader_accepts_string_equality_but_not_numeric_operations() {
     let variables = BTreeMap::from([("name".into(), Value::Text("first".into()))]);
     let context = EvaluationContext {
         scope: super::FunctionScope::FxMap,
@@ -37,11 +37,13 @@ fn pattern_shader_only_compares_strings_for_equality() {
         tile: false,
         variables: &variables,
     };
-    for op in ["eq", "noteq", "gt", "gteq", "lr", "lreq", "min", "max"] {
+    for op in ["eq", "noteq", "gt", "gteq", "lr", "lreq", "min", "max", "swizzle1"] {
         let mut graph = FunctionGraph::default();
         let name = graph.add("get_string", &[], Some(Value::Text("name".into())));
         let other = graph.add_constant(Value::Text("second".into()));
-        graph.output = Some(graph.add(op, &[name, other], None));
+        let operands = [name, other];
+        let operands = if op == "swizzle1" { &operands[..1] } else { &operands[..] };
+        graph.output = Some(graph.add(op, operands, None));
         let program = compile(&graph, 0).unwrap();
         let accepted = program.evaluate(&context, &mut EvaluationState::default()).is_ok();
 
