@@ -346,7 +346,7 @@ impl BlurDevice {
                 mapped_at_creation: false,
             });
             encoder.copy_buffer_to_buffer(&metadata, 0, &readback, 0, 4);
-            super::material_device::map_readback(device, &self.opened.queue, &self.opened.health, encoder, &readback, cancelled, |bytes| {
+            self.read_checked(encoder, &readback, cancelled, |bytes| {
                 (bytes == [0; 4] && !cancelled()).then_some(())
             })?;
         } else {

@@ -4,7 +4,7 @@ use super::{
     fx_map_float_plane::FxMapFloatPlane,
     fx_map_pipelines::FxMapPipelines,
     initialized_buffer,
-    material_device::{BufferPlane, map_readback},
+    material_device::BufferPlane,
     upload_plane,
 };
 use craft_texture::Kind;
@@ -26,7 +26,7 @@ impl BlurDevice {
     pub(super) fn fx_map_traversal(&mut self, job: &GpuTraversal<'_>, cancel: Option<&AtomicBool>) -> Option<(Vec<DrawRecord>, BlurExecution)> {
         let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
         let start = Instant::now();
-        let device = &self.opened.device;
+        let device = &self.opened.device.clone();
         let limits = device.limits();
         let limit = limits.max_buffer_size.min(limits.max_storage_buffer_binding_size);
         let output_bytes = u64::from(job.max_records) * size_of::<DrawRecord>() as u64;
@@ -177,7 +177,7 @@ impl BlurDevice {
             encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_bytes);
             stats.dispatches += 1;
             stats.readback_bytes += output_bytes;
-            let finished = map_readback(device, &self.opened.queue, &self.opened.health, encoder, &readback, cancelled, |bytes| {
+            let finished = self.read_checked(encoder, &readback, &cancelled, |bytes| {
                 let block: &[DrawRecord] = bytemuck::try_cast_slice(bytes).ok()?;
                 let header = block.first()?;
                 let n = header[0] as usize;

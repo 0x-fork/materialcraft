@@ -202,8 +202,32 @@ impl BlurDevice {
         Some(index)
     }
 
+    /// A checked submission is synchronous on success. If its wait is interrupted,
+    /// keep the fence so that a later cook drains the queued work before submitting.
+    pub(super) fn read_checked<T>(
+        &mut self,
+        encoder: wgpu::CommandEncoder,
+        readback: &wgpu::Buffer,
+        cancelled: &dyn Fn() -> bool,
+        decode: impl FnOnce(&[u8]) -> Option<T>,
+    ) -> Option<T> {
+        self.drain_pending(cancelled)?;
+        if cancelled() || self.opened.health.fault().is_some() {
+            return None;
+        }
+
+        let index = self.opened.queue.submit([encoder.finish()]);
+        self.pending_drain = Some(index.clone());
+        let result = super::material_device::read_submitted(&self.opened.device, &self.opened.health, index, readback, cancelled, decode);
+        if result.is_some() {
+            self.pending_drain = None;
+            self.queued_bytes = 0;
+        }
+        result
+    }
+
     // Cancellation leaves the fence in place so the next cook cannot add to the backlog
-    fn drain_pending(&mut self, cancelled: &dyn Fn() -> bool) -> Option<()> {
+    pub(super) fn drain_pending(&mut self, cancelled: &dyn Fn() -> bool) -> Option<()> {
         if let Some(index) = &self.pending_drain {
             if !crate::gpu_wait::wait(&self.opened.health, &self.opened.device, index.clone(), crate::gpu_wait::COOK_WAIT, cancelled) {
                 return None;

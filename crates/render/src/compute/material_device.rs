@@ -409,6 +409,17 @@ pub(super) fn map_readback<T>(
         return None;
     }
     let submission = queue.submit([encoder.finish()]);
+    read_submitted(device, health, submission, readback, cancelled, decode)
+}
+
+pub(super) fn read_submitted<T>(
+    device: &wgpu::Device,
+    health: &DeviceHealth,
+    submission: wgpu::SubmissionIndex,
+    readback: &wgpu::Buffer,
+    cancelled: impl Fn() -> bool,
+    decode: impl FnOnce(&[u8]) -> Option<T>,
+) -> Option<T> {
     crate::gpu_wait::map_read(health, device, submission, readback, crate::gpu_wait::COOK_WAIT, cancelled)?;
     let mapped = readback.slice(..).get_mapped_range().ok()?;
     let result = decode(&mapped);

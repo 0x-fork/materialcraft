@@ -90,6 +90,43 @@ fn device_thumbnail_splits_boundary_texels_and_keeps_the_short_axis() {
 
 #[test]
 #[ignore = "requires an admitted compute adapter"]
+fn interrupted_checked_readback_keeps_a_fence_for_the_next_cook() {
+    use std::cell::Cell;
+    let mut gpu = BlurDevice::open(true).unwrap();
+    let device = gpu.opened.device.clone();
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Checked readback cancellation test"),
+        size: 4,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let encode = || {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.clear_buffer(&readback, 0, None);
+        encoder
+    };
+
+    // Admit the submission, then interrupt its wait
+    let submitted = Cell::new(false);
+    let interrupted = gpu.read_checked(encode(), &readback, &|| submitted.replace(true), |_| Some(()));
+    assert!(interrupted.is_none());
+    assert!(gpu.drain_pending(&|| true).is_none(), "a canceled caller cannot clear the outstanding fence");
+
+    assert!(gpu.drain_pending(&|| false).is_some());
+    let next = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Next checked readback"),
+        size: 4,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.clear_buffer(&next, 0, None);
+    assert_eq!(gpu.read_checked(encoder, &next, &|| false, |bytes| bytes.first().copied()), Some(0));
+    assert!(gpu.drain_pending(&|| true).is_some(), "a completed readback has already drained its work");
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
 fn expired_wait_does_not_disable_later_work_on_the_shared_device() {
     let gpu = BlurDevice::open(true).unwrap().opened;
     let pending = gpu.queue.submit([]);

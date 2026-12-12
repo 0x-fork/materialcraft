@@ -325,7 +325,7 @@ impl NativeFilters {
                 }
             }
             let (device, setup_ms) = slot.acquire(self.force, warp, self.gpu.as_ref())?;
-            let mut result = submit(device, &cancelled);
+            let mut result = device.drain_pending(&cancelled).and_then(|()| submit(device, &cancelled));
             if let Some(fault) = device.opened.health.fault() {
                 log::warn!("Material filter compute failed: {fault}");
                 // A new device gets fresh pipelines and no images from the lost device
