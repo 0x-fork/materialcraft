@@ -2,6 +2,7 @@
 mod blur_device;
 mod blur_submission;
 mod blur_windows;
+mod distance_device;
 mod filter_device_state;
 mod function_device;
 mod fx_map_device;

@@ -224,6 +224,7 @@ fn material(@builtin(global_invocation_id) id: vec3<u32>) {
         case 11u: { pixel = emboss_pixel(id.xy, i); }
         case 12u: { pixel = curve_pixel(i); }
         case 13u: { pixel = dynamic_gradient(i); }
+        case 17u: { pixel = distance_pixel(id.xy, i); }
         case 14u: {
             let uv = (vec2f(id.xy) + 0.5) / vec2f(settings.size.xy);
             let weights = bitcast<vec4f>(settings.parameters);

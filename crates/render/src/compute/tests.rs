@@ -1262,6 +1262,9 @@ fn resized_gray_blends_and_transforms_match_stored_levels() {
 #[path = "emboss.test.rs"]
 mod emboss;
 
+#[path = "distance.test.rs"]
+mod distance;
+
 #[path = "blur_short.test.rs"]
 mod blur_short;
 

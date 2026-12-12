@@ -393,6 +393,7 @@ pub(crate) async fn cook_node<'a>(
                     | "transformation"
                     | "gradient_map"
                     | "curve"
+                    | "distance"
                     | "gradient_dynamic"
                     | "normal"
                     | "blur"

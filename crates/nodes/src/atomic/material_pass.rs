@@ -12,6 +12,7 @@ pub enum MaterialPass {
     GradientDynamic { position: f32, vertical: bool },
     Blur { passes: [super::BlurAxis; 2] },
     Copy,
+    Distance { radius: f32, tile: [bool; 2], units: [f32; 2], jumps: Vec<[i32; 4]>, metric: i32, combine: bool },
     AxisBlur { axis: super::BlurAxis },
     ShortBlur { delta: [f32; 2], tile: [bool; 2], center: f32, edge: f32 },
     ShearedBlur { axis: super::BlurAxis, uv_slope: f32 },
@@ -271,6 +272,7 @@ impl MaterialPass {
                 let alpha = context.b("alpha") && input(0).map_or(kind, |image| image.kind()) == Kind::Color;
                 Some((Self::Blend { mode, opacity, alpha, color_blending }, kind))
             }
+            "distance" => super::distance::gpu_pass(context, input(0).map(|v| v.kind()), input(1).map(|v| v.kind())),
             "curve" => {
                 let table = super::curve::lookup_table(&context.curve("curve")).ok()?;
                 table.data().iter().all(|v| v.is_finite()).then_some((Self::Curve { table }, input(0).map_or(Kind::Gray, |image| image.kind())))
