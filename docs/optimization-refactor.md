@@ -12,8 +12,8 @@ of exported images and portable materials. Keep automation file access within it
 roots. [Architecture](architecture.md) · [Control protocol](control-protocol.md) · [Code style](../CODE_STYLE.md)
 
 The CPU cook engine is the output oracle. Record the actual 3D renderer for each run.
-The native GPU work adds [preview and cache history](optimization-playbook/gpu-preview-history.md)
-and [edit and pressure workloads](optimization-playbook/gpu-preview-replay.md).
+The native GPU work adds [preview and cache history](optimization/gpu-preview-history.md)
+and [edit and pressure workloads](optimization/gpu-preview-replay.md).
 The [first pass](optimization/README.md) and [follow-up audit](optimization/audit.md) cover the output cache, CPU evaluator,
 native Vulkan Blur and Directional Blur, and automatic selection. Offscreen presentation tests
 exercise wgpu drawing. Measure preparation, transfers and completed output along with

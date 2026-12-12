@@ -7,8 +7,8 @@ changes. Append a dated result when a finding changes, with the old and new revi
 the workload, the evidence and the reason. Keep the original result available.
 
 [Before and after PR 418](gpu-preview-replay.md#before-and-after-pr-418-12-december-2026) · [Replay and measurements](gpu-preview-replay.md) · [Control protocol](../control-protocol.md) ·
-[Earlier resize and export reference](../optimization/brick-resize.md) ·
-[Earlier Windows library, export and GPU study](../optimization/windows.md)
+[Earlier resize and export reference](brick-resize.md) ·
+[Earlier Windows library, export and GPU study](windows.md)
 
 ## How we got here
 
@@ -53,9 +53,100 @@ Relevant code lives in [reader accounting](../../crates/eval/src/readers.rs),
 [editor publication](../../crates/ui-egui/src/cook.rs) and
 [scratch ownership](../../crates/render/src/compute/scratch_planes.rs).
 
+## Sample sweep and resolution changes
+
+The December 12 follow-up used the 30 bundled PBR materials and the seven material
+graphs in `templates.sbs`. At 2048 × 2048, the development build based on
+`accbfdd9` completed seed 17 for 33 of the 37 materials without a reported
+host image operation. The four others still had explicit errors. Fencing,
+Fabric 009 and Paper 005 contain singular transforms. Wood American Cherry
+uses an unsupported motion blur definition. The separate processing templates
+are outside this count. Check errors and host operations separately. Neither
+counter proves equality with the CPU reference.
+
+A targeted retest covered all four failing materials and the failing template.
+Fencing, Fabric 009 and Paper 005 now complete with 177, 489 and 612 GPU image
+operations respectively and no reported host image operations. Each transform
+holds one source coordinate constant. The direct output-to-input UV calculation
+can sample that row or column without inverting the matrix. Keep rejecting
+non-finite inputs, two constant coordinates and nearly dependent nonzero rows.
+
+Combined coverage is 36 of 37 materials. Wood American Cherry still reports
+unsupported `motionblur` at node 53 and seven host image operations. The
+separate Material Composite Shadows template still lacks the `ShadedBG` source
+output. The targeted retest did not repeat the successful cases.
+
+Reproduce the memory failure with Tiles 003 in native automatic mode. Open
+the material, set 2048 × 2048 and change the seed through 17, 18, 19 and 17.
+Check device health, retained plane bytes and GPU operations at each step. An
+earlier run exhausted device memory and continued with 996 host image operations,
+excluding input and output bridges. In the follow-up, all four steps reported
+1,013 GPU operations, no host images and no node errors. The repeated seed
+reproduced the output means. Compare individual channels for precision work.
+
+For Bricks 001, open the graph at seed 17. Compare 1024 × 1024 and 2048 × 2048
+before making an edit. All 24 direct external instances changed size and key.
+Of 26 instance output images, only one matched the smaller cook bit for bit
+after reducing the larger result with the texture library's box filter. This
+experiment compares one specific reduction with a procedural recook. It does
+not establish interchangeability for other graphs. A mip may replace sampling
+work only when the consumer actually requests that sampling operation.
+
+At 2K the unchanged preview reused all 144 top-level results. Editing Levels
+138's low output twice required 99 and 15 GPU operations, respectively,
+compared with 674 for the first 2K cook. The first edit rebuilt intermediate
+inputs that had only retained thumbnails. The next edit recomputed just the six
+affected top-level nodes. Restoring the original setting reproduced all nine
+output images bit for bit. These are work counts from a native evaluation probe
+with selective preview retention, not latency benchmarks or timing assertions.
+
+For future cache work, count a stable input only after checking resolved size,
+format, seed, external revisions, graph arguments and upstream keys. A constant
+size alone does not make a procedural result invariant. Keep cache storage
+bounded even when retaining host mip levels. Include readback and upload
+traffic in any comparison. The public [graph parameter documentation](https://experienceleague.adobe.com/en/docs/substance-3d-designer/using/substance-graphs/graph-parameters)
+describes the inheritance context.
+
+## Precision and compiled functions
+
+Check the same seed in independent CPU and GPU cooks with empty caches.
+Compare dimensions, channel kinds, errors and every stored channel bit. Include
+intermediate nodes. At 256 × 256 and seed 17 the original Bricks 001 result
+differed in 1,489 of 1,376,256 output channel values. Keeping separate rounding
+points at the sibling moves and branch offsets of FX-Map traversal reduced this
+to 133. The remaining differences came from the Normal filter, including a
+nested use in ambient occlusion. Correcting square root and component division
+removed the remaining differences on the test adapter. Bricks 005 and Concrete
+Pavement also matched at the final outputs despite differences upstream. Check
+other materials, resolutions and adapters independently.
+
+A useful isolation test feeds CPU-generated stamp records into the GPU rasterizer.
+If that matches, compare the traversal records in order before touching the raster
+kernel. Check a short sequence that moves an offset forward and back. Algebraic
+cancellation of those moves can change the stored center by one rounding step.
+
+The 37 materials reach 1,992 authored dynamic parameter fields, 492 embedded
+FX-Map functions, nine Pixel Processor bodies and 23 called function definitions.
+These are static counts including inactive branches. Sharing immutable code
+must keep per-call bindings, output types, system variables and the exact linked
+body separate. In particular, changing a denominator from positive to negative
+zero can change a normalized pixel even when numeric equality holds. Test both
+reuse and invalidation. An automatic retry after a failed device read must resolve
+the same getter name as the compiler, including a leading reference marker.
+
+Nested filters can bind a supported scalar expression directly to a device
+settings buffer. Reuse the compiled program and bind the current input values.
+The current paths cover eligible Blend opacity and plain Warp intensity.
+Directional Warp angle and intensity need different math. A static scan of
+the expanded samples found 4,608 paired expressions within non-uniform blur.
+A switch probe can already evaluate those properties before the image pass.
+Count actual evaluations before assuming that moving the final arithmetic
+saves that work. If a device scalar is declined, restore its property and
+retry the image filter with the resident inputs.
+
 ## How the editor chooses images
 
-The native forced GPU editor ranks inputs, bitmaps, graph instances, branches with at
+The native GPU editor in both automatic and forced mode ranks inputs, bitmaps, graph instances, branches with at
 least two distinct consumers and immediate inputs to selected or edited nodes. The
 identity of a sample material or node never affects the decision. For Bricks, inspect
 Moisture Noise, BnW Spots 2, Warp 4, Fractal Sum Base and Blend 122 as examples.
@@ -69,7 +160,22 @@ actual device plane bytes. Evict the lowest scores until the optional images fit
 The estimate depends on execution order and timing. It does not measure future edit
 probability or guarantee an optimal set. Keep those assumptions visible when tuning.
 
-The [budget](../../crates/eval/src/preview_cache.rs) reserves 768 MiB plus four
+Inputs one edge before a shared material output can use spare space. Follow
+output and reroute aliases to find the producer. Keep this speculative set
+separate from edited inputs. A trial that gave both the same weight displaced
+useful images at 128 MiB. The revised policy admits a speculative plane only
+when it fits, evicts it first and keeps charging its rebuild cost downstream.
+
+In a 2K desktop comparison at seed 17, set Levels 138's low output to 0.13,
+then 0.29 and restore it. With 5,907 MiB available to the optional cache,
+the first edit used 15 GPU operations versus 21 before. Subsequent edits used
+15 on both builds. The cache after the seed used 512 MiB versus 464 MiB.
+The next edit to Blend 126 still needed 23 operations on both builds.
+The separate 128 MiB probe showed no consistent improvement. The first edit
+varied with eviction order. Keep adapter memory readings and the preceding
+preview's budget alongside the results.
+
+The [budget](../../crates/eval/src/preview_cache/budget.rs) reserves 768 MiB plus four
 full-size RGBA32F working images. Optional graph storage gets at most one third of
 remaining free space and one fifth of total memory above 3 GiB. Clamp both at zero.
 These values are starting heuristics. Retained uploads and reusable scratch share
@@ -108,8 +214,9 @@ claiming support there.
 
 ## Paths and evidence worth preserving
 
-- The forced GPU path avoids keeping an entire input chain for deferred CPU recovery.
-  Automatic mode has a different recovery contract. Check an unsupported operation,
+- The forced GPU path drops CPU retry closures. Automatic mode preserves recovery
+  through shared lazy host results with weak references to device planes. Queue
+  cancellation must keep the submission fence until pending work completes. Check an unsupported operation,
   a driver error, cancellation and re-entry. Keep the CPU implementation as the
   independent output reference.
 - FX-Map control, image reads and rasterization need separate route checks. Record
@@ -178,6 +285,31 @@ change in a resized input into a different table tap. Test both a 2 by 2 enlarge
 and a 3 to 1 box reduction across adjacent black and white stops. Include aliased
 inputs, grayscale against color, transparency with hidden RGB and odd dimensions.
 For Distance, compare equal-distance ties and wraparound with the same jump order.
+
+## Parallel FX-Map iterations in Concrete 002
+
+The partial 2K timing sweep on December 12 exposed an outlier in Concrete 002.
+Tile Generator 12 places 140 by 120 shapes. Changing its column count from 14 to
+140 increased the seed-17 cook by 3.29 seconds. Changing the output from 256 to
+2048 pixels per side barely affected the time spent in the generator. This points
+to placement count as the main cost. Individual node measurements include waits
+for other GPU work and overlap, so adding them double-counts time.
+
+Commit `84d553a5` distributes independent placements within one GPU workgroup.
+This applies only to a root iteration with a single repeated leaf, no initial
+child and no shared variable scopes. Each lane advances the same random sequence
+by index and writes to the original record slot. Ordered compositing, bounded
+readbacks and cancellation between blocks remain in place. Other graph shapes
+keep the serial GPU traversal. The adapter test
+`parallel_iterations_match_serial_draws_across_dispatches` compares the actual
+records from both paths across multiple blocks.
+
+[Replay Concrete 002](gpu-preview-replay.md#concrete-002-at-2k).
+The final measured seed median was 1,283 ms at `b66d5e49`. A separate edit of
+the column count from 70 to 140 took 213 ms after parallelization and 3,802 ms
+before it. The generator alone accounted for 101 and 3,695 ms respectively.
+The before and after builds also differ in review fixes. Use the complete
+graph for performance claims.
 
 ## Reusing compiled programs across edits
 

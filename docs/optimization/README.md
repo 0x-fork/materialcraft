@@ -1,6 +1,6 @@
 # MaterialCraft optimization results
 
-The [native GPU history](../optimization-playbook/gpu-preview-history.md) records FX-Map, device recovery and cache ownership findings. The [pressure replay](../optimization-playbook/gpu-preview-replay.md) compares edits on three materials at 1K and 2K. [Individual samples](gpu-cache-samples.jsonl)
+The [native GPU history](gpu-preview-history.md) records FX-Map, device recovery and cache ownership findings. The [pressure replay](gpu-preview-replay.md) compares edits on three materials at 1K and 2K. [Individual samples](gpu-cache-samples.jsonl)
 
 The native Windows review compares the original CPU build, the published draft and the revised release. It includes editor delivery, preview-cache validation, physical GPU routing, process memory and all nine Bricks map hashes. [Windows measurements](windows.md)
 

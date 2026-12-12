@@ -100,6 +100,36 @@ set `MATERIALCRAFT_COMPUTE=gpu` and `MC_EDITOR_REPLAY_2K=1` and run the UI libra
 test with `-- --ignored worker_publishes_matching_mixed_previews_after_edit_and_undo`.
 Its failure can print full image arrays. Keep those out of source control.
 
+## Concrete 002 at 2K
+
+Use the same native editor setup as the Bricks seed test. Open
+`assets/sbs/materials/pbr/concrete_002.sbs` after startup, enable displacement
+and tessellation, use eight Rayon workers and a 2032 MiB host history, and
+switch from 256 to 2048 pixels per side. Set seeds 17, 18 and 19 in order.
+Wait for idle and inspect after each change. Each row gives the three raw
+`cookMs` readings and their median in milliseconds. Opening the file, the
+size change and inspection are excluded.
+
+| Windows, RTX 5090, Vulkan, verify | Seed 17 | Seed 18 | Seed 19 | Median |
+| --- | ---: | ---: | ---: | ---: |
+| Before this PR, `af63c629` | 15,432.295 | 15,591.131 | 15,354.152 | 15,432.295 |
+| Local sweep build on `accbfdd9`, serial traversal | 5,992.202 | 5,899.076 | 6,017.217 | 5,992.202 |
+| Reviewed changes and parallel iterations, `b66d5e49` | 1,283.448 | 1,265.386 | 1,488.864 | 1,283.448 |
+
+The middle build includes local changes and cannot be reproduced by checking
+out `accbfdd9` alone. The final median is 12.02 times faster than the original
+baseline and 4.67 times faster than the local sweep build. The final build
+reported no host image operations or node errors. The same seven of nine
+outputs changed on each seed. All nine output means agreed across the two
+development builds. This summary does not establish pixel equality.
+
+For a separate placement test, start at seed 17 and set `Nb_X` on node 12
+to 14, 70 and 140. Leave `Nb_Y` at 120. After each edit set seed 18 and
+then seed 17. Check the original output after restoring 140 columns.
+The 37-material timing sweep stopped at 18 complete pairs before the
+parallel change. Six older runs contained graph errors. Keep those out of
+speedup aggregates and keep this targeted rerun separate from that sweep.
+
 ## Before and after PR 418, 12 December 2026
 
 The dependency-only baseline `af63c629` is #400 with the same craft-libs pin
@@ -116,7 +146,7 @@ available for this table.
 | Warp #4 intensity | 1,177 → **185** | 6.37× | 4,886 → **207** | **23.62×** |
 | Blend #126 opacity | 193 → **43** | 4.52× | 791 → **51** | 15.57× |
 
-The [paired Bricks samples](../optimization/bricks-418.jsonl) include the
+The [paired Bricks samples](bricks-418.jsonl) include the
 initial size cook and the nine edits at each resolution. Each row pairs the
 original and updated readings for the same command. Only the three edits of
 each type contribute to its median. Speedups use unrounded medians. Reproduce
@@ -148,7 +178,7 @@ cook. The first target-size cook and inspection are excluded from the medians.
 
 Each cell reports the median of three `cookMs` readings, rounded to milliseconds.
 Ratios use the unrounded medians. Startup, UI latency and full exports are outside
-this measurement. The [78 recorded samples](../optimization/gpu-preview-418.jsonl)
+this measurement. The [78 recorded samples](gpu-preview-418.jsonl)
 include the first target-size cook, edits, published memory, cache hits and
 output checks. The same three source files are identified under Input fingerprints.
 
@@ -216,7 +246,7 @@ own run. The whole-adapter readings include other applications.
 
 ## Budget measurements, 12 December 2026
 
-The [individual samples](../optimization/gpu-cache-samples.jsonl) cover the target
+The [individual samples](gpu-cache-samples.jsonl) cover the target
 size change and three opacity changes per process. Each line contains a SHA-256
 digest of the map from string node IDs to mean arrays, serialized as compact JSON
 with keys sorted lexicographically. The files came from the bundled materials above.
