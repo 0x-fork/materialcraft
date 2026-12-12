@@ -136,11 +136,13 @@ fn command_e_follows_a_selected_linked_graph_by_default() {
     let mut app = sample_app();
     let (document, graph) = (app.session.document_id, app.session.graph().unwrap().sbs_path());
     app.run("file.new", json!({"template": "empty", "name": "Second"})).unwrap();
+    assert_ne!(app.session.graph().unwrap().sbs_path(), graph);
     let instance = app.run("graph.instance.add", json!({"document": document, "graph": graph})).unwrap()["id"].as_u64().unwrap();
     app.run("graph.select", json!({"ids": [instance]})).unwrap();
     let mut harness = harness_of(app);
     press(&mut harness, Modifiers::COMMAND, Key::E);
     assert_eq!(harness.state().session.document_id, document, "the shortcut follows the source package");
+    assert_eq!(harness.state().session.graph().unwrap().sbs_path(), graph);
 }
 
 #[test]
@@ -167,7 +169,9 @@ fn a_shortcut_needs_exactly_its_modifiers() {
         library
             .entries(&library.packages)
             .into_iter()
-            .find(|entry| crate::node_shortcuts::bindable(entry) && matches!(entry.item, materialcraft_engine::LibraryItem::Node { .. }))
+            .find(|entry| {
+                crate::graph::editor_target::EditorTarget::Material.binds(entry) && matches!(entry.item, materialcraft_engine::LibraryItem::Node { .. })
+            })
             .expect("a node entry")
             .id
     };
@@ -192,7 +196,7 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     press(&mut harness, Modifiers::NONE, Key::B);
     assert_eq!(nodes(&harness), before + 1, "B types into the focused field");
 
-    // In a Function editor the node keys are off
+    // In a Function editor the compositing keys are off
     let owner = harness.state_mut().run("graph.node.add", json!({"def": "pixel_processor", "at": [400, 0]})).unwrap()["id"].as_u64().unwrap();
     let state = harness.state_mut();
     state.function_editor = Some(crate::function::FunctionEditor::new(
@@ -562,4 +566,64 @@ fn modified_right_drags_zoom_and_pan_without_opening_the_menu() {
     assert_ne!(zoomed.pan, panned.pan);
     assert_eq!(zoomed.zoom, panned.zoom);
     assert!(harness.state().navigation_drag.is_none());
+
+    // The gesture follows its saved modifier, including a combination previously used by Zoom
+    let prefs = &mut harness.state_mut().ui.prefs;
+    crate::gesture::Gesture::Pan.assign(
+        prefs,
+        Platform::current(),
+        0,
+        Some(crate::gesture::Pointer { mods: craft_keymap::Mods::ALT, ..crate::gesture::Pointer::plain(crate::gesture::Button::Right) }),
+    );
+    drag(&mut harness, Modifiers::ALT);
+    let rebound = harness.state().ui.graph_camera;
+    assert_ne!(rebound.pan, panned.pan);
+    assert_eq!(rebound.zoom, panned.zoom);
+}
+
+#[test]
+fn the_same_node_key_follows_the_focused_graph() {
+    use materialcraft_engine::core::NodeId;
+    for kind in ["material", "function", "pixel_processor", "value_processor", "fx_map"] {
+        let mut ui = UiState::default();
+        for id in ["node.add.node:blur", "node.function.function:add", "node.pattern.pattern:markov2"] {
+            ui.shortcut_overrides.insert(id, vec!["B".into()]);
+        }
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), ui);
+        if kind == "function" {
+            app.run("file.new", json!({"kind":"function"})).unwrap();
+            app.function_editor = Some(crate::function::FunctionEditor::standalone(app.session.graph));
+        } else if kind != "material" {
+            let owner = NodeId(app.run("graph.node.add", json!({"def": kind})).unwrap()["id"].as_u64().unwrap());
+            if kind == "fx_map" {
+                app.pattern_editor = Some(crate::pattern::PatternEditor::new(app.session.graph, owner));
+            } else {
+                app.function_editor =
+                    Some(crate::function::FunctionEditor::new(app.session.graph, owner, crate::function::FunctionTarget::Parameter("function".into())));
+            }
+        }
+        let mut harness = harness_of(app);
+        let counts = |app: &MaterialCraftApp| {
+            [
+                app.session.graph().unwrap().nodes.len(),
+                app.function_editor.as_ref().and_then(|editor| editor.current(app)).map_or(0, |graph| graph.nodes.len()),
+                app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).map_or(0, |graph| graph.nodes.len()),
+            ]
+        };
+        let mut expected = counts(harness.state());
+        expected[match kind {
+            "material" => 0,
+            "fx_map" => 2,
+            _ => 1,
+        }] += 1;
+        let pos = crate::annotation::camera(harness.state()).rect.left_bottom() + egui::vec2(28.0, -28.0);
+        harness.hover_at(pos);
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+            harness.step();
+        }
+        hold(&mut harness, Modifiers::NONE, Key::B);
+
+        assert_eq!(counts(harness.state()), expected, "one node in {kind} only");
+    }
 }

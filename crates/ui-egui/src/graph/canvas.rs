@@ -6,7 +6,6 @@ use super::node_kind::MaterialKind;
 use super::search::SearchEditor;
 use super::{LibraryDrag, PortHit};
 use crate::MaterialCraftApp;
-use crate::commands::GRAPH_SCOPE;
 use crate::explorer::ExplorerTarget;
 use crate::graph_drag_payload::GraphDragPayload;
 use crate::i18n::tr;
@@ -33,9 +32,17 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.inspected_folder = None;
     }
 
+    let platform = craft_ui::runtime::windows::os_of(ui.ctx());
     ui.input(|input| {
         if input.pointer.primary_pressed() || input.pointer.primary_down() {
-            app.graph.drag_modifiers = input.modifiers;
+            use crate::gesture::Gesture;
+            let mods = craft_keymap::Mods::from_egui(&input.modifiers, platform);
+            let press = app.pointer_press.graph_input(mods);
+            let active = |action: Gesture| action.matches(&app.ui.prefs, platform, press);
+            app.graph.free_move = active(Gesture::FreeMove);
+            app.graph.branch = active(Gesture::Branch) || press.mods == craft_keymap::Mods::SHIFT && !active(Gesture::MoveLink);
+            app.graph.frame_only = active(Gesture::FrameOnly);
+            app.graph.subtract = active(Gesture::Subtract);
         }
     });
     app.reconcile_editors();
@@ -125,11 +132,7 @@ fn node_list(app: &mut MaterialCraftApp, layers: &AnnotationLayers, moving: Opti
         let kind = MaterialKind::new(app, node, ins.clone(), outs.clone());
         let mut pos = node.pos;
         if let Some(by) = moving.filter(|_| selected.contains(&node.id)) {
-            pos = materialcraft_engine::graph_grid::translate(
-                pos,
-                by.into(),
-                app.session.snap_grid(app.ui.prefs.snap_to_grid && !app.graph.drag_modifiers.command),
-            );
+            pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(app.ui.prefs.snap_to_grid && !app.graph.free_move));
         }
         let mut rect = kind.rect(pos);
         if let Some((_, by)) = carried.as_ref().filter(|(nodes, _)| nodes.contains(&node.id)) {
@@ -250,7 +253,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             .show_at(ui, body.rect);
                         let mut graph = NodeGraph::new(&list.positions, &kinds, &list.topology.wires)
                             .label(tr("Node graph"))
-                            .command_scope(GRAPH_SCOPE)
+                            .command_scope(crate::graph::editor_target::EditorTarget::Material.node_scope())
                             .space(SpaceAction::None)
                             .keeps_tab(tab_search)
                             .allow_empty(true)

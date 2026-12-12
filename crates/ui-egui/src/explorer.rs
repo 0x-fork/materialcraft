@@ -104,6 +104,63 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, target: Exp
     }
 }
 
+/// The shared List lends Enter, F2 and Delete to a hovered tree. Give replacements the
+/// same reach, even when opening a graph has moved keyboard focus back to the canvas.
+pub(crate) fn route_row_keys(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut egui::RawInput) {
+    use craft_ui::runtime::focus;
+
+    const ROWS: [&str; 3] = ["ui.explorer.openRow", "ui.explorer.renameRow", "ui.explorer.removeRow"];
+    if app.ui.explorer.selected.is_none()
+        || !raw.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
+        || !ROWS.iter().any(|id| app.ui.shortcut_overrides.get(id).is_some())
+        || !app.ui.dock.is_open(crate::docking::Panel::Explorer)
+    {
+        return;
+    }
+
+    let stop = focus::focused_rec(ctx).map(|rec| rec.stop);
+    if stop.as_ref().is_some_and(|stop| stop.text)
+        || (app.ui.dock.hovered != Some(crate::docking::Panel::Explorer) && !stop.is_some_and(|stop| stop.id == explorer_tree::list_id()))
+        || focus::keyboard_in_menu(ctx)
+        || crate::shell::modality::Modality::capture(app, ctx).is_blocked()
+    {
+        return;
+    }
+
+    let platform = craft_ui::runtime::windows::os_of(ctx);
+    raw.events.retain(|event| {
+        let egui::Event::Key { key, modifiers, pressed: true, repeat, .. } = event else { return true };
+        for id in ROWS {
+            let Some(keys) = app.ui.shortcut_overrides.get(id) else { continue };
+            if keys
+                .iter()
+                .filter_map(|key| craft_keymap::Binding::parse(key).ok())
+                .any(|binding| craft_keymap::egui::matches(&binding.trigger.chord, *key, modifiers, platform))
+            {
+                if !repeat && row_shortcut(app, id).is_some() {
+                    crate::commands::run(app, ctx, &craft_keymap::CommandRef::new(id));
+                }
+                return false;
+            }
+        }
+        true
+    });
+}
+
+/// A row shortcut always needs an explicit selection. A highlighted open graph alone is insufficient.
+pub(crate) fn row_shortcut(app: &MaterialCraftApp, id: &str) -> Option<(ExplorerTarget, &'static str)> {
+    let target = app.ui.explorer.selected.as_ref()?;
+    let action = match (id, target) {
+        ("ui.explorer.openRow", ExplorerTarget::Graph { .. }) => "graph.open",
+        ("ui.explorer.renameRow", ExplorerTarget::Graph { .. }) => "graph.rename",
+        ("ui.explorer.renameRow", ExplorerTarget::Folder { .. }) if !target.is_resources_root() => "folder.rename",
+        ("ui.explorer.removeRow", ExplorerTarget::Graph { .. }) => "graph.delete",
+        ("ui.explorer.removeRow", ExplorerTarget::Folder { .. }) if !target.is_resources_root() => "folder.remove",
+        _ => return None,
+    };
+    Some((target.clone(), action))
+}
+
 pub(crate) fn package_shortcut(id: &str) -> Option<&'static str> {
     match id {
         "ui.explorer.close" => Some("package.close"),
@@ -375,6 +432,57 @@ mod tests {
         });
         idle(&mut harness);
         (harness, first)
+    }
+
+    #[test]
+    fn explorer_row_overrides_replace_the_list_keys() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.run("file.new", json!({"kind": "material", "name": "Second", "template": "empty"})).unwrap();
+        let first = app.session.pkg.graphs[0].name.clone();
+        let count = app.session.pkg.graphs.len();
+        let keys = &mut app.ui.shortcut_overrides;
+        keys.insert("ui.explorer.openRow", vec!["F7".into()]);
+        keys.insert("ui.explorer.renameRow", vec!["F8".into()]);
+        keys.insert("ui.explorer.removeRow", vec!["F10".into()]);
+        app.apply_prefs();
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+        harness.run_steps(4);
+        harness.get(row(&first)).click();
+        harness.run_steps(8);
+
+        let fields = |harness: &egui_kittest::Harness<'_, MaterialCraftApp>| harness.query_all(By::new().role(Role::TextInput)).count();
+        let before = fields(&harness);
+        for key in [egui::Key::Enter, egui::Key::F2, egui::Key::Delete] {
+            harness.key_press(key);
+            harness.run_steps(4);
+        }
+        assert_ne!(harness.state().session.graph, 0);
+        assert_eq!(fields(&harness), before);
+        assert_eq!(harness.state().session.pkg.graphs.len(), count);
+
+        harness.key_press(egui::Key::F7);
+        harness.run_steps(8);
+        assert_eq!(harness.state().session.graph, 0);
+        // Opening a graph also replaces the Properties fields. Count the inputs in the new view
+        let before = fields(&harness);
+        harness.key_press(egui::Key::F8);
+        harness.run_steps(4);
+        assert!(
+            fields(&harness) > before,
+            "Rename opens its editor on {:?} ({} fields before, {} after)",
+            harness.state().ui.explorer.selected,
+            before,
+            fields(&harness)
+        );
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(4);
+        assert_eq!(fields(&harness), before, "Escape closes the editor");
+        harness.key_press(egui::Key::F10);
+        harness.run_steps(8);
+        assert_eq!(harness.state().session.pkg.graphs.len(), count - 1);
     }
 
     /// Backspace removes no Explorer graph, with the list focused or the pointer over it; Delete still does.

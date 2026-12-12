@@ -1,11 +1,38 @@
 # Keyboard shortcuts
 
 Open **Edit → Preferences → Shortcuts → Application shortcuts**. Search by name, category or key,
-select the pencil, then press the replacement. Escape cancels recording. Backspace or
-Delete clears the binding. The reset button restores its defaults. Apply keeps the window
-open, OK saves and closes, and Cancel drops pending edits. **Node creation shortcuts**
-assigns keys for adding individual nodes under the pointer. The **Reference** tab lists
-fixed gestures and unavailable actions. **Help → Shortcuts list** also lets you edit shortcuts.
+then select the pencil beside the shortcut you want to replace. Select **+** to add
+another shortcut to that action. Each alternative has its own pencil. Escape cancels
+recording. Backspace or Delete clears just the selected shortcut. Reset restores all
+defaults for that action. Apply keeps the window
+open, OK saves and closes, and Cancel drops pending edits. Application shortcuts include
+Explorer commands and the editing and navigation keys shared across graphs.
+Application shortcuts are suspended while Preferences is open.
+
+**Node creation shortcuts** has three independent lists, following [Adobe’s graph shortcut settings](https://experienceleague.adobe.com/en/docs/substance-3d-designer/using/workspace/preferences/preferences-window#shortcuts).
+Creation shortcuts start unassigned. Use the same key in each list to add different nodes
+at the pointer. Within one list, assigning a key to a different node moves the binding.
+The clear button affects only the current graph type.
+
+- **Compositing graph** includes material nodes and available library graphs.
+- **Function graph** includes operations and library functions. Standalone functions,
+  both processors and parameter graphs share this list. Each editor checks which
+  operations its function supports.
+- **FX-Map graph** includes Quadrant, Switch and Iterate. All three lists also offer
+  shared graph items such as comments and reroute nodes.
+
+**Mouse** groups actions by Navigation, Graph and 3D View. Press the button you want
+to use while holding up to two keys. LMB, RMB and MMB stand for the left, right and
+middle mouse buttons. For example, hold Shift and press LMB to record Shift+LMB.
+A shortcut can contain up to three inputs including modifiers and the button. For a
+gesture, the movement is implicit. Record the press and drag when using the gesture.
+On a graph, two-finger scrolling and pinch appear as alternatives for Pan and Zoom.
+Removing an alternative leaves the other ways to pan or zoom in place.
+
+You can also record a mouse button for a command. It runs over the canvas for that
+command. Controls outside the workspace keep their ordinary button behavior.
+Reset Section affects only the current category. **Reference** lists wheel controls.
+**Help → Shortcuts list** also lets you edit keyboard shortcuts.
 
 ## Default coverage
 

@@ -4,11 +4,16 @@
 //! Apply, never as a preview.
 
 mod general_page;
+mod gesture_rows;
 mod graph_page;
 mod library_page;
 mod preferences_page;
 mod preferences_state;
 mod projects_page;
+mod shortcut_edit;
+mod shortcut_response;
+mod shortcut_slots;
+mod shortcut_tab;
 mod shortcuts_page;
 mod view3d_page;
 
@@ -19,8 +24,9 @@ use craft_ui::form::{SliderField, SliderFieldLayout};
 use craft_ui::patterns::preferences::{PageSpec, PrefValue, PreferencesDraft, PreferencesMode, PreferencesModel, PreferencesWindow};
 use egui::Ui;
 
+pub(crate) use gesture_rows::record;
 pub(crate) use preferences_page::PAGES;
-pub(crate) use preferences_state::{Draft, State};
+pub(crate) use preferences_state::{Draft, State, merge_shortcuts};
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
@@ -113,7 +119,7 @@ impl PreferencesModel for PrefsDraft<'_> {
             graph_page::page(prefs),
             view3d_page::page(prefs),
             library_page::page(prefs),
-            shortcuts_page::page(),
+            shortcuts_page::page(self.app.ui.preferences.shortcut_tab),
         ]
         .into_iter()
         // The AI Agents page: on the desktop (with the suite's `AI-MCP` flag the launcher's view, without it Let AI agents
@@ -153,6 +159,10 @@ impl PreferencesModel for PrefsDraft<'_> {
     }
 
     fn reset_page(&mut self, page: &str) {
+        if page == preferences_page::SHORTCUTS {
+            shortcuts_page::reset(&mut self.app.ui.preferences);
+            return;
+        }
         let defaults = Prefs::default();
         let draft = self.draft_mut();
         match page {
@@ -161,7 +171,6 @@ impl PreferencesModel for PrefsDraft<'_> {
             preferences_page::GRAPH => graph_page::reset(&mut draft.prefs, &defaults),
             preferences_page::VIEW3D => view3d_page::reset(&mut draft.prefs, &defaults),
             preferences_page::LIBRARY => library_page::reset(&mut draft.prefs, &defaults),
-            preferences_page::SHORTCUTS => shortcuts_page::reset(&mut draft.overrides),
             _ => {}
         }
     }

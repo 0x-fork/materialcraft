@@ -12,6 +12,7 @@ use super::{Subject, Tool};
 /// What the 3D view keeps between frames
 #[derive(Default)]
 pub struct View3dState {
+    pub(crate) viewport: Option<egui::Rect>,
     pub(super) scene: Option<(String, Arc<Scene>)>,
     /// The scene displaced by the height output, keyed by what it was built from
     pub(super) displaced: Option<(u64, Arc<Scene>)>,

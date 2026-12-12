@@ -16,10 +16,10 @@ use crate::MaterialCraftApp;
 use crate::graph::editor_target::EditorTarget;
 use crate::i18n::tr;
 use crate::menus::{self, CATALOG, TOP};
-use crate::node_shortcuts::NODE_ADD;
+use crate::node_shortcuts::creation;
 use crate::shell::modality::Modality;
 
-/// The scope of the graph editor's keys: node creation, shown while the graph canvas has the keys.
+/// Commands shared by all three graph editors.
 pub(crate) const GRAPH_SCOPE: CommandScope = CommandScope::new("materialcraft.graph");
 
 pub(crate) const EXPLORER_SCOPE: CommandScope = CommandScope::new("materialcraft.explorer");
@@ -208,6 +208,9 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
     }
     let explorer = scope(EXPLORER_SCOPE);
     for (id, label, chord) in [
+        ("ui.explorer.openRow", "Open a graph", "Enter"),
+        ("ui.explorer.renameRow", "Rename a graph or folder", "F2"),
+        ("ui.explorer.removeRow", "Remove a graph or folder", "Delete"),
         ("ui.explorer.close", "Close package", if platform == Platform::Mac { "Ctrl+W" } else { "Ctrl+F4" }),
         ("ui.explorer.reload", "Reload package", "Ctrl+R"),
     ] {
@@ -247,8 +250,12 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
         defs.push(def(CommandRef::new("ui.openRecent"), "Open recent package", &app, None));
         defs.push(def(CommandRef::new("ui.clearRecent"), "Clear recent packages", &app, None));
     }
-    for entry in entries.iter().filter(|entry| crate::node_shortcuts::bindable(entry)) {
-        defs.push(def(CommandRef::new(format!("{NODE_ADD}{}", entry.id)), &entry.label, &graph, None));
+    for editor in EditorTarget::ALL {
+        let nodes = scope(editor.node_scope());
+        for entry in entries.iter().filter(|entry| editor.binds(entry)) {
+            let command = CommandRef::new(format!("{}{}", editor.node_prefix(), entry.id));
+            defs.push(def(command, &entry.label, &nodes, None));
+        }
     }
 
     // An id the menu catalog lists keeps the menu's row; the engine's spec of it is not a second def
@@ -321,11 +328,47 @@ impl Now {
     }
 }
 
+/// Keep mouse alternatives in the same scopes, with the same enabled checks as keyboard commands.
+pub(crate) fn pointer_shortcut(
+    app: &mut MaterialCraftApp,
+    ctx: &egui::Context,
+    panel: crate::docking::Panel,
+    input: crate::gesture::Pointer,
+    platform: Platform,
+) -> bool {
+    use crate::docking::Panel;
+    for (id, alternatives) in &app.ui.prefs.pointer_shortcuts {
+        if !alternatives.iter().any(|key| key.matches(input, platform)) {
+            continue;
+        }
+        if id == "window.quit" {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return true;
+        }
+        let Some(command) = CommandRef::parse_key(id) else { continue };
+        let Some(def) = app.catalog.defs().iter().find(|def| def.command == command) else { continue };
+        let scope = match panel {
+            Panel::Graph => GRAPH_SCOPE,
+            Panel::View2d => VIEW2D_SCOPE,
+            Panel::View3d => VIEW3D_SCOPE,
+            Panel::Explorer => EXPLORER_SCOPE,
+            _ => continue,
+        };
+        if (def.scope.is_app() || def.scope.as_str() == scope.name() || panel == Panel::Graph && creation(&command.id).is_some())
+            && enabled(app, &Now::of(app, ctx), &command)
+        {
+            run(app, ctx, &command);
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether `command` can run now, before the modality.
 fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
     let id = command.id.as_str();
-    if id.starts_with(NODE_ADD) {
-        return now.editor == EditorTarget::Material && now.graph;
+    if let Some((target, _)) = creation(id) {
+        return now.editor == target && now.graph;
     }
 
     if id.starts_with("view2d.") || id.starts_with("view3d.") {
@@ -338,6 +381,10 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
 
     if crate::explorer::package_shortcut(id).is_some() {
         return app.ui.explorer.selected.is_some() || app.session.has_package();
+    }
+
+    if crate::explorer::row_shortcut(app, id).is_some() {
+        return true;
     }
 
     // The Explorer's own commands run only on the row their menu names
@@ -406,7 +453,7 @@ pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tra
     let modality = Modality::capture(app, ctx);
     let now = Now::of(app, ctx);
     let explorer = app.ui.explorer.selected.as_ref().map_or_else(Vec::new, |target| crate::explorer::row_commands(app, target));
-    let wanted: Vec<(CommandRef, CommandState)> = app
+    let wanted: Vec<(&CommandRef, CommandState)> = app
         .catalog
         .defs()
         .iter()
@@ -418,14 +465,14 @@ pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tra
                 Some(checked) => state.checked(checked),
                 None => state,
             };
-            (command.clone(), state)
+            (command, state)
         })
         .collect();
     if wanted.iter().any(|(command, state)| into.get(command) != Some(state)) {
         into.edit(|states| {
             *states = CommandStates::new();
             for (command, state) in wanted {
-                states.set(command, state);
+                states.set(command.clone(), state);
             }
         });
     }
@@ -433,9 +480,9 @@ pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tra
 
 /// Whether `id` acts once per key press: a held key adds no second node and opens no second search.
 fn press_only(id: &str) -> bool {
-    id.starts_with(NODE_ADD)
+    creation(id).is_some()
         || matches!(id, "ui.graph.nodeSearch" | "ui.maximizePanel" | "ui.cook.suspend" | "ui.clearCache" | "graph.node.disable" | "view2d.tiled")
-        || crate::explorer::package_shortcut(id).is_some()
+        || id.starts_with("ui.explorer.")
 }
 
 /// Runs the commands that fired since the last frame. The runtime hands each fire over once, in the frame whose
@@ -470,8 +517,8 @@ pub(crate) fn run(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Com
         return;
     }
 
-    if let Some(entry) = id.strip_prefix(NODE_ADD) {
-        add_at_pointer(app, ctx, entry);
+    if let Some((editor, entry)) = creation(id) {
+        add_at_pointer(app, ctx, editor, entry);
         return;
     }
 
@@ -488,22 +535,47 @@ pub(crate) fn run(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Com
         return;
     }
 
-    menus::dispatch(app, ctx, id, &command.params);
-}
-
-/// Adds the library entry `entry` under the pointer in the material graph. The pointer is its latest position at the
-/// fire; with none (it left the window, or a touch ended in the browser) or outside the graph canvas, nothing is
-/// added.
-fn add_at_pointer(app: &mut MaterialCraftApp, ctx: &egui::Context, entry: &str) {
-    let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()) else { return };
-    if EditorTarget::resolve(app) != EditorTarget::Material || !app.graph.view.contains(pointer) {
+    if let Some((target, action)) = crate::explorer::row_shortcut(app, id) {
+        crate::explorer::fired(app, ctx, target, action, &command.params);
         return;
     }
 
-    let at = app.ui.graph_camera.view(app.graph.view).to_doc(pointer);
-    // The node's title row sits under the pointer, centred across the card
+    menus::dispatch(app, ctx, id, &command.params);
+}
+
+/// A shortcut uses the active canvas transform and the same target checks as dropping a library item.
+fn add_at_pointer(app: &mut MaterialCraftApp, ctx: &egui::Context, editor: EditorTarget, id: &str) {
+    use materialcraft_engine::{LibraryCanvas, LibraryItem};
+
+    let view = crate::annotation::camera(app);
+    let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()).filter(|pos| view.rect.contains(*pos)) else { return };
+    if editor != EditorTarget::resolve(app) {
+        return;
+    }
+
+    let entries = crate::library::entries(app);
+    let Some(entry) = entries.iter().find(|entry| entry.id == id && editor.binds(entry)) else { return };
+    let target = crate::library::LibraryTarget::of(app);
+    if !target.takes(entry) {
+        app.toast(tr("This function can't use this node"), true);
+        return;
+    }
+
+    // Center the node title under the pointer, just like the node search
+    let at = view.to_doc(pointer);
     let at = [at.x as f32 - crate::graph::NODE_W * 0.5, at.y as f32 - 20.0];
-    app.run("library.add", json!({"entry": entry, "at": at, "snapToGrid": app.ui.prefs.snap_to_grid}));
+    if entry.canvas == LibraryCanvas::Any {
+        crate::library::add_graph_item(app, entry, at);
+    } else if let LibraryItem::Pattern { kind } = entry.item {
+        crate::pattern::library::add_at(app, kind, at);
+    } else if let Some(payload) = crate::library::function_payload(&target, entry) {
+        if let Some(mut function) = app.function_editor.take() {
+            crate::function::library::insert(app, &mut function, &payload, at);
+            app.function_editor = Some(function);
+        }
+    } else {
+        app.run("library.add", json!({"entry": id, "at": at, "snapToGrid": app.ui.prefs.snap_to_grid}));
+    }
 }
 
 /// The inputs to the menu hierarchy. Individual command states live on the command board.
@@ -605,7 +677,7 @@ mod tests {
     }
 
     fn node_adds(catalog: &AppCatalog) -> BTreeSet<String> {
-        catalog.defs().iter().filter_map(|def| def.command.id.strip_prefix(NODE_ADD).map(str::to_owned)).collect()
+        catalog.defs().iter().filter_map(|def| def.command.id.strip_prefix(crate::node_shortcuts::NODE_ADD).map(str::to_owned)).collect()
     }
 
     #[test]
@@ -624,9 +696,9 @@ mod tests {
         let (before, after) = (catalog(Platform::Linux, &entries(&plain), 1), catalog(Platform::Linux, &entries(&grown), 2));
         for (library, catalog) in [(&plain, &before), (&grown, &after)] {
             let entries = library.entries(&library.packages);
-            let bindable: BTreeSet<String> = entries.iter().filter(|entry| crate::node_shortcuts::bindable(entry)).map(|entry| entry.id.clone()).collect();
+            let bindable: BTreeSet<String> = entries.iter().filter(|entry| EditorTarget::Material.binds(entry)).map(|entry| entry.id.clone()).collect();
             assert_eq!(node_adds(catalog), bindable, "one node.add per node entry and none for the other entries");
-            assert!(entries.iter().any(|entry| !crate::node_shortcuts::bindable(entry)), "the library also has entries that are not nodes");
+            assert!(entries.iter().any(|entry| !EditorTarget::Material.binds(entry)), "the library also has entries that are not nodes");
         }
 
         assert!(node_adds(&after).is_superset(&node_adds(&before)) && node_adds(&after).len() > node_adds(&before).len(), "the package adds a node entry");
@@ -646,7 +718,7 @@ mod tests {
         let added: BTreeSet<String> = session
             .library_entries()
             .iter()
-            .filter(|entry| crate::node_shortcuts::bindable(entry) && !plain.contains(&entry.id))
+            .filter(|entry| EditorTarget::Material.binds(entry) && !plain.contains(&entry.id))
             .map(|entry| entry.id.clone())
             .collect();
         assert!(!added.is_empty(), "the dependency adds a bindable entry");

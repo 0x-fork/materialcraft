@@ -116,6 +116,8 @@ pub struct MaterialCraftApp {
     /// The graph editor's gesture state
     pub graph: graph::GraphView,
     pub(crate) navigation_drag: Option<crate::canvas_navigation::Drag>,
+    pub(crate) pointer_press: crate::canvas_navigation::Press,
+    pub(crate) recorded_button: Option<egui::PointerButton>,
     pub view3d: view3d::View3dState,
     pub view2d: view2d::View2dState,
     /// Embedded graph editors in the main graph panel
@@ -318,6 +320,8 @@ impl MaterialCraftApp {
             library_rows: None,
             graph: graph::GraphView::default(),
             navigation_drag: None,
+            pointer_press: Default::default(),
+            recorded_button: None,
             view3d: view3d::View3dState::default(),
             view2d: view2d::View2dState::default(),
             function_editor: None,
@@ -627,6 +631,8 @@ impl eframe::App for MaterialCraftApp {
     /// Once per frame, before its passes: hands the runtime the app's root env, command states, overrides, catalog
     /// and Host, and takes the commands fired since the last frame for `step` to run.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::preferences::record(self, ctx, raw);
+        crate::explorer::route_row_keys(self, ctx, raw);
         crate::canvas_navigation::route(self, ctx, raw);
         crate::menus::release_submenu_hover(ctx, raw);
         craft_ui::shell::embed::before_input(ctx, |output| {

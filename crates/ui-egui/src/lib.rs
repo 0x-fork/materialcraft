@@ -24,6 +24,7 @@ mod edit_commit;
 pub mod explorer;
 pub mod export;
 pub mod function;
+mod gesture;
 pub mod graph;
 mod graph_drag_payload;
 #[cfg(not(target_arch = "wasm32"))]

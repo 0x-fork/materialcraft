@@ -53,6 +53,10 @@ fn select_next(app: &mut MaterialCraftApp, needle: &str) -> bool {
         else {
             return false;
         };
+        // The standalone canvas restores its selection from the session on each frame
+        if editor.target == crate::function::FunctionTarget::Graph && app.run("graph.select", json!({"ids": [id]})).is_none() {
+            return false;
+        }
         if let Some(editor) = &mut app.function_editor {
             editor.selection = vec![id];
             editor.inspected_node = Some(id);
@@ -83,4 +87,25 @@ fn select_next(app: &mut MaterialCraftApp, needle: &str) -> bool {
     app.inspected_graph = None;
     app.inspected_folder = None;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::function::{
+        FunctionEditor,
+        library::{self, FunctionLibraryDrag},
+    };
+
+    #[test]
+    fn find_updates_the_standalone_function_selection() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::state::UiState::default());
+        app.run("file.new", json!({"kind": "function"})).unwrap();
+        app.function_editor = Some(FunctionEditor::standalone(app.session.graph));
+        library::add(&mut app, &FunctionLibraryDrag::Operation("add".into()));
+        let id = app.function_editor.as_ref().unwrap().selection[0];
+        library::add(&mut app, &FunctionLibraryDrag::Operation("const_float1".into()));
+        assert!(select_next(&mut app, "add"));
+        assert_eq!(app.session.selection, [materialcraft_engine::core::NodeId(u64::from(id))]);
+    }
 }

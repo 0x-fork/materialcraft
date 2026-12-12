@@ -75,7 +75,7 @@ pub(crate) fn layers(app: &MaterialCraftApp) -> AnnotationLayers {
 
     // The contents are captured once a pass and never stored; the offset is snapped as `graph.frame.move` snaps it.
     let carried = match app.graph.moving {
-        Some((AnnotationKey::Backdrop(id), by)) if !app.graph.drag_modifiers.alt => frames
+        Some((AnnotationKey::Backdrop(id), by)) if !app.graph.frame_only => frames
             .iter()
             .find(|frame| frame.id == id)
             .and_then(|frame| target.capture_frame(&app.session, frame).ok())
@@ -211,7 +211,7 @@ fn commit_move(app: &mut MaterialCraftApp, key: AnnotationKey, by: Vec2) -> bool
     let items = app.graph.annotation_target.items(&app.session).unwrap_or_default();
     let at = |pos: [f32; 2]| [pos[0] + by.x, pos[1] + by.y];
     let (command, params) = match key {
-        AnnotationKey::Backdrop(id) if app.graph.drag_modifiers.alt => {
+        AnnotationKey::Backdrop(id) if app.graph.frame_only => {
             let Some(frame) = items.frames.iter().find(|frame| frame.id == id) else { return false };
             let [x, y, width, height] = frame.rect;
             ("graph.frame.edit", json!({"id": id, "rect": [x + by.x, y + by.y, width, height]}))

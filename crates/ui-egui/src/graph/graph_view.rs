@@ -47,7 +47,10 @@ pub struct GraphView {
     /// cancel
     pub(crate) node_move: Option<Vec2>,
     /// Remember the drag modifiers until the framework delivers its drop on the next pass
-    pub(crate) drag_modifiers: egui::Modifiers,
+    pub(crate) free_move: bool,
+    pub(crate) branch: bool,
+    pub(crate) frame_only: bool,
+    pub(crate) subtract: bool,
     primary_origin: Option<Pos2>,
     marquee_seed: Option<(Vec<NodeId>, Selection<u64>)>,
     /// Ignore framework sweeps from a cancelled overview press until the button is released.
@@ -146,7 +149,7 @@ impl GraphView {
         wires: Option<&Selection<u64>>,
     ) -> Option<(Vec<NodeId>, Selection<u64>)> {
         self.remember_primary(ctx);
-        let subtract = self.drag_modifiers.shift;
+        let subtract = self.subtract;
         let custom = subtract || zoom < f64::from(f32::EPSILON);
         if self.marquee_cancelled && custom {
             return Some((nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()));
@@ -160,9 +163,11 @@ impl GraphView {
         if pressed {
             let blank = self.view.contains(origin)
                 && !self.rects.iter().any(|(_, r)| r.contains(origin))
+                && !self.ports.iter().any(|port| port.pos.distance_sq(origin) <= 6.0 * 6.0)
                 && !self.frames.iter().chain(&self.comments).chain(&self.pins).any(|(_, r)| r.contains(origin))
                 && !self.wires.iter().any(|(_, curve)| crosses(*curve, Rect::from_center_size(origin, Vec2::splat(2.0))));
-            self.marquee_seed = blank.then(|| if keep { (nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()) } else { Default::default() });
+            self.marquee_seed =
+                blank.then(|| if keep || subtract { (nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()) } else { Default::default() });
         }
         if !dragging {
             return None;
@@ -276,7 +281,10 @@ impl Default for GraphView {
             wires: Vec::new(),
             moving: None,
             node_move: None,
-            drag_modifiers: egui::Modifiers::NONE,
+            free_move: false,
+            branch: false,
+            frame_only: false,
+            subtract: false,
             primary_origin: None,
             marquee_seed: None,
             marquee_cancelled: false,

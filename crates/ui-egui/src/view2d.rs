@@ -94,6 +94,11 @@ fn shown_name(app: &MaterialCraftApp, node: materialcraft_engine::core::NodeId) 
     app.session.graph().ok()?.node(node).ok().map(crate::graph::node_label)
 }
 
+/// Pan in the same coordinates the viewport uses to display the physical image.
+pub(crate) fn current_view(app: &MaterialCraftApp, area: Rect) -> Option<craft_behavior::CanvasView> {
+    Some(viewport::image_view(app, area, app.view2d.image_size?))
+}
+
 /// The shown image's rect, computed from the `ImageCamera` view in `area`; `None` with no image.
 pub(crate) fn image_rect(app: &MaterialCraftApp, area: Rect) -> Option<Rect> {
     let size = Shown::current(app)?.size;

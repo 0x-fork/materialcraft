@@ -248,6 +248,10 @@ impl Dock {
         self.workspace.layout().panel_state(&p) == PanelState::Front
     }
 
+    pub(crate) fn is_shown(&self, p: Panel) -> bool {
+        self.maximized.as_ref().map_or_else(|| self.is_visible(p), |(shown, _)| *shown == p)
+    }
+
     /// Puts the default layout back. It replaces the workspace instead of editing it, which ends a drag in progress.
     pub fn reset(&mut self) {
         let mut next = Workspace::clone(&self.workspace);
@@ -312,12 +316,11 @@ impl Dock {
     /// rules, leaves the layout as it was.
     fn apply(&mut self, action: Action<Panel>) {
         if self.maximized.is_some() {
-            // Activation belongs to the temporary one-panel layout. Closing its only tab restores the rest.
-            match action {
-                Action::Activate { .. } => return,
-                Action::Close { panel, .. } => return self.close(panel),
-                _ => self.maximized = None,
+            // Group ids belong to the temporary layout. Only a panel close also applies to the saved layout
+            if let Action::Close { panel, .. } = action {
+                self.close(panel);
             }
+            return;
         }
         let mut next = Workspace::clone(&self.workspace);
         match next.apply(action, false, permissions) {
@@ -398,7 +401,9 @@ impl DockPanels<Panel> for Panels<'_> {
     fn body(&mut self, panel: &Panel, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
         let app = &mut *self.app;
         // The canvas has its own child layer. The host layer alone misses the pointer over it.
-        if ui.ctx().pointer_hover_pos().is_some_and(|pos| ui.clip_rect().contains(pos) && ui.max_rect().contains(pos)) {
+        if ui.rect_contains_pointer(ui.max_rect())
+            || app.ui.dock.hovered.is_none() && ui.ctx().pointer_hover_pos().is_some_and(|pos| ui.clip_rect().contains(pos) && ui.max_rect().contains(pos))
+        {
             app.ui.dock.hovered = Some(*panel);
         }
         match panel {

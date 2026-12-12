@@ -79,7 +79,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     let moving = app.graph.drag_offset(ui.ctx(), &editor.view);
     // Borrowed until the nodes' rects, kinds and wires are built; the pass's events edit the session after that.
     let Some(graph) = editor.current(app) else { return };
-    let snap = app.ui.prefs.snap_to_grid && !app.graph.drag_modifiers.command;
+    let snap = app.ui.prefs.snap_to_grid && !app.graph.free_move;
     // The drawn grid is the one nodes snap to
     let step = f64::from(app.session.grid_size);
     let viewport = ui.available_rect_before_wrap();
@@ -185,7 +185,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                         let space = canvas_space(&body.env)?;
                         let mut nodes = NodeGraph::new(&rects, &kind_refs, &graph_wires)
                             .label(tr("FX-Map nodes"))
-                            .command_scope(crate::commands::GRAPH_SCOPE)
+                            .command_scope(crate::graph::editor_target::EditorTarget::Pattern.node_scope())
                             .space(craft_ui::contract::SpaceAction::None)
                             .keeps_tab(tab_search)
                             .allow_empty(true)
@@ -230,7 +230,13 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                     editor.edit(app, PatternEdit::Connect { parent, slot, child }, false);
                 }
                 // Alt-click on a port empties it: a slot loses its child, the input leaves every parent.
-                NodeEvent::Clicked { port: Some(port), mods, .. } if mods.alt => {
+                NodeEvent::Clicked { port: Some(port), mods, .. }
+                    if crate::gesture::Gesture::Disconnect.matches(
+                        &app.ui.prefs,
+                        craft_ui::runtime::windows::os_of(ui.ctx()),
+                        app.pointer_press.graph_input(*mods),
+                    ) =>
+                {
                     let (Some(&node), Some(kind)) = (ids.get(key.0 as usize), kinds.get(key.0 as usize)) else { continue };
                     editor.edit(app, PatternEdit::Disconnect { node, slot: kind.port_slot(*port) }, false);
                 }

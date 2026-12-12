@@ -29,6 +29,8 @@ pub struct Prefs {
     pub recent_limit: usize,
     /// Scrolling up zooms out in the graph, the 2D view and the 3D view
     pub invert_zoom: bool,
+    pub(crate) gestures: std::collections::BTreeMap<crate::gesture::Gesture, Vec<crate::gesture::Pointer>>,
+    pub(crate) pointer_shortcuts: std::collections::BTreeMap<String, Vec<crate::gesture::Pointer>>,
     /// Autosaved copies kept for each package, newest first
     pub autosave_versions: u32,
     /// Tab over the graph opens the node search
@@ -72,6 +74,8 @@ impl Default for Prefs {
             default_view3d: None,
             recent_limit: 10,
             invert_zoom: false,
+            gestures: Default::default(),
+            pointer_shortcuts: Default::default(),
             autosave_versions: 6,
             tab_opens_node_search: false,
             edit_linked_graphs: true,
