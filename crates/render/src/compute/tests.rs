@@ -1067,6 +1067,19 @@ fn gradient_resize_rounds_once_before_choosing_the_table_tap() {
 
 #[test]
 #[ignore = "requires an admitted compute adapter"]
+fn gradient_box_reduction_rounds_after_division() {
+    let executor = NativeFilters::new(true, None);
+    let input = Image::gray(3, 1, |x, _| [48797.0, 15756.0, 44289.0][x as usize] / 65535.0).with_integer_sampling(true);
+    let level = input.resize(1, 1, false).get(0, 0, false)[0];
+    let table = Image::generate(256, 1, Kind::Color, |x, _| if x < 142 { [0.0; 4] } else { [1.0; 4] }).with_integer_sampling(true);
+    let expected = table.sample_stored((level * 255.0 + 0.5) / 256.0, 0.5, false);
+    let inputs = [Some(MaterialInput::Host(&input))];
+    let (plane, _) = executor.material_pass(&MaterialPass::Gradient { table, tile: false }, &inputs, [1; 2], Kind::Color, OutputFormat::U16, None).unwrap();
+    assert_eq!(plane.download().unwrap().get(0, 0, false), expected);
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
 fn gradient_clamps_each_tap_before_interpolation() {
     let executor = NativeFilters::new(true, None);
     let level = 32767.0 / 65535.0;

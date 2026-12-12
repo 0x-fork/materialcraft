@@ -93,7 +93,21 @@ fn sized_input(i: u32, tile: bool, right: bool) -> vec4f {
                 high = sum;
             }
         }
-        return (high + low) / f32(span.x * span.y);
+        // Include the division error before rounding to the nearest table coordinate.
+        let taps = span.x * span.y;
+        let count = vec4f(f32(taps));
+        if (taps & (taps - 1u)) == 0u { return (high + low) / count; }
+        // Keep 12 significant bits so the product with up to 4096 taps is exact,
+        // even on backends that lower fma to a separate multiply and add.
+        let quotient = bitcast<vec4f>(bitcast<vec4u>(high / count) & vec4u(0xfffff000u));
+        let remainder = clamp(high - quotient * count, vec4f(-1.0), vec4f(2.0)) + low;
+        // Division can use a rounded reciprocal. Split the correction into an
+        // integral number of ulps and a residual to preserve halfway ties.
+        let ulp = bitcast<vec4f>((bitcast<vec4u>(quotient) & vec4u(0x7f800000u)) - vec4u(23u << 23u));
+        let unit = select(ulp, vec4f(1.0), quotient < vec4f(1e-28));
+        let whole = floor(remainder / (unit * count));
+        let fraction = (remainder / unit - whole * count) / count;
+        return select(quotient + round(whole + fraction) * unit, (high + low) / count, quotient < vec4f(1e-28));
     }
     let point = (vec2f(pos) + 0.5) * (vec2f(1.0) / vec2f(dest));
     return sample_image(point, src, tile, right);
