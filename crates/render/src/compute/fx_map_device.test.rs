@@ -605,27 +605,33 @@ fn fx_map_validates_grayscale_tint_only_for_a_selected_image() {
     logs();
     let executor = NativeFilters::new(true, None);
     let definition = find("fx_map").unwrap();
-    let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
-    pattern.nodes[0].parameters = BTreeMap::from([
-        ("patterntype".into(), Value::Int(1)),
-        ("imageindex".into(), Value::Function(Box::new(FunctionGraph::input("slot", ValueType::Integer)))),
-        ("opacity".into(), Value::Function(Box::new(FunctionGraph::input("tint", ValueType::Float4)))),
-    ]);
-    let params =
-        resolve_params(definition, &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern))), ("color_mode".into(), Value::Bool(false))]));
-    let vars = BTreeMap::from([("slot".into(), Value::Int(0)), ("tint".into(), Value::Float4([f32::INFINITY, 0.0, 0.0, 1.0]))]);
-    let format = OutputFormat::F32;
-    let context = CookContext { w: 4, h: 4, seed: 1, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
-    let cook = |context: &CookContext| materialcraft_nodes::pattern::cook_with_material_inputs(context, &[], false, format, &[], Some(&executor), None);
+    let tint = Value::Float4([f32::INFINITY, 0.0, 0.0, 1.0]);
+    for expression in [FunctionGraph::input("tint", ValueType::Float4), FunctionGraph::constant(tint.clone())] {
+        let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+        pattern.nodes[0].parameters = BTreeMap::from([
+            ("patterntype".into(), Value::Int(1)),
+            ("imageindex".into(), Value::Function(Box::new(FunctionGraph::input("slot", ValueType::Integer)))),
+            ("opacity".into(), Value::Function(Box::new(expression))),
+        ]);
+        let params = resolve_params(
+            definition,
+            &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern))), ("color_mode".into(), Value::Bool(false))]),
+        );
+        let vars = BTreeMap::from([("slot".into(), Value::Int(0)), ("tint".into(), tint.clone())]);
+        let format = OutputFormat::F32;
+        let context =
+            CookContext { w: 4, h: 4, seed: 1, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
+        let cook = |context: &CookContext| materialcraft_nodes::pattern::cook_with_material_inputs(context, &[], false, format, &[], Some(&executor), None);
 
-    let expected = (definition.cook)(&context).unwrap().remove(0);
-    let (actual, _, stats) = cook(&context).unwrap();
-    assert!(stats.is_some());
-    compare(&actual.into_host().unwrap(), &expected, format, "no image selected");
+        let expected = (definition.cook)(&context).unwrap().remove(0);
+        let (actual, _, stats) = cook(&context).unwrap();
+        assert!(stats.is_some());
+        compare(&actual.into_host().unwrap(), &expected, format, "no image selected");
 
-    let wired = CookContext { inputs: &[None, Some(Image::gray(4, 4, |_, _| 1.0))], ..context };
-    assert!((definition.cook)(&wired).is_err());
-    assert!(cook(&wired).is_err());
+        let wired = CookContext { inputs: &[None, Some(Image::gray(4, 4, |_, _| 1.0))], ..context };
+        assert!((definition.cook)(&wired).is_err());
+        assert!(cook(&wired).is_err());
+    }
 }
 
 #[test]

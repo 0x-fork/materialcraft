@@ -364,8 +364,12 @@ fn compact_instance_replays_with_and_without_editor_sampling() {
         options.previous_sampling = history;
         let reference = cook(&package, 0, &options, &Mutex::new(Cache::new(0)));
         let expected = reference.image(instance, 0).unwrap();
+        // PreviewCook::run sets the effective mode on a clone after editor setup.
+        options.previous_sampling = None;
         options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, Default::default());
-        let cooked = cook(&package, 0, &options, &cache);
+        let mut effective = options.clone();
+        effective.previous_sampling = history;
+        let cooked = cook(&package, 0, &effective, &cache);
         assert!(cooked.nodes[&instance].outputs[0].is_thumbnail());
         assert_eq!(cooked.nodes[&instance].key, reference.nodes[&instance].key);
         assert_eq!(cooked.image(instance, 0).unwrap(), expected);

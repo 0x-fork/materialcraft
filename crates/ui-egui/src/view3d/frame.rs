@@ -418,15 +418,24 @@ fn frame_maps(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> [(&'stati
     let lit = surface && look.shader != Shader::Unlit;
     let alpha = settings.alpha_view || (surface && settings.transparency);
     let opacity = alpha && look.opacity_map && outputs.iter().any(|(usage, _)| *usage == "opacity");
+    // Only color images can provide fallback alpha. A flat alpha-only
+    // view also has no UV-dependent sample for parallax to shift.
+    let base_alpha = alpha
+        && !opacity
+        && look.base_color_map
+        && outputs
+            .iter()
+            .any(|(usage, output)| *usage == "baseColor" && output.image_info().is_some_and(|(_, kind)| kind == materialcraft_engine::image::Kind::Color));
+    let shift = look.parallax && settings.relief.depth > 0.0 && (surface || opacity || base_alpha);
     [
-        ("baseColor", look.base_color_map && (surface || (alpha && !opacity))),
+        ("baseColor", (surface && look.base_color_map) || base_alpha),
         ("normal", look.normal_map && lit),
         ("roughness", look.roughness_map && lit),
         ("metallic", look.metalness_map && lit),
         ("ambientOcclusion", look.ambient_occlusion_map && lit),
         ("emissive", look.emission_map && surface),
         ("opacity", opacity),
-        ("height", look.parallax),
+        ("height", shift),
     ]
 }
 
@@ -629,7 +638,26 @@ mod tests {
             app.session.view3d.wireframe = true;
             assert!(inputs(&mut app, &ctx, 1, true).is_some());
             assert!(!app.view3d.map_error);
+            app.session.view3d.displacement = true;
+            app.session.view3d.technique = materialcraft_engine::geom::view::HeightTechnique::Parallax;
+            app.session.view3d.height_scale = 0.0;
+            assert!(inputs(&mut app, &ctx, 1, true).is_some());
+            app.session.view3d.height_scale = 0.04;
+            assert!(inputs(&mut app, &ctx, 1, true).is_none());
         }
+    }
+
+    #[test]
+    fn alpha_only_view_uses_height_only_when_sampling_an_alpha_channel() {
+        use materialcraft_engine::{geom::view::HeightTechnique, image::Kind};
+        let view = View3d { alpha_view: true, displacement: true, technique: HeightTechnique::Parallax, height_scale: 0.1, ..Default::default() };
+        let settings = Settings::for_view(&view);
+        let gray = NodeOutput::Image(Image::filled(1, 1, Kind::Gray, [0.5; 4]));
+        let color = NodeOutput::Image(Image::filled(1, 1, Kind::Color, [0.5; 4]));
+        let selected = |base: &NodeOutput| frame_maps(&settings, &[("baseColor", base), ("height", &gray)]);
+        assert!(selected(&gray).iter().all(|(_, used)| !used));
+        assert!(selected(&color).contains(&("baseColor", true)));
+        assert!(selected(&color).contains(&("height", true)));
     }
 
     #[test]

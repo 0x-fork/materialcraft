@@ -17,6 +17,7 @@ fn allowance(total: u64, free: u64, size: [u32; 2]) -> u64 {
     (total.saturating_sub(3 * GIB) / 5).min(headroom / 3)
 }
 
+#[derive(Clone)]
 pub(crate) struct Budget {
     initial: u64,
     ceiling: u64,

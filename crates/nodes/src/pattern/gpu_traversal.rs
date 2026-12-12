@@ -111,7 +111,14 @@ pub(super) fn plan<'a>(
                     _ => FunctionRandom::pattern(0, name),
                 };
                 let expression = if program.output_is_literal() {
-                    let value = program.evaluate_with_random(&frame, &mut state, &mut FunctionRandom::default()).ok()?;
+                    // A folded tint follows the same validation order as a runtime
+                    // expression. The image selector can suppress the stamp entirely.
+                    let value = if name == "opacity" {
+                        program.evaluate_pattern_tint(&frame, &mut state, &mut FunctionRandom::default(), &|_, _, _, _| Ok(None))
+                    } else {
+                        program.evaluate_with_random(&frame, &mut state, &mut FunctionRandom::default())
+                    }
+                    .ok()?;
                     shader.constant(&value)?
                 } else {
                     if let Some(random) = random {

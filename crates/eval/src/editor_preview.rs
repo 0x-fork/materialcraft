@@ -12,6 +12,7 @@ type Decoder = dyn Fn(&str) -> Option<Image> + Send + Sync;
 
 // No reference to an earlier Cooked. Even after many edits, replay only needs one
 // immutable document revision, its resource resolver and its original sampling state.
+#[derive(Clone)]
 pub struct PreviewSource {
     package: Package,
     inputs: BTreeMap<String, Image>,
@@ -31,9 +32,10 @@ impl std::fmt::Debug for PreviewSource {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct EditorPreview {
     pub source: Arc<PreviewSource>,
-    previous: Option<Cooked>,
+    previous: Option<Arc<Cooked>>,
     reuse: BTreeSet<NodeId>,
     pub pinned: BTreeSet<NodeId>,
     pub candidates: BTreeMap<NodeId, f64>,
@@ -91,7 +93,6 @@ impl Options<'_> {
             && let Some(source) = &old.preview_source
             && source.graph == graph
             && source.environment == self.environment
-            && source.sampling.is_some() == self.previous_sampling.is_some()
             && source.overrides == self.overrides
             && source.inputs.len() == self.inputs.len()
             && source
@@ -155,18 +156,31 @@ impl Options<'_> {
             executor,
             cache: Arc::downgrade(cache),
             generation,
-            // None disables instance-key normalization. An empty history enables
-            // it, even when the previous cook produced no sampling records.
-            sampling: self.previous_sampling.map(|state| {
-                previous
-                    .as_ref()
-                    .and_then(|p| p.preview_sampling.as_ref())
-                    .filter(|old| std::ptr::eq(old.as_ref(), state))
-                    .cloned()
-                    .unwrap_or_else(|| Arc::new(state.clone()))
-            }),
+            // The desktop normally passes the previous result's sampling state.
+            // A cook with no recorded samplers still distinguishes enabled from disabled.
+            sampling: previous
+                .as_ref()
+                .and_then(|old| old.preview_sampling.clone().or_else(|| old.preview_source.as_ref()?.sampling.as_ref().map(|_| Arc::default()))),
         });
-        self.editor = Some(Arc::new(EditorPreview { source, previous, reuse, pinned, candidates, budget }));
+        self.editor = Some(Arc::new(EditorPreview { source, previous: previous.map(Arc::new), reuse, pinned, candidates, budget }));
+    }
+
+    /// PreviewCook supplies the history after editor setup. Bind the actual
+    /// history to this cook only, preserving the distinction between disabled
+    /// sampling and a first preview with an empty history.
+    pub(crate) fn bind_preview_sampling(&mut self) {
+        let Some(editor) = &mut self.editor else { return };
+        let history = self.previous_sampling;
+        let matches = match (editor.source.sampling.as_deref(), history) {
+            (None, None) => true,
+            (Some(old), Some(current)) => std::ptr::eq(old, current) || (old.is_empty() && current.is_empty()),
+            _ => false,
+        };
+        if !matches {
+            let editor = Arc::make_mut(editor);
+            editor.reuse.clear();
+            Arc::make_mut(&mut editor.source).sampling = history.map(|state| Arc::new(state.clone()));
+        }
     }
 }
 
