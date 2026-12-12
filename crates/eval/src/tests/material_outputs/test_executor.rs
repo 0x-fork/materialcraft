@@ -12,16 +12,26 @@ pub(super) struct TestExecutor {
     pub(super) static_filters_only: bool,
     pub(super) block_uniform_compaction: bool,
     pub(super) pressure: AtomicBool,
+    pub(super) unavailable: AtomicBool,
+    pub(super) reserved: Option<u64>,
 }
 
 impl BlurExecutor for TestExecutor {
     fn preview_memory(&self) -> Option<(u64, u64)> {
+        if self.unavailable.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+
         if let Some(memory) = self.memory {
             return Some(memory);
         }
 
         let free = if self.pressure.load(std::sync::atomic::Ordering::Relaxed) { 0 } else { 3 << 30 };
         Some((4 << 30, free))
+    }
+
+    fn preview_reserved_bytes(&self) -> Option<u64> {
+        self.reserved
     }
 
     fn retain_host_fallback(&self) -> bool {

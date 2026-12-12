@@ -19,8 +19,9 @@ pub(super) fn allowance(total: u64, free: u64, size: [u32; 2]) -> u64 {
 
 #[derive(Clone)]
 pub(crate) struct Budget {
-    initial: u64,
-    ceiling: u64,
+    pub(super) initial: Option<u64>,
+    pub(super) fallback: u64,
+    pub(super) ceiling: u64,
     size: [u32; 2],
 }
 
@@ -31,24 +32,23 @@ impl Budget {
         } else {
             0
         };
-        let initial = match executor.preview_memory() {
-            Some((total, free)) => allowance(total, free, size),
+        let initial = executor.preview_memory().map(|(total, free)| allowance(total, free, size).min(ceiling));
 
-            // Assume a small adapter and reserve 1 GiB for other users
-            None => {
-                const ASSUMED_TOTAL: u64 = 4 * GIB;
-                const UNKNOWN_MEMORY_LIMIT: u64 = 128 * MIB;
-                let reserved = executor.preview_reserved_bytes().unwrap_or(GIB);
-                allowance(ASSUMED_TOTAL, (ASSUMED_TOTAL - GIB).saturating_sub(reserved), size).min(UNKNOWN_MEMORY_LIMIT)
-            }
-        }
-        .min(ceiling);
-        executor.set_preview_storage_limit(initial / 8);
-        Self { initial, ceiling, size }
+        // Without any measurement assume a small adapter and reserve 1 GiB for other users
+        // If a valid measurement later expires, suspend growth until the next sample
+        let fallback = if initial.is_none() {
+            const ASSUMED_TOTAL: u64 = 4 * GIB;
+            const UNKNOWN_MEMORY_LIMIT: u64 = 128 * MIB;
+            let reserved = executor.preview_reserved_bytes().unwrap_or(GIB);
+            allowance(ASSUMED_TOTAL, (ASSUMED_TOTAL - GIB).saturating_sub(reserved), size).min(UNKNOWN_MEMORY_LIMIT).min(ceiling)
+        } else {
+            0
+        };
+        executor.set_preview_storage_limit(initial.unwrap_or(fallback) / 8);
+        Self { initial, fallback, ceiling, size }
     }
 
-    pub(super) fn current(&self, executor: &dyn BlurExecutor) -> u64 {
-        // The asynchronous first reading can arrive during a long cook
-        executor.preview_memory().map_or(self.initial, |(total, free)| allowance(total, free, self.size).min(self.ceiling))
+    pub(super) fn measured(&self, executor: &dyn BlurExecutor) -> Option<u64> {
+        executor.preview_memory().map(|(total, free)| allowance(total, free, self.size).min(self.ceiling))
     }
 }

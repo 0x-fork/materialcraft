@@ -118,6 +118,8 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
         },
         "previewDeviceImages": {"planes": planes, "bytes": bytes,
             "cacheBudgetBytes": session.cooked.preview_cache.budget(),
+            "cacheAdmissionBytes": session.cooked.preview_cache.admission(),
+            "cacheMissingSamples": session.cooked.preview_cache.missing_samples(),
             "cacheBytes": session.cooked.preview_cache.bytes(),
             "cachePlanes": session.cooked.preview_cache.len()},
         "documents": session.inspect_documents(),

@@ -278,7 +278,10 @@ once. This includes compact GPU thumbnails and excludes temporary buffers, viewp
 allocator overhead and other processes.
 
 For the active native editor graph, `cachePlanes` and `cacheBytes` describe the optional
-full-resolution subset. `cacheBudgetBytes` is its current allowance. Required material
+full-resolution subset. `cacheBudgetBytes` is its retention limit. `cacheAdmissionBytes`
+limits new optional storage. `cacheMissingSamples` counts retirement decisions without
+a current VRAM reading during this cook. Previously charged, unchanged planes can
+survive missing readings even when admission is zero. Required material
 outputs and selected images can remain resident at zero allowance. These counters
 exclude separate renderer upload and scratch reuse. To constrain the graph cache,
 set `MATERIALCRAFT_GPU_CACHE_MIB` to a non-negative integer before launching the

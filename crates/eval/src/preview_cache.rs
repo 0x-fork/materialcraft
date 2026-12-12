@@ -15,6 +15,9 @@ use entry::Entry;
 #[derive(Clone, Debug, Default)]
 pub struct PreviewCache {
     budget: u64,
+    admission: Option<u64>,
+    last_measured: Option<u64>,
+    missing_samples: usize,
     bytes: u64,
     planes: BTreeMap<usize, Entry>,
     required: std::collections::BTreeSet<usize>,
@@ -24,6 +27,16 @@ impl PreviewCache {
     pub fn budget(&self) -> u64 {
         self.budget
     }
+    /// Number of retirement decisions made without a current adapter reading
+    pub fn missing_samples(&self) -> usize {
+        self.missing_samples
+    }
+
+    /// Maximum optional storage eligible for new planes at the last decision
+    pub fn admission(&self) -> u64 {
+        self.admission.unwrap_or_default()
+    }
+
     pub fn bytes(&self) -> u64 {
         self.bytes
     }
@@ -80,14 +93,45 @@ impl PreviewCache {
         }
     }
 
+    fn refresh(&mut self, editor: &EditorPreview) {
+        let executor = editor.source.executor.as_ref();
+        let admission = if let Some(measured) = editor.budget.measured(executor) {
+            self.last_measured = Some(measured);
+            self.budget = measured;
+            measured
+        } else {
+            // A missing reading cannot grant new allocations against stale free VRAM
+            // Preserve only previously charged storage, subject to any pressure already seen
+            self.missing_samples += 1;
+            let previous = editor.previous_cache().map_or(0, |cache| cache.bytes.min(cache.budget));
+            let limit = self.last_measured.or(editor.budget.initial).unwrap_or(editor.budget.ceiling);
+            let fallback = if self.last_measured.is_some() { 0 } else { editor.budget.fallback };
+            self.budget = self.bytes.max(previous).max(fallback).min(limit);
+            fallback.min(limit)
+        };
+        if self.admission != Some(admission) {
+            executor.set_preview_storage_limit(admission / 8);
+        }
+        self.admission = Some(admission);
+    }
+
+    fn eligible(&self, editor: &EditorPreview, id: NodeId, plane: usize, bytes: u64) -> bool {
+        if bytes == 0 || bytes > self.budget {
+            return false;
+        }
+        if self.admission() == self.budget || self.planes.contains_key(&plane) {
+            return true;
+        }
+
+        // The previous cook still owns these planes, so pointer identity cannot be recycled
+        bytes <= self.admission().saturating_sub(self.bytes)
+            || (editor.reuses(id) && editor.previous_cache().is_some_and(|cache| cache.planes.contains_key(&plane)))
+    }
+
     pub(crate) fn retire(cooked: &mut Cooked, editor: &EditorPreview, id: NodeId, cost: f64, reuse: &CookReuse) {
         let Some(result) = cooked.nodes.get_mut(&id) else { return };
         let cache = &mut cooked.preview_cache;
-        let budget = editor.budget.current(editor.source.executor.as_ref());
-        if cache.budget != budget {
-            cache.budget = budget;
-            editor.source.executor.set_preview_storage_limit(budget / 8);
-        }
+        cache.refresh(editor);
         for port in 0..result.outputs.len() {
             let output = &result.outputs[port];
             let NodeOutput::Device(image) = output else { continue };
@@ -105,12 +149,12 @@ impl PreviewCache {
                 continue;
             }
             let bytes = image.plane.bytes();
+            let eligible = cache.eligible(editor, id, plane, bytes);
             if let Some(weight) = editor.candidates.get(&id)
-                && bytes <= cache.budget
-                && bytes > 0
+                && eligible
             {
                 cache.admit(plane, bytes, cost * weight, (id, port));
-            } else if editor.spare_inputs.contains(&id) && bytes > 0 && bytes <= cache.budget.saturating_sub(cache.bytes) {
+            } else if editor.spare_inputs.contains(&id) && eligible && bytes <= cache.budget.saturating_sub(cache.bytes) {
                 // Every regular candidate has a positive score, so discard speculative inputs first
                 cache.admit(plane, bytes, 0.0, (id, port));
             } else if editor.source.compact(id, port, result) {
@@ -142,7 +186,9 @@ impl Cooked {
             for entry in self.preview_cache.planes.values_mut() {
                 entry.compaction_failed = false;
             }
-            source.executor.set_preview_storage_limit(budget / 8);
+            let admission = self.preview_cache.admission().min(budget);
+            self.preview_cache.admission = Some(admission);
+            source.executor.set_preview_storage_limit(admission / 8);
             self.preview_cache.budget = budget;
             self.preview_cache.trim(&mut self.nodes, source, None);
         }

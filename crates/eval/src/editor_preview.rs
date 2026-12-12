@@ -190,6 +190,18 @@ impl Options<'_> {
 }
 
 impl EditorPreview {
+    pub(crate) fn previous_cache(&self) -> Option<&crate::PreviewCache> {
+        if self.reuse.is_empty() {
+            return None;
+        }
+
+        Some(&self.previous.as_ref()?.preview_cache)
+    }
+
+    pub(crate) fn reuses(&self, id: NodeId) -> bool {
+        self.reuse.contains(&id)
+    }
+
     pub fn reused(&self, id: NodeId, sampling: &mut PreviewSampling) -> Option<NodeResult> {
         if !self.reuse.contains(&id) {
             return None;

@@ -338,6 +338,59 @@ fn speculative_inputs_yield_to_shared_and_edited_inputs_under_a_tight_budget() {
 }
 
 #[test]
+fn missing_memory_samples_preserve_reused_planes_without_funding_replacements() {
+    use std::sync::atomic::Ordering;
+
+    let mut graph = Graph::new("Preview");
+    graph.size = [8; 2];
+    let input = graph.add_node("uniform", [0.0; 2]);
+    let filter = graph.add_node("transformation", [0.0; 2]);
+    let other = graph.add_node("transformation", [0.0; 2]);
+    // The pinned branch must not alias the optional filter through cook reuse
+    graph.node_mut(other).unwrap().params.insert("offset".into(), Value::Float2([0.25, 0.0]));
+    let left = graph.add_node("transformation", [0.0; 2]);
+    let right = graph.add_node("transformation", [0.0; 2]);
+    for (from, to) in [(input, filter), (input, other), (filter, left), (filter, right)] {
+        graph.connect(from, "output", to, "input").unwrap();
+    }
+
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let executor = Arc::new(TestExecutor { reserved: Some(3 << 30), ..Default::default() });
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let preview = |package: &Package, previous| {
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(executor.as_ref());
+        options.keep_device_outputs = true;
+        options.enable_editor_preview(package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, [left, right, other].into());
+        cook(package, 0, &options, &cache)
+    };
+
+    let mut result = preview(&package, None);
+    assert!(!result.nodes[&input].outputs[0].is_thumbnail());
+    assert!(!result.nodes[&filter].outputs[0].is_thumbnail());
+    let original = result.preview_cache.bytes();
+    executor.unavailable.store(true, Ordering::Relaxed);
+    for mode in [1, 0] {
+        package.graphs[0].node_mut(filter).unwrap().params.insert("filtering".into(), Value::Enum(mode));
+        result = preview(&package, Some(result));
+        assert!(result.nodes[&input].cached);
+        assert!(!result.nodes[&input].outputs[0].is_thumbnail());
+        assert!(result.nodes[&filter].outputs[0].is_thumbnail());
+        assert!(!result.nodes[&right].outputs[0].is_thumbnail());
+        assert!(result.preview_cache.bytes() < original);
+        assert!(result.preview_cache.bytes() <= result.preview_cache.budget());
+    }
+
+    executor.unavailable.store(false, Ordering::Relaxed);
+    executor.pressure.store(true, Ordering::Relaxed);
+    result = preview(&package, Some(result));
+    assert!(result.preview_cache.is_empty());
+    assert!(result.nodes[&input].outputs[0].is_thumbnail());
+    assert!(!result.nodes[&right].outputs[0].is_thumbnail());
+}
+
+#[test]
 fn memory_pressure_evicts_shared_images_and_keeps_the_selected_output() {
     let mut graph = Graph::new("Preview");
     graph.size = [8; 2];
