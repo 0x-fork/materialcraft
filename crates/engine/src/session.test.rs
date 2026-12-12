@@ -551,7 +551,14 @@ fn seed_edit_releases_superseded_device_planes_but_keeps_both_previews() {
         weak
     });
 
+    let footprint = crate::inspect::preview_device_images(&session);
+    let alias = session.cooked.nodes[&material].clone();
+    session.material_cooked.entry(1).or_default().nodes.insert(material, alias);
+    assert_eq!(crate::inspect::preview_device_images(&session), footprint);
+    session.material_cooked.clear();
     crate::execute(&mut session, "graph.seed", &serde_json::json!({"seed": 18})).unwrap();
+    let remaining = crate::inspect::preview_device_images(&session);
+    assert!(remaining.0 < footprint.0 && remaining.1 < footprint.1);
     assert!(old.upgrade().is_none());
     assert!(image.upgrade().is_some() && channel.upgrade().is_some());
     session.cook();

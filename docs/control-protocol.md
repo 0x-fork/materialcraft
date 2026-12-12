@@ -260,6 +260,10 @@ the read).
 | `library.reload` | `{}`: read the SBS library folder again |
 | `graph.cook` | `{full?, graph?: index}` cooks now and returns per-node timings, execution backend and errors. Another material graph of the package cooks at full size into the cache. |
 
+`session.inspect.previewDeviceImages` counts the distinct GPU image planes in the published
+editor and material graph outputs (`planes`) and their storage size (`bytes`). Shared planes count
+once. This excludes temporary buffers, viewport textures, allocator overhead and other processes.
+
 `graph.cook` reports each node’s `backend` directly. In `session.inspect`, read `node.cooked.backend` when `cooked` is present. It can be null for an inactive or unevaluated graph. The reported routes are `cpu`, `gpu` and `cache`.
 The editor status bar shows that route for the selected node. While an updated result is pending,
 the selection reads “Awaiting result”. The graph progress shows completed GPU operations,

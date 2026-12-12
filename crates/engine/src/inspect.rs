@@ -5,6 +5,22 @@ use serde_json::{Value as J, json};
 
 use crate::Session;
 
+/// Count shared planes only once, without asking for host pixels.
+pub(crate) fn preview_device_images(session: &Session) -> (usize, u64) {
+    let mut planes = std::collections::HashSet::new();
+    let mut bytes = 0u64;
+    for graph in std::iter::once(&session.cooked).chain(session.material_cooked.values()) {
+        for output in graph.nodes.values().flat_map(|node| node.outputs.iter()) {
+            if let materialcraft_eval::NodeOutput::Device(image) = output
+                && planes.insert(std::sync::Arc::as_ptr(&image.plane).cast::<()>())
+            {
+                bytes = bytes.saturating_add(image.plane.bytes());
+            }
+        }
+    }
+    (planes.len(), bytes)
+}
+
 pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
     let mut means = session.inspection_means.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let previous = std::mem::take(&mut *means);
@@ -87,7 +103,9 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
         result
     });
 
+    let (planes, bytes) = preview_device_images(session);
     json!({
+        "previewDeviceImages": {"planes": planes, "bytes": bytes},
         "documents": session.inspect_documents(),
         "package": session.has_package().then(|| json!({"name": session.pkg.name, "path": session.path, "modified": session.modified, "folders": session.pkg.folder_paths(), "folderDescriptions": session.pkg.folder_descriptions, "warnings": session.load_warnings, "resources": session.pkg.resources.iter().map(|entry| json!({"name": entry.name, "folder": entry.folder, "file": entry.file, "missing": entry.bytes.is_empty(), "bytes": entry.bytes.len()})).collect::<Vec<_>>()})),
         "graphs": session.pkg.graphs.iter().enumerate().map(|(index, graph)| json!({"index": index, "name": graph.name, "path": graph.sbs_path(), "nodes": graph.nodes.len(), "kind": graph.kind()})).collect::<Vec<_>>(),
