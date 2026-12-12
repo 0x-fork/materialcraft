@@ -184,7 +184,7 @@ impl MaterialPass {
                 if !(0..crate::ops::BLEND_MODES.len() as i32).contains(&mode) || !matches!(context.i("color_blending"), 0..=3) || !opacity.is_finite() {
                     return None;
                 }
-                if mode <= 8 && opacity <= 0.0 {
+                if opacity == 0.0 || mode <= 8 && opacity < 0.0 {
                     copy = Some(1);
                 } else if source(2).is_none() && opacity >= 1.0 && (mode == 7 || mode == 0 && source(0).is_some_and(|image| image.kind() == Kind::Gray)) {
                     copy = Some(0);
@@ -194,8 +194,8 @@ impl MaterialPass {
                 if mode == 7
                     && source(2).is_none()
                     && let Some(slot) = copy
-                    && stored(slot)
-                    && [0, 1].into_iter().all(|i| source(i).is_none_or(|input| input.kind() == Kind::Gray))
+                    && source(slot).is_some()
+                    && [0, 1].into_iter().all(|i| source(i).is_none_or(|input| input.kind() == Kind::Gray && stored(i)))
                 {
                     let (plane, execution, _) = resize(slot, size, context.format, false)?;
                     return Some((Kind::Gray, plane, execution));

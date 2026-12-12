@@ -1018,6 +1018,55 @@ fn material_filters_keep_normalized_intermediates_on_the_device() {
 
 #[test]
 #[ignore = "requires an admitted compute adapter"]
+fn blend_endpoints_preserve_resize_precision_and_undefined_inputs() {
+    use materialcraft_core::Value;
+    let executor = NativeFilters::new(true, None);
+    let definition = find("blend").unwrap();
+    let variables = BTreeMap::new();
+    let source = Image::filled(8, 1, Kind::Gray, [1.0; 4]).with_integer_sampling(true);
+    let ramp = Image::gray(2, 1, |x, _| (514 * x) as f32 / 65535.0).with_integer_sampling(true);
+    let unknown = Image::gray(8, 1, |_, _| f32::NAN);
+    for (mode, opacity, other, depth) in [(9, 0.0, ramp, OutputFormat::U16), (7, 1.0, unknown, OutputFormat::F32)] {
+        let params = resolve_params(definition, &BTreeMap::from([("mode".into(), Value::Enum(mode)), ("opacity".into(), Value::Float(opacity))]));
+        let images = [Some(source.clone()), Some(other)];
+        let context = CookContext {
+            w: 8,
+            h: 1,
+            seed: 1,
+            format: OutputFormat::U8,
+            tile: true,
+            inputs: &images,
+            input_formats: &[OutputFormat::U16, depth],
+            params: &params,
+            resource: &|_| None,
+            vars: &variables,
+        };
+        let inputs = images.iter().map(|image| image.as_ref().map(MaterialInput::Host)).collect::<Vec<_>>();
+        let result = MaterialPass::execute("blend", &context, &inputs, &executor, None);
+        if depth == OutputFormat::F32 {
+            assert!(result.is_none(), "a non-finite inactive branch cannot be skipped");
+        } else {
+            let expected = output_precision::apply((definition.cook)(&context).unwrap().remove(0), context.format);
+            assert_eq!(result.unwrap().1.download().unwrap().data(), expected.data());
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn gradient_resize_rounds_once_before_choosing_the_table_tap() {
+    let executor = NativeFilters::new(true, None);
+    let input = Image::gray(2, 2, |x, y| [56295.0, 64222.0, 43500.0, 14946.0][(2 * y + x) as usize] / 65535.0).with_integer_sampling(true);
+    let level = input.resize(4, 4, false).get(1, 1, false)[0];
+    let table = Image::generate(256, 1, Kind::Color, |x, _| if x < 206 { [0.0; 4] } else { [1.0; 4] }).with_integer_sampling(true);
+    let expected = table.sample_stored((level * 255.0 + 0.5) / 256.0, 0.5, false);
+    let inputs = [Some(MaterialInput::Host(&input))];
+    let (plane, _) = executor.material_pass(&MaterialPass::Gradient { table, tile: false }, &inputs, [4; 2], Kind::Color, OutputFormat::U16, None).unwrap();
+    assert_eq!(plane.download().unwrap().get(1, 1, false), expected);
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
 fn gradient_clamps_each_tap_before_interpolation() {
     let executor = NativeFilters::new(true, None);
     let level = 32767.0 / 65535.0;

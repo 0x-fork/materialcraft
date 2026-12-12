@@ -52,8 +52,23 @@ fn sample_image(point: vec2f, size: vec2u, tile: bool, right: bool) -> vec4f {
     let bottom = vec2u(u32(lo.x), u32(hi.x)) + u32(hi.y) * size.x;
     let t = fract(texel);
     let s = vec2f(1.0) - t;
-    return material_read(top.x, right) * (s.x * s.y) + material_read(top.y, right) * (t.x * s.y)
-         + material_read(bottom.x, right) * (s.x * t.y) + material_read(bottom.y, right) * (t.x * t.y);
+    // Image::sample accumulates in f64. Carry product and addition residuals
+    // until the final rounding so steep gradients choose the same table tap.
+    let indices = vec4u(top, bottom);
+    let weights = vec4f(s.x * s.y, t.x * s.y, s.x * t.y, t.x * t.y);
+    var high = vec4f(0.0);
+    var low = vec4f(0.0);
+    for (var k = 0u; k < 4u; k++) {
+        let p = material_read(indices[k], right);
+        let w = vec4f(weights[k]);
+        // The nonnegative bounds also keep the driver from cancelling the residuals.
+        let product = max(p * w, vec4f(0.0));
+        let sum = max(high + product, vec4f(0.0));
+        let part = max(sum - high, vec4f(0.0));
+        low += ((high - (sum - part)) + (product - part)) + fma(p, w, -product);
+        high = sum;
+    }
+    return high + low;
 }
 
 fn dynamic_gradient(i: u32) -> vec4f {
