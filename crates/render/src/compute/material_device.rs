@@ -79,11 +79,8 @@ pub fn resident_test_plane(device: &wgpu::Device, queue: &wgpu::Queue, health: D
 
 #[cfg(any(test, feature = "test-support"))]
 fn test_plane_bytes(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHealth, size: [u32; 2], kind: Kind, bytes: &[u8]) -> Arc<dyn MaterialPlane> {
-    let stored = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("Test plane"),
-        contents: bytes,
-        usage: Usage::STORAGE | Usage::COPY_SRC,
-    });
+    let stored =
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("Test plane"), contents: bytes, usage: Usage::STORAGE | Usage::COPY_SRC });
     Arc::new(BufferPlane {
         buffer: stored,
         normalized: buffer(device, "Test normalized", 4, Usage::STORAGE),
