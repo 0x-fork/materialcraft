@@ -172,7 +172,10 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     }
     app.view3d.size = Some(size);
 
-    let relief_shown = update_relief(app, ctx);
+    let Ok(relief_shown) = update_relief(app, ctx) else {
+        report_map_error(app);
+        return;
+    };
     let (key, content) = content_key(app, size, frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point()), relief_shown);
     collect(app, ctx, key);
     #[cfg(not(target_arch = "wasm32"))]
@@ -291,11 +294,11 @@ fn relief_key_for_maps(app: &MaterialCraftApp, scene_key: &str, has_height: bool
     Some(hasher.finish())
 }
 
-/// Collect a finished relief build or start a missing one; returns the key of the displaced scene shown (`None` = plain mesh).
-fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Option<u64> {
+/// Collect or start relief. A failed height read leaves the existing frame visible.
+fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Option<u64>, ()> {
     if app.view3d.relief_job.is_none() && materialcraft_render::relief_of(&app.session.view3d).is_none_or(|relief| relief.depth <= 0.0) {
         app.view3d.displaced = None;
-        return None;
+        return Ok(None);
     }
     let (scene_key, base) = base_scene(app);
     let outputs = app.session.material_outputs();
@@ -317,20 +320,22 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Option<u64>
         }
     }
 
-    let wanted = wanted?;
+    let (Some(wanted), Some(height)) = (wanted, height) else { return Ok(None) };
+    if !request_host(height, ctx) {
+        return Ok(None);
+    }
+    let height = height.ready_image().ok_or(())?;
 
     if app.view3d.displaced.as_ref().is_some_and(|(key, _)| *key == wanted) {
-        return Some(wanted);
+        return Ok(Some(wanted));
     }
 
     if app.view3d.relief_job.is_none() {
-        let height = height?;
-        request_host(height, ctx);
-        let height = height.ready_image()?.clone();
+        let height = height.clone();
         let view = app.session.rendered_view3d();
         start_relief(app, ctx, wanted, base, height, has_normal, view);
     }
-    None
+    Ok(None)
 }
 
 /// Build the displaced scene on a worker thread.
@@ -450,6 +455,13 @@ fn request_host(output: &NodeOutput, ctx: &egui::Context) -> bool {
     true
 }
 
+fn report_map_error(app: &mut MaterialCraftApp) {
+    if !app.view3d.map_error {
+        app.view3d.map_error = true;
+        app.toast(crate::i18n::tr("The 3D view could not read a material image from the GPU"), true);
+    }
+}
+
 /// The CPU renderer requests host copies without waiting for any GPU queue on the UI thread.
 fn inputs(app: &mut MaterialCraftApp, ctx: &egui::Context, supersample: u32, resting: bool) -> Option<(FrameScene, Arc<Lighting>, Maps, Settings)> {
     let (scene, light, settings) = scene_inputs(app, supersample, resting)?;
@@ -465,10 +477,7 @@ fn inputs(app: &mut MaterialCraftApp, ctx: &egui::Context, supersample: u32, res
         return None;
     }
     let Some(images) = outputs.into_iter().map(|(usage, output)| Some((usage, output.ready_image()?))).collect::<Option<Vec<_>>>() else {
-        if !app.view3d.map_error {
-            app.view3d.map_error = true;
-            app.toast(crate::i18n::tr("The 3D view could not read a material image from the GPU"), true);
-        }
+        report_map_error(app);
         return None;
     };
     app.view3d.map_error = false;
@@ -502,7 +511,11 @@ fn start_gpu(
         outputs.iter().find(|(usage, _)| *usage == channel).map(|(_, output)| (*output).clone())
     });
     let job = super::gpu::ViewportJob { key, content, full, area, pixels: [pixels.0, pixels.1], scene, light, settings, maps };
-    app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.start(ctx, job))
+    let started = app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.start(ctx, job));
+    if started {
+        app.view3d.map_error = false;
+    }
+    started
 }
 
 /// The pixels of a frame drawn while the camera moves: `scale` of the view's pixels on screen, in
@@ -630,6 +643,13 @@ mod tests {
             let image = Arc::new(MaterialImage::new([16; 2], Kind::Color, OutputFormat::F32, Arc::new(Lost), || None));
             assert!(image.host().is_none());
             Arc::make_mut(&mut app.session.cooked.nodes.get_mut(&node).unwrap().outputs)[port] = NodeOutput::Device(image);
+            if height {
+                assert_eq!(update_relief(&mut app, &ctx), Err(()));
+                app.view3d.key = Some((0, true));
+                render(&mut app, &ctx, Rect::from_min_size(pos2(0.0, 0.0), vec2(64.0, 64.0)), true);
+                assert!(app.view3d.map_error, "the frame dispatcher must report the failed relief input");
+                assert_eq!(app.view3d.key, Some((0, true)), "the earlier frame must stay visible");
+            }
             assert!(inputs(&mut app, &ctx, 1, true).is_none());
             assert!(app.view3d.map_error);
             if !height {
@@ -732,7 +752,7 @@ mod tests {
         let ctx = egui::Context::default();
         for index in 1..=20 {
             app.session.view3d.height_scale = index as f32 * 0.001;
-            assert_eq!(update_relief(&mut app, &ctx), None);
+            assert_eq!(update_relief(&mut app, &ctx), Ok(None));
             assert_eq!(app.view3d.relief_job.as_ref().unwrap().key, old_key, "a second subdivision worker started");
             assert!(app.view3d.busy(), "geometry work must count as a busy view");
         }
@@ -740,7 +760,7 @@ mod tests {
         assert_ne!(old_key, wanted);
         app.view3d.displaced = Some((wanted, base.clone()));
         tx.send(Some(Arc::new(Scene::builtin("sphere")))).unwrap();
-        assert_eq!(update_relief(&mut app, &ctx), Some(wanted));
+        assert_eq!(update_relief(&mut app, &ctx), Ok(Some(wanted)));
         assert!(app.view3d.relief_job.is_none());
         assert!(!app.view3d.busy());
         assert!(Arc::ptr_eq(&app.view3d.displaced.as_ref().unwrap().1, &base), "outdated geometry replaced the current scene");
@@ -768,7 +788,7 @@ mod tests {
         app.session.view3d.height_scale += 0.001;
         app.session.view3d.yaw += 90.0;
         app.session.view3d.scene = "rounded_cube".into();
-        update_relief(&mut app, &context);
+        assert_eq!(update_relief(&mut app, &context), Ok(None));
 
         assert!(Arc::ptr_eq(&shown_scene(&mut app), &displayed_scene), "export and picking must use the mesh still visible on screen");
         assert_eq!(shown_view(&app).yaw, displayed_camera, "picking and overlays must use the displayed camera");
@@ -844,7 +864,7 @@ mod tests {
             senders.push(sender);
             app.view3d.relief_job = Some(ReliefJob { key: old_key, rx: receiver });
             app.session.view3d.height_scale += 0.001;
-            assert_eq!(update_relief(&mut app, &egui::Context::default()), None);
+            assert_eq!(update_relief(&mut app, &egui::Context::default()), Ok(None));
             assert!(old_scene_weak.upgrade().is_none(), "old relief retained at least {old_vertex_bytes} vertex bytes while the next builds");
             let current_scene = &app.view3d.scene.as_ref().unwrap().1;
             let current_vertex_bytes = current_scene.mesh.positions.capacity() * current_scene.mesh.positions.first().map_or(0, std::mem::size_of_val);

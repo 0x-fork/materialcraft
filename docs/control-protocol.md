@@ -265,7 +265,9 @@ nested instances. `gpuOperations` counts submitted operations by definition. `ho
 counts fresh host image results where the node had no GPU execution, including host bridges.
 Cache hits, disabled nodes, instance wrappers and device aliases add no host operation. The
 counters can be empty when instrumentation is inactive. `dispatches`, `inputUploadBytes` and
-`readbackBytes` cover cook work, excluding subsequent display and inspection transfers.
+`readbackBytes` are recorded for the published cook. If the editor reads a resident Value
+Processor result between cooks, its transfer is counted once by the first later cook to consume
+that value.
 
 `session.inspect.previewDeviceImages` counts the distinct GPU image planes in the published
 editor and material graph outputs (`planes`) and their storage size (`bytes`). Shared planes count

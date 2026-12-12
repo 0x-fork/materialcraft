@@ -58,6 +58,9 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
             let (kind, plane, stats) = MaterialPass::execute("text", &context, &sources, &executor, None).unwrap();
             assert_eq!(kind, reference.kind());
             assert_eq!(stats.readback_bytes, 0);
+            if !text.is_empty() {
+                assert!(stats.input_upload_bytes > 0, "Text must report its uploaded strokes");
+            }
             assert!(resident.as_ref().is_none_or(|image| image.ready_host().is_none()));
             let actual = plane.download().unwrap();
             let scale = if format == OutputFormat::U8 { 255.0 } else { 65535.0 };

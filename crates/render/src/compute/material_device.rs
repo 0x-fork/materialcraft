@@ -721,6 +721,7 @@ impl BlurDevice {
                     return None;
                 }
                 let strokes = super::initialized_buffer(device, "Text strokes", Usage::STORAGE, contents)?;
+                uploaded += strokes.size();
                 let parameters = background.unwrap_or_default().map(f32::to_bits);
                 ([20, u32::from(*tile), 0, u32::from(background.is_some())], parameters, (0, strokes), (0, empty.clone()))
             }
