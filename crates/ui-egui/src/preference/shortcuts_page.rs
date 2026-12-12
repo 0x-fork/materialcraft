@@ -8,7 +8,7 @@ use craft_menu::shortcuts::ChordRecorder;
 use craft_ui::buttons::IconButton;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, CollectionEvent, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
-use craft_ui::display::{Elide, Icon, Picture, Shade, Text};
+use craft_ui::display::{Divider, Elide, Icon, Picture, Shade, Text};
 use craft_ui::layout_components::{Grid, Row};
 use craft_ui::list::ThumbAspect;
 use craft_ui::patterns::preferences::{PageSpec, RowKind, RowSpec};
@@ -123,6 +123,7 @@ fn header(ui: &mut Ui, tab: ShortcutTab) {
             let _ = Text::new(tr(name)).role(TypeRole::BodyStrong).show(ui);
         }
     });
+    let _ = Divider::horizontal().show(ui);
 }
 
 fn category(def: &craft_keymap::CommandDef) -> &'static str {
