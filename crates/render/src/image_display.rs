@@ -263,6 +263,7 @@ mod tests {
 
     #[test]
     fn a_nan_gray_value_shows_black_as_on_the_host() {
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Ok(instance) = craft_gpu_device::native_instance() else { return };
         let Ok(opened) = craft_gpu_device::open(&instance, None, &craft_gpu_device::Preference::Auto, &craft_gpu_device::Request::default()) else {
             return;

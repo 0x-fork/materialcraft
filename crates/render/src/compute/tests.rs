@@ -254,6 +254,7 @@ fn resident_warps_and_switches_match_each_stored_cpu_channel_with_one_readback()
 
 #[test]
 fn an_isolated_warp_stays_on_cpu_and_the_next_demand_finishes_device_selection() {
+    let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut state = FilterDeviceState::default();
     assert!(state.acquire(false, true, None).is_none());
     assert!(matches!(state, FilterDeviceState::WarpSeen));

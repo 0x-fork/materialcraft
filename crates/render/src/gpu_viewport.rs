@@ -220,6 +220,7 @@ mod tests {
 
     #[test]
     fn viewport_shades_the_maps_and_keeps_a_displayed_frame_unchanged() {
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Ok(instance) = craft_gpu_device::native_instance() else { return };
         let Ok(device) = craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()) else { return };
         if !device.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {

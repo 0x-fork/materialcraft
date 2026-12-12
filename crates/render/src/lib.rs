@@ -30,6 +30,11 @@ pub mod gpu_viewport;
 mod gpu_wait;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod image_display;
+
+// A headless EGL context can conflict with another render test on a parallel test thread.
+// Only tests that open a native adapter take this lock; CPU tests still run in parallel.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+static NATIVE_ADAPTER_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(not(target_arch = "wasm32"))]
 pub use compute::presentation_executor;
 #[cfg(not(target_arch = "wasm32"))]
