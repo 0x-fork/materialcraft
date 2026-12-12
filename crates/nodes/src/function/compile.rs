@@ -1,4 +1,4 @@
-use super::{Program, catalog, instruction::Instruction};
+use super::{Program, ProgramCache, ProgramCode, ProgramKey, catalog, instruction::Instruction};
 use materialcraft_core::{FunctionGraph, ValueType};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,8 +17,31 @@ pub(super) fn compile_program(
     literal_inputs: &[String],
     pixel: Option<&super::EvaluationContext<'_>>,
 ) -> Result<Program, String> {
+    use std::sync::{Arc, LazyLock, Mutex};
+    const FUNCTION_CACHE_BYTES: usize = 16 * 1024 * 1024;
+    static CACHE: LazyLock<Mutex<ProgramCache<ProgramCode>>> = LazyLock::new(|| Mutex::new(ProgramCache::new(FUNCTION_CACHE_BYTES)));
+
+    let key = ProgramKey::function(graph, literal_inputs, pixel);
+    if let Some(key) = &key
+        && let Some(code) = CACHE.lock().ok().and_then(|cache| cache.get(key))
+    {
+        return Ok(Program { code, seed });
+    }
+
+    let code = Arc::new(build(graph, literal_inputs, pixel)?);
+    if let Some(key) = key {
+        let bytes = code.cache_bytes();
+        if let Ok(mut cache) = CACHE.lock() {
+            cache.insert(key, code.clone(), bytes);
+        }
+    }
+
+    Ok(Program { code, seed })
+}
+
+fn build(graph: &FunctionGraph, literal_inputs: &[String], pixel: Option<&super::EvaluationContext<'_>>) -> Result<ProgramCode, String> {
     let mut remaining = super::MAX_REPEATED_INSTRUCTIONS;
-    let mut program = compile_nested(graph, seed, &mut BTreeSet::new(), &mut remaining)?;
+    let mut program = compile_nested(graph, &mut BTreeSet::new(), &mut remaining)?;
     mark_literals(&mut program, literal_inputs.iter().map(|name| (name.as_str(), Constant::Literal)).collect());
     super::reciprocal::identify_products(&mut program, BTreeMap::new());
     plan_pixel_operations(&mut program, pixel, true);
@@ -26,7 +49,7 @@ pub(super) fn compile_program(
     Ok(program)
 }
 
-fn compile_nested(graph: &FunctionGraph, seed: u32, seen: &mut BTreeSet<*const FunctionGraph>, remaining: &mut usize) -> Result<Program, String> {
+fn compile_nested(graph: &FunctionGraph, seen: &mut BTreeSet<*const FunctionGraph>, remaining: &mut usize) -> Result<ProgramCode, String> {
     let repeated = !seen.insert(std::ptr::from_ref(graph));
     let output = super::output_node(graph).ok_or("function has no result node")?.id;
     let mut nodes = BTreeMap::new();
@@ -147,7 +170,7 @@ fn compile_nested(graph: &FunctionGraph, seed: u32, seen: &mut BTreeSet<*const F
 
         let call = if let Some(instance) = &node.instance {
             let source = node.source.as_ref().ok_or_else(|| format!("unresolved Function Graph `{}`", instance.graph))?.as_ref().map_err(Clone::clone)?;
-            let program = super::with_call_stack(|| compile_nested(source, seed, seen, remaining))?;
+            let program = super::with_call_stack(|| compile_nested(source, seen, remaining))?;
             for (port, index) in instance
                 .inputs
                 .iter()
@@ -232,11 +255,10 @@ fn compile_nested(graph: &FunctionGraph, seed: u32, seen: &mut BTreeSet<*const F
     let output = indices.get(&output).copied().ok_or("missing result instruction")?;
 
     let sequence_prefixes = super::sequence_prefix::identify(&instructions, output);
-    Ok(Program {
+    Ok(ProgramCode {
         straight_line_steps: 0,
         instructions,
         output,
-        seed,
         sequence_prefixes,
         processor_branches: BTreeMap::new(),
         pattern_branches: BTreeMap::new(),
@@ -246,7 +268,7 @@ fn compile_nested(graph: &FunctionGraph, seed: u32, seen: &mut BTreeSet<*const F
 }
 
 /// A write can replace an argument before its next read.
-pub(super) fn remove_written_arguments<T>(program: &Program, arguments: &mut BTreeMap<&str, T>) {
+pub(super) fn remove_written_arguments<T>(program: &ProgramCode, arguments: &mut BTreeMap<&str, T>) {
     for op in &program.instructions {
         if arguments.is_empty() {
             break;
@@ -273,7 +295,7 @@ enum Constant {
     Literal,
 }
 
-fn mark_literals(program: &mut Program, mut arguments: BTreeMap<&str, Constant>) -> Constant {
+fn mark_literals(program: &mut ProgramCode, mut arguments: BTreeMap<&str, Constant>) -> Constant {
     remove_written_arguments(program, &mut arguments);
     let mut literals = Vec::with_capacity(program.instructions.len());
     for op in &mut program.instructions {
@@ -304,7 +326,7 @@ fn mark_literals(program: &mut Program, mut arguments: BTreeMap<&str, Constant>)
     literals.get(program.output).copied().unwrap_or(Constant::Varying)
 }
 
-fn plan_pixel_operations(program: &mut Program, pixel: Option<&super::EvaluationContext<'_>>, root: bool) -> super::returned_product::Lanes {
+fn plan_pixel_operations(program: &mut ProgramCode, pixel: Option<&super::EvaluationContext<'_>>, root: bool) -> super::returned_product::Lanes {
     let mut returned = BTreeMap::new();
     for index in 0..program.instructions.len() {
         let (previous, current) = program.instructions.split_at_mut(index);

@@ -65,7 +65,7 @@ impl BlurDevice {
             return None;
         }
 
-        let pipeline = self.traversal.pipeline(device, &job.source, 4, "traverse", || job.source.clone())?;
+        let pipeline = self.traversal.pipeline(device, &job.source, 4, "traverse", || job.source.to_string())?;
         let mut stats = BlurExecution {
             adapter: self.name.clone(),
             dispatches: 0,

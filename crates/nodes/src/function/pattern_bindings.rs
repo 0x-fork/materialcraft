@@ -1,4 +1,4 @@
-use super::{PatternShader, Program, lanes, shader_type};
+use super::{PatternShader, ProgramCode, lanes, shader_type};
 use materialcraft_core::{Value, ValueType};
 use std::{collections::BTreeMap, fmt::Write};
 
@@ -28,7 +28,7 @@ impl PatternBindings {
         child
     }
 
-    pub fn declare(&mut self, program: &Program, prefix: &str, output: &mut String) -> Option<()> {
+    pub fn declare(&mut self, program: &ProgramCode, prefix: &str, output: &mut String) -> Option<()> {
         // Match declaration order in pattern::variables, including exported writes
         let mut work = vec![program.instructions.iter()];
         while let Some(instructions) = work.last_mut() {
@@ -162,7 +162,7 @@ impl PatternShader {
     }
 
     /// A property that references only missing user values becomes dynamic inside their declaring scope.
-    pub fn runtime_selector(&self, program: &Program, published: &BTreeMap<String, Value>) -> Option<String> {
+    pub fn runtime_selector(&self, program: &ProgramCode, published: &BTreeMap<String, Value>) -> Option<String> {
         if !program.uses_fixed_image_slot(published) {
             return Some("true".into());
         }

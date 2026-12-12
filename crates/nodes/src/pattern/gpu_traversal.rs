@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::BTreeMap,
+    fmt::Write,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 use materialcraft_core::{OutputFormat, PatternGraph, PatternNodeKind, Value};
 
@@ -6,12 +10,13 @@ use super::{
     catalog,
     evaluation::{self, PropertyPrograms},
     pattern_stamp::PatternStamp,
+    traversal_program::TraversalProgram,
     variables::PatternVariables,
 };
 use crate::{
     CookContext, MAX_IMAGE_INPUTS,
     atomic::{MaterialImage, MaterialInput},
-    function::{EvaluationContext, EvaluationState, FunctionScope, PatternShader},
+    function::{EvaluationContext, EvaluationState, FunctionScope, PatternShader, ProgramCache},
     random::FunctionRandom,
 };
 
@@ -19,7 +24,7 @@ pub const TRAVERSAL_WORDS: usize = 16;
 const VISITS_PER_DISPATCH: u32 = 8192;
 
 pub struct GpuTraversal<'a> {
-    pub source: String,
+    pub source: Arc<str>,
     pub constants: Vec<[u32; 4]>,
     pub sampled_images: Vec<(usize, MaterialInput<'a>, OutputFormat)>,
     pub max_records: u32,
@@ -38,6 +43,58 @@ pub(super) fn plan<'a>(
     visit_limit: usize,
     inputs: &[Option<&'a MaterialImage>],
 ) -> Option<GpuTraversal<'a>> {
+    const TRAVERSAL_CACHE_BYTES: usize = 8 * 1024 * 1024;
+    static CACHE: LazyLock<Mutex<ProgramCache<TraversalProgram>>> = LazyLock::new(|| Mutex::new(ProgramCache::new(TRAVERSAL_CACHE_BYTES)));
+
+    let images: Vec<_> = (0..MAX_IMAGE_INPUTS)
+        .map(|slot| context.input(slot + 1).map(MaterialInput::Host).or_else(|| inputs.get(slot + 1).copied().flatten().map(MaterialInput::Device)))
+        .collect();
+    let slots: Vec<_> = images.iter().enumerate().filter_map(|(slot, image)| image.is_some().then_some(slot)).collect();
+    let key = TraversalProgram::key(context, graph, &slots, opacity_depth, separate_children, bound_draw);
+    let cached = key.as_ref().and_then(|key| CACHE.lock().ok()?.get(key));
+    let program = if let Some(program) = cached {
+        program
+    } else {
+        let program = Arc::new(build(context, graph, functions, fixed_switches, opacity_depth, separate_children, bound_draw, &slots)?);
+        if let Some(key) = key
+            && let Ok(mut cache) = CACHE.lock()
+        {
+            cache.insert(key, program.clone(), program.cache_bytes());
+        }
+        program
+    };
+
+    let mut constants = program.constants.clone();
+    constants.first_mut()?[0] = context.seed;
+    let sampled_images = program
+        .sampled_slots
+        .iter()
+        .filter_map(|&slot| {
+            let image = images.get(slot).copied().flatten()?;
+            let format = context.input_formats.get(slot + 1).copied().unwrap_or(OutputFormat::F32);
+            Some((slot, image, format))
+        })
+        .collect();
+    Some(GpuTraversal {
+        source: program.source.clone(),
+        constants,
+        sampled_images,
+        max_records: program.max_records,
+        state_bytes: program.state_bytes,
+        visit_limit,
+    })
+}
+
+fn build(
+    context: &CookContext<'_>,
+    graph: &PatternGraph,
+    functions: &PropertyPrograms<'_>,
+    fixed_switches: &std::collections::BTreeSet<u32>,
+    opacity_depth: u32,
+    separate_children: bool,
+    bound_draw: bool,
+    slots: &[usize],
+) -> Option<TraversalProgram> {
     let variables = PatternVariables::new(context.vars.graph_values());
     let mut seed_variables = variables.drawing.clone();
     for (name, value) in variables.seed_integers(context.vars.assigned_integers()) {
@@ -45,15 +102,11 @@ pub(super) fn plan<'a>(
     }
     let reachable = visit_bounds(graph);
     let records = reachable[&graph.root?].clamp(1, VISITS_PER_DISPATCH) + 1;
-    let images: Vec<_> = (0..MAX_IMAGE_INPUTS)
-        .map(|slot| context.input(slot + 1).map(MaterialInput::Host).or_else(|| inputs.get(slot + 1).copied().flatten().map(MaterialInput::Device)))
-        .collect();
-    let slots: Vec<_> = images.iter().enumerate().filter_map(|(slot, image)| image.is_some().then_some(slot)).collect();
     let mut shader = PatternShader::default();
     let ids = graph.nodes.iter().enumerate().map(|(index, node)| (node.id, index as u32 + 1)).collect::<BTreeMap<_, _>>();
     let root = *ids.get(&graph.root?)?;
     // Seed is a datum so seed edits can reuse the same compiled pipeline.
-    shader.constants.push([context.seed, 0, 0, 0]);
+    shader.constants.push([0; 4]);
     let mut coefficients = [[0_u32; 4]; 16];
     for (depth, entry) in coefficients.iter_mut().enumerate() {
         let b = crate::random::quadrant_child(&mut 0, depth as u32);
@@ -286,18 +339,13 @@ pub(super) fn plan<'a>(
         include_str!("../function/value_sampler.wgsl"),
         shader.source
     );
-    let sampled_images = images
-        .into_iter()
-        .enumerate()
-        .filter_map(|(slot, image)| {
-            if !shader.sampled_slots.contains(&slot) {
-                return None;
-            }
-            let format = context.input_formats.get(slot + 1).copied().unwrap_or(OutputFormat::F32);
-            Some((slot, image?, format))
-        })
-        .collect();
-    Some(GpuTraversal { source, constants: shader.constants, sampled_images, max_records: records, state_bytes, visit_limit })
+    Some(TraversalProgram {
+        source: source.into(),
+        constants: shader.constants,
+        sampled_slots: shader.sampled_slots.into_iter().collect(),
+        max_records: records,
+        state_bytes,
+    })
 }
 
 fn visit_bounds(graph: &PatternGraph) -> BTreeMap<u32, u32> {
@@ -350,3 +398,7 @@ pub(super) fn decode([x, y, w, h, rotation, r, g, b, a, depth, shape, variation,
         literal_geometry: literal & 1 != 0,
     }
 }
+
+#[cfg(test)]
+#[path = "gpu_traversal.test.rs"]
+mod tests;

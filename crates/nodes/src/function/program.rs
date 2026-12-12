@@ -1,33 +1,22 @@
 use super::{
-    EvaluationContext, EvaluationState, evaluation_step::EvaluationStep, function_call::CallBindings, instruction::Instruction, operation, value_type,
+    EvaluationContext, EvaluationState, ProgramCode, evaluation_step::EvaluationStep, function_call::CallBindings, instruction::Instruction, operation,
+    value_type,
 };
 use crate::random::FunctionRandom;
 use materialcraft_core::Value;
+use std::sync::Arc;
 
-/// Validated graph with input ids resolved to instruction indices
+/// A cook's random seed and a shared, immutable instruction stream.
 pub struct Program {
-    pub(super) straight_line_steps: usize,
-    pub(crate) instructions: Vec<Instruction>,
-    pub(crate) output: usize,
-    pub(crate) seed: u32,
-    pub(super) processor_branches: std::collections::BTreeMap<usize, super::branch_inputs::BranchInputs>,
-    pub(super) pattern_branches: std::collections::BTreeMap<usize, super::branch_inputs::BranchInputs>,
-    pub(super) pattern_components: std::collections::BTreeMap<usize, super::vector::PatternComponent>,
-    pub(super) sequence_prefixes: Vec<super::sequence_prefix::Visit>,
-    pub(super) loop_sums: std::collections::BTreeMap<usize, super::loop_sum::LoopSum>,
+    pub(super) code: Arc<ProgramCode>,
+    pub(super) seed: u32,
 }
 
-impl Drop for Program {
-    fn drop(&mut self) {
-        let mut children = Vec::new();
-        for op in &mut self.instructions {
-            if let Some(call) = op.call.take() {
-                children.push(call.program);
-            }
-        }
-        while let Some(mut program) = children.pop() {
-            children.extend(program.instructions.iter_mut().filter_map(|op| Some(op.call.take()?.program)));
-        }
+impl std::ops::Deref for Program {
+    type Target = ProgramCode;
+
+    fn deref(&self) -> &Self::Target {
+        &self.code
     }
 }
 
@@ -36,7 +25,7 @@ pub type ValueImageSampler<'a> = dyn Fn(usize, [f32; 2], bool, bool) -> Result<O
 
 pub(super) const MAX_EVALUATION_STEPS: usize = 100_000;
 
-impl Program {
+impl ProgramCode {
     pub fn output_type(&self) -> u32 {
         self.instructions.get(self.output).map_or(0, |instruction| instruction.type_code)
     }
@@ -130,7 +119,9 @@ impl Program {
     fn input(&self, index: usize, slot: usize) -> Result<usize, String> {
         self.instruction(index)?.inputs.get(slot).copied().ok_or_else(|| "missing function input".into())
     }
+}
 
+impl Program {
     pub fn evaluate(&self, context: &EvaluationContext<'_>, state: &mut EvaluationState) -> Result<Value, String> {
         self.evaluate_with_image_sampler(context, state, None)
     }
@@ -264,7 +255,9 @@ impl Program {
         let mut remaining = MAX_EVALUATION_STEPS.max(self.straight_line_steps);
         self.run(context, state, &mut remaining, None, None)
     }
+}
 
+impl ProgramCode {
     fn run(
         &self,
         context: &EvaluationContext<'_>,

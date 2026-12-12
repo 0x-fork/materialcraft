@@ -19,6 +19,7 @@ mod shape;
 mod stamp_cache;
 mod terminal_quadrants;
 mod tile_runs;
+mod traversal_program;
 mod underfilled_quadrants;
 mod variables;
 

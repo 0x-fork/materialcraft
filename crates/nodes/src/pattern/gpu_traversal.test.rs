@@ -1,0 +1,53 @@
+use super::*;
+use craft_texture::{Image, Kind};
+use materialcraft_core::FunctionGraph;
+
+#[test]
+fn repeated_traversal_rebinds_seed_image_and_format_and_refreshes_folded_values() {
+    let mut opacity = FunctionGraph::default();
+    let uv = opacity.add_constant(Value::Float2([0.25, 0.75]));
+    opacity.output = Some(opacity.add("samplelum", &[uv], Some(Value::Int2([0, 0]))));
+    let mut graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    let node = &mut graph.nodes[0];
+    node.parameters.insert("patterntype".into(), Value::Int(3));
+    node.parameters.insert("opacity".into(), Value::Function(Box::new(opacity.clone())));
+    let functions = PropertyPrograms::from([((node.id, "opacity"), (crate::function::compile(&opacity, 18).unwrap(), BTreeMap::new()))]);
+    let first_input = [None, Some(Image::filled(4, 8, Kind::Gray, [0.5; 4]))];
+    let second_input = [None, Some(Image::filled(8, 4, Kind::Gray, [0.25; 4]))];
+    let first = CookContext {
+        w: 16,
+        h: 16,
+        seed: 18,
+        format: OutputFormat::F32,
+        input_formats: &[OutputFormat::U8; 2],
+        tile: true,
+        inputs: &first_input,
+        params: &BTreeMap::new(),
+        resource: &|_| None,
+        vars: &BTreeMap::from([("$randomseed".into(), Value::Int(18))]),
+    };
+    let second = CookContext {
+        seed: 19,
+        vars: &BTreeMap::from([("$randomseed".into(), Value::Int(19))]),
+        inputs: &second_input,
+        input_formats: &[OutputFormat::F32; 2],
+        ..first
+    };
+
+    let original = plan(&first, &graph, &functions, &Default::default(), 0, false, false, 32, &[]).unwrap();
+    let edited = plan(&second, &graph, &functions, &Default::default(), 0, false, false, 64, &[]).unwrap();
+    assert!(Arc::ptr_eq(&original.source, &edited.source));
+    assert_eq!(original.constants[0][0], first.seed);
+    assert_eq!(edited.constants[0][0], second.seed);
+    assert_eq!(original.constants[1..], edited.constants[1..]);
+    assert_ne!(original.sampled_images[0].1.size(), edited.sampled_images[0].1.size());
+    assert_eq!(edited.sampled_images[0].2, second.input_formats[1]);
+    assert_ne!(original.visit_limit, edited.visit_limit);
+
+    graph.nodes[0].parameters.insert("patterntype".into(), Value::Int(4));
+    let changed = plan(&second, &graph, &functions, &Default::default(), 0, false, false, 64, &[]).unwrap();
+    let fresh = build(&second, &graph, &functions, &Default::default(), 0, false, false, &[0]).unwrap();
+    assert_ne!(changed.constants, edited.constants);
+    assert_eq!(changed.constants[1..], fresh.constants[1..]);
+    assert_eq!(changed.source, fresh.source);
+}

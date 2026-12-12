@@ -1,6 +1,6 @@
 #[path = "pattern_bindings.rs"]
 mod pattern_bindings;
-use super::{EvaluationContext, Program, function_call::PatternTarget, operation, value_type, vector::PatternComponent};
+use super::{EvaluationContext, ProgramCode, function_call::PatternTarget, operation, value_type, vector::PatternComponent};
 use materialcraft_core::{Value, ValueType};
 use pattern_bindings::PatternBindings;
 use std::{
@@ -76,11 +76,18 @@ impl PatternShader {
         Some(if kind == ValueType::Boolean { format!("({words} != 0u)") } else { format!("bitcast<{}>({words})", shader_type(kind)) })
     }
 
-    pub fn program(&mut self, program: &Program, frame: &EvaluationContext<'_>, modes: bool) -> Option<String> {
+    pub fn program(&mut self, program: &ProgramCode, frame: &EvaluationContext<'_>, modes: bool) -> Option<String> {
         self.emit_program(program, frame, modes, &mut PatternBindings::default(), 0)
     }
 
-    fn emit_program(&mut self, program: &Program, frame: &EvaluationContext<'_>, modes: bool, bindings: &mut PatternBindings, depth: usize) -> Option<String> {
+    fn emit_program(
+        &mut self,
+        program: &ProgramCode,
+        frame: &EvaluationContext<'_>,
+        modes: bool,
+        bindings: &mut PatternBindings,
+        depth: usize,
+    ) -> Option<String> {
         self.registers = self.registers.checked_add(program.instructions.len())?;
         if self.registers > super::MAX_REPEATED_INSTRUCTIONS {
             return None;
@@ -555,7 +562,7 @@ fn arithmetic(op: &super::instruction::Instruction, kind: ValueType, args: &[Val
     Some(arithmetic)
 }
 
-fn emit_prefixes(program: &Program, prefix: &str, pending: &mut Vec<usize>, output: &mut String) -> Option<BTreeSet<usize>> {
+fn emit_prefixes(program: &ProgramCode, prefix: &str, pending: &mut Vec<usize>, output: &mut String) -> Option<BTreeSet<usize>> {
     use super::sequence_prefix::Visit;
     let mut emitted = BTreeSet::new();
     if program.sequence_prefixes.is_empty() {

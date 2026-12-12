@@ -1,6 +1,6 @@
 //! Fixed-point reciprocal used by runtime pixel division.
 
-use super::{EvaluationState, Program, fixed_point::square_fraction, function_call::FunctionCall, returned_product::forwarded, value_type};
+use super::{EvaluationState, ProgramCode, fixed_point::square_fraction, function_call::FunctionCall, returned_product::forwarded, value_type};
 use materialcraft_core::Value;
 use std::collections::BTreeMap;
 
@@ -70,7 +70,7 @@ fn call_origins(call: &mut FunctionCall, index: usize, inputs: &[usize], origins
 
 /// Track the literal unit numerator and the original divisor through vector lanes and calls.
 /// The caller still evaluates both operands, including assignments and random draws.
-pub(super) fn identify_products(program: &mut Program, mut arguments: BTreeMap<&str, Lanes>) -> Lanes {
+pub(super) fn identify_products(program: &mut ProgramCode, mut arguments: BTreeMap<&str, Lanes>) -> Lanes {
     super::compile::remove_written_arguments(program, &mut arguments);
     let instructions = &mut program.instructions;
     if instructions.iter().any(|op| op.definition.id == "while") {
