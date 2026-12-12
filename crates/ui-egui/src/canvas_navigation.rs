@@ -57,13 +57,11 @@ fn start(app: &MaterialCraftApp, pos: Pos2, input: Pointer, platform: Platform) 
         return None;
     };
     let active = |action: crate::gesture::Gesture| action.matches(&app.ui.prefs, platform, input);
-    use crate::gesture::Gesture::{FastZoom, Pan, Zoom};
+    use crate::gesture::Gesture::{Pan, Zoom};
     let gesture = if active(Pan) {
         pan
     } else if active(Zoom) {
-        Gesture::Zoom { fast: false }
-    } else if active(FastZoom) {
-        Gesture::Zoom { fast: true }
+        Gesture::Zoom
     } else {
         return None;
     };
@@ -217,10 +215,10 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                         pan(&mut view, delta);
                         app.ui.image_camera = ImageCamera::from_view(&view, false);
                     }
-                    Gesture::Zoom { fast } if area.contains(*pos) => {
+                    Gesture::Zoom if area.contains(*pos) => {
                         // Use the canvas's wheel zoom and its limits. The pointer stays at the anchor until release.
                         const POINTS_PER_NOTCH: f32 = 24.0;
-                        let lines = -delta.y / POINTS_PER_NOTCH * if fast { 3.0 } else { 1.0 };
+                        let lines = -delta.y / POINTS_PER_NOTCH;
                         *event = Event::MouseWheel {
                             unit: egui::MouseWheelUnit::Line,
                             delta: egui::vec2(0.0, lines),
@@ -229,7 +227,7 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                             source: egui::MouseWheelSource::Wheel,
                         };
                     }
-                    Gesture::Zoom { .. } => {}
+                    Gesture::Zoom => {}
                 }
             }
             Event::WindowFocused(false) | Event::PointerGone => {

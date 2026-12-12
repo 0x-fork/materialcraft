@@ -5,6 +5,7 @@ use craft_keymap::Chord;
 pub(super) enum ShortcutEdit {
     Key(Chord),
     Pointer(Pointer),
+    Clear,
     Reset,
     TooMany,
 }

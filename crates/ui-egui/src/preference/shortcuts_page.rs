@@ -169,7 +169,7 @@ fn filters(ui: &mut Ui, state: &mut super::preferences_state::State) -> bool {
         }
     });
     let help = match tab {
-        ShortcutTab::Application => "Use + to add a shortcut or the pencil to edit one. Backspace clears it and Esc cancels.",
+        ShortcutTab::Application => "Use + to add an alternative and × to remove it. Select the pencil to edit a shortcut. Esc cancels recording.",
         ShortcutTab::Nodes => match graph {
             EditorTarget::Function => "Function shortcuts also work in processors and parameter graphs that support the node.",
             _ => "Add nodes at the pointer. You can reuse the same shortcut in each graph type.",

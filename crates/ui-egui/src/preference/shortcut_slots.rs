@@ -59,6 +59,12 @@ impl ShortcutSlots<'_> {
             if button(ui, "pencil", edit.clone()) {
                 response.start = Some(slot);
             }
+            if slot > 0 && slot < self.keys.len() {
+                let remove = trf("Remove shortcut {number} for {label}", &[("number", &(slot + 1).to_string()), ("label", &label)]);
+                if button(ui, "close", remove) {
+                    response.edit = Some((slot, Edit::Clear));
+                }
+            }
             if slot == 0 {
                 if !self.keys.is_empty()
                     && self.keys.len() < craft_keymap::MAX_BINDINGS

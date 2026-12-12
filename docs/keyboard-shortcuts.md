@@ -3,7 +3,7 @@
 Open **Edit → Preferences → Shortcuts → Application shortcuts**. Search by name, category or key,
 then select the pencil beside the shortcut you want to replace. Select **+** to add
 another shortcut to that action. Each alternative has its own pencil. Escape cancels
-recording. Backspace or Delete clears just the selected shortcut. Reset restores all
+recording. Use **×** to remove an alternative. To clear any shortcut, select its pencil and press Backspace or Delete. Reset restores all
 defaults for that action. Apply keeps the window
 open, OK saves and closes, and Cancel drops pending edits. Application shortcuts include
 Explorer commands and the editing and navigation keys shared across graphs.
@@ -75,7 +75,7 @@ resolves a conflicting Mac entry in the overview. Command+C stays assigned to Co
   Scrolling continues to pan during momentum. The same gestures apply in the material,
   function, Pixel Processor, Value Processor, parameter and FX-Map graphs.
 - In the graph and 2D view, wheel to zoom or drag vertically with Alt and the right
-  button. Shift speeds up zooming. Pan with the middle button or Mod and the right
+  button. Pan with the middle button or Mod and the right
   button. A plain right click opens the context menu where available.
 - In the graph, drag nodes, hold Mod to bypass snapping, or hold Alt while moving
   a frame to leave its contents in place. Mod+click toggles a node. Drag a selection

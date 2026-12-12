@@ -347,6 +347,11 @@ fn an_unassigned_mouse_gesture_survives_reopening_and_can_be_reset() {
     harness.state_mut().ui.preferences_page = "shortcuts".into();
     open(&mut harness);
     click(&mut harness, Role::Tab, "Mouse");
+    assert!(harness.query_by_label("Remove shortcut 1 for Pan").is_none());
+    assert!(harness.query_by_label("Zoom faster").is_none());
+    click(&mut harness, Role::Button, "Remove shortcut 2 for Pan");
+    assert!(harness.query_by_label("MMB").is_none());
+    assert!(harness.query_by_label("Two-finger scroll").is_some());
     click(&mut harness, Role::Button, "Shortcut for Pan");
     harness.key_press(Key::Backspace);
     harness.run_steps(3);

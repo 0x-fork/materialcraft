@@ -15,7 +15,6 @@ use crate::state::Prefs;
 pub(crate) enum Gesture {
     Pan,
     Zoom,
-    FastZoom,
     Toggle,
     MoveLink,
     Subtract,
@@ -38,13 +37,12 @@ impl Gesture {
     pub(crate) const GRAPH: &[Self] = &[Toggle, MoveLink, Subtract, FreeMove, FrameOnly, Branch, Disconnect, Dot, Preview];
 
     pub(crate) const GROUPS: [(&'static str, &'static [Self]); 3] =
-        [("Navigation", &[Pan, Zoom, FastZoom]), ("Graph", Self::GRAPH), ("3D View", &[Orbit, Environment, LightOrbit, LightDistance, SelectMesh])];
+        [("Navigation", &[Pan, Zoom]), ("Graph", Self::GRAPH), ("3D View", &[Orbit, Environment, LightOrbit, LightDistance, SelectMesh])];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Pan => "Pan",
             Zoom => "Zoom at the pointer",
-            FastZoom => "Zoom faster",
             Toggle => "Toggle a node or extend a box selection",
             MoveLink => "Move a link from an input",
             Subtract => "Subtract from a box selection",
@@ -64,7 +62,7 @@ impl Gesture {
 
     fn default_button(self) -> Button {
         match self {
-            Pan | Zoom | FastZoom | Environment | LightDistance => Button::Right,
+            Pan | Zoom | Environment | LightDistance => Button::Right,
             _ => Button::Left,
         }
     }
@@ -75,7 +73,6 @@ impl Gesture {
             Pan | FreeMove | Branch | Toggle => Mods::CMD,
             Zoom | FrameOnly | Disconnect | Dot | Preview => Mods::ALT,
             MoveLink | Subtract | LightOrbit | LightDistance | SelectMesh => Mods::SHIFT,
-            FastZoom => Mods { shift: true, ..Mods::ALT },
             Environment => Mods { shift: true, ..Mods::CTRL },
         }
     }
@@ -108,7 +105,7 @@ impl Gesture {
         if self == other {
             return false;
         }
-        let navigation = |action| matches!(action, Pan | Zoom | FastZoom);
+        let navigation = |action| matches!(action, Pan | Zoom);
         navigation(self)
             || navigation(other)
             || [[Orbit, LightOrbit, Environment, LightDistance].as_slice(), &[Branch, MoveLink], &[Toggle, Subtract]]

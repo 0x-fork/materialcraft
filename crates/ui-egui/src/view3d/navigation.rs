@@ -95,9 +95,8 @@ impl CanvasTool for ViewTool<'_> {
             let view = &mut self.app.session.view3d;
             view.yaw = (view.yaw - delta.x * ORBIT_SPEED).rem_euclid(360.0);
             view.pitch = (view.pitch + delta.y * ORBIT_SPEED).clamp(-89.0, 89.0);
-        } else if active(Gesture::Zoom) || active(Gesture::FastZoom) {
-            let scale = if active(Gesture::FastZoom) { 3.0 } else { 1.0 };
-            zoom(&mut self.app.session.view3d, delta.y * DRAG_ZOOM * scale);
+        } else if active(Gesture::Zoom) {
+            zoom(&mut self.app.session.view3d, delta.y * DRAG_ZOOM);
         }
     }
 

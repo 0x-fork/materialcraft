@@ -41,7 +41,7 @@ pub(crate) fn application_action(def: &CommandDef) -> bool {
 
 /// Shared reference rows, translated by the view that presents them.
 pub(crate) fn fixed() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
-    [("Navigation", "Zoom the graph and the views", "Wheel"), ("Navigation", "Zoom faster", "Shift + Wheel")].into_iter()
+    [("Navigation", "Zoom the graph and the views", "Wheel")].into_iter()
 }
 
 impl Editor {

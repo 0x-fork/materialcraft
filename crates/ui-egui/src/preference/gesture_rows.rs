@@ -121,7 +121,7 @@ pub(super) fn rows(ui: &mut Ui, state: &mut State, platform: Platform) -> bool {
                         prefs.gestures.remove(&action);
                     }
                     Edit::Key(key) if key.key == Key::Escape => continue,
-                    Edit::Key(_) => action.assign(prefs, platform, slot, None),
+                    Edit::Key(_) | Edit::Clear => action.assign(prefs, platform, slot, None),
                     Edit::Pointer(input) => action.assign(prefs, platform, slot, Some(input)),
                     Edit::TooMany => continue,
                 }
