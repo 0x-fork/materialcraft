@@ -183,7 +183,7 @@ impl BlurDevice {
         }
         let dispatches = u32::try_from(plan.passes().len()).ok()?;
         let submitted = Instant::now();
-        let index = self.opened.queue.submit([encoder.finish()]);
+        let index = self.submit_plane(encoder, plane_bytes * plan.working_planes() as u64, cancelled)?;
         let job = BlurSubmission {
             plane_bytes,
             submitted,

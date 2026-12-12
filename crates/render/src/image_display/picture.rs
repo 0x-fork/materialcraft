@@ -10,6 +10,7 @@ pub(super) struct Picture {
     pub(super) plane: Weak<dyn MaterialPlane>,
     pub(super) settings: DisplaySettings,
     pub(super) background: Option<ImageBacking>,
+    pub(super) extent: [u32; 2],
     pub(super) size: [u32; 2],
     pub(super) factor: u32,
     pub(super) texture: wgpu::Texture,

@@ -181,8 +181,13 @@ impl FunctionDevice {
         let stats = BlurExecution {
             adapter: format!("{:?} / {}", adapter.backend, adapter.name),
             dispatches: 1,
-            input_upload_bytes: parameter_bytes,
-            reused_input_bytes: input_buffers.iter().map(|buffer| buffer.size()).sum(),
+            input_upload_bytes: 0,
+            reused_input_bytes: input_buffers
+                .iter()
+                .enumerate()
+                .filter(|(i, buffer)| !input_buffers[..*i].contains(buffer))
+                .map(|(_, buffer)| buffer.size())
+                .sum(),
             device_copy_bytes: 0,
             readback_bytes: 0,
             window_uploads: 0,

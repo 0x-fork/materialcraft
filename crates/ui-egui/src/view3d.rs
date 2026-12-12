@@ -17,7 +17,7 @@ mod menus;
 mod navigation;
 mod output;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use output::displayed_mesh;
+pub(crate) use output::{RenderExport, displayed_mesh, poll_render};
 mod overlay;
 mod overlay_line;
 mod overlay_mark;

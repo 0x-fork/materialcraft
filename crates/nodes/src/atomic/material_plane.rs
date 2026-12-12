@@ -50,6 +50,33 @@ impl ComputedImage {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+type Wake = Box<dyn FnOnce() + Send>;
+
+/// The first waiting view starts the worker. Other views share its result.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Waiters(Mutex<Vec<Wake>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Waiters {
+    fn request(&self, ready: impl FnOnce() -> bool, wake: Wake) -> bool {
+        let mut waiting = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if ready() {
+            return false;
+        }
+        waiting.push(wake);
+        waiting.len() == 1
+    }
+
+    fn finish(&self) {
+        let waiting = std::mem::take(&mut *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        for wake in waiting {
+            wake();
+        }
+    }
+}
+
 type HostFallback = Box<dyn FnOnce() -> Option<Image> + Send>;
 
 /// Material intermediate backed by the compute device until a CPU consumer requests pixels.
@@ -60,9 +87,11 @@ pub struct MaterialImage {
     pub plane: Arc<dyn MaterialPlane>,
     host: OnceLock<Option<Image>>,
     download_unreported: AtomicBool,
-    host_requested: AtomicBool,
+    #[cfg(not(target_arch = "wasm32"))]
+    host_requested: Waiters,
     histogram: OnceLock<Option<Vec<[u32; 256]>>>,
-    histogram_requested: AtomicBool,
+    #[cfg(not(target_arch = "wasm32"))]
+    histogram_requested: Waiters,
     fallback: Mutex<Option<HostFallback>>,
 }
 
@@ -101,9 +130,11 @@ impl MaterialImage {
             plane,
             host: OnceLock::new(),
             download_unreported: AtomicBool::new(false),
-            host_requested: AtomicBool::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            host_requested: Waiters::default(),
             histogram: OnceLock::new(),
-            histogram_requested: AtomicBool::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            histogram_requested: Waiters::default(),
             fallback: Mutex::new(None),
         }
     }
@@ -141,47 +172,45 @@ impl MaterialImage {
         if self.download_unreported.swap(false, Ordering::AcqRel) { self.plane.bytes() } else { 0 }
     }
 
-    pub fn request_host(self: &Arc<Self>, wake: impl FnOnce() + Send + 'static) {
+    /// Queue a wake while pixels are pending. True if this request started the download.
+    pub fn request_host(self: &Arc<Self>, wake: impl FnOnce() + Send + 'static) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        drop(wake);
         #[cfg(not(target_arch = "wasm32"))]
-        if self.host.get().is_none() && !self.host_requested.swap(true, Ordering::AcqRel) {
+        if self.host_requested.request(|| self.host.get().is_some(), Box::new(wake)) {
             let image = Arc::clone(self);
             if std::thread::Builder::new()
                 .name("material-host-view".into())
                 .spawn(move || {
                     image.host();
-                    wake();
+                    image.host_requested.finish();
                 })
                 .is_err()
             {
-                self.host_requested.store(false, Ordering::Release);
+                self.host_requested.finish();
+                return false;
             }
+            return true;
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = &self.host_requested;
-            drop(wake);
-        }
+        false
     }
 
     pub fn request_histogram(self: &Arc<Self>, wake: impl FnOnce() + Send + 'static) {
+        #[cfg(target_arch = "wasm32")]
+        drop(wake);
         #[cfg(not(target_arch = "wasm32"))]
-        if self.histogram.get().is_none() && !self.histogram_requested.swap(true, Ordering::AcqRel) {
+        if self.histogram_requested.request(|| self.histogram.get().is_some(), Box::new(wake)) {
             let image = Arc::clone(self);
             if std::thread::Builder::new()
                 .name("material-histogram".into())
                 .spawn(move || {
                     image.histogram.get_or_init(|| image.plane.histogram());
-                    wake();
+                    image.histogram_requested.finish();
                 })
                 .is_err()
             {
-                self.histogram_requested.store(false, Ordering::Release);
+                self.histogram_requested.finish();
             }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = &self.histogram_requested;
-            drop(wake);
         }
     }
 
@@ -227,5 +256,42 @@ impl MaterialInput<'_> {
             Self::Host(image) => image.kind(),
             Self::Device(image) => image.kind,
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::sync::{Barrier, mpsc};
+
+    struct Delayed(Barrier);
+    impl MaterialPlane for Delayed {
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+        fn download(&self) -> Option<Image> {
+            self.0.wait();
+            Some(Image::filled(1, 1, Kind::Gray, [0.5; 4]))
+        }
+        fn bytes(&self) -> u64 {
+            4
+        }
+    }
+
+    #[test]
+    fn one_download_wakes_all_waiting_views() {
+        let plane = Arc::new(Delayed(Barrier::new(2)));
+        let image = Arc::new(MaterialImage::device_only([1; 2], Kind::Gray, OutputFormat::F32, plane.clone()));
+        let (send, receive) = mpsc::channel();
+        for view in 0..2 {
+            let sender = send.clone();
+            let pending = image.clone();
+            image.request_host(move || sender.send((view, pending.ready_host().is_some())).unwrap());
+        }
+        drop(send);
+        plane.0.wait();
+        let mut answers: Vec<_> = receive.into_iter().collect();
+        answers.sort();
+        assert_eq!(answers, [(0, true), (1, true)]);
     }
 }

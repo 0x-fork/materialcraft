@@ -9,9 +9,8 @@ use std::{
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
-        mpsc,
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 use wgpu::{BufferUsages as Usage, util::DeviceExt};
 
@@ -52,16 +51,30 @@ pub(super) struct BufferPlane {
 }
 
 /// The storage plane for a viewport using the very same wgpu device.
-pub(crate) fn resident_plane<'a>(image: &'a materialcraft_nodes::atomic::MaterialImage, device: &wgpu::Device) -> Option<&'a wgpu::Buffer> {
-    let plane = image.plane.as_any().downcast_ref::<BufferPlane>()?;
-    (&plane.device == device && plane.health.fault().is_none()).then_some(&plane.buffer)
+pub(crate) fn resident_plane<'a>(image: &'a materialcraft_nodes::atomic::MaterialImage, device: &wgpu::Device) -> Option<(&'a wgpu::Buffer, u32)> {
+    let float = image.plane.as_any().downcast_ref::<super::fx_map_float_plane::FxMapFloatPlane>();
+    let plane = float.map_or(&image.plane, |fx| &fx.stored).as_any().downcast_ref::<BufferPlane>()?;
+    let layout = plane.display_layout(float.is_some());
+    (&plane.device == device && plane.health.is_ok() && image.size == plane.size && image.kind == plane.kind).then_some((&plane.buffer, layout))
 }
 
 /// A gray plane holding exactly `values` on `device`, for tests that need stored floats no pass would write (NaN)
 #[cfg(test)]
 pub(crate) fn gray_plane(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHealth, size: [u32; 2], values: &[f32]) -> Arc<dyn MaterialPlane> {
+    test_plane(device, queue, health, size, Kind::Gray, values)
+}
+
+#[cfg(test)]
+pub(super) fn test_plane(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    health: DeviceHealth,
+    size: [u32; 2],
+    kind: Kind,
+    values: &[f32],
+) -> Arc<dyn MaterialPlane> {
     let stored = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("Test gray plane"),
+        label: Some("Test plane"),
         contents: bytemuck::cast_slice(values),
         usage: Usage::STORAGE | Usage::COPY_SRC,
     });
@@ -69,7 +82,7 @@ pub(crate) fn gray_plane(device: &wgpu::Device, queue: &wgpu::Queue, health: Dev
         buffer: stored,
         normalized: buffer(device, "Test normalized", 4, Usage::STORAGE),
         size,
-        kind: Kind::Gray,
+        kind,
         device: device.clone(),
         queue: queue.clone(),
         health,
@@ -163,38 +176,7 @@ impl MaterialPlane for BufferPlane {
     }
 
     fn read_texels(&self, texels: &[[u32; 2]], pixels: &mut [[f32; 4]], cancel: Option<&AtomicBool>) -> Option<u64> {
-        if self.health.fault().is_some()
-            || texels.is_empty()
-            || texels.len() != pixels.len()
-            || texels.iter().any(|&[x, y]| x >= self.size[0] || y >= self.size[1])
-        {
-            return None;
-        }
-        let stride = if self.kind == Kind::Gray { 4 } else { 8 };
-        let bytes = texels.len() as u64 * stride;
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        let readback = buffer(&self.device, "Material texel readback", bytes, Usage::COPY_DST | Usage::MAP_READ);
-        for (index, &[x, y]) in texels.iter().enumerate() {
-            let offset = (u64::from(y) * u64::from(self.size[0]) + u64::from(x)) * stride;
-            encoder.copy_buffer_to_buffer(&self.buffer, offset, &readback, index as u64 * stride, stride);
-        }
-        self.map_readback(encoder, &readback, cancel, |mapped| {
-            match self.kind {
-                Kind::Gray => {
-                    let samples = bytemuck::try_cast_slice::<_, f32>(mapped).ok()?;
-                    for (pixel, &gray) in pixels.iter_mut().zip(samples) {
-                        *pixel = [gray, gray, gray, 1.0];
-                    }
-                }
-                Kind::Color => {
-                    let samples = bytemuck::try_cast_slice::<_, [u16; 4]>(mapped).ok()?;
-                    for (pixel, &codes) in pixels.iter_mut().zip(samples) {
-                        *pixel = codes.map(|code| f32::from(code) / f32::from(u16::MAX));
-                    }
-                }
-            }
-            Some(bytes)
-        })
+        self.read_texels_with_layout(false, texels, pixels, cancel)
     }
 
     fn histogram(&self) -> Option<Vec<[u32; 256]>> {
@@ -242,19 +224,88 @@ impl MaterialPlane for BufferPlane {
     }
 
     fn thumbnail(&self, side: u32) -> Option<Vec<u8>> {
-        let (encoder, output) = self.encode_thumbnail(side)?;
-        self.read(encoder, &output, |bytes| Some(bytes.to_vec()))
+        self.thumbnail_bytes(side, false)
     }
 
     fn compact_thumbnail(&self, side: u32) -> Option<Arc<dyn MaterialPlane>> {
-        let (encoder, pixels) = self.encode_thumbnail(side)?;
-        self.queue.submit([encoder.finish()]);
-        Some(Arc::new(ThumbnailPlane { device: self.device.clone(), queue: self.queue.clone(), health: self.health.clone(), pixels, side }))
+        self.thumbnail_plane(side, false)
     }
 }
 
 impl BufferPlane {
-    fn encode_thumbnail(&self, side: u32) -> Option<(wgpu::CommandEncoder, wgpu::Buffer)> {
+    // Shared layout codes for thumbnails and both viewport shaders
+    fn display_layout(&self, float_color: bool) -> u32 {
+        match self.kind {
+            Kind::Gray => 0,
+            Kind::Color if float_color => 2,
+            Kind::Color => 1,
+        }
+    }
+
+    pub(super) fn read_texels_with_layout(&self, float_color: bool, texels: &[[u32; 2]], pixels: &mut [[f32; 4]], cancel: Option<&AtomicBool>) -> Option<u64> {
+        if self.health.fault().is_some()
+            || texels.is_empty()
+            || texels.len() != pixels.len()
+            || texels.iter().any(|&[x, y]| x >= self.size[0] || y >= self.size[1])
+        {
+            return None;
+        }
+        let stride = if self.kind == Kind::Gray {
+            4
+        } else if float_color {
+            16
+        } else {
+            8
+        };
+        let bytes = texels.len() as u64 * stride;
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let readback = buffer(&self.device, "Material texel readback", bytes, Usage::COPY_DST | Usage::MAP_READ);
+        for (index, &[x, y]) in texels.iter().enumerate() {
+            let offset = (u64::from(y) * u64::from(self.size[0]) + u64::from(x)) * stride;
+            encoder.copy_buffer_to_buffer(&self.buffer, offset, &readback, index as u64 * stride, stride);
+        }
+        self.map_readback(encoder, &readback, cancel, |mapped| {
+            match self.kind {
+                Kind::Gray => {
+                    let samples = bytemuck::try_cast_slice::<_, f32>(mapped).ok()?;
+                    for (pixel, &gray) in pixels.iter_mut().zip(samples) {
+                        *pixel = [gray, gray, gray, 1.0];
+                    }
+                }
+                Kind::Color if float_color => {
+                    pixels.copy_from_slice(bytemuck::try_cast_slice::<_, [f32; 4]>(mapped).ok()?);
+                }
+                Kind::Color => {
+                    let samples = bytemuck::try_cast_slice::<_, [u16; 4]>(mapped).ok()?;
+                    for (pixel, &codes) in pixels.iter_mut().zip(samples) {
+                        *pixel = codes.map(|code| f32::from(code) / f32::from(u16::MAX));
+                    }
+                }
+            }
+            Some(bytes)
+        })
+    }
+
+    pub(super) fn float_thumbnail(&self, side: u32) -> Option<Vec<u8>> {
+        self.thumbnail_bytes(side, true)
+    }
+
+    pub(super) fn compact_float_thumbnail(&self, side: u32) -> Option<Arc<dyn MaterialPlane>> {
+        self.thumbnail_plane(side, true)
+    }
+
+    fn thumbnail_bytes(&self, side: u32, float_color: bool) -> Option<Vec<u8>> {
+        let (encoder, output) = self.encode_thumbnail(side, float_color)?;
+        self.read(encoder, &output, |bytes| Some(bytes.to_vec()))
+    }
+
+    fn thumbnail_plane(&self, side: u32, float_color: bool) -> Option<Arc<dyn MaterialPlane>> {
+        let (encoder, pixels) = self.encode_thumbnail(side, float_color)?;
+        self.queue.submit([encoder.finish()]);
+        Some(Arc::new(ThumbnailPlane { device: self.device.clone(), queue: self.queue.clone(), health: self.health.clone(), pixels, side }))
+    }
+
+    fn encode_thumbnail(&self, side: u32, float_color: bool) -> Option<(wgpu::CommandEncoder, wgpu::Buffer)> {
         let [width, height] = self.size.map(|length| length.min(side));
         let groups = [width, height].map(|length| length.div_ceil(WORKGROUP_SIDE));
         let bytes = u64::from(width) * u64::from(height) * 4;
@@ -281,7 +332,7 @@ impl BufferPlane {
                 cache: None,
             })
         });
-        let settings = [self.size[0], self.size[1], side, u32::from(self.kind == Kind::Color)];
+        let settings = [self.size[0], self.size[1], side, self.display_layout(float_color)];
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Material thumbnail settings"),
             contents: bytemuck::cast_slice(&settings),
@@ -356,20 +407,8 @@ pub(super) fn map_readback<T>(
         return None;
     }
     let submission = queue.submit([encoder.finish()]);
-    let (tx, rx) = mpsc::channel();
-    let slice = readback.slice(..);
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = tx.send(result);
-    });
-    if !crate::gpu_wait::wait(health, device, submission, crate::gpu_wait::COOK_WAIT, cancelled) {
-        return None;
-    }
-    // A concurrent poll can own the callback even after this submission has completed.
-    rx.recv_timeout(Duration::from_secs(1)).ok()?.ok()?;
-    if cancelled() {
-        return None;
-    }
-    let mapped = slice.get_mapped_range().ok()?;
+    crate::gpu_wait::map_read(health, device, submission, readback, crate::gpu_wait::COOK_WAIT, cancelled)?;
+    let mapped = readback.slice(..).get_mapped_range().ok()?;
     let result = decode(&mapped);
     drop(mapped);
     readback.unmap();
@@ -377,11 +416,12 @@ pub(super) fn map_readback<T>(
 }
 
 impl MaterialDevice {
-    pub(super) fn trim_uploads(&mut self, limit: u64) {
+    pub(super) fn trim_uploads(&mut self, limit: u64) -> u64 {
         let mut bytes = self.uploads.iter().map(|(_, buffer)| buffer.size()).sum::<u64>();
         while bytes > limit {
             bytes -= self.uploads.remove(0).1.size();
         }
+        limit - bytes
     }
 
     fn new(device: &wgpu::Device) -> Self {
@@ -408,18 +448,10 @@ impl MaterialDevice {
         Self { pipeline, empty: buffer(device, "Unused material input", 16, Usage::STORAGE), uploads: Vec::new(), reciprocal: None }
     }
 
-    fn input(
-        &mut self,
-        device: &wgpu::Device,
-        input: MaterialInput<'_>,
-        previous: Option<wgpu::Buffer>,
-        uploaded: &mut u64,
-        reused: &mut u64,
-    ) -> Option<(u32, wgpu::Buffer)> {
+    fn input(&mut self, device: &wgpu::Device, input: MaterialInput<'_>, previous: Option<wgpu::Buffer>, uploaded: &mut u64) -> Option<(u32, wgpu::Buffer)> {
         let host = match input {
             MaterialInput::Device(image) => {
                 if let Some(resident) = image.plane.as_any().downcast_ref::<BufferPlane>().filter(|plane| &plane.device == device) {
-                    *reused += resident.buffer.size();
                     let encoding = if resident.kind == Kind::Gray { GRAY_FLOAT } else { RGBA_WORDS };
                     return Some((encoding, resident.buffer.clone()));
                 }
@@ -427,22 +459,24 @@ impl MaterialDevice {
             }
             MaterialInput::Host(host) => host,
         };
+        if !host.integer_sampling() || !host.is_portable_unorm() {
+            return None;
+        }
+
         // Legacy blur and warp slots always contain floats, even for packed host images
         if let Some(live) = previous {
-            *reused += live.size();
             return Some((if host.is_gray() { GRAY_FLOAT } else { RGBA_FLOAT }, live));
         }
 
         let (encoding, samples) = material_samples(host);
         if let Some((_, live)) = self.uploads.iter().rev().find(|(backing, _)| backing.matches(host)) {
-            *reused += live.size();
             return Some((encoding, live.clone()));
         }
 
         let limit = device.limits().max_buffer_size.min(device.limits().max_storage_buffer_binding_size);
         // Include the final storage word in the device limit and upload budget
         let bytes = (samples.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
-        if bytes > limit || !host.integer_sampling() || !host.is_portable_unorm() {
+        if bytes > limit {
             return None;
         }
         let buffer = super::initialized_buffer(device, "Material input", Usage::STORAGE, samples)?;
@@ -561,7 +595,7 @@ impl BlurDevice {
             }
         }
         let previous = |input| match input {
-            MaterialInput::Host(image) => self.resident(image).cloned(),
+            MaterialInput::Host(image) if image.integer_sampling() && image.is_portable_unorm() => self.resident(image).cloned(),
             _ => None,
         };
         let previous = [input(0).and_then(previous), input(1).and_then(previous), input(2).and_then(previous)];
@@ -570,7 +604,17 @@ impl BlurDevice {
         let mut uploaded = 0;
         let mut reused = 0;
         let empty = material.empty.clone();
-        let mut load = |i: usize, input| material.input(device, input, previous[i].clone(), &mut uploaded, &mut reused);
+        // Bind every port, but count a plane only on its first encounter in this dispatch
+        let mut seen = [None, None, None];
+        let mut load = |i: usize, input| {
+            let before = uploaded;
+            let (mode, buffer) = material.input(device, input, previous[i].clone(), &mut uploaded)?;
+            if uploaded == before && !seen.iter().flatten().any(|prior| prior == &buffer) {
+                reused += buffer.size();
+            }
+            seen[i] = Some(buffer.clone());
+            Some((mode, buffer))
+        };
         let (a_mode, a) = if let Some(source) = input(0) { load(0, source)? } else { (0, empty.clone()) };
         let (operation, parameters, (b_mode, b), (mask_mode, mask)) = match pass {
             MaterialPass::Blur { .. } | MaterialPass::ShearedBlur { .. } => return None,
@@ -581,7 +625,6 @@ impl BlurDevice {
             }
             MaterialPass::Gradient { table, .. } => {
                 let b = super::upload_plane(device, "Material gradient table", table)?;
-                uploaded += b.size();
                 ([1, 0, 0, 0], [table.width(), 0, 0, 0], (RGBA_FLOAT, b), (0, empty.clone()))
             }
             MaterialPass::Levels { curve } => {
@@ -591,7 +634,6 @@ impl BlurDevice {
                     contents: bytemuck::cast_slice(&table),
                     usage: Usage::STORAGE,
                 });
-                uploaded += b.size();
                 ([3, 0, 0, 0], [0; 4], (GRAY_FLOAT, b), (0, empty.clone()))
             }
             MaterialPass::Grayscale { weights, flatten, matte } => {

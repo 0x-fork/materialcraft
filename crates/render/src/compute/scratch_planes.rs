@@ -20,6 +20,14 @@ impl ScratchPlanes {
         })
     }
 
+    pub fn trim(&mut self, mut available: u64) {
+        self.0.retain(|plane| {
+            let Some(left) = available.checked_sub(plane.size()) else { return false };
+            available = left;
+            true
+        });
+    }
+
     pub fn recycle(&mut self, plane: Buffer) {
         // Keep at most a pyramid and one spare axis, capped at one 2K gray plane in total
         const MAX_BYTES: u64 = 2048 * 2048 * size_of::<f32>() as u64;
@@ -51,4 +59,17 @@ fn queued_blurs_reuse_scratch_without_overwriting_pending_results() {
         let (actual, _, _) = job.finish(&device.opened, expected.width(), expected.height(), expected.kind(), || false).unwrap();
         assert_eq!(actual, expected);
     }
+
+    let smallest = device.scratch.0.iter().map(Buffer::size).min().unwrap();
+    device.trim_storage(smallest);
+    assert_eq!(device.scratch.0.iter().map(Buffer::size).sum::<u64>(), smallest);
+    let slot = super::filter_device_state::Slot::default();
+    let mut occupied = slot.state.lock().unwrap();
+    *occupied = super::FilterDeviceState::Ready(Box::new(device));
+    slot.set_storage_limit(smallest - 1);
+    slot.with_state(occupied, |_| ());
+
+    let state = slot.state.lock().unwrap();
+    let super::FilterDeviceState::Ready(device) = &*state else { panic!("device should remain available") };
+    assert!(device.scratch.0.is_empty());
 }

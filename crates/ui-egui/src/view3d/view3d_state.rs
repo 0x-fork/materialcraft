@@ -9,6 +9,8 @@ use super::overlay::Overlay;
 use super::relief_job::ReliefJob;
 use super::{Subject, Tool};
 
+pub(super) type FramePixels = (u32, u32, Arc<Vec<u8>>);
+
 /// What the 3D view keeps between frames
 #[derive(Default)]
 pub struct View3dState {
@@ -30,6 +32,7 @@ pub struct View3dState {
     /// The full-quality frame rendering on a worker thread
     pub(super) job: Option<FrameJob>,
     pub render_ms: f32,
+    pub(super) map_error: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) gpu: Option<super::gpu::GpuView>,
     pub gpu_renders: u64,
@@ -119,11 +122,11 @@ impl View3dState {
         self.shown.as_ref().map(|(width, height, _)| (*width, *height))
     }
 
-    pub(crate) fn read_frame(&self) -> Option<(u32, u32, Arc<Vec<u8>>)> {
+    pub(crate) fn read_frame(&self) -> Result<Option<FramePixels>, &'static str> {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(gpu) = self.gpu.as_ref().filter(|gpu| gpu.shown_size().is_some()) {
-            return gpu.read_frame();
+        if let Some(frame) = self.gpu.as_ref().and_then(super::gpu::GpuView::displayed_frame) {
+            return super::output::read_gpu(frame).map(Some);
         }
-        self.shown.clone()
+        Ok(self.shown.clone())
     }
 }

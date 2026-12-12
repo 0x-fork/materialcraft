@@ -174,7 +174,7 @@ pub(super) fn evaluate(
             let image = context.images.get(index).and_then(Option::as_ref);
             let uniform_sampler = context.scope == super::FunctionScope::ValueProcessor || context.scope.is_pattern();
             let uv = [position[0], position[1]];
-            let (pixel, kind) = if let Some(sample) = sample.filter(|_| context.scope == super::FunctionScope::ValueProcessor) {
+            let (pixel, kind) = if let Some(sample) = sample.filter(|_| uniform_sampler) {
                 sample(index, uv, bilinear, repeat)?.map_or(([0.0; 4], None), |(pixel, kind)| (pixel, Some(kind)))
             } else {
                 let pixel = match image {

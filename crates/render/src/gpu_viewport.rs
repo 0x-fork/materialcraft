@@ -17,6 +17,12 @@ pub use frame::ViewportFrame;
 
 const CHANNELS: usize = 8;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RenderError {
+    Timeout,
+    Unsupported,
+}
+
 pub struct GpuViewport {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -28,7 +34,7 @@ pub struct GpuViewport {
     empty: wgpu::TextureView,
     sampler: wgpu::Sampler,
     environment_sampler: wgpu::Sampler,
-    environment: Option<(String, wgpu::TextureView)>,
+    environment: Option<(std::sync::Weak<Lighting>, wgpu::TextureView)>,
     frames: [Option<ViewportFrame>; 2],
 }
 
@@ -103,51 +109,61 @@ impl GpuViewport {
         &mut self,
         scene: &Arc<Scene>,
         maps: [Option<MaterialInput<'_>>; CHANNELS],
-        light: &Lighting,
+        light: &Arc<Lighting>,
         settings: &Settings,
         size: [u32; 2],
-    ) -> Option<ViewportFrame> {
+    ) -> Result<ViewportFrame, RenderError> {
         let limit = self.device.limits().max_texture_dimension_2d;
         if !self.health.is_ok() || !Self::supports(settings) || size.into_iter().any(|side| side == 0 || side > limit) {
-            return None;
+            return Err(RenderError::Unsupported);
         }
 
+        let frame_slot = self
+            .frames
+            .iter()
+            .position(|f| f.as_ref().is_some_and(|f| f.reusable() && f.size == size))
+            .or_else(|| self.frames.iter().position(|f| f.as_ref().is_none_or(ViewportFrame::reusable)))
+            .ok_or(RenderError::Timeout)?;
+        // A displayed frame owns its output. Release every obsolete map before
+        // allocating even the first replacement, especially for whole-material edits.
+        for (old, input) in self.maps.iter_mut().zip(maps) {
+            if !input.is_some_and(|input| old.as_ref().is_some_and(|map| map.matches(input))) {
+                *old = None;
+            }
+        }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if self.geometry.as_ref().is_none_or(|geometry| !geometry.matches(scene)) {
             self.geometry = Geometry::new(&self.device, scene);
         }
-        let geometry = self.geometry.as_ref()?;
+        let geometry = self.geometry.as_ref().ok_or(RenderError::Unsupported)?;
         let mut map_flags = 0;
         let mut converted = std::array::from_fn::<_, CHANNELS, _>(|_| None);
         for (index, input) in maps.iter().copied().enumerate() {
             if let Some(input) = input {
                 map_flags |= 1 << index;
-                if self.maps[index].as_ref().is_none_or(|map| !map.matches(input)) {
-                    converted[index] = Some(MapTexture::new(&self.device, &self.queue, &mut encoder, &self.unpack, input)?);
+                if self.maps[index].is_none() {
+                    converted[index] = Some(MapTexture::new(&self.device, &self.queue, &mut encoder, &self.unpack, input).ok_or(RenderError::Unsupported)?);
                 }
             }
         }
-        if self.environment.as_ref().is_none_or(|(name, _)| *name != light.name) {
-            let first = light.specular.first()?;
+        let lighting = Arc::downgrade(light);
+        if self.environment.as_ref().is_none_or(|(owner, _)| !owner.ptr_eq(&lighting)) {
+            self.environment = None;
+            let first = light.specular.first().ok_or(RenderError::Unsupported)?;
             let texture = maps::texture(&self.device, [first.width, first.height], light.specular.len() as u32);
             for (mip, level) in light.specular.iter().enumerate() {
                 let pixels: Vec<u16> = level.data.iter().flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 1.0].map(maps::half)).collect();
                 maps::upload(&self.queue, &texture, mip as u32, 0, [level.width, level.height], &pixels);
             }
-            self.environment = Some((light.name.clone(), texture.create_view(&Default::default())));
+            self.environment = Some((lighting, texture.create_view(&Default::default())));
         }
-        let (_, environment) = self.environment.as_ref()?;
+        let (_, environment) = self.environment.as_ref().ok_or(RenderError::Unsupported)?;
         let uniforms = uniform::make(scene, light, settings, size, map_flags, geometry.node_count);
         let params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Viewport camera and material"),
             contents: bytemuck::cast_slice(&uniforms),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let frame_slot = self
-            .frames
-            .iter()
-            .position(|f| f.as_ref().is_some_and(|f| f.reusable() && f.size == size))
-            .or_else(|| self.frames.iter().position(|f| f.as_ref().is_none_or(ViewportFrame::reusable)))?;
         let frame = self.frames[frame_slot].get_or_insert_with(|| ViewportFrame::new(&self.device, &self.queue, &self.health, size));
         if frame.size != size {
             *frame = ViewportFrame::new(&self.device, &self.queue, &self.health, size);
@@ -164,8 +180,8 @@ impl GpuViewport {
         ];
         let entries: Vec<_> = bindings
             .into_iter()
-            .chain(converted.iter().zip(&self.maps).zip(maps).map(|((new, old), input)| {
-                let selected = input.and_then(|_| new.as_ref().or(old.as_ref()));
+            .chain(converted.iter().zip(&self.maps).map(|(new, old)| {
+                let selected = new.as_ref().or(old.as_ref());
                 wgpu::BindingResource::TextureView(selected.map_or(&self.empty, |map| &map.view))
             }))
             .enumerate()
@@ -185,14 +201,14 @@ impl GpuViewport {
         let submission = self.queue.submit([encoder.finish()]);
         // This runs on the viewport worker. Wait before publishing or reusing writable textures.
         if !crate::gpu_wait::wait(&self.health, &self.device, submission, std::time::Duration::from_secs(10), || false) {
-            return None;
+            return Err(if self.health.is_ok() { RenderError::Timeout } else { RenderError::Unsupported });
         }
-        for ((new, old), input) in converted.into_iter().zip(&mut self.maps).zip(maps) {
-            if input.is_none() || new.is_some() {
+        for (new, old) in converted.into_iter().zip(&mut self.maps) {
+            if new.is_some() {
                 *old = new;
             }
         }
-        Some(frame.clone())
+        Ok(frame.clone())
     }
 }
 
@@ -211,7 +227,7 @@ mod tests {
         }
         let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
         let scene = Arc::new(Scene::builtin("sphere"));
-        let light = Lighting::new("studio");
+        let light = Arc::new(Lighting::new("studio"));
         let red = Image::filled(16, 16, Kind::Color, [0.8, 0.1, 0.1, 1.0]);
         let blue = Image::filled(16, 16, Kind::Color, [0.1, 0.1, 0.8, 1.0]);
         let mut maps = [None; CHANNELS];

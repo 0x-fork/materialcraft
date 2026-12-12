@@ -42,18 +42,19 @@ impl DeviceDisplay {
     pub(super) fn picture(
         &mut self,
         image: &MaterialImage,
+        extent: [u32; 2],
         settings: DisplaySettings,
         background: Option<&Image>,
         laid_out: [f32; 2],
         wrap: bool,
     ) -> Option<egui::TextureId> {
-        let mut factor = reduction(image.size, laid_out);
+        let mut factor = reduction(extent, laid_out);
         // A repeating picture holds whole blocks, so it repeats exactly once per image
-        while wrap && factor > 1 && image.size.iter().any(|side| !side.is_multiple_of(factor)) {
+        while wrap && factor > 1 && extent.iter().any(|side| !side.is_multiple_of(factor)) {
             factor /= 2;
         }
         let settings = DisplaySettings { factor, ..settings };
-        let Some(drawn) = self.images.draw(image, settings, background) else {
+        let Some(drawn) = self.images.draw_resized(image, extent, settings, background) else {
             self.declined = Some(Arc::downgrade(&image.plane));
             return None;
         };
@@ -260,18 +261,17 @@ mod tests {
         use crate::view2d::shown_image::ShownImage;
 
         let Some(([gray, _], _, window)) = resident() else { return };
-        let app = showing(&gray, window);
+        let mut app = showing(&gray, window);
 
-        Shown::request_host(&app, &egui::Context::default());
+        Shown::request_host(&mut app, &egui::Context::default());
         let shown = Shown::current(&app).unwrap();
 
         assert!(matches!(&shown.image, ShownImage::Device(image) if Arc::ptr_eq(image, &gray)));
         assert_eq!(shown.size, gray.size);
-        // A request of the test's own runs and answers only when the view made none: an earlier request keeps this
-        // one from starting, which drops its sender unsent
+        // Our request must start the first read, even when overlapping requests share its result.
         let (sender, answered) = std::sync::mpsc::channel();
-        gray.request_host(move || sender.send(()).unwrap());
-        assert!(answered.recv().is_ok(), "showing the node asked for its host pixels");
+        assert!(gray.request_host(move || sender.send(()).unwrap()), "showing the node asked for its host pixels");
+        assert!(answered.recv().is_ok());
     }
 
     #[test]
@@ -302,7 +302,7 @@ mod tests {
 
         let Some(([gray, _], _, mut window)) = resident() else { return };
         let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, factor: 1 };
-        window.picture(&gray, settings, None, [512.0, 512.0], false).unwrap();
+        window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false).unwrap();
         let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         app.view2d.gpu = Some(window);
 
@@ -360,9 +360,9 @@ mod tests {
         let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, factor: 1 };
         assert!(window.shows(&gray));
 
-        let first = window.picture(&gray, settings, None, [512.0, 512.0], false).unwrap();
-        assert_eq!(window.picture(&gray, settings, None, [512.0, 512.0], false), Some(first), "an unchanged picture is drawn once");
-        assert_eq!(window.picture(&color, settings, None, [128.0, 64.0], false), Some(first), "another picture reuses the registration");
+        let first = window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false).unwrap();
+        assert_eq!(window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false), Some(first), "an unchanged picture is drawn once");
+        assert_eq!(window.picture(&color, color.size, settings, None, [128.0, 64.0], false), Some(first), "another picture reuses the registration");
 
         window.release();
         assert!(!window.holds_picture());

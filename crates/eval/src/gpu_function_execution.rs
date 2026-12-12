@@ -62,6 +62,11 @@ pub(crate) fn cook_gpu_function(
     let output = if value_processor { GpuFunctionOutput::Value } else { GpuFunctionOutput::Image { size, kind, format: base.format } };
     let (plane, execution) = executor.gpu_function(&shader, &bindings, output, options.cancel)?;
 
+    // A stored CPU retry would keep every sampled plane alive past its last consumer.
+    if value_processor && !executor.retain_host_fallback() {
+        let value = DeviceValue::new(shader.kind, shader.magnitude, plane, None);
+        return Some((NodeOutput::DeviceValue(Arc::new(value)), execution));
+    }
     let sources = image_outputs
         .iter()
         .enumerate()
@@ -86,24 +91,29 @@ pub(crate) fn cook_gpu_function(
         Some(host_variables)
     };
     if value_processor {
-        let value = DeviceValue::new(shader.kind, shader.magnitude, plane, move || {
-            let variables = resolve_variables()?;
-            let variables = BoundVariables { values: &variables, fixed: &fixed, assigned_integers: &[] };
-            evaluate_value(
-                &parameters,
-                &variables,
-                base.seed,
-                size,
-                |_, index, uv, bilinear, repeat| {
-                    let Some(source) = sources.get(index).and_then(Option::as_ref) else { return Ok(None) };
-                    let (image, format) = source.texture(formats[index]).ok_or("material input could not be read")?;
-                    let pixel = materialcraft_nodes::sample_uniform(image, uv, format, bilinear, repeat);
-                    Ok(Some((pixel, image.kind())))
-                },
-                tile,
-            )
-            .ok()
-        });
+        let value = DeviceValue::new(
+            shader.kind,
+            shader.magnitude,
+            plane,
+            Some(Box::new(move || {
+                let variables = resolve_variables()?;
+                let variables = BoundVariables { values: &variables, fixed: &fixed, assigned_integers: &[] };
+                evaluate_value(
+                    &parameters,
+                    &variables,
+                    base.seed,
+                    size,
+                    |_, index, uv, bilinear, repeat| {
+                        let Some(source) = sources.get(index).and_then(Option::as_ref) else { return Ok(None) };
+                        let (image, format) = source.texture(formats[index]).ok_or("material input could not be read")?;
+                        let pixel = materialcraft_nodes::sample_uniform(image, uv, format, bilinear, repeat);
+                        Ok(Some((pixel, image.kind())))
+                    },
+                    tile,
+                )
+                .ok()
+            })),
+        );
         Some((NodeOutput::DeviceValue(Arc::new(value)), execution))
     } else {
         let image = MaterialImage::from_compute(options.blur_executor, size, kind, base.format, plane, move || {

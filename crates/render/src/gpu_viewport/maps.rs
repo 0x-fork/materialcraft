@@ -49,10 +49,10 @@ impl MapTexture {
         let view = texture.create_view(&Default::default());
         let source = match input {
             MaterialInput::Device(image) => {
-                let pixels = resident_plane(image, device)?;
+                let (pixels, layout) = resident_plane(image, device)?;
                 let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Viewport material map layout"),
-                    contents: bytemuck::cast_slice(&[size[0], size[1], u32::from(kind == Kind::Color), 0]),
+                    contents: bytemuck::cast_slice(&[size[0], size[1], layout, 0]),
                     usage: wgpu::BufferUsages::UNIFORM,
                 });
                 let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {

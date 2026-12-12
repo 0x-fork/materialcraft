@@ -179,7 +179,11 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     super::gpu::GpuView::collect(app, key, moving.then_some(content));
     #[cfg(target_arch = "wasm32")]
     let _ = content;
-    if app.view3d.key == Some((key, true)) || (moving && app.view3d.key == Some((key, false))) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let retry = app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.retry_due(key, ctx)) && app.viewport_gpu_available();
+    #[cfg(target_arch = "wasm32")]
+    let retry = false;
+    if !retry && (app.view3d.key == Some((key, true)) || (moving && app.view3d.key == Some((key, false)))) {
         return;
     }
 
@@ -406,7 +410,7 @@ fn request_host(output: &NodeOutput, ctx: &egui::Context) -> bool {
     {
         let (ctx, viewport) = (ctx.clone(), ctx.viewport_id());
         image.request_host(move || ctx.request_repaint_of(viewport));
-        return false;
+        return !image.host_pending();
     }
     true
 }
@@ -422,7 +426,15 @@ fn inputs(app: &mut MaterialCraftApp, ctx: &egui::Context, supersample: u32, res
     if !ready {
         return None;
     }
-    let maps = Maps::from_usages(outputs.into_iter().filter_map(|(usage, output)| Some((usage, output.ready_image()?))));
+    let Some(images) = outputs.into_iter().map(|(usage, output)| Some((usage, output.ready_image()?))).collect::<Option<Vec<_>>>() else {
+        if !app.view3d.map_error {
+            app.view3d.map_error = true;
+            app.toast(crate::i18n::tr("The 3D view could not read a material image from the GPU"), true);
+        }
+        return None;
+    };
+    app.view3d.map_error = false;
+    let maps = Maps::from_usages(images);
     Some((scene, light, maps, settings))
 }
 
@@ -436,7 +448,7 @@ fn start_gpu(
     area: (u32, u32),
     full: bool,
 ) -> bool {
-    if !app.viewport_gpu_available() || !app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.can_draw(key)) {
+    if !app.viewport_gpu_available() || !app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.can_draw(key, ctx)) {
         return false;
     }
     let Some((scene, light, settings)) = scene_inputs(app, samples, full) else { return false };
@@ -550,6 +562,45 @@ fn show_frame(app: &mut MaterialCraftApp, ctx: &egui::Context, frame: Frame, key
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[test]
+    fn an_unreadable_assigned_map_prevents_an_incomplete_cpu_frame() {
+        use materialcraft_engine::{
+            core::OutputFormat,
+            image::Kind,
+            nodes::atomic::{MaterialImage, MaterialPlane},
+        };
+        struct Lost;
+        impl MaterialPlane for Lost {
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+            fn download(&self) -> Option<Image> {
+                None
+            }
+            fn bytes(&self) -> u64 {
+                0
+            }
+        }
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().size = [4; 2];
+        app.session.cook();
+        let ctx = egui::Context::default();
+        assert!(inputs(&mut app, &ctx, 1, true).is_some());
+        let target = app.session.material_outputs()[0].1;
+        let (node, port) = app
+            .session
+            .cooked
+            .nodes
+            .iter()
+            .find_map(|(id, result)| result.outputs.iter().position(|output| std::ptr::eq(output, target)).map(|port| (*id, port)))
+            .unwrap();
+        let image = Arc::new(MaterialImage::new([16; 2], Kind::Color, OutputFormat::F32, Arc::new(Lost), || None));
+        assert!(image.host().is_none());
+        Arc::make_mut(&mut app.session.cooked.nodes.get_mut(&node).unwrap().outputs)[port] = NodeOutput::Device(image);
+        assert!(inputs(&mut app, &ctx, 1, true).is_none());
+        assert!(app.view3d.map_error);
+    }
 
     #[test]
     fn reloading_a_custom_mesh_with_the_same_name_invalidates_scene_and_frame() {

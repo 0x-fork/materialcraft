@@ -4,10 +4,7 @@ mod display_settings;
 mod displayed_picture;
 mod picture;
 
-use std::{
-    sync::{Arc, mpsc},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use craft_texture::{Image, ImageBacking};
 use materialcraft_nodes::atomic::MaterialImage;
@@ -78,16 +75,31 @@ impl ImageDisplay {
     /// submitted later on the same queue, samples the finished picture. `None` when the image is not resident on this
     /// device, the device failed, or the background does not fit a storage buffer.
     pub fn draw(&mut self, image: &MaterialImage, settings: DisplaySettings, background: Option<&Image>) -> Option<DisplayedPicture<'_>> {
-        let source = resident_plane(image, &self.device)?;
+        self.draw_resized(image, image.size, settings, background)
+    }
+
+    /// Composite at the displayed extent before reduction so a provisional
+    /// small foreground never discards detail from a full-size background.
+    pub fn draw_resized(
+        &mut self,
+        image: &MaterialImage,
+        extent: [u32; 2],
+        settings: DisplaySettings,
+        background: Option<&Image>,
+    ) -> Option<DisplayedPicture<'_>> {
+        let (source, layout) = resident_plane(image, &self.device)?;
+        if extent != image.size && extent.iter().zip(image.size).any(|(&display, source)| u64::from(display) * u64::from(source) > u64::from(u32::MAX) / 2) {
+            return None;
+        }
         let limits = self.device.limits();
-        let factor = picture_factor(image.size, settings.factor, limits.max_texture_dimension_2d)?;
-        let size = image.size.map(|side| side.div_ceil(factor));
+        let factor = picture_factor(extent, settings.factor, limits.max_texture_dimension_2d)?;
+        let size = extent.map(|side| side.div_ceil(factor));
         if !self.health.is_ok() || size.iter().any(|side| side.div_ceil(WORKGROUP_SIDE) > limits.max_compute_workgroups_per_dimension) {
             return None;
         }
 
         let background = background.filter(|_| settings.black_backdrop);
-        if self.picture.as_ref().is_some_and(|picture| picture.shows(image, &settings, background)) {
+        if self.picture.as_ref().is_some_and(|picture| picture.extent == extent && picture.shows(image, &settings, background)) {
             let picture = self.picture.as_ref()?;
             return Some(DisplayedPicture { view: &picture.view, size: picture.size, factor: picture.factor, reallocated: false });
         }
@@ -102,9 +114,9 @@ impl ImageDisplay {
         let flags = u32::from(settings.srgb) | (u32::from(settings.premultiplied) << 1) | (u32::from(settings.black_backdrop) << 2);
         let channel = settings.channel.filter(|channel| *channel < 4 && image.kind == craft_texture::Kind::Color).unwrap_or(4);
         let uniforms = [
-            [image.size[0], image.size[1], u32::from(image.kind == craft_texture::Kind::Color), channel],
+            [image.size[0], image.size[1], layout, channel],
             [size[0], size[1], factor, flags],
-            [background_size[0], background_size[1], 0, 0],
+            [background_size[0], background_size[1], extent[0], extent[1]],
         ];
         let params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("2D view picture settings"),
@@ -154,6 +166,7 @@ impl ImageDisplay {
             plane: Arc::downgrade(&image.plane),
             settings,
             background: background.map(Image::backing),
+            extent,
             size,
             factor,
             texture,
@@ -212,16 +225,8 @@ impl ImageDisplay {
             wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
         );
         let submission = self.queue.submit([encoder.finish()]);
-        let (sender, receiver) = mpsc::channel();
-        let slice = buffer.slice(..);
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-        if !crate::gpu_wait::wait(&self.health, &self.device, submission, EXPORT_WAIT, || false) {
-            return None;
-        }
-        receiver.try_recv().ok()?.ok()?;
-        let mapped = slice.get_mapped_range().ok()?;
+        crate::gpu_wait::map_read(&self.health, &self.device, submission, &buffer, EXPORT_WAIT, || false)?;
+        let mapped = buffer.slice(..).get_mapped_range().ok()?;
         let texels = mapped.chunks_exact(stride as usize).flat_map(|bytes| bytes[..row as usize].iter().copied()).collect();
         Some((texels, size))
     }

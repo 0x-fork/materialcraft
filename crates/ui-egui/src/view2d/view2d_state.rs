@@ -25,6 +25,8 @@ pub struct View2dState {
     /// Draws resident images on the window's own device; none without a native GPU window
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) gpu: Option<super::device_display::DeviceDisplay>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) suspended_preview: Option<super::shown::SuspendedPreview>,
     /// Single texels of the shown device image for the Information panel
     pub(super) probe: TexelProbe,
     /// The last pixel each Information panel readout showed, keyed by the shown image
@@ -108,6 +110,8 @@ impl Default for View2dState {
             viewport_side: None,
             shown: None,
             device_shown: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            suspended_preview: None,
             #[cfg(not(target_arch = "wasm32"))]
             gpu: None,
             probe: TexelProbe::default(),

@@ -47,8 +47,8 @@ impl ShownImage {
             ShownImage::Host(image) => Some(image),
             ShownImage::Device(image) => {
                 if image.host_pending() {
-                    let ctx = ctx.clone();
-                    image.request_host(move || ctx.request_repaint());
+                    let (ctx, viewport) = (ctx.clone(), ctx.viewport_id());
+                    image.request_host(move || ctx.request_repaint_of(viewport));
                 }
                 image.ready_host()
             }

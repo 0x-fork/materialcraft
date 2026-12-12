@@ -777,7 +777,14 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             }
         }
         "view.screenshot" => {
-            let shown = if p.get("view").and_then(Value::as_str) == Some("2d") { app.view2d.screenshot_pixels() } else { app.view3d.read_frame() };
+            let shown = if p.get("view").and_then(Value::as_str) == Some("2d") {
+                app.view2d.screenshot_pixels()
+            } else {
+                match app.view3d.read_frame() {
+                    Ok(frame) => frame,
+                    Err(message) => return Some(err(message)),
+                }
+            };
             let Some((width, height, pixels)) = shown else { return Some(err("that view has not drawn anything yet")) };
             match screenshot::encode_png(width as usize, height as usize, pixels.as_slice()) {
                 Ok(png) => {
@@ -875,7 +882,10 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
     use materialcraft_engine::DisplaySnapshot;
 
     let snapshot = match id {
-        "view.3d.saveRender" => app.view3d.read_frame().map(|(width, height, pixels)| DisplaySnapshot::render(width, height, pixels)),
+        "view.3d.saveRender" => match app.view3d.read_frame() {
+            Ok(frame) => frame.map(|(width, height, pixels)| DisplaySnapshot::render(width, height, pixels)),
+            Err(message) => return err(message),
+        },
         "view.3d.exportGeometry" => {
             #[cfg(not(target_arch = "wasm32"))]
             {

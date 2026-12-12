@@ -70,9 +70,29 @@ probability or guarantee an optimal set. Keep those assumptions visible when tun
 The [budget](../../crates/eval/src/preview_cache.rs) reserves 768 MiB plus four
 full-size RGBA32F working images. Optional graph storage gets at most one third of
 remaining free space and one fifth of total memory above 3 GiB. Clamp both at zero.
-These values are starting heuristics. The renderer separately limits retained uploads
-to one eighth of that allowance, capped at 256 MiB. Private scratch, required images,
-small cards, active work and allocator reservations have separate lifetimes.
+These values are starting heuristics. Retained uploads and reusable scratch share
+a separate allowance of one eighth of the preview budget. Check the effective
+upload limit when profiling. Required images, small cards, active work and
+allocator reservations have separate lifetimes.
+
+### Regression checks from the review of #418
+
+- Reduce free memory during a cook. Keep a plane charged until its last optional
+  owner releases it. If thumbnail generation fails, skip that plane and continue
+  eviction. Report the excess even when the effective budget reaches zero.
+- Hold a sampled scalar after dropping the graph. In forced GPU mode the scalar
+  must release the sampled texture. A captured CPU retry can keep that entire
+  branch alive outside the budget.
+- Change an exposed argument or caller image while keeping the document fixed.
+  Compare against a fresh cook and replay a thumbnail from the previous revision.
+- Display an F16 or F32 FX-Map, sample one pixel and compact the card. RGBA float
+  planes use four words per pixel. Reinterpreting them as two packed words
+  corrupts colors. Only the requested texel needs to cross to the host.
+- Replace several 4K maps together. Drop obsolete map textures before creating
+  any replacements. Save during a render and check that export retains the frame
+  visible at the click while the editor continues to respond.
+- Run a short blur, cancel an in-flight readback and retry on the shared device.
+  Submission completion and map callback delivery can occur on different threads.
 
 The [sampler](../../crates/render/src/compute/preview_memory.rs) runs off the UI
 thread. It matches NVIDIA PCI device IDs through the system GPU utility on Windows

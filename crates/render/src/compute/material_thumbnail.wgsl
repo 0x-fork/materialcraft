@@ -1,4 +1,4 @@
-@group(0) @binding(0) var<uniform> size: vec4<u32>; // Width, height, thumbnail side, color flag
+@group(0) @binding(0) var<uniform> size: vec4<u32>; // Width, height, thumbnail side, storage encoding
 @group(0) @binding(1) var<storage, read> source: array<u32>;
 @group(0) @binding(2) var<storage, read_write> picture: array<u32>;
 
@@ -6,6 +6,10 @@ fn sample_pixel(x: u32, y: u32) -> vec4<f32> {
     let i = y * size.x + x;
     if size.w == 0u {
         return vec4<f32>(vec3<f32>(bitcast<f32>(source[i])), 1.0);
+    }
+    if size.w == 2u {
+        let base = 4u * i;
+        return bitcast<vec4<f32>>(vec4<u32>(source[base], source[base + 1u], source[base + 2u], source[base + 3u]));
     }
     let lo = source[2u * i];
     let hi = source[2u * i + 1u];
@@ -23,11 +27,13 @@ fn thumbnail_pixel(pos: vec2<u32>, extent: vec2<u32>) -> vec4<f32> {
     for (var y = first.y; y < limit.y; y++) {
         let sy = y * extent.y;
         let wy = min(end.y, sy + extent.y) - max(start.y, sy);
+        var row = vec4<f32>(0.0);
         for (var x = first.x; x < limit.x; x++) {
             let sx = x * extent.x;
             let wx = min(end.x, sx + extent.x) - max(start.x, sx);
-            total += sample_pixel(x, y) * f32(wx * wy);
+            row += sample_pixel(x, y) * f32(wx);
         }
+        total += row * f32(wy);
     }
     return total / (f32(size.x) * f32(size.y));
 }

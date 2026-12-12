@@ -455,12 +455,18 @@ fn arithmetic(op: &super::instruction::Instruction, kind: ValueType, args: &[Val
         ("passthrough", [a]) if *a == kind => "a0".into(),
         ("rand", []) if kind == Float => "pattern_rand()".into(),
         ("rand", [a]) if floating && *a == kind => components(&|a, _| format!("pattern_rand() * {a}")),
+        // The compiler supplies the unit draw as the second operand for a scaled random value
         ("rand", [a, b]) if floating && *a == kind && *b == kind => "a1 * a0".into(),
         ("add", [Float, Float]) if kind == Float && seed && !op.literal => "value_flush1(bitcast<f32>(bitcast<u32>(a0) + bitcast<u32>(a1)))".into(),
         ("add", [Integer, Integer]) if kind == Integer && seed && !op.literal => "a0 + a1".into(),
         ("add" | "sub" | "mul" | "div" | "mod", [a, b]) if integer(kind) && *a == kind && *b == kind => components(&|a, b| format!("checked_{id}({a}, {b})")),
         ("neg" | "abs", [a]) if integer(kind) && *a == kind => components(&|a, _| format!("checked_{id}({a})")),
         ("add" | "sub" | "mul" | "mulscalar" | "div", [a, b]) if floating && *a == kind && (*b == kind || id == "mulscalar" && *b == Float) => {
+            // Interned strings support equality only. Their IDs carry no lexical order
+            if *a == ValueType::String && !matches!(id, "eq" | "noteq") {
+                return None;
+            }
+
             let operator = match id {
                 "add" => "+",
                 "sub" => "-",

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, atomic::AtomicBool};
 #[derive(Default)]
 struct TestExecutor {
     functions: bool,
+    block_uniform_compaction: bool,
     pressure: AtomicBool,
 }
 
@@ -41,7 +42,7 @@ impl BlurExecutor for TestExecutor {
             GpuFunctionOutput::Value => Arc::new(TestValue),
             GpuFunctionOutput::Image { size, kind, .. } => {
                 assert!(inputs[0].as_any().is::<TestValue>());
-                Arc::new(TestPlane(Image::filled(size[0], size[1], kind, [0.0; 4])))
+                Arc::new(TestPlane(Image::filled(size[0], size[1], kind, [0.0; 4]), false))
             }
         };
         Some((plane, device_stats()))
@@ -57,14 +58,16 @@ impl BlurExecutor for TestExecutor {
         _: Option<&AtomicBool>,
     ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
         if let MaterialPass::Transform { tile, .. } = pass {
-            let MaterialInput::Device(input) = inputs.first().copied().flatten()? else { return None };
-            let pixels = &input.plane.as_any().downcast_ref::<TestPlane>()?.0;
-            let image = materialcraft_nodes::resize_connected_image(pixels.clone(), (width, height), kind, input.format, format, *tile);
-            return Some((Arc::new(TestPlane(image)), device_stats()));
+            let (pixels, source_format) = match inputs.first().copied().flatten()? {
+                MaterialInput::Device(input) => (&input.plane.as_any().downcast_ref::<TestPlane>()?.0, input.format),
+                MaterialInput::Host(input) => (input, format),
+            };
+            let image = materialcraft_nodes::resize_connected_image(pixels.clone(), (width, height), kind, source_format, format, *tile);
+            return Some((Arc::new(TestPlane(image, false)), device_stats()));
         }
         let MaterialPass::Uniform { color } = pass else { return None };
         let image = materialcraft_nodes::output_precision::apply(Image::filled(width, height, kind, *color), format);
-        Some((Arc::new(TestPlane(image)), device_stats()))
+        Some((Arc::new(TestPlane(image, self.block_uniform_compaction)), device_stats()))
     }
 }
 
@@ -101,7 +104,7 @@ impl MaterialPlane for TestValue {
     }
 }
 
-struct TestPlane(Image);
+struct TestPlane(Image, bool);
 
 struct TestThumbnail {
     side: u32,
@@ -136,6 +139,9 @@ impl MaterialPlane for TestPlane {
     }
 
     fn compact_thumbnail(&self, side: u32) -> Option<Arc<dyn MaterialPlane>> {
+        if self.1 {
+            return None;
+        }
         // The preview graph uses constant colors throughout.
         let pixel = self.0.get(0, 0, false).map(|value| (value * 255.0).round() as u8);
         let count = self.0.width().min(side) * self.0.height().min(side);
@@ -151,6 +157,73 @@ impl MaterialPlane for TestPlane {
 
     fn bytes(&self) -> u64 {
         std::mem::size_of_val(self.0.data()) as u64
+    }
+}
+
+#[test]
+fn editor_replays_caller_images_and_invalidates_changed_arguments() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [7; 2];
+    let input = graph.add_node("input_color", [0.0; 2]);
+    graph.node_mut(input).unwrap().params.insert("identifier".into(), Value::Text("source".into()));
+    let transform = graph.add_node("transformation", [0.0; 2]);
+    graph.connect(input, "output", transform, "input").unwrap();
+    let ink = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(ink).unwrap().functions.insert("color".into(), FunctionGraph::input("ink", materialcraft_core::ValueType::Float4));
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let executor = Arc::new(TestExecutor::default());
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let preview = |image: &Image, level, previous| {
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(executor.as_ref());
+        options.keep_device_outputs = true;
+        options.inputs.insert("source".into(), image.clone());
+        options.overrides.insert("ink".into(), Value::Float4([level; 4]));
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, [ink].into());
+        cook(&package, 0, &options, &cache)
+    };
+    let a = Image::filled(128, 128, Kind::Color, [0.25; 4]);
+    let b = Image::filled(128, 128, Kind::Color, [0.75; 4]);
+    let first = preview(&a, 0.25, None);
+    assert!(first.nodes[&transform].outputs[0].is_thumbnail());
+    let held = first.nodes[&transform].outputs.clone();
+    let old = first.image(ink, 0).unwrap().clone();
+    let second = preview(&a, 0.75, Some(first));
+    assert_ne!(second.image(ink, 0), Some(&old));
+    let third = preview(&b, 0.75, Some(second));
+    assert!(held[0].as_image().unwrap().mean()[0] < third.image(transform, 0).unwrap().mean()[0]);
+}
+
+#[test]
+fn failed_compaction_stays_charged_and_other_images_can_still_retire() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [7; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    let other = graph.add_node("transformation", [0.0; 2]);
+    graph.connect(source, "output", other, "input").unwrap();
+    // Two consumers make both images candidates when the initial budget permits.
+    for from in [source, other, other] {
+        let target = graph.add_node("transformation", [0.0; 2]);
+        graph.connect(from, "output", target, "input").unwrap();
+    }
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    for initially_full in [false, true] {
+        let executor = Arc::new(TestExecutor { block_uniform_compaction: true, pressure: AtomicBool::new(initially_full), ..Default::default() });
+        let cache = Arc::new(Mutex::new(Cache::default()));
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(executor.as_ref());
+        options.keep_device_outputs = true;
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, None, Default::default());
+        let mut result = cook(&package, 0, &options, &cache);
+        assert_eq!(result.nodes[&other].outputs[0].is_thumbnail(), initially_full);
+        executor.pressure.store(true, std::sync::atomic::Ordering::Relaxed);
+        result.trim_preview_cache();
+        let NodeOutput::Device(image) = &result.nodes[&source].outputs[0] else { panic!("missing device image") };
+        assert_eq!(result.preview_cache.bytes(), image.plane.bytes());
+        assert!(result.preview_cache.bytes() > result.preview_cache.budget());
+        assert!(result.nodes[&other].outputs[0].is_thumbnail());
     }
 }
 
@@ -367,7 +440,12 @@ fn value_processor_passes_a_device_value_to_a_pixel_processor_without_mapping_it
     assert!(matches!(result.nodes[&pixel].outputs[0], NodeOutput::Device(_)));
     assert!(source_image.ready_host().is_none());
     assert!(device_value.ready_host().is_none());
+    let sampled = Arc::downgrade(&source_image.plane);
+    let held = device_value.clone();
     assert_eq!(result.gpu_work.readback_bytes, 0);
+    drop(result);
+    assert!(sampled.upgrade().is_none(), "a resident scalar must not pin its sampled texture");
+    assert!(held.ready_host().is_none());
 }
 
 #[test]
@@ -384,7 +462,7 @@ fn resized_instance_cache_hit_does_not_read_an_equivalent_device_argument() {
     options.input_formats.insert("field".into(), OutputFormat::U16);
     let cache = Mutex::new(Cache::default());
     for (key, value, hit) in [(11, 0.25, false), (11, 0.25, true), (12, 0.75, false)] {
-        let plane = Arc::new(TestPlane(Image::filled(8, 8, Kind::Gray, [value; 4]).with_integer_sampling(true)));
+        let plane = Arc::new(TestPlane(Image::filled(8, 8, Kind::Gray, [value; 4]).with_integer_sampling(true), false));
         let image = Arc::new(MaterialImage::new([8, 8], Kind::Gray, OutputFormat::U16, plane, || None));
         options.device_inputs.insert("field".into(), (NodeOutput::Device(image.clone()), key));
         let result = cook(&package, 0, &options, &cache);
@@ -409,7 +487,7 @@ fn nested_pattern_samples_original_argument_when_the_bridge_resizes_on_device() 
     options.inputs.clear();
     let executor = TestExecutor::default();
     options.blur_executor = Some(&executor);
-    let device = MaterialImage::new([32, 16], Kind::Gray, OutputFormat::U8, Arc::new(TestPlane(source)), || None);
+    let device = MaterialImage::new([32, 16], Kind::Gray, OutputFormat::U8, Arc::new(TestPlane(source, false)), || None);
     options.device_inputs.insert("input".into(), (NodeOutput::Device(Arc::new(device)), 13));
     let actual = cook(&package, 0, &options, &Mutex::new(Cache::default()));
     let NodeOutput::Device(bridge) = &actual.nodes[&input].outputs[0] else { panic!("bridge downloaded the device input") };

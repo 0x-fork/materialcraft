@@ -31,6 +31,7 @@ pub(super) fn plan<'a>(
     context: &'a CookContext<'a>,
     graph: &PatternGraph,
     functions: &PropertyPrograms<'_>,
+    fixed_switches: &std::collections::BTreeSet<u32>,
     opacity_depth: u32,
     separate_children: bool,
     bound_draw: bool,
@@ -42,7 +43,8 @@ pub(super) fn plan<'a>(
     for (name, value) in variables.seed_integers(context.vars.assigned_integers()) {
         seed_variables.insert(name.to_owned(), Value::Int((value as f32).to_bits() as i32));
     }
-    let records = visit_bound(graph).clamp(1, VISITS_PER_DISPATCH) + 1;
+    let reachable = visit_bounds(graph);
+    let records = reachable[&graph.root?].clamp(1, VISITS_PER_DISPATCH) + 1;
     let images: Vec<_> = (0..MAX_IMAGE_INPUTS)
         .map(|slot| context.input(slot + 1).map(MaterialInput::Host).or_else(|| inputs.get(slot + 1).copied().flatten().map(MaterialInput::Device)))
         .collect();
@@ -59,10 +61,10 @@ pub(super) fn plan<'a>(
         *entry = [a, b, 0, 0];
     }
     shader.constants.extend(coefficients);
-    shader.declare_scopes(functions.values().map(|(_, names)| names), opacity_depth, bound_draw)?;
+    shader.declare_scopes(functions.iter().filter(|((id, _), _)| reachable.contains_key(id)).map(|(_, (_, names))| names), opacity_depth, bound_draw)?;
     let mut bodies = String::new();
     let mut state = EvaluationState::default();
-    for node in &graph.nodes {
+    for node in graph.nodes.iter().filter(|node| reachable.contains_key(&node.id)) {
         let id = ids[&node.id];
         let child = |index: usize| node.children.get(index).copied().flatten().and_then(|id| ids.get(&id)).copied().unwrap_or_default();
         writeln!(bodies, "        case {id}u: {{").ok()?;
@@ -133,6 +135,10 @@ pub(super) fn plan<'a>(
                     Float => format!("vec4f(1.0, 1.0, 1.0, {expression})"),
                     Float4 if grayscale => {
                         writeln!(body, "            let tint = {expression};").ok()?;
+                        if computed {
+                            writeln!(body, "            if any((bitcast<vec4u>(tint) & vec4u(0x7fffffffu)) == vec4u(0x7f800000u)) {{ invalid = true; }}")
+                                .ok()?;
+                        }
                         let value = if function.is_some() { "tint.w" } else { "((tint.x + tint.y) + tint.z) / 3.0" };
                         format!("vec4f(1.0, 1.0, 1.0, {value})")
                     }
@@ -190,13 +196,23 @@ pub(super) fn plan<'a>(
             PatternNodeKind::Dot => return None,
             PatternNodeKind::Switch => {
                 field("switch", &mut bodies)?;
-                writeln!(bodies, "            visit.node = select({}u, {}u, select_branch);\n            push(visit);", child(0), child(1)).ok()?;
+                writeln!(bodies, "            visit.node = select({}u, {}u, select_branch);", child(0), child(1)).ok()?;
+                if fixed_switches.contains(&node.id) {
+                    // The continuation is on top until the switch pushes its selected child
+                    writeln!(bodies, "            if visit.node == 0u {{ state.empty_switch_{id} = 1u; if repeating {{ pending_count -= 1u; }} }}").ok()?;
+                    writeln!(shader.scope_fields, "    empty_switch_{id}: u32,").ok()?;
+                    shader.scope_bytes += 16;
+                }
+                writeln!(bodies, "            push(visit);").ok()?;
             }
             PatternNodeKind::Iterate => {
                 field("numberadded", &mut bodies)?;
                 writeln!(bodies, "            state.records[count].words[0] = u32(numberadded); if numberadded < 0 {{ invalid = true; }}").ok()?;
+                if node.children.get(1).copied().flatten().is_some_and(|id| fixed_switches.contains(&id)) {
+                    writeln!(bodies, "            if state.empty_switch_{} != 0u {{ state.records[count].words[0] = 0u; }}", child(1)).ok()?;
+                }
                 if child(1) != 0 {
-                    writeln!(bodies, "            if numberadded > 0 {{ push(Visit(visit.center, visit.extent, visit.depth, 0u, iteration_seed(visit.seed), {}u, u32(numberadded) - 1u)); }}", child(1)).ok()?;
+                    writeln!(bodies, "            if state.records[count].words[0] > 0u {{ push(Visit(visit.center, visit.extent, visit.depth, 0u, iteration_seed(visit.seed), {}u, u32(numberadded) - 1u)); }}", child(1)).ok()?;
                 }
                 writeln!(bodies, "            visit.seed = incoming_seed;\n            visit.node = {}u;\n            push(visit);", child(0)).ok()?;
             }
@@ -254,7 +270,7 @@ pub(super) fn plan<'a>(
     let state_bytes = u64::from(capacity) * 32 + 16 + u64::try_from(shader.scope_bytes).ok()?;
     let traversal = include_str!("gpu_traversal.wgsl").replace("// SCOPE_FIELDS", &shader.scope_fields);
     let source = format!(
-        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\n{}\n{}\n{}\nfn step() {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
+        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\n{}\n{}\n{}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
         traversal,
         include_str!("../function/value_sampler.wgsl"),
         shader.source
@@ -273,11 +289,11 @@ pub(super) fn plan<'a>(
     Some(GpuTraversal { source, constants: shader.constants, sampled_images, max_records: records, state_bytes, visit_limit })
 }
 
-fn visit_bound(graph: &PatternGraph) -> u32 {
+fn visit_bounds(graph: &PatternGraph) -> BTreeMap<u32, u32> {
     // Size only the next block. Iterative postorder also handles long chains of routing nodes.
     let nodes: BTreeMap<_, _> = graph.nodes.iter().map(|n| (n.id, n)).collect();
     let mut bounds = BTreeMap::new();
-    let Some(root) = graph.root else { return 0 };
+    let Some(root) = graph.root else { return bounds };
     let mut pending = vec![(root, false)];
     while let Some((id, ready)) = pending.pop() {
         if bounds.contains_key(&id) {
@@ -305,7 +321,7 @@ fn visit_bound(graph: &PatternGraph) -> u32 {
         let count = count.saturating_add(1).min(VISITS_PER_DISPATCH);
         bounds.insert(id, count);
     }
-    bounds[&root]
+    bounds
 }
 
 pub(super) fn decode([x, y, w, h, rotation, r, g, b, a, depth, shape, variation, blend, filter, premul, literal]: [u32; TRAVERSAL_WORDS]) -> PatternStamp {

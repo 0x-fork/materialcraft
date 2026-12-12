@@ -81,6 +81,11 @@ fn device_thumbnail_splits_boundary_texels_and_keeps_the_short_axis() {
     // Four texels over three cells give the stripe a quarter weight then half weight.
     let values: Vec<_> = bytes.as_chunks::<4>().0.iter().map(|p| p[0]).collect();
     assert_eq!(values, [64, 128, 0, 191, 128, 255]);
+
+    // A flat field keeps its color even when a million taps collapse into a single texel
+    let level = 0.4;
+    let large = material_device::gray_plane(&gpu.device, &gpu.queue, gpu.health.clone(), [1024; 2], &vec![level; 1024 * 1024]);
+    assert_eq!(large.thumbnail(1).unwrap()[0], (level * 255.0).round() as u8);
 }
 
 #[test]
@@ -94,6 +99,12 @@ fn expired_wait_does_not_disable_later_work_on_the_shared_device() {
     let (plane, _) = executor.material_pass(&pass, &[], [64; 2], Kind::Color, OutputFormat::U16, None).unwrap();
     let pixel = plane.download().unwrap().get(0, 0, false);
     assert!(pixel[0] < pixel[1] && pixel[1] < pixel[2]);
+
+    let shared = executor.gpu.as_ref().unwrap();
+    shared.health.record_device_loss("test loss".into());
+    let mut slot = FilterDeviceState::Cold;
+    assert!(slot.acquire(true, false, Some(shared)).is_none());
+    assert!(slot.cold());
 }
 
 #[test]
@@ -102,7 +113,7 @@ fn a_busy_filter_executor_waits_and_returns_a_device_plane() {
     use std::{sync::mpsc, thread, time::Duration};
 
     let executor = NativeFilters::new(true, None);
-    let occupied = executor.device.lock().unwrap();
+    let occupied = executor.device.state.lock().unwrap();
     let (started_tx, started_rx) = mpsc::channel();
     let (done_tx, done_rx) = mpsc::channel();
 
@@ -369,7 +380,7 @@ fn normalized_filters_match_every_stored_channel_and_recover_after_device_loss()
     assert!(executor.execute(&input, &passes, OutputFormat::U16, Some(&cancel)).is_none());
 
     {
-        let mut slot = executor.device.lock().unwrap();
+        let mut slot = executor.device.state.lock().unwrap();
         let (device, _) = slot.acquire(true, false, None).unwrap();
         let cancelled_job = device.submit(&input, &passes, 65535, || false).unwrap();
         assert!(cancelled_job.finish(&device.opened, input.width(), input.height(), input.kind(), || true).is_none());
@@ -386,7 +397,7 @@ fn normalized_filters_match_every_stored_channel_and_recover_after_device_loss()
     assert_eq!(recovered.data(), resident.data());
 
     {
-        let mut slot = executor.device.lock().unwrap();
+        let mut slot = executor.device.state.lock().unwrap();
         let (device, _) = slot.acquire(true, false, None).unwrap();
         device.opened.health.mark(craft_gpu_device::Fault::Error(craft_gpu_device::OUT_OF_MEMORY.into()));
     }
@@ -417,7 +428,7 @@ fn repeated_post_submission_cancellation_recovers_the_same_pixels() {
     println!("gpu-cancel-adapter {}", initial.adapter);
     checkpoint("warm");
     {
-        let mut slot = executor.device.lock().unwrap();
+        let mut slot = executor.device.state.lock().unwrap();
         let (device, _) = slot.acquire(true, false, None).unwrap();
         for attempt in 1..=8 {
             let start = Instant::now();
@@ -646,7 +657,7 @@ fn oblique_directional_blur_keeps_its_normalized_result_on_device() {
     let request = Request { limits: Some(limits), ..Default::default() };
     let opened = open(&super::blur_device::filter_instance().unwrap(), None, &Preference::Auto, &request).unwrap();
     let executor = NativeFilters::new(true, None);
-    *executor.device.lock().unwrap() = FilterDeviceState::Ready(Box::new(BlurDevice::from_opened(opened, true).unwrap()));
+    *executor.device.state.lock().unwrap() = FilterDeviceState::Ready(Box::new(BlurDevice::from_opened(opened, true).unwrap()));
     let definition = find("directional_blur").unwrap();
     let source = Image::gray(128, 64, |x, y| (((x ^ y) * 719 + y * 151) % 65536) as f32 / 65535.0).with_integer_sampling(true);
     let variables = BTreeMap::new();
@@ -718,7 +729,7 @@ fn resident_blur_reads_its_shared_input_in_place_and_matches_the_cpu() {
         let shared = device.device_plane(upload_plane(&device.opened.device, "Shared blur input", &source).unwrap(), [128, 64], Kind::Gray);
         let resident = MaterialImage::new([128, 64], Kind::Gray, OutputFormat::U16, shared, || None);
         let executor = NativeFilters::new(true, None);
-        *executor.device.lock().unwrap() = FilterDeviceState::Ready(Box::new(device));
+        *executor.device.state.lock().unwrap() = FilterDeviceState::Ready(Box::new(device));
         let material = [Some(MaterialInput::Device(&resident))];
         let (pass, kind) = MaterialPass::prepare(definition.id, &context, &material).expect("a resident normalized blur must have a GPU pass");
         let (plane, stats) =
@@ -993,6 +1004,22 @@ fn material_filters_keep_normalized_intermediates_on_the_device() {
 
 #[test]
 #[ignore = "requires an admitted compute adapter"]
+fn gradient_clamps_each_tap_before_interpolation() {
+    let executor = NativeFilters::new(true, None);
+    let level = 32767.0 / 65535.0;
+    let input = Image::gray(8, 8, |_, _| level).with_integer_sampling(true);
+    let inputs = [Some(MaterialInput::Host(&input))];
+    let table = Image::generate(256, 1, Kind::Color, |x, _| if x < 128 { [0.0, 2.0, -1.0, 1.0] } else { [2.0, 0.0, 1.0, 1.0] }).with_integer_sampling(true);
+    let normalized = table.map(Kind::Color, |pixel| pixel.map(|v| v.clamp(0.0, 1.0))).with_integer_sampling(true);
+    let expected = normalized.sample_stored((level * 255.0 + 0.5) / 256.0, 0.5, false);
+
+    let (plane, _) = executor.material_pass(&MaterialPass::Gradient { table }, &inputs, [8; 2], Kind::Color, OutputFormat::U16, None).unwrap();
+
+    assert_eq!(plane.download().unwrap().get(0, 0, false), expected);
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
 fn device_function_value_feeds_a_resident_pixel_function() {
     use materialcraft_core::{FunctionGraph, Value, ValueType};
     use materialcraft_nodes::function::{EvaluationContext, EvaluationState, FunctionScope, compile, compile_gpu_function};
@@ -1001,7 +1028,14 @@ fn device_function_value_feeds_a_resident_pixel_function() {
     let input = Image::gray(8, 8, |x, y| ((x + 3 * y) % 17) as f32 / 16.0).with_integer_sampling(true);
     let pass = MaterialPass::Blend { mode: 1, opacity: 0.39, alpha: false, color_blending: 0 };
     let sources = [Some(MaterialInput::Host(&input)); 2];
-    let (source, _) = executor.material_pass(&pass, &sources, [8, 8], Kind::Gray, OutputFormat::U16, None).unwrap();
+    let (source, cold) = executor.material_pass(&pass, &sources, [8, 8], Kind::Gray, OutputFormat::U16, None).unwrap();
+    let (_, warm) = executor.material_pass(&pass, &sources, [8, 8], Kind::Gray, OutputFormat::U16, None).unwrap();
+    assert_eq!(cold.reused_input_bytes, 0);
+    assert_eq!(warm.reused_input_bytes, cold.input_upload_bytes);
+
+    let plain = input.clone().with_integer_sampling(false);
+    let aliases = [Some(MaterialInput::Host(&plain)); 2];
+    assert!(executor.material_pass(&pass, &aliases, [8, 8], Kind::Gray, OutputFormat::U16, None).is_none());
 
     let mut function = FunctionGraph::constant(Value::Float2([-0.17, 0.62]));
     let a = function.add("samplelum", &[function.output.unwrap()], Some(Value::Int2([0, 1])));
@@ -1021,6 +1055,17 @@ fn device_function_value_feeds_a_resident_pixel_function() {
     let (value, value_work) = executor.gpu_function(&value_function, &[source.as_ref()], GpuFunctionOutput::Value, None).unwrap();
     assert_eq!(value_work.reused_input_bytes, source.bytes());
     assert_eq!(value_work.readback_bytes, 0);
+
+    let mut aliased = FunctionGraph::constant(Value::Float2([0.25, 0.5]));
+    let uv = aliased.output.unwrap();
+    let samples = [0, 1].map(|port| aliased.add("samplelum", &[uv], Some(Value::Int2([port, 1]))));
+    aliased.output = Some(aliased.add("add", &samples, None));
+    let formats = [OutputFormat::U16; 2];
+    let alias_frame = EvaluationContext { image_formats: &formats, ..frame };
+    let shader = compile_gpu_function(&aliased, 0, &[], &alias_frame, &[Some(([8, 8], Kind::Gray)); 2], &BTreeMap::new(), None).unwrap();
+    let (_, work) = executor.gpu_function(&shader, &[source.as_ref(); 2], GpuFunctionOutput::Value, None).unwrap();
+    assert_eq!(work.reused_input_bytes, source.bytes());
+    assert_eq!(work.input_upload_bytes, 0);
 
     let pixel = FunctionGraph::input("value", ValueType::Float);
     let pixel_frame = EvaluationContext { scope: FunctionScope::PixelProcessor, ..frame };

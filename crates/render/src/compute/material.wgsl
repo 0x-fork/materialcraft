@@ -106,8 +106,8 @@ fn gradient_pixel(i: u32) -> vec4<f32> {
     let gray = first_gray(i);
     let uv = (clamp(gray, 0.0, 1.0) * f32(width - 1u) + 0.5) / f32(width);
     let tap = axis(uv, width, false);
-    let left = vec4<u32>(second(tap.x) * 65535.0 + 0.5);
-    let right = vec4<u32>(second(tap.y) * 65535.0 + 0.5);
+    let left = vec4<u32>(clamp(second(tap.x), vec4<f32>(0.0), vec4<f32>(1.0)) * 65535.0 + 0.5);
+    let right = vec4<u32>(clamp(second(tap.y), vec4<f32>(0.0), vec4<f32>(1.0)) * 65535.0 + 0.5);
     let levels = (left * (256u - tap.z) + right * tap.z + 128u) / 256u;
     return vec4<f32>(unorm16[levels.x], unorm16[levels.y], unorm16[levels.z], unorm16[levels.w]);
 }

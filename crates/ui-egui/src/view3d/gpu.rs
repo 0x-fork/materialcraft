@@ -1,8 +1,9 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use eframe::egui_wgpu::{RenderState, wgpu};
 use materialcraft_engine::{eval::NodeOutput, nodes::atomic::MaterialInput};
-use materialcraft_render::gpu_viewport::{GpuViewport, ViewportFrame};
+use materialcraft_render::gpu_viewport::{GpuViewport, RenderError, ViewportFrame};
 use materialcraft_render::{Lighting, Settings};
 
 use super::frame_scene::FrameScene;
@@ -16,6 +17,7 @@ pub(super) struct GpuView {
     shown: Option<ViewportFrame>,
     texture: Option<egui::TextureId>,
     declined: Option<u64>,
+    retry: Option<(u64, Instant)>,
 }
 
 struct Pending {
@@ -28,7 +30,7 @@ struct Pending {
 
 struct Finished {
     viewport: GpuViewport,
-    frame: Option<ViewportFrame>,
+    frame: Result<ViewportFrame, RenderError>,
     scene: FrameScene,
     milliseconds: f32,
 }
@@ -39,7 +41,7 @@ impl GpuView {
             let health = materialcraft_render::DeviceHealth::new();
             let on_loss = health.clone();
             display.set_device_lost_callback(move |reason, message| on_loss.record_device_loss(format!("{reason:?}: {message}")));
-            Self { display: display.clone(), health, viewport: None, pending: None, shown: None, texture: None, declined: None }
+            Self { display: display.clone(), health, viewport: None, pending: None, shown: None, texture: None, declined: None, retry: None }
         })
     }
 
@@ -57,9 +59,8 @@ impl GpuView {
         self.shown.as_ref().map(|frame| (frame.size[0], frame.size[1]))
     }
 
-    pub fn read_frame(&self) -> Option<(u32, u32, std::sync::Arc<Vec<u8>>)> {
-        let frame = self.shown.as_ref()?;
-        Some((frame.size[0], frame.size[1], std::sync::Arc::new(frame.read_rgba8()?)))
+    pub fn displayed_frame(&self) -> Option<&ViewportFrame> {
+        self.shown.as_ref()
     }
 
     pub fn hide(&mut self) {
@@ -73,13 +74,24 @@ impl GpuView {
         self.hide();
         self.viewport = None;
         self.declined = None;
+        self.retry = None;
         if self.pending.as_ref().is_some_and(|job| !matches!(job.result.try_recv(), Err(TryRecvError::Empty))) {
             self.pending = None;
         }
     }
 
-    pub fn can_draw(&self, key: u64) -> bool {
-        self.available() && self.declined != Some(key)
+    /// Allow one retry per timed-out pose, even after a CPU frame fills the cache.
+    pub fn retry_due(&self, key: u64, ctx: &egui::Context) -> bool {
+        let Some((_, deadline)) = self.retry.filter(|(pose, _)| *pose == key) else { return false };
+        if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+            ctx.request_repaint_after(wait);
+            return false;
+        }
+        true
+    }
+
+    pub fn can_draw(&self, key: u64, ctx: &egui::Context) -> bool {
+        self.available() && (self.declined != Some(key) || self.retry_due(key, ctx))
     }
 
     pub fn collect(app: &mut MaterialCraftApp, wanted: u64, moving_content: Option<u64>) {
@@ -90,10 +102,21 @@ impl GpuView {
                 gpu.viewport = Some(finished.viewport);
                 let allowed = pending.key == wanted || !pending.full && moving_content == Some(pending.content);
                 if allowed && gpu.available() && app.session.cook_resources.gpu_filters {
-                    let Some(frame) = finished.frame else {
-                        gpu.declined = Some(pending.key);
-                        return;
+                    let frame = match finished.frame {
+                        Ok(frame) => frame,
+                        Err(error) => {
+                            gpu.declined = Some(pending.key);
+                            gpu.retry = if matches!(error, RenderError::Timeout) && gpu.retry.is_none_or(|(key, _)| key != pending.key) {
+                                let delay = Duration::from_millis(500);
+                                Some((pending.key, Instant::now() + delay))
+                            } else {
+                                None
+                            };
+                            return;
+                        }
                     };
+                    gpu.retry = None;
+                    gpu.declined = None;
                     let mut renderer = gpu.display.renderer.write();
                     if let Some(texture) = gpu.texture {
                         renderer.update_egui_texture_from_wgpu_texture(&gpu.display.device, &frame.view, wgpu::FilterMode::Linear, texture);
@@ -115,7 +138,10 @@ impl GpuView {
                 }
             }
             Err(TryRecvError::Empty) => gpu.pending = Some(pending),
-            Err(TryRecvError::Disconnected) => gpu.declined = Some(pending.key),
+            Err(TryRecvError::Disconnected) => {
+                gpu.declined = Some(pending.key);
+                gpu.retry = None;
+            }
         }
     }
 
@@ -144,6 +170,7 @@ impl GpuView {
             repaint.request_repaint_of(viewport_id);
         });
         if worker.is_err() {
+            self.retry = None;
             return false;
         }
         self.pending = Some(Pending { key, full, area, content, result });

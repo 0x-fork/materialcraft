@@ -1,6 +1,5 @@
 use super::blur_device::FilterGpu;
 use craft_texture::{Image, Kind, Limits};
-use std::{sync::mpsc, time::Duration};
 
 pub(super) struct BlurSubmission {
     pub plane_bytes: u64,
@@ -21,21 +20,9 @@ impl BlurSubmission {
             return None;
         }
 
-        let (tx, rx) = mpsc::channel();
         let readback = self.readback?;
-        let slice = readback.slice(..);
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
-
-        // Drain submitted work before releasing scratch, even when an edit cancels publication
-        if !crate::gpu_wait::wait(&device.health, &device.device, self.index, crate::gpu_wait::COOK_WAIT, || false) || cancelled() {
-            return None;
-        }
-
-        // A concurrent device poll may still be delivering this map callback.
-        rx.recv_timeout(Duration::from_secs(1)).ok()?.ok()?;
-        let mapped = slice.get_mapped_range().ok()?;
+        crate::gpu_wait::map_read(&device.health, &device.device, self.index, &readback, crate::gpu_wait::COOK_WAIT, cancelled)?;
+        let mapped = readback.slice(..).get_mapped_range().ok()?;
         let (plane, timestamps) = mapped.split_at(usize::try_from(self.plane_bytes).ok()?);
         let data = bytemuck::try_cast_slice::<_, f32>(plane).ok()?.to_vec();
         let device_ms = match bytemuck::try_cast_slice::<_, u64>(timestamps).ok()? {

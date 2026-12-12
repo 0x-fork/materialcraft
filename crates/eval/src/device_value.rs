@@ -22,7 +22,7 @@ pub struct DeviceValue {
 }
 
 impl DeviceValue {
-    pub(crate) fn new(kind: ValueType, magnitude: f32, plane: Arc<dyn MaterialPlane>, fallback: impl FnOnce() -> Option<Value> + Send + 'static) -> Self {
+    pub(crate) fn new(kind: ValueType, magnitude: f32, plane: Arc<dyn MaterialPlane>, fallback: Option<HostFallback>) -> Self {
         Self {
             kind,
             magnitude,
@@ -30,7 +30,7 @@ impl DeviceValue {
             host: OnceLock::new(),
             pending: AtomicBool::new(false),
             readback_unreported: AtomicBool::new(false),
-            fallback: Mutex::new(Some(Box::new(fallback))),
+            fallback: Mutex::new(fallback),
         }
     }
 

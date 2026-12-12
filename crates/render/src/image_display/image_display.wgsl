@@ -1,10 +1,10 @@
 // The 2D view's display pixels of a resident material plane, in the integer steps of the host path
 struct Settings {
-    // Source width and height, 1 for a color plane, the isolated channel (4 for none)
+    // Source width and height, layout (0 scalar, 1 packed RGBA16, 2 RGBA32F), the isolated channel (4 for none)
     source: vec4<u32>,
     // Picture width and height, source pixels per picture texel along each axis, flags
     picture: vec4<u32>,
-    // Background width and height; zero without a background image
+    // Background size (zero when absent), composite width and height
     background: vec4<u32>,
 }
 
@@ -58,9 +58,16 @@ fn display_pixel(x: u32, y: u32) -> vec4<u32> {
         let level = display_byte(bitcast<f32>(source[i]));
         return vec4<u32>(level, level, level, 255u);
     }
-    let rg = source[2u * i];
-    let ba = source[2u * i + 1u];
-    var bytes = vec4<u32>(code_display_byte(rg & 65535u), code_display_byte(rg >> 16u), code_display_byte(ba & 65535u), code_byte(ba >> 16u));
+    var bytes: vec4<u32>;
+    if settings.source.z == 2u {
+        let j = 4u * i;
+        let rgba = bitcast<vec4<f32>>(vec4(source[j], source[j+1u], source[j+2u], source[j+3u]));
+        bytes = vec4(display_byte(rgba.r), display_byte(rgba.g), display_byte(rgba.b), stored_byte(rgba.a));
+    } else {
+        let rg = source[2u * i];
+        let ba = source[2u * i + 1u];
+        bytes = vec4(code_display_byte(rg & 65535u), code_display_byte(rg >> 16u), code_display_byte(ba & 65535u), code_byte(ba >> 16u));
+    }
     let channel = settings.source.w;
     if channel >= ALL_CHANNELS { return bytes; }
     let value = bytes[channel];
@@ -75,8 +82,8 @@ fn premultiply(channel: u32, alpha: u32) -> u32 {
 fn background_at(x: u32, y: u32) -> vec3<u32> {
     let size = settings.background.xy;
     if any(size == vec2<u32>(0u)) { return vec3<u32>(0u); }
-    let bx = min(x * size.x / settings.source.x, size.x - 1u);
-    let by = min(y * size.y / settings.source.y, size.y - 1u);
+    let bx = min(x * size.x / settings.background.z, size.x - 1u);
+    let by = min(y * size.y / settings.background.w, size.y - 1u);
     let packed = background[by * size.x + bx];
     let alpha = packed >> 24u;
     return vec3<u32>(premultiply(packed & 255u, alpha), premultiply((packed >> 8u) & 255u, alpha), premultiply((packed >> 16u) & 255u, alpha));
@@ -84,7 +91,12 @@ fn background_at(x: u32, y: u32) -> vec3<u32> {
 
 // The premultiplied colour of source pixel (x, y) over the backdrop
 fn texel(x: u32, y: u32) -> vec4<u32> {
-    let pixel = display_pixel(x, y);
+    var at = vec2(x, y);
+    let extent = settings.background.zw;
+    if any(extent != settings.source.xy) {
+        at = ((2u * at + vec2(1u)) * settings.source.xy) / (2u * extent);
+    }
+    let pixel = display_pixel(at.x, at.y);
     let alpha = pixel.a;
     if alpha == 255u { return pixel; }
     var rgb = pixel.rgb;
@@ -104,7 +116,7 @@ fn display_picture(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= settings.picture.xy) { return; }
     let factor = settings.picture.z;
     let first = id.xy * factor;
-    let last = min(first + vec2<u32>(factor), settings.source.xy);
+    let last = min(first + vec2<u32>(factor), settings.background.zw);
     var sum = vec4<u32>(0u);
     for (var y = first.y; y < last.y; y++) {
         for (var x = first.x; x < last.x; x++) {

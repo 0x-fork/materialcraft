@@ -9,6 +9,10 @@ fn unpack_map(@builtin(global_invocation_id) p: vec3<u32>) {
     var result: vec4<f32>;
     if (map_info.z == 0u) {
         result = vec4(vec3(bitcast<f32>(pixels[index])), 1.0);
+    } else if (map_info.z == 2u) {
+        let i = index * 4u;
+        let rgba = bitcast<vec4<f32>>(vec4(pixels[i], pixels[i+1u], pixels[i+2u], pixels[i+3u]));
+        result = clamp(rgba, vec4(-65504.0), vec4(65504.0));
     } else {
         result = vec4(unpack2x16unorm(pixels[index * 2u]), unpack2x16unorm(pixels[index * 2u + 1u]));
     }

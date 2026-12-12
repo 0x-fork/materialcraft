@@ -59,11 +59,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         .zip(parent)
         .is_some_and(|((doc, graph, previous), (current_doc, current_graph, current))| doc == current_doc && graph == current_graph && previous != current);
     let mut camera = zoom_lock(app, size, parent_changed);
+    let all_channels = !shown.image.is_gray() && settings.channel == "rgba";
+    let original_size = shown.image.size();
+    let background = if all_channels && !settings.checkerboard { background(app) } else { None };
     let revision = revision(shown, &settings);
     let pixels = display_source(app, shown, revision);
     let premultiplied = app.view2d.shown_premultiplied;
-    let all_channels = !shown.image.is_gray() && settings.channel == "rgba";
-    let original_size = shown.image.size();
     // When a small source covers the viewport, drawing its integer enlargement directly avoids uploading duplicated texels
     // A device picture is one texture that the display stretches over the shown extent, so it needs no remap
     let compact = pixels.is_some()
@@ -71,7 +72,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         && (0..2).all(|axis| size[axis].is_multiple_of(original_size[axis]))
         && (!all_channels || settings.checkerboard || settings.background.is_none());
     let raster_size = if compact { original_size } else { size };
-    let background = if all_channels && !settings.checkerboard { background(app) } else { None };
     let backdrop = if all_channels && !settings.checkerboard { Backdrop::Black(background.as_deref()) } else { Backdrop::Clear };
     let host_source = pixels.as_deref().map(|pixels| ImageSource::new(original_size, pixels, premultiplied, backdrop, revision).resized(raster_size));
     let edges = settings.uv.then(|| super::uv_overlay::edges(app));
@@ -95,7 +95,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut sampler = SamplerTool { size, tiled: settings.tiled, picked: None, hover: None };
     app.view2d.hand.options = navigation;
     #[cfg(not(target_arch = "wasm32"))]
-    let mut device = device_picture(app.view2d.gpu.as_mut(), shown, &settings, all_channels, background.as_deref());
+    let mut device = device_picture(ui.ctx(), app.view2d.gpu.as_mut(), shown, &settings, all_channels, background.as_deref());
     #[cfg(target_arch = "wasm32")]
     let mut device: Option<()> = None;
     let hand = &mut app.view2d.hand;
@@ -274,6 +274,7 @@ pub(super) fn display_source(app: &mut MaterialCraftApp, shown: &Shown, revision
 /// The device picture of a device image, with the display settings the host path applies to its pixels
 #[cfg(not(target_arch = "wasm32"))]
 fn device_picture<'a>(
+    ctx: &egui::Context,
     gpu: Option<&'a mut super::device_display::DeviceDisplay>,
     shown: &Shown,
     settings: &View2d,
@@ -290,7 +291,14 @@ fn device_picture<'a>(
         black_backdrop,
         factor: 1,
     };
-    Some(super::device_picture::DevicePicture { gpu, image: Arc::clone(image), settings, background: background.filter(|_| black_backdrop) })
+    Some(super::device_picture::DevicePicture {
+        extent: if background.is_some() && black_backdrop { shown.size } else { image.size },
+        ctx: ctx.clone(),
+        gpu,
+        image: Arc::clone(image),
+        settings,
+        background: background.filter(|_| black_backdrop),
+    })
 }
 
 /// The raster display of a device picture, which the window's device draws at the size the display lays it out at.
@@ -506,6 +514,10 @@ fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, held: Option<&str>) {
         line.push_str(" · ");
         if let Some(status) = held {
             line.push_str(status);
+            if shown.draft {
+                line.push_str(" · ");
+                line.push_str(&crate::i18n::trf("{width} × {height} draft", &[("width", &image_width), ("height", &image_height)]));
+            }
         } else if shown.draft {
             line.push_str(&crate::i18n::trf("Rendering · {width} × {height} draft", &[("width", &image_width), ("height", &image_height)]));
         } else if shown.size == [image_width, image_height] {

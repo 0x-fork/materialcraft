@@ -14,12 +14,11 @@ struct Stamp {
     coordinates: u32,
 }
 @group(0) @binding(0) var<uniform> settings: Settings;
-@group(0) @binding(1) var<storage, read> metadata: array<u32>;
 @group(0) @binding(2) var<storage, read> texels: array<f32>;
 @group(0) @binding(3) var<storage, read_write> output: array<u32>;
 @group(0) @binding(4) var<storage, read> unorm16: array<f32>;
 
-fn words(i: u32) -> vec4<u32> { return vec4<u32>(metadata[i], metadata[i + 1u], metadata[i + 2u], metadata[i + 3u]); }
+fn words(i: u32) -> vec4<u32> { return vec4<u32>(metadata.items[i], metadata.items[i + 1u], metadata.items[i + 2u], metadata.items[i + 3u]); }
 fn descriptor(slot: u32) -> vec4<u32> { return words(settings.offsets.y + slot * 4u); }
 fn stamp_at(i: u32) -> Stamp {
     let start = i * 64u;
@@ -137,8 +136,8 @@ fn cook_fx_map(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_
     var result = settings.background;
     let background = descriptor(0u);
     if background.w != 0u { result = input_texel(background, vec2<i32>(id.xy), 0u, false); }
-    for (var i = metadata[bin + tile]; i < metadata[bin + tile + 1u]; i++) {
-        let stamp = stamp_at(metadata[bin + i]);
+    for (var i = metadata.items[bin + tile]; i < metadata.items[bin + tile + 1u]; i++) {
+        let stamp = stamp_at(metadata.items[bin + i]);
         if any(id.xy < stamp.bounds.xy) || any(id.xy >= stamp.bounds.zw) { continue; }
         let local = local_at(stamp, vec2<f32>(id.xy));
         if (stamp.shape.w & 1u) == 0u && any(abs(local) > vec2<f32>(1.0)) { continue; }
@@ -163,8 +162,8 @@ fn cook_fx_map(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_
             if half_bell_span != 0u {
                 let column = id.x - stamp.bounds.x;
                 let row = id.y - stamp.bounds.y;
-                let start = bin + metadata[bin + groups.x * groups.y] + half_bell_span - 1u;
-                let span = metadata[start + row * 2u + (column & 1u)];
+                let start = bin + metadata.items[bin + groups.x * groups.y] + half_bell_span - 1u;
+                let span = metadata.items[start + row * 2u + (column & 1u)];
                 positive_u = (column >> 1u) >= (span & 65535u) && (column >> 1u) < (span >> 16u);
             }
             let coverage = shape_coverage(pattern, uv.x, uv.y, radius_squared, variation, bitcast<f32>(stamp.shape.z), positive_u);
@@ -180,6 +179,7 @@ fn cook_fx_map(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_
         } else {
             result = fma(result, vec4<f32>(1.0 - foreground.a), foreground);
         }
+        check_accumulator(result, settings.size.w);
     }
     let pixel = id.y * settings.size.x + id.x;
     let maximum = settings.size.z;

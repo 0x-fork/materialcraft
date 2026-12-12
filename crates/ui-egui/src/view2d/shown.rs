@@ -7,6 +7,45 @@ use super::picture_source::{PictureSource, picture};
 use super::shown_image::ShownImage;
 use crate::MaterialCraftApp;
 
+/// Only the retained thumbnail is readable without a new cook while rendering is suspended.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct SuspendedPreview {
+    source: std::sync::Weak<materialcraft_engine::nodes::atomic::MaterialImage>,
+    pixels: Arc<std::sync::OnceLock<Option<materialcraft_engine::image::Image>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SuspendedPreview {
+    fn request(app: &mut MaterialCraftApp, ctx: &egui::Context, image: Arc<materialcraft_engine::nodes::atomic::MaterialImage>) {
+        use materialcraft_engine::eval::NODE_FACE_SIDE;
+        use materialcraft_engine::image::Image;
+        let source = Arc::downgrade(&image);
+        if app.view2d.suspended_preview.as_ref().is_some_and(|held| held.source.ptr_eq(&source)) {
+            return;
+        }
+        let preview = Self { source, pixels: Arc::default() };
+        let pixels = preview.pixels.clone();
+        let (ctx, viewport) = (ctx.clone(), ctx.viewport_id());
+        let worker = std::thread::Builder::new().name("material-thumbnail-view".into()).spawn(move || {
+            let [w, h] = image.size.map(|side| side.min(NODE_FACE_SIDE));
+            pixels.get_or_init(|| {
+                let bytes = image.plane.thumbnail(NODE_FACE_SIDE)?;
+                if bytes.len() != (w * h * 4) as usize {
+                    return None;
+                }
+                Some(Image::generate(w, h, image.kind, |x, y| {
+                    let start = ((y * w + x) * 4) as usize;
+                    std::array::from_fn(|i| f32::from(bytes[start + i]) / 255.0)
+                }))
+            });
+            ctx.request_repaint_of(viewport);
+        });
+        if worker.is_ok() {
+            app.view2d.suspended_preview = Some(preview);
+        }
+    }
+}
+
 /// The image the 2D view shows this frame
 pub(super) struct Shown {
     pub(super) node: NodeId,
@@ -29,15 +68,27 @@ impl Shown {
     }
 
     /// Asks for the host pixels of a device image the window cannot draw on its device; one it can draw stays there
-    pub(super) fn request_host(app: &MaterialCraftApp, ctx: &egui::Context) {
+    pub(super) fn request_host(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !app.cooker.suspended {
+            app.view2d.suspended_preview = None;
+        }
         let Some((node, port)) = app.session.view2d_target() else { return };
         let Some((result, _)) = picture(app, node, port) else { return };
         if let Some(output @ NodeOutput::Device(image)) = result.outputs.get(Self::image_port(&result.outputs, port))
-            && !output.is_thumbnail()
             && !app.view2d.device_shows(image)
+            && image.host_pending()
         {
-            let ctx = ctx.clone();
-            image.request_host(move || ctx.request_repaint());
+            if output.is_thumbnail() {
+                #[cfg(not(target_arch = "wasm32"))]
+                if app.cooker.suspended {
+                    let image = image.clone();
+                    SuspendedPreview::request(app, ctx, image);
+                }
+                return;
+            }
+            let (ctx, viewport) = (ctx.clone(), ctx.viewport_id());
+            image.request_host(move || ctx.request_repaint_of(viewport));
         }
     }
 
@@ -48,6 +99,11 @@ impl Shown {
         let port = Self::image_port(&result.outputs, port);
         let image = match result.outputs.get(port)? {
             NodeOutput::Device(image) if app.view2d.device_shows(image) => ShownImage::Device(Arc::clone(image)),
+            #[cfg(not(target_arch = "wasm32"))]
+            NodeOutput::Device(image) if app.cooker.suspended && image.ready_host().is_none() => {
+                let held = app.view2d.suspended_preview.as_ref().filter(|held| held.source.ptr_eq(&Arc::downgrade(image)))?;
+                ShownImage::Host(held.pixels.get()?.clone()?)
+            }
             output => ShownImage::Host(output.ready_image()?.clone()),
         };
         let pixels = image.size();
@@ -62,10 +118,11 @@ impl Shown {
         let key = result.key ^ u64::from(pixels[0]).rotate_left(16) ^ u64::from(pixels[1]) ^ (port as u64).wrapping_mul(0x9e37);
 
         let parent = app.session.graph().ok()?.parent_size_px();
-        let (size, refining_to) = if source == PictureSource::Exact {
-            (pixels, None)
-        } else if source == PictureSource::Draft {
+        let thumbnail = app.cooker.suspended && result.outputs.get(port)?.is_thumbnail() && pixels != base.size;
+        let (size, refining_to) = if thumbnail || source == PictureSource::Draft {
             (base.size, Some(parent))
+        } else if source == PictureSource::Exact {
+            (pixels, None)
         } else if source == PictureSource::Held {
             (pixels, Some(parent))
         } else if app.session.cooked.parent_size.is_some_and(|previous| previous != parent) {
@@ -74,7 +131,7 @@ impl Shown {
         } else {
             (pixels, None)
         };
-        Some(Shown { node, image, size, key, levels, bits: format.bits(), refining_to, draft: source == PictureSource::Draft })
+        Some(Shown { node, image, size, key, levels, bits: format.bits(), refining_to, draft: thumbnail || source == PictureSource::Draft })
     }
 
     /// Bits per channel a histogram of this image counts in by default

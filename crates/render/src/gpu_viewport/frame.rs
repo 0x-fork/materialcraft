@@ -1,7 +1,4 @@
-use std::{
-    sync::{Arc, mpsc},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use super::extent;
 
@@ -56,17 +53,8 @@ impl ViewportFrame {
             extent(self.size),
         );
         let submission = self.queue.submit([encoder.finish()]);
-        let (sender, receiver) = mpsc::channel();
-        let slice = buffer.slice(..);
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-        // An explicit export still must not wait indefinitely after a device fault
-        if !crate::gpu_wait::wait(&self.health, &self.device, submission, Duration::from_secs(10), || false) {
-            return None;
-        }
-        receiver.try_recv().ok()?.ok()?;
-        let mapped = slice.get_mapped_range().ok()?;
+        crate::gpu_wait::map_read(&self.health, &self.device, submission, &buffer, Duration::from_secs(10), || false)?;
+        let mapped = buffer.slice(..).get_mapped_range().ok()?;
         Some(mapped.chunks_exact(stride as usize).flat_map(|bytes| bytes[..row as usize].iter().copied()).collect())
     }
 }

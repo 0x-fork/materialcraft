@@ -5,7 +5,7 @@ use super::conditional_tint::{ConditionalStamps, ConditionalTint, DrawingExpress
 use super::mixed_depth_runs::MixedDepthRuns;
 use super::stamp_cache::{self, StampCache, Storage};
 use super::{catalog, footprint::SampleGrid, pattern_stamp::PatternStamp, pattern_visit::PatternVisit, raster, variables::PatternVariables};
-use crate::function::{EvaluationContext, EvaluationState, Program, compile_with_literal_inputs};
+use crate::function::{EvaluationContext, EvaluationState, Program, ValueImageSampler, compile_with_literal_inputs};
 use crate::random::FunctionRandom;
 use crate::{
     CookContext, CookResult,
@@ -174,7 +174,14 @@ fn uses_property(kind: PatternNodeKind, name: &str, pattern: i32) -> bool {
     }
 }
 
-fn has_bound_draw(root: Option<u32>, nodes: &PatternNodes, programs: &PropertyPrograms, context: &CookContext, modes: &BTreeMap<String, Value>) -> bool {
+fn has_bound_draw(
+    root: Option<u32>,
+    nodes: &PatternNodes,
+    programs: &PropertyPrograms,
+    context: &CookContext,
+    modes: &BTreeMap<String, Value>,
+    sample: &ValueImageSampler,
+) -> bool {
     // Both connected alternatives contribute, even when a switch or zero iteration skips one during traversal.
     let mut pending: Vec<_> = root.into_iter().collect();
     let mut seen = BTreeSet::new();
@@ -210,7 +217,11 @@ fn has_bound_draw(root: Option<u32>, nodes: &PatternNodes, programs: &PropertyPr
                         tile: context.tile,
                         variables: modes,
                     };
-                    program.evaluate_with_random(&evaluation, &mut state, &mut FunctionRandom::image(context.seed)).ok().and_then(|v| v.as_i32()).unwrap_or(0)
+                    program
+                        .evaluate_pattern(&evaluation, &mut state, &mut FunctionRandom::image(context.seed), sample)
+                        .ok()
+                        .and_then(|v| v.as_i32())
+                        .unwrap_or(0)
                 } else {
                     node.parameters.get("patterntype").and_then(Value::as_i32).unwrap_or(0)
                 }
@@ -447,17 +458,7 @@ pub fn cook_with_material_inputs(
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err("cook cancelled".into());
     }
-    let mut inputs = context.inputs.to_vec();
-    inputs.resize(inputs.len().max(device_inputs.len()), None);
-    for (index, image) in device_inputs.iter().enumerate() {
-        if inputs[index].is_none()
-            && let Some(image) = image
-        {
-            inputs[index] = Some(image.host().ok_or("pattern input could not be read")?.clone());
-        }
-    }
-    let context = CookContext { inputs: &inputs, ..*context };
-    evaluate(&context, base_level_only, MAX_VISITS, bound_property, format, None, executor, cancel, device_inputs, false)
+    evaluate(context, base_level_only, MAX_VISITS, bound_property, format, None, executor, cancel, device_inputs, false)
 }
 
 pub(super) fn cook_with_visit_limit(context: &CookContext, base_level_only: &[bool], visit_limit: usize, bound_property: bool) -> CookResult {
@@ -562,9 +563,22 @@ fn evaluate(
     let mut branch_starts = [None; 4];
 
     let mut variables = PatternVariables::new(context.vars.graph_values());
+    // A connected image can select a slot without ever being sampled
+    let sample = |slot: usize, uv, bilinear, repeat| {
+        let Some(index) = slot.checked_add(1) else { return Ok(None) };
+        let image = if let Some(image) = context.input(index) {
+            image
+        } else if let Some(Some(image)) = device_inputs.get(index) {
+            image.host().ok_or("pattern input could not be read")?
+        } else {
+            return Ok(None);
+        };
+        let format = context.input_formats.get(index).copied().unwrap_or(OutputFormat::F32);
+        Ok(Some((crate::texture_sampler::sample_uniform(image, uv, format, bilinear, repeat), image.kind())))
+    };
     let has_locals = functions.values().any(|(_, names)| !names.is_empty());
-    variables.bound_draw =
-        bound_property || (context.vars.keys().any(|name| !name.starts_with('$')) && has_bound_draw(graph.root, &nodes, &functions, context, &variables.modes));
+    variables.bound_draw = bound_property
+        || (context.vars.keys().any(|name| !name.starts_with('$')) && has_bound_draw(graph.root, &nodes, &functions, context, &variables.modes, &sample));
     let separate_child_variables = opacity_depth == 6 && has_locals && graph.root.is_some_and(|root| has_uniform_quadrant_leaves(root, opacity_depth, &nodes));
     let mut traversal_stats = None;
     // A single literal leaf already is an immutable draw description. It has no graph program.
@@ -574,6 +588,7 @@ fn evaluate(
             context,
             graph,
             &functions,
+            &fixed_switches,
             opacity_depth,
             separate_child_variables,
             variables.bound_draw,
@@ -641,6 +656,74 @@ fn evaluate(
     let mut parameter_values = Vec::new();
     let mut children = Vec::new();
     let mut empty_switches = BTreeSet::new();
+    let mut stream = |stamps: &mut Vec<PatternStamp>,
+                      order: &mut DrawOrder,
+                      max_depth: u32,
+                      runtime_image_selector: bool,
+                      raster_work: &mut raster::RasterWork|
+     -> Result<bool, String> {
+        // Once every subtree ordering has been ruled out, equal-ranked stamps can be composited
+        // immediately in traversal order. Reuse their storage and preserve all F32 adds.
+        if stamps.len() >= stream_chunk
+            && max_depth > 6
+            && order.mixed_depth_runs.is_none()
+            && order.terminal_quadrants.is_none()
+            && order.sparse_runs.is_none()
+            && order.underfilled.is_none()
+            && order.seven_level_runs.is_none()
+            && order.repeated_six_level.is_none()
+            && *uniform_order.get_or_insert_with(|| uniform_deep_draws(graph.root, &nodes))
+        {
+            // These stamps have already been composited when the next chunk starts.
+            order.quadrant_fork = None;
+            raster_work.streaming = true;
+            let group = [super::pattern_stamp::DrawRun::whole(stamps)];
+            if raster_work.background.is_none()
+                && !nonfinite_gray_opacity
+                && let Some(executor) = executor
+                && let Some((plane, execution)) = raster::render_gpu(
+                    context,
+                    background,
+                    &group,
+                    &opacities,
+                    OutputFormat::F32,
+                    executor,
+                    cancel,
+                    base_level_only,
+                    runtime_image_selector,
+                    raster_work,
+                    device_inputs,
+                )
+            {
+                let kind = if grayscale { craft_texture::Kind::Gray } else { craft_texture::Kind::Color };
+                raster_work.device_background = Some(Arc::new(MaterialImage::new([context.w, context.h], kind, OutputFormat::F32, plane, || None)));
+                accumulate_execution(&mut raster_work.device_execution, execution);
+            } else {
+                if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                    return Err("cook cancelled".into());
+                }
+                if device_traversal {
+                    return Err("FX-Map GPU rasterization failed".into());
+                }
+                let image = raster::render(
+                    context,
+                    background,
+                    &group,
+                    &opacities,
+                    nonfinite_gray_opacity,
+                    base_level_only,
+                    runtime_image_selector,
+                    raster_work,
+                    device_inputs,
+                )?;
+                raster_work.background = Some(image);
+            }
+            stamps.clear();
+            return Ok(true);
+        }
+        Ok(false)
+    };
+
     let mut immediate = None;
     loop {
         let record = records.as_mut().and_then(Iterator::next);
@@ -684,6 +767,7 @@ fn evaluate(
                     stamps.push(stamp);
                 }
             }
+            stream(&mut stamps, &mut order, max_depth, runtime_image_selector, &mut raster_work)?;
             continue;
         }
         let Some((mut visit, repeats_left)) = immediate.take().or_else(|| pending.pop()) else { break };
@@ -769,11 +853,11 @@ fn evaluate(
                 variables: inputs,
             };
             let value = if id == "randomseed" {
-                program.evaluate_pattern_seed(&evaluation, &mut state, random, variables.seed_integers(context.vars.assigned_integers()))?
+                program.evaluate_pattern_seed(&evaluation, &mut state, random, variables.seed_integers(context.vars.assigned_integers()), &sample)?
             } else if node.kind == PatternNodeKind::Quadrant && id == "opacity" {
-                program.evaluate_pattern_tint(&evaluation, &mut state, random)?
+                program.evaluate_pattern_tint(&evaluation, &mut state, random, &sample)?
             } else {
-                program.evaluate_with_random(&evaluation, &mut state, random)?
+                program.evaluate_pattern(&evaluation, &mut state, random, &sample)?
             };
             if id == "opacity"
                 && let Some(plan) = tint_plan
@@ -1054,65 +1138,13 @@ fn evaluate(
             discard_allowance -= 1;
             remaining += 1;
         }
-        // Once every subtree ordering has been ruled out, equal-ranked stamps can be composited
-        // immediately in traversal order. Reuse their storage and preserve all F32 adds.
-        if stamps.len() >= stream_chunk
-            && max_depth > 6
-            && order.mixed_depth_runs.is_none()
-            && order.terminal_quadrants.is_none()
-            && order.sparse_runs.is_none()
-            && order.underfilled.is_none()
-            && order.seven_level_runs.is_none()
-            && order.repeated_six_level.is_none()
-            && *uniform_order.get_or_insert_with(|| uniform_deep_draws(graph.root, &nodes))
-        {
-            // Other cached draws, including direct repetitions, have a separate bounded allowance.
-            let cached_credit = (stamps.len() - accounted_stamps).min(cached_stream_allowance);
-            // These stamps have already been composited when the next chunk starts.
-            order.quadrant_fork = None;
-            raster_work.streaming = true;
-            let group = [super::pattern_stamp::DrawRun::whole(&stamps)];
-            if raster_work.background.is_none()
-                && !nonfinite_gray_opacity
-                && let Some(executor) = executor
-                && let Some((plane, execution)) = raster::render_gpu(
-                    context,
-                    background,
-                    &group,
-                    &opacities,
-                    OutputFormat::F32,
-                    executor,
-                    cancel,
-                    base_level_only,
-                    runtime_image_selector,
-                    &mut raster_work,
-                    device_inputs,
-                )
-            {
-                let kind = if grayscale { craft_texture::Kind::Gray } else { craft_texture::Kind::Color };
-                raster_work.device_background = Some(Arc::new(MaterialImage::new([context.w, context.h], kind, OutputFormat::F32, plane, || None)));
-                accumulate_execution(&mut raster_work.device_execution, execution);
-            } else {
-                if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-                    return Err("cook cancelled".into());
-                }
-                let image = raster::render(
-                    context,
-                    background,
-                    &group,
-                    &opacities,
-                    nonfinite_gray_opacity,
-                    base_level_only,
-                    runtime_image_selector,
-                    &mut raster_work,
-                    device_inputs,
-                )?;
-                raster_work.background = Some(image);
-            }
+        let retained = stamps.len();
+        if stream(&mut stamps, &mut order, max_depth, runtime_image_selector, &mut raster_work)? {
+            // Other cached draws, including direct repetitions, have a separate bounded allowance
+            let cached_credit = (retained - accounted_stamps).min(cached_stream_allowance);
             cached_stream_allowance -= cached_credit;
             remaining = remaining.saturating_add(accounted_stamps + cached_credit);
             accounted_stamps = 0;
-            stamps.clear();
         }
         // The count and its assignments have run. A single repetition with no initial
         // child can enter that child directly without allocating a traversal-stack entry.

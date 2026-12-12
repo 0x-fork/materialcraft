@@ -55,6 +55,7 @@ struct Entry {
     owners: Vec<(NodeId, usize)>,
     bytes: u64,
     score: f64,
+    compaction_failed: bool,
 }
 
 /// Ranking of the optional full-size planes in one published preview.
@@ -84,7 +85,7 @@ impl PreviewCache {
     fn admit(&mut self, plane: usize, bytes: u64, benefit: f64, owner: (NodeId, usize)) {
         let entry = self.planes.entry(plane).or_insert_with(|| {
             self.bytes = self.bytes.saturating_add(bytes);
-            Entry { owners: Vec::new(), bytes, score: 0.0 }
+            Entry { owners: Vec::new(), bytes, score: 0.0, compaction_failed: false }
         });
         entry.owners.push(owner);
         entry.score = entry.score.max(benefit / bytes.max(1) as f64);
@@ -97,19 +98,33 @@ impl PreviewCache {
     }
 
     fn victim(&self) -> Option<usize> {
-        self.planes.iter().min_by(|(_, a), (_, b)| a.score.total_cmp(&b.score).then_with(|| a.owners.cmp(&b.owners))).map(|(&key, _)| key)
+        self.planes
+            .iter()
+            .filter(|(_, entry)| !entry.compaction_failed)
+            .min_by(|(_, a), (_, b)| a.score.total_cmp(&b.score).then_with(|| a.owners.cmp(&b.owners)))
+            .map(|(&key, _)| key)
     }
 
     fn trim(&mut self, nodes: &mut BTreeMap<NodeId, NodeResult>, source: &Arc<PreviewSource>, reuse: Option<&CookReuse>) {
         while self.bytes > self.budget {
-            let Some(entry) = self.victim().and_then(|key| self.remove(key)) else { break };
-            for (id, port) in entry.owners {
-                if let Some(result) = nodes.get_mut(&id)
-                    && source.compact(id, port, result)
-                    && let Some(reuse) = reuse
-                {
+            let Some(plane) = self.victim() else { break };
+            let Some(entry) = self.planes.get_mut(&plane) else { break };
+            entry.owners.retain(|&(id, port)| {
+                let Some(result) = nodes.get_mut(&id) else { return false };
+                if !source.compact(id, port, result) {
+                    return true;
+                }
+                if let Some(reuse) = reuse {
                     reuse.release(result.key);
                 }
+                false
+            });
+            if entry.owners.is_empty() {
+                self.remove(plane);
+            } else {
+                // A failed owner still holds the whole allocation. Skip it
+                // for this cook so other, reclaimable victims get a turn.
+                entry.compaction_failed = true;
             }
         }
     }
@@ -146,6 +161,11 @@ impl PreviewCache {
                 cache.admit(plane, bytes, cost * weight, (id, port));
             } else if editor.source.compact(id, port, result) {
                 reuse.release(result.key);
+            } else {
+                cache.admit(plane, bytes, 0.0, (id, port));
+                if let Some(entry) = cache.planes.get_mut(&plane) {
+                    entry.compaction_failed = true;
+                }
             }
         }
         cache.trim(&mut cooked.nodes, &editor.source, Some(reuse));
@@ -163,7 +183,11 @@ impl Cooked {
         let Some((total, free)) = source.executor.preview_memory() else { return };
         let Some(size) = self.parent_size else { return };
         let budget = allowance(total, free, size);
-        if budget < self.preview_cache.budget {
+        if budget < self.preview_cache.budget || self.preview_cache.bytes > self.preview_cache.budget {
+            let budget = budget.min(self.preview_cache.budget);
+            for entry in self.preview_cache.planes.values_mut() {
+                entry.compaction_failed = false;
+            }
             source.executor.set_preview_storage_limit(budget / 8);
             self.preview_cache.budget = budget;
             self.preview_cache.trim(&mut self.nodes, source, None);

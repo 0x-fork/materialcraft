@@ -288,6 +288,10 @@ fn streamed_fx_map_draws_preserve_unsaturated_accumulation_on_device() {
         assert_eq!(stats.readback_bytes, 0);
         let actual = actual.into_host().unwrap();
         compare(&actual, &reference, format, "streamed draws");
+        let (device, _, traversal) = materialcraft_nodes::pattern::cook_with_material_inputs(&context, &[], false, format, &[], Some(&executor), None).unwrap();
+        // This graph crosses a traversal dispatch boundary. It must still submit all raster chunks
+        assert!(traversal.unwrap().dispatches >= stats.dispatches + 2);
+        compare(&device.into_host().unwrap(), &reference, format, "streamed GPU records");
         if format == OutputFormat::F32 {
             assert!(actual.data().iter().all(|value| *value > 1.0));
         }
@@ -460,4 +464,109 @@ fn six_level_fx_map_preserves_overlapping_branches_and_shared_random_draws() {
         pattern.nodes[parent].children[0] = Some(pattern.add(PatternNodeKind::Quadrant).unwrap());
     }
     check_program(&executor, find("fx_map").unwrap(), pattern, 32);
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn fixed_empty_switch_skips_nested_repetitions_and_unreachable_properties() {
+    logs();
+    let executor = NativeFilters::new(true, None);
+    let definition = find("fx_map").unwrap();
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Iterate);
+    let inner = pattern.add(PatternNodeKind::Iterate).unwrap();
+    let switch = pattern.add(PatternNodeKind::Switch).unwrap();
+    pattern.nodes[0].children[1] = Some(inner);
+    pattern.nodes[0].parameters.insert("numberadded".into(), Value::Int(300));
+    pattern.nodes[1].children[1] = Some(switch);
+    pattern.nodes[1].parameters.insert("numberadded".into(), Value::Int(10_000));
+    pattern.nodes[2].parameters.insert("switch".into(), Value::Bool(false));
+    pattern.add(PatternNodeKind::Quadrant).unwrap();
+    let mut wrong_type = FunctionGraph::default();
+    wrong_type.output = Some(wrong_type.add("const_int1", &[], Some(Value::Int(1))));
+    pattern.nodes[3].parameters.insert("frameoffset".into(), Value::Function(Box::new(wrong_type)));
+    let params = resolve_params(
+        definition,
+        &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern))), ("background".into(), Value::Float4([0.75; 4]))]),
+    );
+    let vars = BTreeMap::new();
+    let format = OutputFormat::F32;
+    let context = CookContext { w: 4, h: 4, seed: 1, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
+
+    let expected = (definition.cook)(&context).unwrap().remove(0);
+    let (actual, _, stats) = materialcraft_nodes::pattern::cook_with_material_inputs(&context, &[], false, format, &[], Some(&executor), None).unwrap();
+
+    assert!(stats.is_some());
+    compare(&actual.into_host().unwrap(), &expected, format, "empty switch");
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn fx_map_float_background_filter_handles_cancellation_and_infinity() {
+    logs();
+    let executor = NativeFilters::new(true, None);
+    let definition = find("fx_map").unwrap();
+    let params = resolve_params(
+        definition,
+        &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(graph(0, 0, 0, false)))), ("color_mode".into(), Value::Bool(false))]),
+    );
+    let vars = BTreeMap::new();
+    let large = (1_u32 << 30) as f32;
+    for (format, values) in [(OutputFormat::F32, [large, -large, 1.0, 1.0]), (OutputFormat::F16, [f32::INFINITY, 1.0, 0.0, 0.0])] {
+        let source = Image::gray(2, 2, |x, y| values[(x + 2 * y) as usize]);
+        let context = CookContext {
+            w: 1,
+            h: 1,
+            seed: 1,
+            format,
+            tile: false,
+            inputs: &[Some(source)],
+            input_formats: &[format],
+            params: &params,
+            vars: &vars,
+            resource: &|_| None,
+        };
+
+        let expected = (definition.cook)(&context).unwrap().remove(0);
+        let (actual, _, stats) = materialcraft_nodes::pattern::cook_with_executor(&context, &[], false, format, None, Some(&executor), None).unwrap();
+
+        assert!(stats.is_some());
+        assert_eq!(actual.into_host().unwrap().data(), expected.data());
+    }
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn fx_map_rejects_an_overflow_before_output_quantization() {
+    logs();
+    let executor = NativeFilters::new(true, None);
+    let definition = find("fx_map").unwrap();
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    pattern.nodes[0].parameters.insert("patterntype".into(), Value::Int(2));
+    pattern.nodes[0].parameters.insert("opacity".into(), Value::Float(3.0e38));
+    let params = resolve_params(
+        definition,
+        &BTreeMap::from([
+            ("pattern".into(), Value::PatternGraph(Box::new(pattern))),
+            ("color_mode".into(), Value::Bool(false)),
+            ("opacity".into(), Value::Float(1.0)),
+        ]),
+    );
+    let vars = BTreeMap::new();
+    let format = OutputFormat::F32;
+    let context = CookContext {
+        w: 4,
+        h: 4,
+        seed: 1,
+        format,
+        tile: false,
+        inputs: &[Some(Image::gray(4, 4, |_, _| 3.0e38))],
+        input_formats: &[format],
+        params: &params,
+        vars: &vars,
+        resource: &|_| None,
+    };
+
+    assert!((definition.cook)(&context).is_err());
+    let result = materialcraft_nodes::pattern::cook_with_executor(&context, &[], false, format, None, Some(&executor), None);
+    assert!(result.is_err());
 }

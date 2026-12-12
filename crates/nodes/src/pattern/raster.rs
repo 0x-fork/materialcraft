@@ -126,7 +126,7 @@ pub(super) fn render_gpu(
     let mut plan = RasterPlan::new(batch, executor, cancel);
     let saved_samples = work.samples_left;
     let saved_copies = work.copies_left;
-    let planned = draw(context, groups, opacities, false, base_level_only, runtime_image_selector, work, Some(&mut plan));
+    let planned = draw(context, groups, opacities, false, base_level_only, runtime_image_selector, work, Some(&mut plan), &[]);
     // A declined device job leaves the CPU oracle's work allowances intact
     let charged_samples = work.samples_left;
     let charged_copies = work.copies_left;
@@ -154,22 +154,17 @@ pub(super) fn render(
         work.background = Some(previous.host().ok_or("pattern accumulator could not be read")?.clone());
     }
     let mut inputs = context.inputs.to_vec();
-    inputs.resize(inputs.len().max(device_inputs.len()), None);
-    for (index, image) in device_inputs.iter().enumerate() {
-        if inputs[index].is_none()
-            && let Some(image) = image
-        {
-            inputs[index] = Some(image.host().ok_or("pattern input could not be read")?.clone());
-        }
-    }
     if work.background.is_none()
-        && let Some(background) = background
+        && context.input(0).is_none()
+        && let Some(background) = background.or_else(|| device_inputs.first().copied().flatten())
     {
-        let slot = inputs.first_mut().ok_or("pattern has no background port")?;
-        *slot = Some(background.host().ok_or("pattern background could not be read")?.clone());
+        if inputs.is_empty() {
+            inputs.push(None);
+        }
+        inputs[0] = Some(background.host().ok_or("pattern background could not be read")?.clone());
     }
     let host_context = CookContext { inputs: &inputs, ..*context };
-    draw(&host_context, groups, opacities, nonfinite_gray_opacity, base_level_only, runtime_image_selector, work, None)?
+    draw(&host_context, groups, opacities, nonfinite_gray_opacity, base_level_only, runtime_image_selector, work, None, device_inputs)?
         .ok_or_else(|| "pattern rasterizer returned no image".into())
 }
 
@@ -182,6 +177,7 @@ fn draw(
     runtime_image_selector: bool,
     work: &mut RasterWork,
     mut plan: Option<&mut RasterPlan<'_>>,
+    device_inputs: &[Option<&MaterialImage>],
 ) -> Result<Option<Image>, String> {
     let (width, height) = craft_texture::clamp_size(context.w, context.h);
     let kind = if context.b("color_mode") { Kind::Color } else { Kind::Gray };
@@ -297,7 +293,16 @@ fn draw(
             None
         } else if stamp.pattern >= 256 {
             let index = (stamp.pattern - 256) as usize + 1;
-            let Some(input) = context.input(index).filter(|image| image.kind() == kind) else { continue };
+            let input = if let Some(image) = context.input(index) {
+                if image.kind() != kind {
+                    continue;
+                }
+                image
+            } else if let Some(image) = device_inputs.get(index).copied().flatten().filter(|image| image.kind == kind) {
+                image.host().ok_or("pattern input could not be read")?
+            } else {
+                continue;
+            };
             let format = context.input_formats.get(index).copied().unwrap_or(if input.integer_sampling() { OutputFormat::U16 } else { OutputFormat::F32 });
             let gradients = [
                 [frame.cosine * pixel_size[0] / stamp.size[0], -frame.sine * pixel_size[0] / stamp.size[1]],

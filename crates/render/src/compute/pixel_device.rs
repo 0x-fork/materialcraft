@@ -81,7 +81,7 @@ impl BlurDevice {
         let stats = BlurExecution {
             adapter: self.name.clone(),
             dispatches: 1,
-            input_upload_bytes: parameter_bytes,
+            input_upload_bytes: 0,
             reused_input_bytes: 0,
             device_copy_bytes: 0,
             readback_bytes: 0,

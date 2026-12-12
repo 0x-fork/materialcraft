@@ -1,6 +1,6 @@
 fn fx_store(value: f32, maximum: u32) -> f32 {
     if maximum > 16u { return store_channel(value, maximum); }
-    if maximum == 0u { return value; }
+    if maximum == 0u || (bitcast<u32>(value) & 0x7fffffffu) >= 0x7f800000u { return value; }
     let bounded = clamp(value, -65504.0, 65504.0);
     var code = pack2x16float(vec2<f32>(bounded, 0.0)) & 65535u;
     if abs(unpack2x16float(code).x) > abs(bounded) { code -= 1u; }
@@ -19,6 +19,54 @@ fn input_texel(image: vec4<u32>, point: vec2<i32>, tiling: u32, border: bool) ->
     return vec4<f32>(texels[offset], texels[offset + 1u], texels[offset + 2u], texels[offset + 3u]);
 }
 
+// Align the four significands to the largest exponent, keeping four guard bits.
+// Split the signed 36-bit sum at the binary point of the eight-bit weights.
+fn filter_f32(bits: vec4u, weights: vec4u, largest: u32) -> f32 {
+    let exponent = i32(largest >> 23u);
+    let normalize = select(0, i32(countLeadingZeros(largest)) - 8, exponent == 0);
+    let shared_exp = max(exponent, 1) - normalize;
+    var high = 0;
+    var low = 0;
+    for (var i = 0u; i < 4u; i++) {
+        if weights[i] == 0u { continue; }
+        let source = i32((bits[i] >> 23u) & 255u);
+        let shift = shared_exp - max(source, 1) - 4;
+        if shift >= 24 { continue; }
+        let fraction = (bits[i] & 0x7fffffu) | select(0u, 0x800000u, source != 0);
+        let aligned = (fraction << u32(max(-shift, 0))) >> u32(max(shift, 0));
+        let weight = select(i32(weights[i]), -i32(weights[i]), bits[i] >= 0x80000000u);
+        high += i32(aligned >> 8u) * weight;
+        low += i32(aligned & 255u) * weight;
+    }
+    high += low >> 8u;
+    low &= 255;
+    let sign = select(0u, 0x80000000u, high < 0);
+    if high < 0 {
+        high = -high - i32(low != 0);
+        low = (-low) & 255;
+    }
+    if high == 0 && low == 0 { return 0.0; }
+
+    // Round once, ties away from zero. A subnormal uses the minimum F32 unit
+    let top = select(31 - i32(countLeadingZeros(u32(low))), 39 - i32(countLeadingZeros(u32(high))), high != 0);
+    let shift = max(max(top - 23, 13 - shared_exp), 0);
+    var rounded: u32;
+    if shift >= 8 {
+        let carry = u32(shift == 8 && low >= 128);
+        let rounding = select(0u, 1u << u32(max(shift - 9, 0)), shift > 8);
+        rounded = ((u32(high) + rounding) >> u32(shift - 8)) + carry;
+    } else {
+        let value = (u32(high) << 8u) | u32(low);
+        let rounding = select(0u, 1u << u32(max(shift - 1, 0)), shift > 0);
+        rounded = (value + rounding) >> u32(shift);
+    }
+    if rounded == 0u { return bitcast<f32>(sign); }
+    let left = min(i32(countLeadingZeros(rounded)) - 8, shared_exp + shift - 13);
+    let significand = rounded << u32(max(left, 0));
+    let biased = shared_exp + shift - 13 - max(left, 0);
+    return bitcast<f32>(sign | ((u32(biased) << 23u) + significand));
+}
+
 fn filter_values(image: vec4<u32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, weights: vec4<u32>) -> vec4<f32> {
     if (image.w & 8u) != 0u {
         // Match the source sampler's f32 accumulation, including its rounding before division
@@ -30,19 +78,34 @@ fn filter_values(image: vec4<u32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: 
         let code = vec4<u32>(floor(sum / 256.0 + 0.5));
         return vec4<f32>(unorm16[code.x], unorm16[code.y], unorm16[code.z], unorm16[code.w]);
     }
-    if (image.w >> 4u) == 1u {
-        // Half precision taps fit their four guard bits and eight-bit weights in a signed word
+    if weights.x == 256u { return a; }
+    if weights.y == 256u { return b; }
+    if weights.z == 256u { return c; }
+    if weights.w == 256u { return d; }
+    {
         var result: vec4<f32>;
         for (var channel = 0u; channel < 4u; channel++) {
             let values = vec4<f32>(a[channel], b[channel], c[channel], d[channel]);
             let taps = select(vec4<f32>(0.0), values, weights != vec4<u32>(0u));
-            let magnitude = max(max(abs(taps.x), abs(taps.y)), max(abs(taps.z), abs(taps.w)));
-            if magnitude == 0.0 {
+            let bits = bitcast<vec4u>(taps);
+            let absolute_bits = bits & vec4u(0x7fffffffu);
+            let largest = max(max(absolute_bits.x, absolute_bits.y), max(absolute_bits.z, absolute_bits.w));
+            if largest >= 0x7f800000u {
+                let products = taps * (vec4f(weights) / 256.0);
+                result[channel] = ((products.x + products.y) + products.z) + products.w;
+                continue;
+            }
+            if largest == 0u {
                 let negative = (bitcast<vec4<u32>>(values) & vec4<u32>(0x80000000u)) != vec4<u32>(0u);
                 result[channel] = bitcast<f32>(select(0u, 0x80000000u, all(negative | (weights == vec4<u32>(0u)))));
                 continue;
             }
-            let exponent = i32((bitcast<u32>(magnitude) >> 23u) & 255u) - 127;
+            if (image.w >> 4u) != 1u {
+                result[channel] = filter_f32(bits, weights, largest);
+                continue;
+            }
+            // Half precision taps fit their four guard bits and eight-bit weights in a signed word
+            let exponent = i32(largest >> 23u) - 127;
             let scale = exp2(f32(14 - exponent));
             let fixed = vec4<i32>(trunc(taps * scale)) * vec4<i32>(weights);
             let sum = ((fixed.x + fixed.y) + fixed.z) + fixed.w;
@@ -55,12 +118,6 @@ fn filter_values(image: vec4<u32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: 
         }
         return result;
     }
-    var result = vec4<f32>(0.0);
-    if weights.x != 0u { result = a * (f32(weights.x) / 256.0); }
-    if weights.y != 0u { result += b * (f32(weights.y) / 256.0); }
-    if weights.z != 0u { result += c * (f32(weights.z) / 256.0); }
-    if weights.w != 0u { result += d * (f32(weights.w) / 256.0); }
-    return result;
 }
 
 fn filter_axis(uv: f32, extent: u32, tile: bool) -> vec2<i32> {

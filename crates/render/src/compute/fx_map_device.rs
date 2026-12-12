@@ -27,6 +27,55 @@ fn flags(kind: Kind, integer: bool, format: OutputFormat) -> u32 {
     kind.channels() as u32 | (u32::from(integer) << 3) | (format << 4)
 }
 
+// Keep ordinary bounded batches asynchronous. An unbounded blend needs a device
+// status check after each stamp, before quantization can hide an overflow
+fn accumulation_bound(batch: &GpuRaster<'_>, inputs: &[Option<MaterialInput<'_>>], descriptors: &[[u32; 4]]) -> f64 {
+    let magnitude = |value: f32| if value.is_finite() { f64::from(value.abs()) } else { f64::INFINITY };
+    let bounds: Vec<_> = inputs
+        .iter()
+        .zip(descriptors)
+        .map(|(input, descriptor)| {
+            if descriptor[3] == 0 {
+                return 0.0;
+            }
+
+            match input {
+                Some(MaterialInput::Device(image)) => image.plane.as_any().downcast_ref::<FxMapFloatPlane>().map_or(1.0, |plane| plane.magnitude_bound),
+                Some(MaterialInput::Host(image)) => {
+                    let mut peak = 0.0;
+                    image.visit_float_samples(|samples| peak = samples.iter().copied().map(magnitude).fold(peak, f64::max));
+                    peak
+                }
+                None => 0.0,
+            }
+        })
+        .collect();
+    let mut bound = if descriptors[0][3] != 0 { bounds[0] } else { batch.background.into_iter().map(magnitude).fold(0.0, f64::max) };
+    for stamp in &batch.stamps {
+        let tint = stamp[16..20].iter().map(|&word| magnitude(f32::from_bits(word))).fold(0.0, f64::max);
+        let variation = magnitude(f32::from_bits(stamp[13]));
+        let shape = stamp[12];
+        let image = bounds.get(stamp[20] as usize).copied().unwrap_or(f64::INFINITY);
+        // Allow both image and alpha factors, the offset ramps and coverage rounding
+        let scale = match shape {
+            10 | 17 | 18 => 1.0 + variation,
+            256.. => (image + 2.0).powi(2),
+            _ => 2.0,
+        };
+        let foreground = scale * (1.0 + tint);
+        // A nonnegative alpha up to two cannot amplify the background
+        let bounded_alpha = matches!(shape, 2..=4 | 6..=8 | 15 | 16) && (0.0..=2.0).contains(&f32::from_bits(stamp[19]));
+        if batch.kind == Kind::Color && !bounded_alpha {
+            bound *= 1.0 + foreground;
+        }
+        bound = (bound + foreground) * (1.0 + 4.0 * f64::from(f32::EPSILON));
+        if !bound.is_finite() || bound > f64::from(f32::MAX) / 4.0 {
+            return f64::INFINITY;
+        }
+    }
+    bound
+}
+
 impl BlurDevice {
     pub(super) fn fx_map(&mut self, batch: &GpuRaster<'_>, maximum: u32, cancelled: &dyn Fn() -> bool) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
         let start = Instant::now();
@@ -34,6 +83,7 @@ impl BlurDevice {
         let limits = device.limits();
         let limit = limits.max_buffer_size.min(limits.max_storage_buffer_binding_size);
         let groups = batch.size.map(|side| side.div_ceil(TILE_SIDE));
+        let exceeds_limit = |size: [u32; 2]| size.into_iter().any(|side| side.div_ceil(TILE_SIDE) > limits.max_compute_workgroups_per_dimension);
         let channels = batch.kind.channels() as u32;
         let stride = if maximum <= 16 {
             channels * 4
@@ -43,11 +93,7 @@ impl BlurDevice {
             8
         };
         let output_bytes = u64::from(batch.size[0]) * u64::from(batch.size[1]) * u64::from(stride);
-        if cancelled()
-            || limits.max_storage_buffers_per_shader_stage < 4
-            || output_bytes > limit
-            || groups.into_iter().any(|count| count > limits.max_compute_workgroups_per_dimension)
-        {
+        if cancelled() || limits.max_storage_buffers_per_shader_stage < 4 || output_bytes > limit || exceeds_limit(batch.size) {
             return None;
         }
         let inputs: Vec<_> = std::iter::once(batch.source).chain(batch.images.iter().copied()).collect();
@@ -80,7 +126,7 @@ impl BlurDevice {
             while if index == 0 { current != target } else { mipmaps && current != (1, 1) } {
                 let resize = index == 0;
                 let next = if resize { next_filter_size(current, target) } else { (current.0.div_ceil(2), current.1.div_ceil(2)) };
-                if next == current {
+                if next == current || exceeds_limit([next.0, next.1]) {
                     return None;
                 }
                 let output_format = if index == 0 { batch.resize_format } else { format };
@@ -100,20 +146,31 @@ impl BlurDevice {
             }
         }
         let atlas_bytes = atlas_words.max(4).checked_mul(4)?;
-        let mut words = bytemuck::cast_slice::<_, u32>(&batch.stamps).to_vec();
-        let bins_start = u32::try_from(words.len()).ok()?;
-        words.extend_from_slice(&batch.tiles);
-        let descriptors_start = u32::try_from(words.len()).ok()?;
-        words.extend_from_slice(bytemuck::cast_slice(&descriptors));
-        if atlas_bytes > limit || words.len() as u64 * 4 > limit {
+        let magnitude_bound = accumulation_bound(batch, &inputs, &descriptors);
+        let checked = !batch.stamps.is_empty() && !magnitude_bound.is_finite();
+        // Keep all indices relative to the stamp array, after the optional status word.
+        let stamps = bytemuck::cast_slice::<_, u32>(&batch.stamps);
+        let bins_start = u32::try_from(stamps.len()).ok()?;
+        let tiles = u32::try_from(batch.tiles.len()).ok()?;
+        let descriptors_start = bins_start.checked_add(tiles)?;
+        let descriptions = bytemuck::cast_slice::<_, u32>(&descriptors);
+        let length = descriptors_start as usize + descriptions.len() + usize::from(checked);
+        if atlas_bytes > limit || length as u64 * 4 > limit {
             return None;
         }
+        let mut words = Vec::with_capacity(length);
+        if checked {
+            words.push(0);
+        }
+        words.extend_from_slice(stamps);
+        words.extend_from_slice(&batch.tiles);
+        words.extend_from_slice(descriptions);
         let pipelines = self.fx_map_pipeline.get_or_insert_with(|| FxMapPipelines::new(device));
         if self.opened.health.fault().is_some() {
             return None;
         }
         let populate = |label, contents: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage });
-        let metadata = populate("FX-Map stamps and tiles", bytemuck::cast_slice(&words), Usage::STORAGE);
+        let metadata = populate("FX-Map stamps and tiles", bytemuck::cast_slice(&words), Usage::STORAGE | Usage::COPY_SRC);
         // A single already sampled float plane can be bound directly, including streamed accumulators
         let used: Vec<_> = descriptors.iter().enumerate().filter(|(_, description)| description[3] != 0).map(|(index, _)| index).collect();
         let direct = if levels.is_empty() && used.len() == 1 {
@@ -187,6 +244,9 @@ impl BlurDevice {
                 copied += buffer.size();
             } else {
                 let size = input.size();
+                if exceeds_limit(size) {
+                    return None;
+                }
                 let params = [[size[0], size[1], base_offsets[index], 3], [0; 4], [0; 4]];
                 let settings = populate("FX-Map input conversion", bytemuck::bytes_of(&params), Usage::UNIFORM);
                 let buffers = [&settings, &buffer, &atlas, &self.normalized];
@@ -224,37 +284,55 @@ impl BlurDevice {
         }
         let settings = [[batch.size[0], batch.size[1], maximum, channels], [bins_start, descriptors_start, 0, 0], batch.background.map(f32::to_bits), [0; 4]];
         let settings = populate("FX-Map settings", bytemuck::bytes_of(&settings), Usage::UNIFORM);
+        let draw = pipelines.raster(device, checked);
         let buffers = [&settings, &metadata, &atlas, &output, &self.normalized];
-        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("FX-Map bindings"),
-            layout: &pipelines.draw.get_bind_group_layout(0),
-            entries: &std::array::from_fn::<_, 5, _>(|slot| wgpu::BindGroupEntry { binding: slot as u32, resource: buffers[slot].as_entire_binding() }),
-        });
+        let entries = buffers
+            .into_iter()
+            .enumerate()
+            .map(|(slot, buffer)| wgpu::BindGroupEntry { binding: slot as u32, resource: buffer.as_entire_binding() })
+            .collect::<Vec<_>>();
+        let bindings =
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("FX-Map bindings"), layout: &draw.get_bind_group_layout(0), entries: &entries });
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&pipelines.draw);
+            pass.set_pipeline(draw);
             pass.set_bind_group(0, &bindings, &[]);
             pass.dispatch_workgroups(groups[0], groups[1], 1);
         }
         if cancelled() || self.opened.health.fault().is_some() {
             return None;
         }
-        self.submit_plane(encoder, output.size() + atlas_bytes, cancelled)?;
+        let encoded = start.elapsed();
+        if checked {
+            let readback = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("FX-Map overflow check"),
+                size: 4,
+                usage: Usage::MAP_READ | Usage::COPY_DST,
+                mapped_at_creation: false,
+            });
+            encoder.copy_buffer_to_buffer(&metadata, 0, &readback, 0, 4);
+            super::material_device::map_readback(device, &self.opened.queue, &self.opened.health, encoder, &readback, None, |bytes| {
+                (bytes == [0; 4] && !cancelled()).then_some(())
+            })?;
+        } else {
+            self.submit_plane(encoder, output.size() + atlas_bytes, cancelled)?;
+        }
         let stats = BlurExecution {
             adapter: self.name.clone(),
             dispatches: dispatches + 1,
             input_upload_bytes: uploaded,
             reused_input_bytes: reused,
             device_copy_bytes: copied,
-            readback_bytes: 0,
+            readback_bytes: u64::from(checked) * 4,
             window_uploads: 0,
             setup_ms: 0.0,
-            encode_ms: start.elapsed().as_secs_f64() * 1000.0,
-            submit_to_host_ms: 0.0,
+            encode_ms: encoded.as_secs_f64() * 1000.0,
+            submit_to_host_ms: if checked { (start.elapsed() - encoded).as_secs_f64() * 1000.0 } else { 0.0 },
             device_pass_ms: None,
         };
         let plane = self.device_plane(output, batch.size, batch.kind);
-        let plane: Arc<dyn MaterialPlane> = if maximum <= 16 { Arc::new(FxMapFloatPlane { stored: plane, size: batch.size, kind: batch.kind }) } else { plane };
+        let plane: Arc<dyn MaterialPlane> =
+            if maximum <= 16 { Arc::new(FxMapFloatPlane { magnitude_bound, stored: plane, size: batch.size, kind: batch.kind }) } else { plane };
         Some((plane, stats))
     }
 }

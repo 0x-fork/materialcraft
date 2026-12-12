@@ -170,5 +170,15 @@ mod tests {
         assert_eq!(disabled["retainedBytes"], 0);
         assert_eq!(session.history(), history);
         assert_eq!(session.modified, modified);
+
+        // Switching executors replaces the cache. Both settings must take
+        // effect on the replacement, including a zero limit.
+        for (gpu, limit) in [(false, 16), (true, 0)] {
+            crate::execute(&mut session, "session.resources", &json!({"cacheMib": limit, "gpuFilters": gpu})).unwrap();
+            session.cook();
+            let state = read(&mut session);
+            assert_eq!(state["gpuFilters"], gpu);
+            assert_eq!(state["retainedBytes"].as_u64().unwrap() > 0, limit > 0);
+        }
     }
 }

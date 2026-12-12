@@ -245,7 +245,7 @@ fn traverse() {
         state.records[i].words[10] = 0u;
         state.records[i].words[14] = 0u;
         state.records[i].words[15] = 0u;
-        step();
+        step(repeating);
         state.records[i].words[14] |= (siblings << 2u) | (u32(repeating) << 1u);
         state.records[i].words[15] |= node << 1u;
     }

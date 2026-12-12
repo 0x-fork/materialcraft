@@ -3987,3 +3987,52 @@ fn explicit_gpu_mode_reports_a_declined_traversal_without_replaying_on_cpu() {
     let result = super::cook_with_material_inputs(&context, &[], false, context.format, &[], Some(&Unavailable), None);
     assert!(matches!(result, Err(error) if error.contains("GPU traversal")));
 }
+
+#[test]
+fn unused_device_inputs_do_not_block_cpu_rendering() {
+    use crate::atomic::{MaterialImage, MaterialPlane};
+    use craft_texture::{Image, Kind};
+    use materialcraft_core::OutputFormat;
+    struct Unreadable;
+    impl MaterialPlane for Unreadable {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn download(&self) -> Option<Image> {
+            None
+        }
+        fn bytes(&self) -> u64 {
+            0
+        }
+    }
+
+    let format = OutputFormat::F32;
+    let unused = MaterialImage::new([8, 8], Kind::Gray, format, std::sync::Arc::new(Unreadable), || None);
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    pattern.nodes[0].parameters.insert("patterntype".into(), Value::Int(2));
+    let params = resolve_params(
+        find("fx_map").unwrap(),
+        &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern))), ("color_mode".into(), Value::Bool(false))]),
+    );
+    let vars = BTreeMap::new();
+    let context = CookContext {
+        w: 8,
+        h: 8,
+        seed: 1,
+        format,
+        tile: false,
+        inputs: &[Some(Image::gray(8, 8, |_, _| 0.25)), None],
+        input_formats: &[format; 2],
+        params: &params,
+        vars: &vars,
+        resource: &|_| None,
+    };
+    let expected = super::cook(&context).unwrap().remove(0);
+
+    let (analytic, _, _) = super::cook_with_material_inputs(&context, &[], false, format, &[None, Some(&unused)], None, None).unwrap();
+    let (background, _, _) = super::cook_with_executor(&context, &[], false, format, Some(&unused), None, None).unwrap();
+
+    assert!(unused.host_pending());
+    assert_eq!(analytic.into_host().unwrap().data(), expected.data());
+    assert_eq!(background.into_host().unwrap().data(), expected.data());
+}

@@ -14,6 +14,8 @@ type Decoder = dyn Fn(&str) -> Option<Image> + Send + Sync;
 // immutable document revision, its resource resolver and its original sampling state.
 pub struct PreviewSource {
     package: Package,
+    inputs: BTreeMap<String, Image>,
+    overrides: BTreeMap<String, materialcraft_core::Value>,
     graph: usize,
     environment: EvaluationEnvironment,
     decoder: Arc<Decoder>,
@@ -53,7 +55,28 @@ impl Options<'_> {
         previous: Option<Cooked>,
         mut pinned: BTreeSet<NodeId>,
     ) {
+        self.disable_editor_preview();
         let Some(document) = package.graphs.get(graph) else { return };
+        // Nested graph options carry borrowed resources or device planes. Never
+        // discard their full outputs unless the snapshot can replay them exactly.
+        if self.parent_base.is_some()
+            || self.parent_tiling.is_some()
+            || self.parent_pixel_ratio.is_some()
+            || !self.input_formats.is_empty()
+            || !self.input_bases.is_empty()
+            || !self.base_level_inputs.is_empty()
+            || !self.device_inputs.is_empty()
+            || !self.preview_input_keys.is_empty()
+            || !self.bitmap_formats.is_empty()
+            || !self.literal_inputs.is_empty()
+            || self.registry.is_some()
+            || self.resource_root.is_some()
+            || self.resource_package.is_some()
+            || !self.graph_stack.is_empty()
+            || self.depth != 0
+        {
+            return;
+        }
         if !self.keep_device_outputs || executor.retain_host_fallback() || self.max_size.is_some() || self.only.is_some() {
             return;
         }
@@ -68,6 +91,12 @@ impl Options<'_> {
             && let Some(source) = &old.preview_source
             && source.graph == graph
             && source.environment == self.environment
+            && source.overrides == self.overrides
+            && source.inputs.len() == self.inputs.len()
+            && source
+                .inputs
+                .iter()
+                .all(|(name, old)| self.inputs.get(name).is_some_and(|new| old.backing().matches(new) && old.integer_sampling() == new.integer_sampling()))
             && source.generation == generation
             && source.cache.ptr_eq(&Arc::downgrade(cache))
             && Arc::ptr_eq(&source.executor, &executor)
@@ -117,6 +146,8 @@ impl Options<'_> {
         }
         let source = Arc::new(PreviewSource {
             package: package.clone(),
+            inputs: self.inputs.clone(),
+            overrides: self.overrides.clone(),
             graph,
             environment: self.environment,
             decoder,
@@ -226,6 +257,8 @@ impl PreviewSource {
         options.blur_executor = Some(self.executor.as_ref());
         options.keep_device_outputs = true;
         options.environment = self.environment;
+        options.inputs.clone_from(&self.inputs);
+        options.overrides.clone_from(&self.overrides);
         options.previous_sampling = Some(self.sampling.as_deref().unwrap_or(&empty));
         options.only = Some(roots);
         options.observer = observer;

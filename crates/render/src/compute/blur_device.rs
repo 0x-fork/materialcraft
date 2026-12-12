@@ -70,6 +70,7 @@ pub(super) struct BlurDevice {
     warp_inputs: Vec<(ImageBacking, wgpu::Buffer)>,
     pub(super) scratch: super::scratch_planes::ScratchPlanes,
     queued_bytes: u64,
+    pending_drain: Option<wgpu::SubmissionIndex>,
 }
 
 impl BlurDevice {
@@ -177,21 +178,39 @@ impl BlurDevice {
             warp_inputs: Vec::new(),
             scratch: Default::default(),
             queued_bytes: 0,
+            pending_drain: None,
         })
     }
 
     /// Large graphs can enqueue gigabytes of transient storage before the first readback.
     /// Drain periodically so completed scratch buffers can be reused by the next batch.
     pub(super) fn submit_plane(&mut self, encoder: wgpu::CommandEncoder, bytes: u64, cancelled: &dyn Fn() -> bool) -> Option<wgpu::SubmissionIndex> {
+        const QUEUE_BUDGET: u64 = 256 << 20;
+        self.drain_pending(cancelled)?;
+        if cancelled() {
+            return None;
+        }
+
         let index = self.opened.queue.submit([encoder.finish()]);
         self.queued_bytes = self.queued_bytes.saturating_add(bytes);
-        if self.queued_bytes >= 256 << 20 {
+        if self.queued_bytes >= QUEUE_BUDGET {
+            self.pending_drain = Some(index.clone());
+            self.drain_pending(cancelled)?;
+        }
+        Some(index)
+    }
+
+    // Cancellation leaves the fence in place so the next cook cannot add to the backlog
+    fn drain_pending(&mut self, cancelled: &dyn Fn() -> bool) -> Option<()> {
+        if let Some(index) = &self.pending_drain {
             if !crate::gpu_wait::wait(&self.opened.health, &self.opened.device, index.clone(), crate::gpu_wait::COOK_WAIT, cancelled) {
                 return None;
             }
+
+            self.pending_drain = None;
             self.queued_bytes = 0;
         }
-        Some(index)
+        Some(())
     }
 
     pub fn filter(&mut self, image: &Image, passes: &[BlurAxis], maximum: u32, cancelled: impl Fn() -> bool) -> Option<(Image, BlurExecution)> {
@@ -226,11 +245,9 @@ impl BlurDevice {
         }
         self.warp_inputs.retain(|(_, buffer)| keep(buffer));
         if let Some(material) = &mut self.material_device {
-            material.trim_uploads(available);
+            available = material.trim_uploads(available);
         }
-        if available == 0 {
-            self.scratch = Default::default();
-        }
+        self.scratch.trim(available);
     }
 
     pub(super) fn release_expired_inputs(&mut self) {
@@ -473,7 +490,7 @@ impl BlurDevice {
 
             // Separate dispatches publish each mip before the next reads it
             for level in levels(axis) {
-                let beginning = (index == 0 && level == 1).then_some(0);
+                let beginning = (pass_index == 0).then_some(0);
                 let end = (index + 1 == passes.len() && level == 0).then_some(1);
                 let timestamp_writes = queries.as_ref().filter(|_| beginning.is_some() || end.is_some()).map(|query_set| wgpu::ComputePassTimestampWrites {
                     query_set,
