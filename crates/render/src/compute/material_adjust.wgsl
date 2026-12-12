@@ -27,7 +27,7 @@ fn curve_lookup(value: f32) -> f32 {
 }
 
 fn curve_pixel(i: u32) -> vec4f {
-    let p = first(i);
+    let p = sized_input(i, settings.operation.y != 0u, false);
     if settings.size.w == 1u { return vec4f(curve_lookup(p.x)); }
     return vec4f(curve_lookup(p.r), curve_lookup(p.g), curve_lookup(p.b), p.a);
 }
@@ -71,30 +71,50 @@ fn sample_image(point: vec2f, size: vec2u, tile: bool, right: bool) -> vec4f {
     return high + low;
 }
 
+// Match Image::resize. An integer reduction averages the whole source footprint.
+// All other changes sample the original plane at the destination pixel center.
+fn sized_input(i: u32, tile: bool, right: bool) -> vec4f {
+    let dest = settings.size.xy;
+    let src = select(settings.source_sizes.xy, settings.source_sizes.zw, right);
+    if all(src == dest) { return material_read(i, right); }
+    let pos = vec2u(i % dest.x, i / dest.x);
+    if all(src % dest == vec2u(0u)) {
+        let span = src / dest;
+        let origin = pos * span;
+        var high = vec4f(0.0);
+        var low = vec4f(0.0);
+        for (var y = 0u; y < span.y; y++) {
+            let start = (origin.y + y) * src.x + origin.x;
+            for (var x = 0u; x < span.x; x++) {
+                let p = material_read(start + x, right);
+                let sum = max(high + p, vec4f(0.0));
+                let part = max(sum - high, vec4f(0.0));
+                low += (high - (sum - part)) + (p - part);
+                high = sum;
+            }
+        }
+        return (high + low) / f32(span.x * span.y);
+    }
+    let point = (vec2f(pos) + 0.5) * (vec2f(1.0) / vec2f(dest));
+    return sample_image(point, src, tile, right);
+}
+
+fn gradient_intensity(i: u32, tile: bool) -> f32 {
+    let p = sized_input(i, tile, false);
+    if settings.inputs.x == 1u || settings.inputs.x >= 5u { return p.x; }
+    return dot(p.rgb, vec3f(0.2126, 0.7152, 0.0722));
+}
+
 fn dynamic_gradient(i: u32) -> vec4f {
-    let p = first(i);
-    let gray = settings.inputs.x == 1u || settings.inputs.x >= 5u;
-    let intensity = select(dot(p.rgb, vec3f(0.2126, 0.7152, 0.0722)), p.x, gray);
+    let intensity = gradient_intensity(i, settings.operation.z != 0u);
     let point = vec2f(intensity, bitcast<f32>(settings.parameters.x));
     return sample_image(select(point, point.yx, settings.operation.y != 0u), settings.source_sizes.zw, false, true);
 }
 
 fn shuffle_pixel(i: u32) -> vec4<f32> {
-    let pos = vec2u(i % settings.size.x, i / settings.size.x);
-    let point = (vec2f(pos) + 0.5) * (vec2f(1.0) / vec2f(settings.size.xy));
     let tile = settings.operation.y != 0u;
-    var left: vec4f;
-    var right: vec4f;
-    if all(settings.source_sizes.xy == settings.size.xy) {
-        left = first(i);
-    } else {
-        left = sample_image(point, settings.source_sizes.xy, tile, false);
-    }
-    if all(settings.source_sizes.zw == settings.size.xy) {
-        right = second(i);
-    } else {
-        right = sample_image(point, settings.source_sizes.zw, tile, true);
-    }
+    let left = sized_input(i, tile, false);
+    let right = sized_input(i, tile, true);
     var result: vec4<f32>;
     for (var channel = 0u; channel < 4u; channel++) {
         let selector = settings.parameters[channel];

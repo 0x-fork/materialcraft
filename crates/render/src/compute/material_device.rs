@@ -671,12 +671,12 @@ impl BlurDevice {
                 let b = super::upload_plane(device, "Material gradient table", table)?;
                 ([1, u32::from(*tile), 0, 0], [table.width(), 0, 0, 0], (RGBA_FLOAT, b), (0, empty.clone()))
             }
-            MaterialPass::Curve { table } => {
+            MaterialPass::Curve { table, tile } => {
                 let b = super::upload_plane(device, "Material curve table", table)?;
-                ([12, 0, 0, 0], [table.width(), 0, 0, 0], (GRAY_FLOAT, b), (0, empty.clone()))
+                ([12, u32::from(*tile), 0, 0], [table.width(), 0, 0, 0], (GRAY_FLOAT, b), (0, empty.clone()))
             }
-            MaterialPass::GradientDynamic { position, vertical } => {
-                ([13, u32::from(*vertical), 0, 0], [position.to_bits(), 0, 0, 0], load(1, input(1)?)?, (0, empty.clone()))
+            MaterialPass::GradientDynamic { position, vertical, tile } => {
+                ([13, u32::from(*vertical), u32::from(*tile), 0], [position.to_bits(), 0, 0, 0], load(1, input(1)?)?, (0, empty.clone()))
             }
             MaterialPass::Levels { curve } => {
                 let table = curve.table();

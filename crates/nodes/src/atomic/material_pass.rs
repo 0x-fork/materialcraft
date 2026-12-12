@@ -8,8 +8,8 @@ use std::sync::{Arc, atomic::AtomicBool};
 pub enum MaterialPass {
     Blend { mode: i32, opacity: f32, alpha: bool, color_blending: i32 },
     Gradient { table: Image, tile: bool },
-    Curve { table: Image },
-    GradientDynamic { position: f32, vertical: bool },
+    Curve { table: Image, tile: bool },
+    GradientDynamic { position: f32, vertical: bool, tile: bool },
     Blur { passes: [super::BlurAxis; 2] },
     Copy,
     Distance { radius: f32, tile: [bool; 2], units: [f32; 2], jumps: Vec<[i32; 4]>, metric: i32, combine: bool },
@@ -243,13 +243,11 @@ impl MaterialPass {
                 }
                 match definition {
                     "warp" | "directional_warp" => !direct_sample(source, size),
-                    "gradient_dynamic" => index != 1,
-                    // Non-integer reductions and upscales use Image::sample at pixel centers.
-                    "gradient_map" => source.into_iter().zip(size).all(|(from, to)| from.is_multiple_of(to)),
-                    // Image::resize uses a box reduction for integer ratios. Four taps cover at most 2x2
-                    "channels_shuffle" => {
+                    "gradient_dynamic" if index == 1 => false,
+                    "curve" | "gradient_dynamic" | "gradient_map" | "channels_shuffle" => {
+                        // Limit per-invocation work for an exact box reduction.
                         source.into_iter().zip(size).all(|(from, to)| from.is_multiple_of(to))
-                            && source.into_iter().zip(size).any(|(from, to)| from > to.saturating_mul(2))
+                            && (source[0] / size[0]).saturating_mul(source[1] / size[1]) > 4096
                     }
                     _ => true,
                 }
@@ -275,15 +273,19 @@ impl MaterialPass {
             "distance" => super::distance::gpu_pass(context, input(0).map(|v| v.kind()), input(1).map(|v| v.kind())),
             "curve" => {
                 let table = super::curve::lookup_table(&context.curve("curve")).ok()?;
-                table.data().iter().all(|v| v.is_finite()).then_some((Self::Curve { table }, input(0).map_or(Kind::Gray, |image| image.kind())))
+                table
+                    .data()
+                    .iter()
+                    .all(|v| v.is_finite())
+                    .then_some((Self::Curve { table, tile: context.tile }, input(0).map_or(Kind::Gray, |image| image.kind())))
             }
             "gradient_dynamic" => {
                 let Some(gradient) = input(1) else { return Some((Self::Uniform { color: [0.0; 4] }, Kind::Gray)) };
                 let position = context.f("position");
                 let vertical = context.i("orientation") == 1;
-                position.is_finite().then_some((Self::GradientDynamic { position, vertical }, gradient.kind()))
+                position.is_finite().then_some((Self::GradientDynamic { position, vertical, tile: context.tile }, gradient.kind()))
             }
-            "gradient_map" if input(0)?.kind() == Kind::Gray => {
+            "gradient_map" => {
                 let gray = !context.b("color_mode");
                 let table = super::gradient_map::lookup_table(context.gradient("gradient"), context.i("interpolation") == 1, context.format, gray).ok()?;
                 Some((Self::Gradient { table, tile: context.tile }, if gray { Kind::Gray } else { Kind::Color }))
