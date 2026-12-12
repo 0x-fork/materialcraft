@@ -242,7 +242,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                 }
                 _ => {}
             },
-            CollectionEvent::Dropped { at: DropAt::Spot { at, .. }, payload, .. } => dropped(app, editor, payload, *at, snap),
+            CollectionEvent::Dropped { at: DropAt::Spot { at, .. }, payload, .. } => dropped(app, editor, payload, *at, app.ui.prefs.snap_to_grid),
             CollectionEvent::EmptyContextMenu { at, .. } => editor.open_menu(to_graph(&view, *at)),
             CollectionEvent::ContextMenu(request) => editor.open_menu(to_graph(&view, request.at)),
             _ => {}

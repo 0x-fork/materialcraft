@@ -42,19 +42,11 @@ fn pan_graph(app: &mut MaterialCraftApp, area: Rect, delta: Vec2) {
     }
 }
 
-fn start(app: &MaterialCraftApp, pos: Pos2, input: Pointer, platform: Platform) -> Option<Drag> {
-    // Pointer motion and button down can arrive together, before hover has updated
-    let dock = &app.ui.dock;
-    let graph = crate::annotation::camera(app).rect;
-    let image = app.view2d.viewport;
-    let on_graph = graph.contains(pos) && dock.is_shown(Panel::Graph);
-    let on_image = image.contains(pos) && dock.is_shown(Panel::View2d);
-    let (area, pan) = if on_graph && (!on_image || dock.hovered == Some(Panel::Graph)) {
-        (graph, Gesture::PanGraph)
-    } else if on_image {
-        (image, Gesture::PanImage)
-    } else {
-        return None;
+fn start(app: &MaterialCraftApp, panel: Panel, pos: Pos2, input: Pointer, platform: Platform) -> Option<Drag> {
+    let (area, pan) = match panel {
+        Panel::Graph => (crate::annotation::camera(app).rect, Gesture::PanGraph),
+        Panel::View2d => (app.view2d.viewport, Gesture::PanImage),
+        _ => return None,
     };
     let active = |action: crate::gesture::Gesture| action.matches(&app.ui.prefs, platform, input);
     use crate::gesture::Gesture::{Pan, Zoom};
@@ -68,17 +60,16 @@ fn start(app: &MaterialCraftApp, pos: Pos2, input: Pointer, platform: Platform) 
     Some(Drag { last: pos, area, gesture, button: input.button })
 }
 
-fn panel_at(app: &MaterialCraftApp, pos: Pos2) -> Option<Panel> {
-    let dock = &app.ui.dock;
-    if dock.is_shown(Panel::Graph) && crate::annotation::camera(app).rect.contains(pos) {
-        Some(Panel::Graph)
-    } else if dock.is_shown(Panel::View2d) && app.view2d.viewport.contains(pos) {
-        Some(Panel::View2d)
-    } else if dock.is_shown(Panel::View3d) && app.view3d.viewport.is_some_and(|rect| rect.contains(pos)) {
-        Some(Panel::View3d)
-    } else {
-        dock.hovered.filter(|p| *p == Panel::Explorer)
-    }
+fn panel_at(app: &MaterialCraftApp, ctx: &egui::Context, pos: Pos2) -> Option<Panel> {
+    let panel = app.ui.dock.panel_at(ctx, pos)?;
+    let inside = match panel {
+        Panel::Graph => crate::annotation::camera(app).rect.contains(pos),
+        Panel::View2d => app.view2d.viewport.contains(pos),
+        Panel::View3d => app.view3d.viewport.is_some_and(|rect| rect.contains(pos)),
+        Panel::Explorer => true,
+        _ => false,
+    };
+    inside.then_some(panel)
 }
 
 fn graph_button(app: &mut MaterialCraftApp, input: Pointer, platform: Platform, modifiers: &mut egui::Modifiers) -> bool {
@@ -89,12 +80,14 @@ fn graph_button(app: &mut MaterialCraftApp, input: Pointer, platform: Platform, 
         app.pointer_press.input = Some(input);
         if app.ui.prefs.gestures.contains_key(&Action::Toggle) {
             let toggle = active(Action::Toggle);
+            modifiers.shift = false;
             modifiers.command = toggle;
             if platform.is_mac() {
                 modifiers.mac_cmd = toggle;
             } else {
                 modifiers.ctrl = toggle;
             }
+            app.pointer_press.selection = Some(*modifiers);
         }
     }
     remapped
@@ -102,6 +95,7 @@ fn graph_button(app: &mut MaterialCraftApp, input: Pointer, platform: Platform, 
 
 pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut RawInput) {
     if app.navigation_drag.is_none()
+        && app.pointer_press.selection.is_none()
         && !raw.events.iter().any(|event| {
             matches!(
                 event,
@@ -119,6 +113,7 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
     let platform = craft_ui::runtime::windows::os_of(ctx);
     let mut held = ctx.input(|input| input.keys_down.clone());
     let mut pointer = ctx.input(|input| input.pointer.hover_pos());
+    let mut selection = app.pointer_press.selection;
     for event in &mut raw.events {
         match event {
             Event::Key { key, pressed, .. } => {
@@ -131,6 +126,12 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
             Event::PointerButton { button, pos, pressed, modifiers } => {
                 let Some(physical) = Button::from_egui(*button) else { continue };
                 if !*pressed {
+                    if let Some(logical) = app.pointer_press.selection
+                        && app.pointer_press.input.is_some_and(|input| input.button == physical)
+                    {
+                        *modifiers = logical;
+                        app.pointer_press.selection = None;
+                    }
                     if app.navigation_drag.as_ref().is_some_and(|drag| drag.button == physical) {
                         app.navigation_drag = None;
                         *event = Event::PointerMoved(*pos);
@@ -149,11 +150,15 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                 if blocked {
                     continue;
                 }
-                let Some(panel) = panel_at(app, *pos) else { continue };
-                let key = held.iter().find_map(|key| Key::from_egui(*key));
+                if physical == Button::Left {
+                    app.pointer_press.input = None;
+                }
+                let Some(panel) = panel_at(app, ctx, *pos) else { continue };
+                let mut keys = held.iter().filter_map(|key| Key::from_egui(*key));
+                let key = keys.next();
                 let mut input = Pointer { button: physical, key, mods: Mods::from_egui(modifiers, platform) };
                 if input.key.is_some()
-                    && (held.len() != 1
+                    && (keys.next().is_some()
                         || !app
                             .ui
                             .prefs
@@ -165,18 +170,20 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                 {
                     input.key = None;
                 }
-                if crate::commands::pointer_shortcut(app, ctx, panel, input, platform) {
+                if crate::commands::pointer_shortcut(app, ctx, panel, *pos, input, platform) {
                     app.pointer_press.capture = Some((physical, true));
                     *event = Event::PointerMoved(*pos);
                 } else if panel == Panel::View3d {
-                    app.pointer_press.input = Some(input);
+                    if let Some(slot) = app.pointer_press.view.get_mut(physical as usize) {
+                        *slot = Some(input);
+                    }
                 } else if matches!(panel, Panel::Graph | Panel::View2d) {
                     // Unmodified middle drags stay on the shared canvas when still bound
                     let middle = physical == Button::Middle;
                     if middle && crate::gesture::Gesture::Pan.matches(&app.ui.prefs, platform, input) && input.mods.is_none() && input.key.is_none() {
                         continue;
                     }
-                    if let Some(drag) = start(app, *pos, input, platform) {
+                    if let Some(drag) = start(app, panel, *pos, input, platform) {
                         app.navigation_drag = Some(drag);
                         *event = Event::PointerMoved(*pos);
                     } else if panel == Panel::Graph && graph_button(app, input, platform, modifiers) && physical != Button::Left {
@@ -186,11 +193,12 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                         app.pointer_press.capture = Some((physical, true));
                         *event = Event::PointerMoved(*pos);
                     }
+                    selection = app.pointer_press.selection;
                 }
             }
             Event::Zoom(_) | Event::MouseWheel { source: egui::MouseWheelSource::Trackpad | egui::MouseWheelSource::Momentum, .. } if !blocked => {
                 if let Some(pos) = pointer
-                    && panel_at(app, pos) == Some(Panel::Graph)
+                    && panel_at(app, ctx, pos) == Some(Panel::Graph)
                 {
                     use crate::gesture::Gesture::{Pan, Zoom};
                     let (action, button) = if matches!(event, Event::Zoom(_)) { (Zoom, Button::Pinch) } else { (Pan, Button::Scroll) };
@@ -233,8 +241,26 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
             Event::WindowFocused(false) | Event::PointerGone => {
                 app.navigation_drag = None;
                 app.pointer_press = Press::default();
+                selection = None;
             }
             _ => {}
+        }
+    }
+    // The graph reads both the button event and the runtime's frame-level modifiers
+    if let Some(logical) = selection {
+        // The runtime defers everything after the first press to the next frame
+        let at = raw.events.iter().position(|event| matches!(event, Event::PointerButton { pressed: true, .. })).unwrap_or(raw.events.len());
+        let physical = raw.events[..at]
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::ModifiersChanged(modifiers) => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or_else(|| ctx.input(|i| i.modifiers));
+        if logical != physical {
+            app.pointer_press.restore = Some(physical);
+            raw.events.insert(at, Event::ModifiersChanged(logical));
         }
     }
 }

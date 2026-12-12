@@ -396,6 +396,63 @@ fn adding_an_alternative_keeps_the_original_until_only_that_slot_is_cleared() {
 }
 
 #[test]
+fn apply_refuses_a_conflicting_assignment_added_after_recording() {
+    let mut h = app_harness(app());
+    h.state_mut().ui.preferences_page = "shortcuts".into();
+    open(&mut h);
+    click(&mut h, Role::Button, "Add shortcut for New graph");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    h.run_steps(3);
+    let patch = serde_json::json!({"shortcutOverrides": {"ui.newFunctionGraph": ["Cmd+Shift+K"]}});
+    let reply = materialcraft_ui_egui::control::handle(h.state_mut(), &egui::Context::default(), "ui.set", &patch);
+    assert!(reply.get("error").is_none(), "{reply}");
+    h.run_steps(3);
+    // Recording an unrelated key must not absorb the new holder into the draft
+    click(&mut h, Role::Button, "Add shortcut for Save");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::J);
+    h.run_steps(3);
+    click(&mut h, Role::Button, "OK");
+    assert!(h.state().ui.windows.preferences);
+    assert!(h.state().ui.shortcut_overrides.get("ui.newGraph").is_none());
+    assert!(h.state().ui.shortcut_overrides.get("ui.newFunctionGraph").is_some());
+    assert!(h.query_all_by_label_contains("is already the shortcut of").next().is_some());
+    click(&mut h, Role::Button, "Remove shortcut 2 for New graph");
+    click(&mut h, Role::Button, "OK");
+    assert!(!h.state().ui.windows.preferences);
+}
+
+#[test]
+fn deleting_a_displayed_pointer_shortcut_keeps_keys_added_by_automation() {
+    let mut h = app_harness(app());
+    h.state_mut().ui.preferences_page = "shortcuts".into();
+    open(&mut h);
+    click(&mut h, Role::Button, "Add shortcut for New graph");
+    let pos = h.get_by_label("OK").rect().center();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT });
+        h.run_steps(2);
+    }
+    click(&mut h, Role::Button, "Apply");
+    let patch = serde_json::json!({"shortcutOverrides": {"ui.newGraph": ["Cmd+N", "Cmd+Shift+K"]}});
+    let reply = materialcraft_ui_egui::control::handle(h.state_mut(), &egui::Context::default(), "ui.set", &patch);
+    assert!(reply.get("error").is_none(), "{reply}");
+    h.run_steps(3);
+    click(&mut h, Role::Button, "Remove shortcut 2 for New graph");
+    click(&mut h, Role::Button, "OK");
+    assert_eq!(h.state().ui.shortcut_overrides.get("ui.newGraph").unwrap().len(), 2);
+    let pos = h.state().graph.view.center();
+    h.hover_at(pos);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT });
+        h.run_steps(2);
+    }
+    assert!(!h.state().ui.windows.new_graph);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    h.run_steps(3);
+    assert!(h.state().ui.windows.new_graph);
+}
+
+#[test]
 fn a_recorded_mouse_alternative_pans_without_clicking_through_preferences() {
     let mut harness = app_harness(app());
     harness.state_mut().ui.preferences_page = "shortcuts".into();
@@ -404,6 +461,9 @@ fn a_recorded_mouse_alternative_pans_without_clicking_through_preferences() {
     click(&mut harness, Role::Button, "Shortcut 2 for Pan");
     let pos = harness.get_by_label("OK").rect().center();
     let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT | Modifiers::ALT };
+    for key in [Key::AltLeft, Key::ShiftLeft] {
+        harness.event(Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::ALT | Modifiers::SHIFT });
+    }
     for pressed in [true, false] {
         harness.event(button(pos, pressed));
         harness.run_steps(3);

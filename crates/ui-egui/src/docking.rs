@@ -164,6 +164,8 @@ pub struct Dock {
     // Maximize changes only the presented layout. The saved workspace keeps its splits and tabs
     maximized: Option<(Panel, Arc<Workspace>)>,
     pub(crate) hovered: Option<Panel>,
+    // Visible panel bodies from the last pass, including windows floating over another panel
+    bodies: Vec<(Panel, egui::ViewportId, egui::LayerId, egui::Rect)>,
     /// A panel to bring in front of the other floating windows on the next pass.
     raise: Option<Panel>,
     /// A panel whose group takes key focus and shows its tab on the next pass.
@@ -199,7 +201,15 @@ impl PanelSpecs<Panel> for Specs {
 
 impl Default for Dock {
     fn default() -> Self {
-        Dock { workspace: Arc::new(default_workspace()), maximized: None, hovered: None, raise: None, focus: None, specs: Tracked::default() }
+        Dock {
+            workspace: Arc::new(default_workspace()),
+            maximized: None,
+            hovered: None,
+            bodies: Vec::new(),
+            raise: None,
+            focus: None,
+            specs: Tracked::default(),
+        }
     }
 }
 
@@ -232,7 +242,7 @@ impl Dock {
         if validate(&workspace).is_err() {
             return Dock::default();
         }
-        Dock { workspace: Arc::new(workspace), maximized: None, hovered: None, raise: None, focus: None, specs: Tracked::default() }
+        Dock { workspace: Arc::new(workspace), maximized: None, hovered: None, bodies: Vec::new(), raise: None, focus: None, specs: Tracked::default() }
     }
 
     pub fn workspace(&self) -> &Workspace {
@@ -250,6 +260,27 @@ impl Dock {
 
     pub(crate) fn is_shown(&self, p: Panel) -> bool {
         self.maximized.as_ref().map_or_else(|| self.is_visible(p), |(shown, _)| *shown == p)
+    }
+
+    /// Resolve the press against the front layer even when the pointer just moved onto a panel
+    pub(crate) fn panel_at(&self, ctx: &egui::Context, pos: egui::Pos2) -> Option<Panel> {
+        let viewport = ctx.viewport_id();
+        let mut hits = self.bodies.iter().filter(|(_, window, _, rect)| *window == viewport && rect.contains(pos));
+        let first = hits.next()?;
+        let panel = if let Some(second) = hits.next() {
+            // Canvases have their own child layers. Compare the hosting panels in paint order
+            ctx.memory(|memory| {
+                [first, second].into_iter().chain(hits).max_by_key(|(panel, _, layer, _)| {
+                    let floating = self.workspace.layout().floating.iter().any(|window| window.column.panels().any(|p| p == panel));
+                    (floating, memory.layer_ids().position(|id| id == *layer))
+                })
+            })?
+            .0
+        } else {
+            first.0
+        };
+
+        self.is_shown(panel).then_some(panel)
     }
 
     /// Puts the default layout back. It replaces the workspace instead of editing it, which ends a drag in progress.
@@ -364,6 +395,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let dock = &mut app.ui.dock;
     let shown = Arc::clone(dock.maximized.as_ref().map_or(&dock.workspace, |(_, layout)| layout));
     dock.hovered = None;
+    dock.bodies.clear();
     let (focus, raise) = (app.ui.dock.focus.take(), app.ui.dock.raise.take());
     let specs = std::mem::take(&mut app.ui.dock.specs);
     let mut panels = Panels { app: &mut *app };
@@ -400,6 +432,7 @@ struct Panels<'a> {
 impl DockPanels<Panel> for Panels<'_> {
     fn body(&mut self, panel: &Panel, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
         let app = &mut *self.app;
+        app.ui.dock.bodies.push((*panel, ui.ctx().viewport_id(), ui.layer_id(), ui.clip_rect().intersect(ui.max_rect())));
         // The canvas has its own child layer. The host layer alone misses the pointer over it.
         if ui.rect_contains_pointer(ui.max_rect())
             || app.ui.dock.hovered.is_none() && ui.ctx().pointer_hover_pos().is_some_and(|pos| ui.clip_rect().contains(pos) && ui.max_rect().contains(pos))
@@ -436,6 +469,31 @@ mod tests {
         for panel in Panel::ALL {
             assert!(w.layout().contains(&panel) || w.hidden().iter().any(|(p, _)| *p == panel), "{panel:?} is neither shown nor hidden");
         }
+    }
+
+    #[test]
+    fn a_floating_view_gets_the_press_over_the_graph_even_before_hover_updates() {
+        use crate::gesture::{Button, Pointer};
+        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.control = Some(craft_automation::ControlChannel::new(std::sync::mpsc::channel().1));
+        app.ui.dock.apply(Action::float(Panel::View2d, egui::Rect::from_min_size(egui::pos2(440.0, 120.0), vec2(400.0, 290.0))));
+        app.ui.prefs.pointer_shortcuts.insert("node.add.node:blur".into(), vec![Pointer::plain(Button::Middle)]);
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(1600.0, 960.0)).build_eframe(|cc| {
+            crate::MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        h.run_steps(5);
+        let overlap = h.state().graph.view.intersect(h.state().view2d.viewport);
+        assert!(overlap.is_positive());
+        let pos = overlap.center();
+        assert_eq!(h.state().ui.dock.panel_at(&h.ctx, pos), Some(Panel::View2d));
+        let count = h.state().session.graph().unwrap().nodes.len();
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Middle, pressed, modifiers: egui::Modifiers::NONE });
+            h.run_steps(2);
+        }
+        assert_eq!(h.state().session.graph().unwrap().nodes.len(), count);
     }
 
     /// A panel a command shows comes in front of the floating windows on the next pass, and only then.

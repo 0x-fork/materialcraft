@@ -333,6 +333,7 @@ pub(crate) fn pointer_shortcut(
     app: &mut MaterialCraftApp,
     ctx: &egui::Context,
     panel: crate::docking::Panel,
+    pos: egui::Pos2,
     input: crate::gesture::Pointer,
     platform: Platform,
 ) -> bool {
@@ -357,6 +358,9 @@ pub(crate) fn pointer_shortcut(
         if (def.scope.is_app() || def.scope.as_str() == scope.name() || panel == Panel::Graph && creation(&command.id).is_some())
             && enabled(app, &Now::of(app, ctx), &command)
         {
+            if let Some((editor, entry)) = creation(&command.id) {
+                return add_at(app, pos, editor, entry);
+            }
             run(app, ctx, &command);
             return true;
         }
@@ -518,7 +522,9 @@ pub(crate) fn run(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Com
     }
 
     if let Some((editor, entry)) = creation(id) {
-        add_at_pointer(app, ctx, editor, entry);
+        if let Some(pos) = ctx.input(|input| input.pointer.latest_pos()) {
+            add_at(app, pos, editor, entry);
+        }
         return;
     }
 
@@ -544,21 +550,20 @@ pub(crate) fn run(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Com
 }
 
 /// A shortcut uses the active canvas transform and the same target checks as dropping a library item.
-fn add_at_pointer(app: &mut MaterialCraftApp, ctx: &egui::Context, editor: EditorTarget, id: &str) {
+fn add_at(app: &mut MaterialCraftApp, pointer: egui::Pos2, editor: EditorTarget, id: &str) -> bool {
     use materialcraft_engine::{LibraryCanvas, LibraryItem};
 
     let view = crate::annotation::camera(app);
-    let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()).filter(|pos| view.rect.contains(*pos)) else { return };
-    if editor != EditorTarget::resolve(app) {
-        return;
+    if !view.rect.contains(pointer) || editor != EditorTarget::resolve(app) {
+        return false;
     }
 
     let entries = crate::library::entries(app);
-    let Some(entry) = entries.iter().find(|entry| entry.id == id && editor.binds(entry)) else { return };
+    let Some(entry) = entries.iter().find(|entry| entry.id == id && editor.binds(entry)) else { return false };
     let target = crate::library::LibraryTarget::of(app);
     if !target.takes(entry) {
         app.toast(tr("This function can't use this node"), true);
-        return;
+        return true;
     }
 
     // Center the node title under the pointer, just like the node search
@@ -576,6 +581,7 @@ fn add_at_pointer(app: &mut MaterialCraftApp, ctx: &egui::Context, editor: Edito
     } else {
         app.run("library.add", json!({"entry": id, "at": at, "snapToGrid": app.ui.prefs.snap_to_grid}));
     }
+    true
 }
 
 /// The inputs to the menu hierarchy. Individual command states live on the command board.

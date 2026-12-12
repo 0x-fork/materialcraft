@@ -113,19 +113,31 @@ impl Gesture {
                 .any(|group| group.contains(&self) && group.contains(&other))
     }
 
+    fn displace(self, prefs: &mut Prefs, platform: Platform, input: Pointer) {
+        for &other in Self::GROUPS.iter().flat_map(|(_, group)| group.iter()) {
+            if self.competes(other) && other.matches(prefs, platform, input) {
+                let mut remaining = other.bindings(prefs).into_owned();
+                remaining.retain(|binding| !binding.matches(input, platform));
+                prefs.gestures.insert(other, remaining);
+            }
+        }
+    }
+
+    pub(crate) fn reset(self, prefs: &mut Prefs, platform: Platform) {
+        prefs.gestures.remove(&self);
+        for mut input in self.bindings(prefs).into_owned() {
+            input.mods = input.mods.effective(platform);
+            self.displace(prefs, platform, input);
+        }
+    }
+
     pub(crate) fn assign(self, prefs: &mut Prefs, platform: Platform, slot: usize, next: Option<Pointer>) {
         let mut keys = self.bindings(prefs).into_owned();
         if slot < keys.len() {
             keys.remove(slot);
         }
         if let Some(input) = next {
-            for &other in Self::GROUPS.iter().flat_map(|(_, group)| group.iter()) {
-                if self.competes(other) && other.matches(prefs, platform, input) {
-                    let mut remaining = other.bindings(prefs).into_owned();
-                    remaining.retain(|binding| !binding.matches(input, platform));
-                    prefs.gestures.insert(other, remaining);
-                }
-            }
+            self.displace(prefs, platform, input);
             if !keys.iter().any(|key| key.matches(input, platform)) {
                 keys.insert(slot.min(keys.len()), input);
             }

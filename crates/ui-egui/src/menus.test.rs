@@ -579,6 +579,84 @@ fn modified_right_drags_zoom_and_pan_without_opening_the_menu() {
     let rebound = harness.state().ui.graph_camera;
     assert_ne!(rebound.pan, panned.pan);
     assert_eq!(rebound.zoom, panned.zoom);
+
+    crate::gesture::Gesture::Zoom.reset(&mut harness.state_mut().ui.prefs, Platform::current());
+    drag(&mut harness, Modifiers::ALT);
+    assert!(harness.state().ui.graph_camera.zoom > rebound.zoom, "reset restores zoom and releases Pan's conflicting alternative");
+}
+
+#[test]
+fn a_saved_node_key_precedes_alignment_with_two_nodes_selected() {
+    let mut ui = UiState::default();
+    ui.shortcut_overrides.insert("node.add.node:blur", vec!["H".into()]);
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), ui);
+    let ids: Vec<_> =
+        [[0, 0], [250, 150]].into_iter().map(|at| app.run("graph.node.add", json!({"def": "uniform", "at": at})).unwrap()["id"].as_u64().unwrap()).collect();
+    let mut harness = harness_of(app);
+    let pos = harness.state().graph.view.left_bottom() + egui::vec2(28.0, -28.0);
+    harness.hover_at(pos);
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        harness.step();
+    }
+    harness.state_mut().run("graph.select", json!({"ids": ids})).unwrap();
+    harness.run_steps(2);
+    assert_eq!(harness.state().session.selection.len(), 2);
+    press(&mut harness, Modifiers::NONE, Key::H);
+    assert_eq!(harness.state().session.graph().unwrap().nodes.last().unwrap().def, "blur");
+}
+
+#[test]
+fn graph_toggle_uses_the_configured_chord_for_the_whole_click() {
+    use crate::gesture::{Button, Gesture, Pointer};
+
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let id = app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap();
+    Gesture::Toggle.assign(&mut app.ui.prefs, Platform::current(), 0, Some(Pointer { mods: craft_keymap::Mods::SHIFT, ..Pointer::plain(Button::Left) }));
+    let mut h = harness_of(app);
+    let pos = h.state().graph.rects.iter().find(|(key, _)| key.0 == id).unwrap().1.center();
+    h.hover_at(pos);
+    let click = |h: &mut Harness<'static, MaterialCraftApp>, modifiers| {
+        h.event(Event::ModifiersChanged(modifiers));
+        for pressed in [true, false] {
+            h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers });
+            h.run_steps(2);
+        }
+        h.event(Event::ModifiersChanged(Modifiers::NONE));
+        h.run_steps(2);
+    };
+    click(&mut h, Modifiers::NONE);
+    assert_eq!(h.state().session.selection.len(), 1);
+    click(&mut h, Modifiers::COMMAND);
+    assert_eq!(h.state().session.selection.len(), 1, "the old binding no longer toggles");
+    click(&mut h, Modifiers::SHIFT);
+    assert!(h.state().session.selection.is_empty());
+}
+
+#[test]
+fn a_function_dot_uses_the_press_position_and_stays_selected() {
+    use crate::gesture::{Button, Pointer};
+
+    let mut ui = UiState::default();
+    ui.prefs.pointer_shortcuts.insert("node.function.node:dot".into(), vec![Pointer::plain(Button::Middle)]);
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), ui);
+    app.run("file.new", json!({"kind":"function"})).unwrap();
+    let mut h = harness_of(app);
+    let pos = crate::annotation::camera(h.state()).rect.center();
+    h.hover_at(egui::pos2(20.0, 20.0));
+    h.run_steps(2);
+    let count = h.state().session.graph().unwrap().function.as_ref().unwrap().nodes.len();
+    h.input_mut().events.push(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Middle, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+    }
+    let app = h.state();
+    let graph = app.session.graph().unwrap().function.as_ref().unwrap();
+    assert_eq!(graph.nodes.len(), count + 1);
+    let added = graph.nodes.last().unwrap().id;
+    assert_eq!(app.function_editor.as_ref().unwrap().selection, [added]);
+    assert_eq!(app.session.selection, [materialcraft_engine::core::NodeId(u64::from(added))]);
 }
 
 #[test]

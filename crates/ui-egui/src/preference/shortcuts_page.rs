@@ -390,6 +390,22 @@ fn take_chord(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Command
     }
     let mut keys = keymap.bindings(command);
     let mut pointers = draft.prefs.pointer_shortcuts.get(&id).cloned().unwrap_or_default();
+    // ui.set can change the applied keys while the draft still shows the old alternatives.
+    // Locate a displayed key by its binding and keep pointer slots relative to the pointer list
+    let slot = if edit != Edit::Reset && draft.overrides.get(&id) != keymap.overrides().get(&id) {
+        let displayed = craft_keymap::Keymap::clone(&live).with_overrides(draft.overrides.clone()).bindings(command);
+        if let Some(key) = displayed.get(slot) {
+            let Some(index) = keys.iter().position(|binding| binding == key) else {
+                app.toast(tr("This shortcut changed while Preferences was open").to_owned(), true);
+                return false;
+            };
+            index
+        } else {
+            keys.len() + (slot - displayed.len())
+        }
+    } else {
+        slot
+    };
     let pointer_slot = slot.saturating_sub(keys.len());
     if slot < keys.len() {
         keys.remove(slot);
@@ -418,6 +434,9 @@ fn take_chord(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Command
             }
         }
     }
+    // An intervening ui.set is committed state. Carry only this edit (including displaced
+    // node bindings) into the draft so Apply can still identify independent changes
+    let before = (draft.base_overrides != app.ui.shortcut_overrides).then(|| keymap.overrides().clone());
     if let Err(error) = keymap.set_bindings(command, keys, if node { Policy::Steal } else { Policy::Refuse }) {
         if let AssignError::Taken(holders) = &error
             && let Some(holder) = holders.first()
@@ -447,11 +466,50 @@ fn take_chord(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Command
     } else {
         draft.prefs.pointer_shortcuts.insert(id, pointers);
     }
-    draft.overrides = keymap.overrides().clone();
+    draft.overrides = match before {
+        Some(before) => super::preferences_state::merge_shortcuts(&before, keymap.overrides(), &draft.overrides),
+        None => keymap.overrides().clone(),
+    };
     true
 }
 
 fn taken(app: &mut MaterialCraftApp, keymap: &craft_keymap::Keymap, holder: &CommandRef, text: String) {
+    app.toast(conflict_message(keymap, holder, text), true);
+}
+
+fn conflict_message(keymap: &craft_keymap::Keymap, holder: &CommandRef, text: String) -> String {
     let name = keymap.bindable(holder).map_or_else(|| holder.id.clone(), |def| tr(&def.label).to_owned());
-    app.toast(trf("{text} is already the shortcut of {command}", &[("text", &text), ("command", &name)]), true);
+    trf("{text} is already the shortcut of {command}", &[("text", &text), ("command", &name)])
+}
+
+/// A command may acquire a key after the user recorded it. Check only collisions between
+/// independent edits so unrelated saved bindings never prevent applying Preferences
+pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committed: &Overrides, ctx: &egui::Context) -> Result<Overrides, String> {
+    let merged = draft.merged_overrides(committed);
+    if draft.overrides == draft.base_overrides || *committed == draft.base_overrides {
+        return Ok(merged);
+    }
+
+    let live = craft_ui::runtime::commands::keymap(ctx).ok_or_else(|| tr("Shortcuts are unavailable").to_owned())?;
+    let map = craft_keymap::Keymap::clone(&live).with_overrides(merged.clone());
+    let independent = |edit: &CommandRef, other: &CommandRef| {
+        let (a, b) = (edit.key_text(), other.key_text());
+        draft.overrides.get(&a) != draft.base_overrides.get(&a) && merged.get(&b) != draft.overrides.get(&b)
+    };
+    for conflict in map.conflicts() {
+        if conflict.in_defaults || conflict.kind != craft_keymap::ConflictKind::Clash {
+            continue;
+        }
+        let (a, b) = (&conflict.a.0, &conflict.b.0);
+        let holder = if independent(a, b) {
+            b
+        } else if independent(b, a) {
+            a
+        } else {
+            continue;
+        };
+        return Err(conflict_message(&map, holder, conflict.chord.display(map.platform())));
+    }
+
+    Ok(merged)
 }

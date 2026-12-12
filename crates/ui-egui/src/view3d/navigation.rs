@@ -17,7 +17,7 @@ use serde_json::json;
 use super::Tool;
 use super::sight::Sight;
 use crate::MaterialCraftApp;
-use crate::gesture::Gesture;
+use crate::gesture::{Button, Gesture, Pointer};
 
 /// Degrees the camera or a light turns for each point the pointer moves
 const ORBIT_SPEED: f32 = 0.4;
@@ -34,6 +34,22 @@ const LIGHT_DISTANCE_SPEED: f32 = 0.02;
 pub(super) struct Press {
     pub(super) last: Option<Pos2>,
     pub(super) dragged: bool,
+    input: Option<Pointer>,
+}
+
+fn button_of(pointer: &ToolPointer) -> Button {
+    match pointer.button {
+        PointerButton::Middle => Button::Middle,
+        PointerButton::Secondary => Button::Right,
+        _ => Button::Left,
+    }
+}
+
+impl Press {
+    fn chord(self, pointer: &ToolPointer) -> Pointer {
+        // Embedded views without an app input hook get their modifiers from the tool
+        self.input.unwrap_or_else(|| Pointer { button: button_of(pointer), mods: pointer.mods, key: None })
+    }
 }
 
 /// The 3D view's gestures on the canvas; `area` is where the camera's picture is on screen.
@@ -58,26 +74,18 @@ impl CanvasTool for ViewTool<'_> {
     }
 
     fn press(&mut self, pointer: &ToolPointer, _cx: &mut ToolContext<'_>) -> ToolAction {
-        self.app.view3d.press = Press { last: Some(pointer.pos), dragged: false };
+        let input = self.app.pointer_press.view.get_mut(button_of(pointer) as usize).and_then(Option::take);
+        self.app.view3d.press = Press { last: Some(pointer.pos), dragged: false, input };
         ToolAction::Claimed
     }
 
     fn drag(&mut self, pointer: &ToolPointer, _cx: &mut ToolContext<'_>) {
         let press = self.app.view3d.press;
         let delta = pointer.pos - press.last.unwrap_or(pointer.pos);
-        self.app.view3d.press = Press { last: Some(pointer.pos), dragged: true };
+        self.app.view3d.press = Press { last: Some(pointer.pos), dragged: true, ..press };
 
-        let mods = pointer.mods;
         let platform = craft_ui::runtime::windows::os_of(&self.ctx);
-        let input = self.app.pointer_press.input.unwrap_or(crate::gesture::Pointer {
-            button: match pointer.button {
-                PointerButton::Middle => crate::gesture::Button::Middle,
-                PointerButton::Secondary => crate::gesture::Button::Right,
-                _ => crate::gesture::Button::Left,
-            },
-            mods,
-            key: None,
-        });
+        let input = press.chord(pointer);
         let active = |action: Gesture| action.matches(&self.app.ui.prefs, platform, input);
         let on_light = self.app.view3d.tool == Tool::Light;
         let (primary, secondary) = (pointer.button == PointerButton::Primary, pointer.button == PointerButton::Secondary);
@@ -105,7 +113,7 @@ impl CanvasTool for ViewTool<'_> {
         if press.dragged {
             return;
         }
-        let input = self.app.pointer_press.graph_input(pointer.mods);
+        let input = press.chord(pointer);
         if self.app.view3d.tool == Tool::Select && pointer.button == PointerButton::Primary
             || Gesture::SelectMesh.matches(&self.app.ui.prefs, craft_ui::runtime::windows::os_of(&self.ctx), input)
         {

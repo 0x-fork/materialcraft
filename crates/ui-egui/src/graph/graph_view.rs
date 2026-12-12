@@ -139,6 +139,11 @@ impl GraphView {
         });
     }
 
+    pub(super) fn hits_port(&self, pos: Pos2) -> bool {
+        const PORT_RADIUS: f32 = 6.0;
+        self.ports.iter().any(|port| port.pos.distance_sq(pos) <= PORT_RADIUS * PORT_RADIUS)
+    }
+
     /// Older NodeGraph releases use epsilon for the marquee inverse. At those scales pick the
     /// published screen geometry directly so the marquee and the drawn nodes share coordinates.
     pub(crate) fn screen_marquee(
@@ -158,12 +163,13 @@ impl GraphView {
             self.marquee_seed = None;
             return None;
         };
-        let (pressed, dragging, current, keep) =
-            ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.is_decidedly_dragging(), i.pointer.interact_pos(), i.modifiers.shift || i.modifiers.command));
+        let (pressed, dragging, current) = ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.is_decidedly_dragging(), i.pointer.interact_pos()));
         if pressed {
+            let mods = craft_ui::runtime::pointer::mods(ctx);
+            let keep = mods.shift || mods.cmd;
             let blank = self.view.contains(origin)
                 && !self.rects.iter().any(|(_, r)| r.contains(origin))
-                && !self.ports.iter().any(|port| port.pos.distance_sq(origin) <= 6.0 * 6.0)
+                && !self.hits_port(origin)
                 && !self.frames.iter().chain(&self.comments).chain(&self.pins).any(|(_, r)| r.contains(origin))
                 && !self.wires.iter().any(|(_, curve)| crosses(*curve, Rect::from_center_size(origin, Vec2::splat(2.0))));
             self.marquee_seed =

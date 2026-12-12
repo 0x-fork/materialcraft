@@ -670,6 +670,7 @@ impl MaterialCraftApp {
     /// Per-frame logic before drawing, once per frame (eframe's `logic`, never a second pass): the control channel,
     /// picks and jobs, cooking, autosave, the fired commands, the clipboard and the notices.
     pub fn step(&mut self, ctx: &egui::Context) {
+        self.pointer_press.restore_modifiers(ctx);
         i18n::set_language(&self.ui.prefs.language);
         let lang = i18n::lang();
         if self.host.lang() != lang {

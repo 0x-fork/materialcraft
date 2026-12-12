@@ -283,7 +283,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                 }
                 _ => {}
             },
-            CollectionEvent::Dropped { at: DropAt::Spot { at, .. }, payload, .. } => dropped(app, editor, payload, *at, snap),
+            CollectionEvent::Dropped { at: DropAt::Spot { at, .. }, payload, .. } => dropped(app, editor, payload, *at, app.ui.prefs.snap_to_grid),
             CollectionEvent::EmptyActivated { at, .. } => {
                 editor.menu_at = to_graph(&view, *at);
                 search::open(app, EditorTarget::Function, editor.menu_at, None);

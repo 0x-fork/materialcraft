@@ -273,7 +273,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
         ("ui.explorer.renameRow", Intent::Rename),
         ("ui.explorer.removeRow", Intent::delete(true, craft_behavior::Granularity::Unit)),
     ] {
-        if app.ui.shortcut_overrides.get(id).is_some() {
+        if app.ui.shortcut_overrides.get(id).is_some() && super::row_shortcut(app, id).is_some() {
             taken |= intents.take_exact(&intent);
         }
     }

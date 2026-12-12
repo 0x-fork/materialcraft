@@ -204,6 +204,25 @@ fn dragging_moves_the_camera_the_environment_and_the_light() {
 }
 
 #[test]
+fn a_second_button_does_not_steal_a_running_orbit() {
+    let mut h = app_harness(vec2(1400.0, 900.0));
+    let pos = picture(&h).center();
+    h.hover_at(pos);
+    press(&mut h, PointerButton::Primary, pos, true);
+    let middle = pos + vec2(30.0, 0.0);
+    h.hover_at(middle);
+    h.run_steps(2);
+    let before = view(&h).yaw;
+    press(&mut h, PointerButton::Secondary, middle, true);
+    press(&mut h, PointerButton::Secondary, middle, false);
+    let end = middle + vec2(30.0, 0.0);
+    h.hover_at(end);
+    h.run_steps(2);
+    press(&mut h, PointerButton::Primary, end, false);
+    assert_ne!(view(&h).yaw, before);
+}
+
+#[test]
 fn clicks_select_the_mesh_and_keys_act_on_the_focused_picture() {
     let mut harness = app_harness(vec2(1400.0, 900.0));
     let area = picture(&harness);

@@ -31,6 +31,7 @@ pub(super) fn given_selection(selected: &[NodeId], rows: &HashMap<NodeId, usize>
 /// open; `nodes` is the pass's node list the graph's `NodeId`s index.
 pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGraphResponse<()>, nodes: &[NodeId], rows: &HashMap<NodeId, usize>) {
     let node = |id: &GraphNodeId| nodes.get(id.0 as usize).copied();
+    let mut port_click = false;
     for event in &response.collection.events {
         match event {
             CollectionEvent::Selection { change, by, .. } => {
@@ -66,6 +67,7 @@ pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGrap
             CollectionEvent::EmptyContextMenu { at, .. } => menu_at(app, *at),
             CollectionEvent::Dropped { at: DropAt::Spot { at, .. }, payload, .. } => dropped(app, *at, payload),
             CollectionEvent::Item(id, event) => {
+                port_click |= matches!(event, NodeEvent::Clicked { port: Some(_), .. });
                 if let Some(id) = node(id) {
                     item(app, ui.ctx(), nodes, id, event);
                 }
@@ -78,7 +80,8 @@ pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGrap
     }
     let platform = craft_ui::runtime::windows::os_of(ui.ctx());
     // Only a click on the canvas can insert a dot. Avoid hit testing the wires on idle frames.
-    if response.wires.is_empty()
+    if !port_click
+        && response.wires.is_empty()
         && let Some(pos) = ui.input(|i| {
             i.pointer.interact_pos().filter(|_| {
                 i.pointer.primary_clicked()
@@ -90,6 +93,7 @@ pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGrap
             })
         })
         && response.collection.response.contains_pointer()
+        && !app.graph.hits_port(pos)
         && !app.graph.rects.iter().any(|(_, rect)| rect.contains(pos))
         && !app.graph.frames.iter().chain(&app.graph.comments).chain(&app.graph.pins).any(|(_, rect)| rect.contains(pos))
         && let Some((wire, _)) =

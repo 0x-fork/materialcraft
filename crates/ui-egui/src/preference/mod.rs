@@ -43,7 +43,8 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // The window's state is out of `app` for the call, so its binding and the model's `&mut app` do not overlap
     let mut window = std::mem::take(&mut app.ui.preferences.window);
     window.selected = app.ui.preferences_page.clone();
-    let output = PreferencesWindow::new(Bind::bound(&mut window)).mode(PreferencesMode::Staged).embedded().show(ui, &mut PrefsDraft::new(app));
+    let mut model = PrefsDraft::new(app, ui.ctx());
+    let output = PreferencesWindow::new(Bind::bound(&mut window)).mode(PreferencesMode::Staged).embedded().show(ui, &mut model);
     if window.selected != app.ui.preferences_page {
         app.ui.preferences.capturing = None;
         app.ui.preferences_page = window.selected.clone();
@@ -85,13 +86,14 @@ impl Texts {
 /// The window's model for one call of `show`: the rows read and write the draft at `app.ui.preferences.draft`.
 pub(crate) struct PrefsDraft<'a> {
     app: &'a mut MaterialCraftApp,
+    ctx: egui::Context,
     // Row text includes preview names and an autosave folder path made at run time.
     texts: Texts,
 }
 
 impl<'a> PrefsDraft<'a> {
-    fn new(app: &'a mut MaterialCraftApp) -> PrefsDraft<'a> {
-        PrefsDraft { app, texts: Texts::new() }
+    fn new(app: &'a mut MaterialCraftApp, ctx: &egui::Context) -> PrefsDraft<'a> {
+        PrefsDraft { app, ctx: ctx.clone(), texts: Texts::new() }
     }
 
     /// The staged preferences; the committed ones while no draft exists, as nothing has been edited then.
@@ -185,8 +187,9 @@ impl PreferencesDraft for PrefsDraft<'_> {
     fn apply(&mut self) -> Result<(), String> {
         let Some(draft) = self.app.ui.preferences.draft.clone() else { return Ok(()) };
         let ui = &mut self.app.ui;
+        let overrides = shortcuts_page::checked_overrides(&draft, &ui.shortcut_overrides, &self.ctx)?;
         ui.prefs = draft.merged_prefs(&ui.prefs);
-        ui.shortcut_overrides = draft.merged_overrides(&ui.shortcut_overrides);
+        ui.shortcut_overrides = overrides;
         crate::i18n::set_language(&ui.prefs.language);
         self.app.apply_prefs();
 

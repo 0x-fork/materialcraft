@@ -132,12 +132,13 @@ pub(crate) fn route_row_keys(app: &mut MaterialCraftApp, ctx: &egui::Context, ra
         let egui::Event::Key { key, modifiers, pressed: true, repeat, .. } = event else { return true };
         for id in ROWS {
             let Some(keys) = app.ui.shortcut_overrides.get(id) else { continue };
-            if keys
-                .iter()
-                .filter_map(|key| craft_keymap::Binding::parse(key).ok())
-                .any(|binding| craft_keymap::egui::matches(&binding.trigger.chord, *key, modifiers, platform))
+            if row_shortcut(app, id).is_some()
+                && keys
+                    .iter()
+                    .filter_map(|key| craft_keymap::Binding::parse(key).ok())
+                    .any(|binding| craft_keymap::egui::matches(&binding.trigger.chord, *key, modifiers, platform))
             {
-                if !repeat && row_shortcut(app, id).is_some() {
+                if !repeat {
                     crate::commands::run(app, ctx, &craft_keymap::CommandRef::new(id));
                 }
                 return false;
@@ -432,6 +433,27 @@ mod tests {
         });
         idle(&mut harness);
         (harness, first)
+    }
+
+    #[test]
+    fn explorer_row_override_leaves_enter_on_a_port() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let id = app.run("graph.node.add", json!({"def": "output", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap();
+        app.run("graph.node.rename", json!({"id": id, "label": "Port to preview"})).unwrap();
+        app.run("graph.select", json!({"ids": []})).unwrap();
+        app.ui.shortcut_overrides.insert("ui.explorer.openRow", vec!["F7".into()]);
+        app.apply_prefs();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+        h.run_steps(4);
+        h.get(row("Port to preview")).click();
+        h.run_steps(4);
+        assert!(h.state().session.selection.is_empty());
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(h.state().session.selection, [materialcraft_engine::core::NodeId(id)]);
     }
 
     #[test]

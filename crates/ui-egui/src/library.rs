@@ -761,6 +761,9 @@ pub(crate) fn add_graph_item(app: &mut MaterialCraftApp, entry: &LibraryEntry, a
         let id = result["result"]["id"].as_u64().and_then(|id| u32::try_from(id).ok());
         let selection = if app.session.annotation_selection.is_some() { Vec::new() } else { id.into_iter().collect() };
         if let Some(editor) = &mut app.function_editor {
+            if editor.target == crate::function::FunctionTarget::Graph {
+                app.session.selection = selection.iter().map(|&id| materialcraft_engine::core::NodeId(u64::from(id))).collect();
+            }
             editor.selection = selection.clone();
             editor.selected_wires = craft_behavior::Selection::default();
         }

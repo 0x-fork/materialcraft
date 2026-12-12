@@ -41,8 +41,11 @@ pub(crate) fn record(app: &mut crate::MaterialCraftApp, ctx: &egui::Context, raw
                     && let Some(input) = Button::from_egui(*button)
                 {
                     let mods = Mods::from_egui(modifiers, platform);
-                    state.recorded = Some(if held.len() <= 1 && fits(mods, held.len() + 1) {
-                        Edit::Pointer(Pointer { button: input, mods, key: held.iter().find_map(|key| Key::from_egui(*key)) })
+                    // Native modifier keys are already counted in the flags
+                    let mut keys = held.iter().filter_map(|key| Key::from_egui(*key));
+                    let key = keys.next();
+                    state.recorded = Some(if keys.next().is_none() && fits(mods, 1 + usize::from(key.is_some())) {
+                        Edit::Pointer(Pointer { button: input, mods, key })
                     } else {
                         Edit::TooMany
                     });
@@ -117,9 +120,7 @@ pub(super) fn rows(ui: &mut Ui, state: &mut State, platform: Platform) -> bool {
                 state.capturing = None;
                 state.recorded = None;
                 match edit {
-                    Edit::Reset => {
-                        prefs.gestures.remove(&action);
-                    }
+                    Edit::Reset => action.reset(prefs, platform),
                     Edit::Key(key) if key.key == Key::Escape => continue,
                     Edit::Key(_) | Edit::Clear => action.assign(prefs, platform, slot, None),
                     Edit::Pointer(input) => action.assign(prefs, platform, slot, Some(input)),
