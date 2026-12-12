@@ -15,10 +15,12 @@ struct DrawRecord {
 @group(0) @binding(0) var<storage, read> constants: array<vec4u>;
 // Only the prefix of this buffer is read back. Stack and local variables stay on device.
 struct TraversalState {
-    records: array<DrawRecord, RECORDS>,
+    header: array<atomic<u32>, 16>,
+    records: array<DrawRecord, RECORDS - 1u>,
     pending: array<Visit, STACK_SIZE>,
     remaining: u32,
     started: u32,
+    next_subtree: atomic<u32>,
     // SCOPE_FIELDS
 }
 
@@ -60,56 +62,6 @@ fn pattern_rand() -> f32 {
     random_state = (random_state * random_parameters.x + random_parameters.y) & 0xffffffu;
     if random_parameters.z != 0u { return f32(random_state) / 16777216.0; }
     return f32(random_state >> 1u) / 8388608.0;
-}
-
-fn pattern_trig(angle: f32, cosine: bool) -> f32 {
-    let turns = fma(angle, 0.15915494, 0.0) + select(0.25, 0.5, cosine);
-    let x = fma(4.0, abs(turns - round(turns)), -1.0);
-    let square = x * x;
-    let cube = x * square;
-    let fifth = cube * square;
-    let seventh = fifth * square;
-    let first = fma(x, 1.5707964, 0.0);
-    let third = fma(cube, -0.6459641, 0.0);
-    let fifth_term = fma(fifth, 0.079692625, 0.0);
-    let seventh_term = fma(seventh, -0.0045249746, 0.0);
-    return ((first + third) + fifth_term) + seventh_term;
-}
-
-// One bit of error before floor or modulo can change a whole tile
-fn pattern_divide(a: f32, b: f32) -> f32 {
-    const FRACTION_BITS = 23u;
-    const EXPONENT_BIAS = 127;
-    const EXPONENT_MASK = 255u;
-    const IMPLICIT_BIT = 1u << FRACTION_BITS;
-    const SIGN_BIT = 0x80000000u;
-    // A 24-bit remainder leaves room for one more byte in a u32
-    const DIGIT_BITS = 8u;
-    const DIGITS = (FRACTION_BITS + 1u) / DIGIT_BITS;
-
-    let bits = bitcast<vec2u>(vec2f(a, b));
-    let powers = (bits >> vec2u(FRACTION_BITS)) & vec2u(EXPONENT_MASK);
-    let mantissa = (bits & vec2u(IMPLICIT_BIT - 1u)) | vec2u(IMPLICIT_BIT);
-    let normalize = u32(mantissa.x < mantissa.y);
-    let exponent = i32(powers.x) - i32(powers.y) + EXPONENT_BIAS - i32(normalize);
-    if any(powers == vec2u(0u)) || any(powers == vec2u(EXPONENT_MASK)) || exponent <= 0 || exponent >= i32(EXPONENT_MASK) {
-        return a / b;
-    }
-
-    // The leading digit includes the implicit bit of the quotient
-    var remainder = mantissa.x << (DIGIT_BITS - 1u + normalize);
-    var quotient = 0u;
-    for (var i = 0u; i < DIGITS; i++) {
-        let digit = remainder / mantissa.y;
-        quotient = (quotient << DIGIT_BITS) | digit;
-        remainder = (remainder - digit * mantissa.y) << DIGIT_BITS;
-    }
-
-    // The last remainder is already shifted by one digit
-    let midpoint = mantissa.y << (DIGIT_BITS - 1u);
-    quotient += u32(remainder > midpoint || (remainder == midpoint && (quotient & 1u) != 0u));
-    let sign = (bits.x ^ bits.y) & SIGN_BIT;
-    return bitcast<f32>(sign | ((u32(exponent - 1) << FRACTION_BITS) + quotient));
 }
 
 fn pattern_mod(a: f32, b: f32, literal: bool) -> f32 {
@@ -234,14 +186,23 @@ fn stored_position(value: vec2f) -> vec2f {
     return vec2f(stored_scalar(value.x), stored_scalar(value.y));
 }
 
-fn quadrants(children: vec4u) {
-    if all(children == vec4u(0u)) { return; }
-    let child_extent = visit.extent * 0.5;
-    let origin = visit.center - vec2f(visit.extent * 0.25);
+fn quadrant_centers(parent: Visit) -> array<vec2f, 4> {
+    let child_extent = parent.extent * 0.5;
+    let origin = parent.center - vec2f(parent.extent * 0.25);
     let right = stored_scalar(origin.x + child_extent);
     let lower_left = stored_scalar(right - child_extent);
     let bottom = origin.y + child_extent;
-    let centers = array(vec2f(origin.x, origin.y), vec2f(right, origin.y), vec2f(lower_left, bottom), vec2f(lower_left + child_extent, bottom));
+    return array(vec2f(origin.x, origin.y), vec2f(right, origin.y), vec2f(lower_left, bottom), vec2f(lower_left + child_extent, bottom));
+}
+
+fn quadrants(children: vec4u) {
+    if all(children == vec4u(0u)) { return; }
+    if PARALLEL_QUADRANTS {
+        visit.node = children.x;
+        return;
+    }
+    let centers = quadrant_centers(visit);
+    let child_extent = visit.extent * 0.5;
     let depth = visit.depth + 1u;
     let factors = constants[1u + (depth & 15u)];
     var seeds: array<u32, 4>;
@@ -257,7 +218,8 @@ fn quadrants(children: vec4u) {
 }
 
 fn stamp(center: vec2f, size: vec2f, angle: f32, tint: vec4f, shape: i32, variation: f32, blend: i32, filtering: i32, premul: bool, literal: bool) {
-    state.records[count].words = array(
+    if count == 0u { return; }
+    state.records[count - 1u].words = array(
         bitcast<u32>(center.x), bitcast<u32>(center.y), bitcast<u32>(size.x), bitcast<u32>(size.y),
         bitcast<u32>(angle), bitcast<u32>(tint.x), bitcast<u32>(tint.y), bitcast<u32>(tint.z),
         bitcast<u32>(tint.w), visit.depth, bitcast<u32>(shape), bitcast<u32>(variation),

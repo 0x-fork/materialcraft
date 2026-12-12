@@ -1,8 +1,3 @@
-// Uniform function arithmetic rounds products before additions
-fn pattern_product(a: f32, b: f32) -> f32 {
-    return fma(a, b, 0.0);
-}
-
 fn pattern_log(value: f32) -> f32 {
     if !(value >= 1.17549435e-38) { return 0.0; }
     let bits = bitcast<u32>(value);
@@ -48,23 +43,6 @@ fn pattern_pow(base: f32, exponent: f32) -> f32 {
     if abs(base) < 1.17549435e-38 || (base < 0.0 && trunc(exponent) != exponent) { return 0.0; }
     let magnitude = pattern_exp(exponent * pattern_log(abs(base)));
     return select(magnitude, -magnitude, base < 0.0 && abs(exponent) % 2.0 == 1.0);
-}
-
-fn pattern_atan2(v: vec2f) -> f32 {
-    let pi = 3.141592653589793;
-    let half_pi = 1.5707963267948966;
-    let x = value_flush1(v.x);
-    let y = value_flush1(v.y);
-    if x == 0.0 { return select(select(0.0, -half_pi, y < 0.0), half_pi, y > 0.0); }
-    let horizontal = abs(x) >= abs(y);
-    let ratio = value_flush1(min(abs(x), abs(y)) / max(abs(x), abs(y)));
-    let square = ratio * ratio;
-    let cube = square * ratio;
-    let fourth = square * square;
-    let first = pattern_product(ratio, 1.00249) + pattern_product(square, -0.0123825);
-    let octant = (first + pattern_product(cube, -0.347313)) + pattern_product(fourth, 0.142604);
-    let angle = select(select(half_pi - octant, half_pi + octant, x < 0.0), select(octant, pi - octant, x < 0.0), horizontal);
-    return select(angle, -angle, y < 0.0 && angle > 0.0);
 }
 
 fn pattern_seed_word(a: f32) -> i32 {

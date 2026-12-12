@@ -8,6 +8,7 @@ pub(super) struct TraversalProgram {
     pub constants: Vec<[u32; 4]>,
     pub sampled_slots: Vec<usize>,
     pub max_records: u32,
+    pub quadrant_groups: u32,
     pub state_bytes: u64,
 }
 
@@ -48,12 +49,23 @@ impl TraversalProgram {
             }
         }
 
-        key.word(graph.root?)?;
+        // The shader and draw records address one-based storage slots. Editor
+        // IDs may differ across copies, but slot order and child order matter.
+        let slots: std::collections::BTreeMap<_, _> = graph.nodes.iter().enumerate().map(|(index, node)| (node.id, index + 1)).collect();
+        if slots.len() != graph.nodes.len() {
+            return None;
+        }
+        key.length(*slots.get(&graph.root?)?)?;
         key.length(graph.nodes.len())?;
         for node in &graph.nodes {
-            key.word(node.id)?;
             key.text(node.kind.native_id())?;
-            key.links(&node.children)?;
+            key.length(node.children.len())?;
+            for child in &node.children {
+                key.length(match child {
+                    Some(id) => *slots.get(id)?,
+                    None => 0,
+                })?;
+            }
             key.length(node.parameters.len())?;
             for (name, value) in &node.parameters {
                 key.text(name)?;

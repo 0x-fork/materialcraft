@@ -54,6 +54,7 @@ fn shader_type(kind: ValueType) -> String {
 
 impl PatternShader {
     pub fn declare_scopes<'a>(&mut self, declarations: impl Iterator<Item = &'a BTreeMap<String, ValueType>>, depth: u32, bound_draw: bool) -> Option<()> {
+        self.source.push_str(include_str!("uniform_math.wgsl"));
         self.source.push_str(include_str!("pattern_math.wgsl"));
         self.bound_draw = bound_draw;
         for names in declarations {

@@ -18,6 +18,7 @@ type Record = [u32; TRAVERSAL_WORDS];
 struct Capture<'a> {
     gpu: &'a NativeFilters,
     traversal: OnceLock<Vec<Record>>,
+    compare_quadrants: bool,
 }
 
 impl BlurExecutor for Capture<'_> {
@@ -32,6 +33,10 @@ impl BlurExecutor for Capture<'_> {
     fn fx_map_traversal(&self, job: &GpuTraversal<'_>, cancel: Option<&AtomicBool>) -> Option<(Vec<Record>, BlurExecution)> {
         let (records, stats) = self.gpu.fx_map_traversal(job, cancel)?;
         assert!(stats.dispatches > 1 && stats.readback_bytes > 0, "expected multiple GPU traversal dispatches");
+        if self.compare_quadrants {
+            compare_quadrants(self.gpu, job, &records);
+        }
+
         assert!(self.traversal.set(records.clone()).is_ok());
         Some((records, stats))
     }
@@ -73,7 +78,7 @@ fn iterations(gpu: &NativeFilters, seed: u32, columns: i32, rows: i32, first_chi
     let vars = BTreeMap::from([("columns".into(), Value::Int(columns)), ("rows".into(), Value::Int(rows)), ("gain".into(), Value::Float(0.75))]);
     let format = OutputFormat::F32;
     let context = CookContext { w: 4, h: 4, seed, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
-    let capture = Capture { gpu, traversal: OnceLock::new() };
+    let capture = Capture { gpu, traversal: OnceLock::new(), compare_quadrants: false };
     let (output, _, _) = cook_with_material_inputs(&context, &[], false, format, &[], Some(&capture), None).unwrap();
     assert!(matches!(output, ComputedImage::Device(_)));
     capture.traversal.into_inner().unwrap()
@@ -99,5 +104,96 @@ fn parallel_iterations_match_serial_draws_across_dispatches() {
         for (index, (actual, expected)) in draws.iter().zip(reference).enumerate() {
             assert_eq!(actual, expected, "seed {seed}, iteration {index}");
         }
+    }
+}
+
+fn compare_quadrants(gpu: &NativeFilters, job: &GpuTraversal<'_>, records: &[Record]) {
+    const PARALLEL: &str = include_str!("../../../nodes/src/pattern/parallel_quadrants.wgsl");
+    const SERIAL: &str = include_str!("../../../nodes/src/pattern/serial_traversal.wgsl");
+    assert!(job.quadrant_groups > 0, "expected a regular tree to select parallel traversal");
+    let source = job.source.replacen(PARALLEL, SERIAL, 1);
+    assert_ne!(source.as_str(), job.source.as_ref(), "failed to select the serial reference");
+    let reference = GpuTraversal {
+        source: source.into(),
+        constants: job.constants.clone(),
+        sampled_images: job.sampled_images.clone(),
+        max_records: job.max_records,
+        state_bytes: job.state_bytes,
+        visit_limit: job.visit_limit,
+        quadrant_groups: 0,
+    };
+    let (serial, _) = gpu.fx_map_traversal(&reference, None).expect("serial quadrant traversal");
+
+    assert_eq!(records.len(), serial.len());
+    assert_eq!(records[0], serial[0]);
+    for (index, (actual, expected)) in records.iter().zip(&serial).enumerate().skip(1) {
+        if expected[10] == 0 {
+            // Routing visits only define depth, shape, pending siblings and node identity
+            assert_eq!(actual[9..11], expected[9..11], "routing depth or shape at visit {index}");
+            assert_eq!(actual[14..], expected[14..], "routing state at visit {index}");
+        } else {
+            assert_eq!(actual, expected, "quadrant draw at visit {index}");
+        }
+    }
+
+    // The limit counts visits without the header. Reject a partial final block
+    let visits = records.len() - 1;
+    let limited = GpuTraversal { source: job.source.clone(), quadrant_groups: job.quadrant_groups, visit_limit: visits - 1, ..reference };
+    assert!(gpu.fx_map_traversal(&limited, None).is_none(), "truncated tree accepted as complete");
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn parallel_quadrants_preserve_serial_depth_first_order_and_seed_across_dispatches() {
+    const LEVELS: usize = 9;
+
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    for parent in 0..LEVELS - 1 {
+        let child = pattern.add(PatternNodeKind::Quadrant).unwrap();
+        pattern.nodes[parent].children.fill(Some(child));
+    }
+
+    let mut opacity = FunctionGraph::default();
+    let unit = opacity.add_constant(Value::Float(1.0));
+    opacity.output = Some(opacity.add("rand", &[unit], None));
+    let mut offset = FunctionGraph::default();
+    let x = offset.add_constant(Value::Float(-0.037));
+    let range = offset.add_constant(Value::Float(0.042));
+    let y = offset.add("rand", &[range], None);
+    offset.output = Some(offset.add("vector2", &[x, y], None));
+    for (seed, sparse) in [(17, false), (u32::MAX, true)] {
+        let branch = if sparse { Value::Function(Box::new(offset.clone())) } else { Value::Float2([-0.037, 0.021]) };
+        for (depth, node) in pattern.nodes.iter_mut().enumerate() {
+            let draw = !sparse || depth % 2 != 0 || depth == LEVELS - 1;
+            node.parameters = BTreeMap::from([
+                ("patterntype".into(), Value::Int(if draw { 2 } else { 0 })),
+                ("randomseed".into(), Value::Int(7 + depth as i32)),
+                ("opacity".into(), Value::Function(Box::new(opacity.clone()))),
+                ("branchoffset".into(), branch.clone()),
+                ("frameoffset".into(), Value::Float2([-0.11, -0.07])),
+                ("patternsize".into(), Value::Float2([0.75, -0.5])),
+            ]);
+        }
+
+        let params = resolve_params(
+            find("fx_map").unwrap(),
+            &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern.clone()))), ("color_mode".into(), Value::Bool(false))]),
+        );
+        let vars = BTreeMap::new();
+        let format = OutputFormat::F32;
+        let context = CookContext { w: 4, h: 4, seed, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
+        let capture = Capture { gpu: &gpu, traversal: OnceLock::new(), compare_quadrants: true };
+        let (output, _, _) = cook_with_material_inputs(&context, &[], false, format, &[], Some(&capture), None).unwrap();
+
+        assert!(matches!(output, ComputedImage::Device(_)));
+        let records = capture.traversal.into_inner().unwrap();
+        let visits = &records[1..];
+        assert_eq!(visits.len(), (0..LEVELS).map(|depth| 4_usize.pow(depth as u32)).sum::<usize>());
+        assert!(visits.iter().any(|draw| draw[10] != 0 && f32::from_bits(draw[0]) < 0.0));
+        let mut leaves = visits.iter().filter(|draw| draw[9] as usize == LEVELS - 1);
+        let first = leaves.next().unwrap();
+        assert!(leaves.any(|leaf| leaf[8] != first[8]), "leaf seeds must affect the random opacity");
     }
 }

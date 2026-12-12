@@ -1,3 +1,4 @@
+const PARALLEL_QUADRANTS = false;
 // A root Iterate with one independent leaf can fill a block in draw order
 // Only lane zero runs the root and advances the continuation between blocks
 const LANES = 128u;
@@ -30,7 +31,7 @@ fn traverse(@builtin(local_invocation_index) lane: u32) {
             visit = Visit(vec2f(0.5), 1.0, 0u, 0u, constants[0].x, ROOT, 0u);
             count = 1u;
             step(false);
-            state.records[1].words[15] = ROOT << 1u;
+            state.records[0].words[15] = ROOT << 1u;
             state.started = 1u;
         } else {
             pending_count = 1u;
@@ -50,10 +51,10 @@ fn traverse(@builtin(local_invocation_index) lane: u32) {
         count = prefix + i + 1u;
         let repeating = i < first.repeats;
         // A suppressed stamp may reuse a slot from an earlier block
-        state.records[count] = DrawRecord();
+        state.records[count - 1u] = DrawRecord();
         step(repeating);
-        state.records[count].words[14] |= u32(repeating) << 1u;
-        state.records[count].words[15] |= first.node << 1u;
+        state.records[count - 1u].words[14] |= u32(repeating) << 1u;
+        state.records[count - 1u].words[15] |= first.node << 1u;
     }
     if invalid { atomicStore(&failures, 1u); }
     if runtime_selector { atomicStore(&selectors, 1u); }
@@ -68,8 +69,8 @@ fn traverse(@builtin(local_invocation_index) lane: u32) {
             next.repeats -= batch;
             state.pending[0] = next;
         }
-        state.records[0].words[0] = prefix + batch;
-        state.records[0].words[1] = select(select(1u, 2u, more), 0u, atomicLoad(&failures) != 0u);
-        state.records[0].words[2] = atomicLoad(&selectors);
+        atomicStore(&state.header[0], prefix + batch);
+        atomicStore(&state.header[1], select(select(1u, 2u, more), 0u, atomicLoad(&failures) != 0u));
+        atomicStore(&state.header[2], atomicLoad(&selectors));
     }
 }

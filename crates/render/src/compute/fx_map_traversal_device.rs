@@ -148,7 +148,7 @@ impl BlurDevice {
             let output = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("FX-Map draw records"),
                 size: storage_bytes,
-                usage: Usage::STORAGE | Usage::COPY_SRC,
+                usage: Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST,
                 mapped_at_creation: false,
             });
 
@@ -170,7 +170,11 @@ impl BlurDevice {
                 return None;
             }
 
-            dispatch(device, &mut encoder, &pipeline, [&settings, &output, &atlas, &images], [1, 1]);
+            if job.quadrant_groups != 0 {
+                // Reset the per-block status, retaining the device-side subtree counter
+                encoder.clear_buffer(&output, 0, Some(size_of::<DrawRecord>() as u64));
+            }
+            dispatch(device, &mut encoder, &pipeline, [&settings, &output, &atlas, &images], [job.quadrant_groups.max(1), 1]);
             encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_bytes);
             stats.dispatches += 1;
             stats.readback_bytes += output_bytes;

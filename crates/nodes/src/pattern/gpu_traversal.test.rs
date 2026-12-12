@@ -51,3 +51,32 @@ fn repeated_traversal_rebinds_seed_image_and_format_and_refreshes_folded_values(
     assert_eq!(changed.constants[1..], fresh.constants[1..]);
     assert_eq!(changed.source, fresh.source);
 }
+
+#[test]
+fn traversal_matches_renumbered_nodes_and_distinguishes_child_order() {
+    let context = CookContext {
+        w: 16,
+        h: 16,
+        seed: 1,
+        format: OutputFormat::F32,
+        input_formats: &[],
+        tile: true,
+        inputs: &[],
+        params: &BTreeMap::new(),
+        resource: &|_| None,
+        vars: &BTreeMap::new(),
+    };
+    let source = |graph: &PatternGraph| plan(&context, graph, &Default::default(), &Default::default(), 0, false, false, 32, &[]).unwrap().source;
+    let mut graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    let child = graph.add(PatternNodeKind::Quadrant).unwrap();
+    graph.nodes[0].children[0] = Some(child);
+    let original = source(&graph);
+    graph.root = Some(72);
+    graph.nodes[0].id = 72;
+    graph.nodes[1].id = 13;
+    graph.nodes[0].children[0] = Some(13);
+    assert!(Arc::ptr_eq(&original, &source(&graph)));
+
+    graph.nodes[0].children.swap(0, 1);
+    assert_ne!(original, source(&graph));
+}

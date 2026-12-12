@@ -28,6 +28,8 @@ pub struct GpuTraversal<'a> {
     pub constants: Vec<[u32; 4]>,
     pub sampled_images: Vec<(usize, MaterialInput<'a>, OutputFormat)>,
     pub max_records: u32,
+    /// Number of independent subtrees per dispatch, or zero for a single workgroup
+    pub quadrant_groups: u32,
     pub state_bytes: u64,
     pub visit_limit: usize,
 }
@@ -80,6 +82,7 @@ pub(super) fn plan<'a>(
         constants,
         sampled_images,
         max_records: program.max_records,
+        quadrant_groups: program.quadrant_groups,
         state_bytes: program.state_bytes,
         visit_limit,
     })
@@ -257,12 +260,12 @@ fn build(
             }
             PatternNodeKind::Iterate => {
                 field("numberadded", &mut bodies)?;
-                writeln!(bodies, "            state.records[count].words[0] = u32(numberadded); if numberadded < 0 {{ invalid = true; }}").ok()?;
+                writeln!(bodies, "            state.records[count - 1u].words[0] = u32(numberadded); if numberadded < 0 {{ invalid = true; }}").ok()?;
                 if node.children.get(1).copied().flatten().is_some_and(|id| fixed_switches.contains(&id)) {
-                    writeln!(bodies, "            if state.empty_switch_{} != 0u {{ state.records[count].words[0] = 0u; }}", child(1)).ok()?;
+                    writeln!(bodies, "            if state.empty_switch_{} != 0u {{ state.records[count - 1u].words[0] = 0u; }}", child(1)).ok()?;
                 }
                 if child(1) != 0 {
-                    writeln!(bodies, "            if state.records[count].words[0] > 0u {{ push(Visit(visit.center, visit.extent, visit.depth, 0u, iteration_seed(visit.seed), {}u, u32(numberadded) - 1u)); }}", child(1)).ok()?;
+                    writeln!(bodies, "            if state.records[count - 1u].words[0] > 0u {{ push(Visit(visit.center, visit.extent, visit.depth, 0u, iteration_seed(visit.seed), {}u, u32(numberadded) - 1u)); }}", child(1)).ok()?;
                 }
                 writeln!(bodies, "            visit.seed = incoming_seed;\n            visit.node = {}u;\n            push(visit);", child(0)).ok()?;
             }
@@ -344,10 +347,26 @@ fn build(
     let capacity = u32::try_from(graph.nodes.len()).ok()?.checked_mul(3)?.checked_add(1)?;
     let state_bytes = u64::from(capacity) * 32 + 16 + u64::try_from(shader.scope_bytes).ok()?;
     let traversal = include_str!("gpu_traversal.wgsl").replace("// SCOPE_FIELDS", &shader.scope_fields);
-    let entry =
-        if shader.scope_bytes == 0 && independent_iterations(graph) { include_str!("parallel_iterations.wgsl") } else { include_str!("serial_traversal.wgsl") };
+    let depth = regular_quadrants(graph, &ids).filter(|_| shader.scope_bytes == 0);
+    let (entry, records, quadrant_groups) = if let Some(depth) = depth {
+        // Each group owns an 85-visit subtree plus its share of the prefix
+        // Every block except the first shares some ancestors with earlier blocks
+        let groups = (1_u32 << (2 * (depth - 3))).min(512);
+        let mut ancestors = groups;
+        let mut visits = groups * 85;
+        for _ in 0..depth - 3 {
+            ancestors = ancestors.div_ceil(4);
+            visits += ancestors;
+        }
+        (include_str!("parallel_quadrants.wgsl"), visits + 1, groups)
+    } else if shader.scope_bytes == 0 && independent_iterations(graph) {
+        (include_str!("parallel_iterations.wgsl"), records, 0)
+    } else {
+        (include_str!("serial_traversal.wgsl"), records, 0)
+    };
+    let tree_depth = depth.unwrap_or_default();
     let source = format!(
-        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\n{}\n{}\n{}\n{entry}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
+        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\nconst TREE_DEPTH = {tree_depth}u;\nconst QUADRANT_GROUPS = {quadrant_groups}u;\n{}\n{}\n{}\n{entry}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
         traversal,
         include_str!("../function/value_sampler.wgsl"),
         shader.source
@@ -357,8 +376,30 @@ fn build(
         constants: shader.constants,
         sampled_slots: shader.sampled_slots.into_iter().collect(),
         max_records: records,
+        quadrant_groups,
         state_bytes,
     })
+}
+
+// All four children must share one definition. The largest complete tree
+// allowed by the visit budget has eleven levels including the root
+fn regular_quadrants(graph: &PatternGraph, ids: &BTreeMap<u32, u32>) -> Option<u32> {
+    let mut id = graph.root?;
+    for depth in 0..=10 {
+        let node = graph.nodes.get((*ids.get(&id)? - 1) as usize)?;
+        if node.kind != PatternNodeKind::Quadrant {
+            return None;
+        }
+        if node.children.iter().all(Option::is_none) {
+            return (depth >= 5).then_some(depth);
+        }
+
+        id = node.children.first().copied().flatten()?;
+        if node.children.as_slice() != [Some(id); 4] {
+            return None;
+        }
+    }
+    None
 }
 
 // Only the repeated leaf may draw, and no visit may pass variables to another

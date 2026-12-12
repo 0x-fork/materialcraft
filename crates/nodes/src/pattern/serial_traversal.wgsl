@@ -1,3 +1,4 @@
+const PARALLEL_QUADRANTS = false;
 @compute @workgroup_size(1)
 fn traverse() {
     if state.started == 0u {
@@ -24,16 +25,16 @@ fn traverse() {
         }
         count = i;
         // Routing visits carry no shape. They delimit compositing runs even when a subtree emits no stamps.
-        state.records[i].words[9] = visit.depth;
-        state.records[i].words[10] = 0u;
-        state.records[i].words[14] = 0u;
-        state.records[i].words[15] = 0u;
+        state.records[i - 1u].words[9] = visit.depth;
+        state.records[i - 1u].words[10] = 0u;
+        state.records[i - 1u].words[14] = 0u;
+        state.records[i - 1u].words[15] = 0u;
         step(repeating);
-        state.records[i].words[14] |= (siblings << 2u) | (u32(repeating) << 1u);
-        state.records[i].words[15] |= node << 1u;
+        state.records[i - 1u].words[14] |= (siblings << 2u) | (u32(repeating) << 1u);
+        state.records[i - 1u].words[15] |= node << 1u;
     }
-    state.records[0].words[2] = u32(runtime_selector);
+    atomicStore(&state.header[2], u32(runtime_selector));
     state.remaining = pending_count;
-    state.records[0].words[0] = count;
-    state.records[0].words[1] = select(select(1u, 2u, pending_count != 0u), 0u, invalid);
+    atomicStore(&state.header[0], count);
+    atomicStore(&state.header[1], select(select(1u, 2u, pending_count != 0u), 0u, invalid));
 }
