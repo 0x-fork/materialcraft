@@ -106,6 +106,7 @@ fn blend_channel(mode: u32, bg: f32, fg: f32) -> f32 {
             if fg >= 1.0 { return select(0.0, 1.0, bg > 0.0); }
             return min(1.0, bg / (1.0 - fg));
         }
+        case 15u: { pixel = first(i); }
         case 14u: {
             if fg <= 0.0 { return select(0.0, 1.0, bg >= 1.0); }
             return 1.0 - min(1.0, (1.0 - bg) / fg);
@@ -209,6 +210,15 @@ fn material(@builtin(global_invocation_id) id: vec3<u32>) {
         case 11u: { pixel = emboss_pixel(id.xy, i); }
         case 12u: { pixel = curve_pixel(i); }
         case 13u: { pixel = dynamic_gradient(i); }
+        case 14u: {
+            let uv = (vec2f(id.xy) + 0.5) / vec2f(settings.size.xy);
+            let weights = bitcast<vec4f>(settings.parameters);
+            let tile = settings.operation.yz != vec2u(0);
+            let before = sample_material(uv - weights.xy, settings.size.xy, tile, false);
+            let after = sample_material(uv + weights.xy, settings.size.xy, tile, false);
+            // Preserve the host tap order, including a reversed short horizontal projection
+            pixel = fma(after, vec4f(weights.w), fma(first(i), vec4f(weights.z), before * weights.w));
+        }
         default: { pixel = bitcast<vec4<f32>>(settings.parameters); }
     }
     let maximum = settings.size.z;

@@ -528,6 +528,7 @@ impl BlurDevice {
         let start = Instant::now();
         let blur = match pass {
             MaterialPass::Blur { passes } => Some((passes.as_slice(), None)),
+            MaterialPass::AxisBlur { axis } => Some((std::slice::from_ref(axis), None)),
             MaterialPass::ShearedBlur { axis, uv_slope } => Some((std::slice::from_ref(axis), Some(*uv_slope))),
             _ => None,
         };
@@ -623,7 +624,14 @@ impl BlurDevice {
         };
         let (a_mode, a) = if let Some(source) = input(0) { load(0, source)? } else { (0, empty.clone()) };
         let (operation, parameters, (b_mode, b), (mask_mode, mask)) = match pass {
-            MaterialPass::Blur { .. } | MaterialPass::ShearedBlur { .. } => return None,
+            MaterialPass::Blur { .. } | MaterialPass::AxisBlur { .. } | MaterialPass::ShearedBlur { .. } => return None,
+            MaterialPass::Copy => ([15, 0, 0, 0], [0; 4], (0, empty.clone()), (0, empty.clone())),
+            MaterialPass::ShortBlur { delta, tile, center, edge } => (
+                [14, u32::from(tile[0]), u32::from(tile[1]), 0],
+                [delta[0], delta[1], *center, *edge].map(f32::to_bits),
+                (0, empty.clone()),
+                (0, empty.clone()),
+            ),
             MaterialPass::Blend { mode, opacity, alpha, color_blending } => {
                 let bg = if let Some(input) = input(1) { load(1, input)? } else { (0, empty.clone()) };
                 let mask = if let Some(input) = input(2) { load(2, input)? } else { (0, empty.clone()) };

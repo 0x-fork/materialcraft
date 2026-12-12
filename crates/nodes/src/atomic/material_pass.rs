@@ -11,6 +11,9 @@ pub enum MaterialPass {
     Curve { table: Image },
     GradientDynamic { position: f32, vertical: bool },
     Blur { passes: [super::BlurAxis; 2] },
+    Copy,
+    AxisBlur { axis: super::BlurAxis },
+    ShortBlur { delta: [f32; 2], tile: [bool; 2], center: f32, edge: f32 },
     ShearedBlur { axis: super::BlurAxis, uv_slope: f32 },
     Levels { curve: super::LevelsCurve },
     Grayscale { weights: [f32; 4], flatten: bool, matte: f32 },
@@ -275,17 +278,24 @@ impl MaterialPass {
                 let table = super::gradient_map::lookup_table(context.gradient("gradient"), context.i("interpolation") == 1, context.format, gray).ok()?;
                 Some((Self::Gradient { table }, if gray { Kind::Gray } else { Kind::Color }))
             }
-            "blur" if input(0)?.kind() == Kind::Gray => {
+            "blur" => {
+                let kind = input(0)?.kind();
                 let size = input(0)?.size();
                 let passes = super::blur::resolved_passes(context);
-                if matches!(input(0)?, MaterialInput::Host(_)) && !passes.iter().any(|axis| axis.is_short()) {
+                if passes.iter().all(|axis| axis.reach == 0.0) {
+                    return Some((Self::Copy, kind));
+                }
+                if kind != Kind::Gray {
                     return None;
+                }
+                if passes[1].reach == 0.0 {
+                    return passes[0].supports_normalized_window(size[0]).then_some((Self::AxisBlur { axis: passes[0] }, kind));
                 }
                 passes.iter().all(|axis| axis.supports_normalized_window(size[usize::from(!axis.horizontal)])).then_some((Self::Blur { passes }, Kind::Gray))
             }
-            "directional_blur" if input(0)?.kind() == Kind::Gray => {
-                let (axis, uv_slope) = super::directional_blur::gpu_shear(context)?;
-                Some((Self::ShearedBlur { axis, uv_slope }, Kind::Gray))
+            "directional_blur" => {
+                let kind = input(0)?.kind();
+                Some((super::directional_blur::gpu_pass(context, kind)?, kind))
             }
             "levels" => {
                 let kind = input(0)?.kind();

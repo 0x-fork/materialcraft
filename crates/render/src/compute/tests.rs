@@ -1223,6 +1223,9 @@ fn mixed_grid_material_filters_preserve_stored_pixels_without_host_copies() {
             ("transformation", BTreeMap::from([("matrix".into(), Value::Float4([0.0, 1.0, -1.0, 0.0]))]), vec![field(32, 64, Kind::Gray)]),
             ("levels", BTreeMap::from([("in_mid".into(), Value::Float4([0.37; 4]))]), vec![field(256, 128, Kind::Gray)]),
             ("levels", BTreeMap::new(), vec![small.clone()]),
+            ("blur", BTreeMap::from([("intensity".into(), Value::Float(0.0))]), vec![small.clone()]),
+            ("blur", BTreeMap::from([("intensity".into(), Value::Float(32.0))]), vec![large.clone()]),
+            ("directional_blur", BTreeMap::from([("angle".into(), Value::Float(0.0625)), ("intensity".into(), Value::Float(32.0))]), vec![large.clone()]),
             ("blend", BTreeMap::new(), vec![color.clone(), field(32, 16, Kind::Color), small.clone()]),
         ];
         jobs.push((

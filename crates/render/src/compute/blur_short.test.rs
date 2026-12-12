@@ -43,3 +43,50 @@ fn short_blur_matches_cpu_for_direct_and_fractional_taps() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn directional_blur_keeps_short_and_axial_filters_resident() {
+    use materialcraft_nodes::atomic::MaterialImage;
+    let executor = NativeFilters::new(true, None);
+    let definition = find("directional_blur").unwrap();
+    let size = [128, 64];
+    let input =
+        output_precision::apply(Image::gray(size[0], size[1], |x, y| ((x * 15737 + y * 23743 + x * y * 119) % 65536) as f32 / 65535.0), OutputFormat::U16);
+    let images = [Some(input.clone())];
+    let pass = MaterialPass::Copy;
+    let (plane, _) = executor.material_pass(&pass, &[Some(MaterialInput::Host(&input))], size, Kind::Gray, OutputFormat::U16, None).unwrap();
+    let resident = MaterialImage::new(size, Kind::Gray, OutputFormat::U16, plane, || None);
+    let inputs = [Some(MaterialInput::Device(&resident))];
+    for (angle, intensity, tiling) in
+        [(0.0, 0.0, 3), (0.0, 4.8, 3), (0.25, 7.5, 0), (0.125, 5.0, 3), (-0.125, 4.8, 1), (0.4375, 3.0, 2), (0.0, 17.0, 3), (0.25, 32.0, 1)]
+    {
+        let params = resolve_params(definition, &BTreeMap::from([("angle".into(), Value::Float(angle)), ("intensity".into(), Value::Float(intensity))]));
+        let vars = BTreeMap::from([("$tiling".into(), Value::Int(tiling))]);
+        for format in [OutputFormat::U8, OutputFormat::U16] {
+            let context = CookContext {
+                w: size[0],
+                h: size[1],
+                seed: 0,
+                format,
+                tile: true,
+                inputs: &images,
+                input_formats: &[OutputFormat::U16],
+                params: &params,
+                vars: &vars,
+                resource: &|_| None,
+            };
+            let expected = output_precision::apply((definition.cook)(&context).unwrap().remove(0), format);
+
+            let (_, plane, stats) = MaterialPass::execute(definition.id, &context, &inputs, &executor, None).unwrap();
+
+            assert_eq!((stats.input_upload_bytes, stats.readback_bytes), (0, 0));
+            assert!(resident.ready_host().is_none());
+            let actual = plane.download().unwrap();
+            assert_eq!(actual.data().len(), expected.data().len());
+            for (i, (actual, expected)) in actual.data().iter().zip(expected.data()).enumerate() {
+                assert_eq!(actual, expected, "{format:?} angle {angle} intensity {intensity} tiling {tiling} sample {i}");
+            }
+        }
+    }
+}

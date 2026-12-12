@@ -31,26 +31,7 @@ pub fn directional_blur_with(context: &CookContext, dispatch: &mut super::BlurDi
     let Some((radians, sine, cosine)) = projected_direction(angle) else {
         return Err("directional blur angle exceeds the finite radian range".into());
     };
-    let quarters = angle * 4.0;
-    let cardinal = (quarters.fract() == 0.0).then_some(quarters % 2.0 == 0.0);
-    // On a rectangle one pixel extent can vanish before projection. Its surviving axis sets the tap layout.
-    let axis = if extent_x == 0.0 {
-        Some(false)
-    } else if extent_y == 0.0 {
-        Some(true)
-    } else {
-        cardinal
-    };
-    if let Some(horizontal) = axis {
-        let projection = if cardinal == axis {
-            // Rotated axial footprints project their reach one float below unity before normalization.
-            if angle == 0.0 { 1.0 } else { f32::from_bits(0x3f7f_ffff) }
-        } else if horizontal {
-            cosine.abs()
-        } else {
-            sine.abs()
-        };
-        let reach = (if horizontal { extent_x } else { extent_y }) * projection;
+    if let Some((horizontal, reach)) = projected_axis(angle, [extent_x, extent_y], sine, cosine) {
         if reach == 0.0 {
             return Ok(vec![input]);
         }
@@ -62,30 +43,16 @@ pub fn directional_blur_with(context: &CookContext, dispatch: &mut super::BlurDi
 
             return Ok(vec![box_filter::axis(&input, reach, horizontal, tile[usize::from(!horizontal)], source_format, context.format)]);
         }
-        let step = if !horizontal {
-            [0.0, -1.0]
-        } else if reach <= 1.0 {
-            [-1.0, 0.0]
-        } else {
-            [1.0, 0.0]
-        };
+        let step = axial_step(horizontal, reach);
         return Ok(vec![box_filter::short_line(&input, reach, step, tile, source_format)]);
     }
 
     let (reach_x, reach_y) = (extent_x * cosine, extent_y * sine);
     let short_reach = reach_x.abs().max(reach_y.abs());
-    let (sample_x, sample_y) = if stretched { (reach_x, reach_y) } else { (cosine, sine) };
     if short_reach <= 1.0 {
-        // Normalize the offsets in texture coordinates so the longer side keeps its texel scale.
-        let u = sample_x / context.w as f32;
-        let v = sample_y / context.h as f32;
-        // Tap order affects the fused sum. A rectangular image can change which UV axis dominates.
-        let dominant = if u.abs() > v.abs() { u } else { v };
-        if dominant == 0.0 {
-            return Ok(vec![input]);
-        }
-        let span = -dominant;
-        return Ok(vec![box_filter::short_line(&input, short_reach, [u / span, v / span], tile, source_format)]);
+        let Some(step) = oblique_step(context, if stretched { [reach_x, reach_y] } else { [cosine, sine] }) else { return Ok(vec![input]) };
+
+        return Ok(vec![box_filter::short_line(&input, short_reach, step, tile, source_format)]);
     }
     if tile == [true; 2] && context.w == input.width() && context.h == input.height() {
         let (axis, slope) = shear(context, radians, [extent_x, extent_y], [reach_x, reach_y], stretched);
@@ -126,23 +93,96 @@ pub fn directional_blur_with(context: &CookContext, dispatch: &mut super::BlurDi
     })])
 }
 
-pub(super) fn gpu_shear(context: &CookContext<'_>) -> Option<(super::BlurAxis, f32)> {
-    let ([extent_x, extent_y], stretched) = extents(context);
+fn projected_axis(angle: f32, [extent_x, extent_y]: [f32; 2], sine: f32, cosine: f32) -> Option<(bool, f32)> {
+    let quarters = angle * 4.0;
+    let cardinal = (quarters.fract() == 0.0).then_some(quarters % 2.0 == 0.0);
+    // On a rectangle one pixel extent can vanish before projection. Its surviving axis sets the tap layout.
+    let axis = if extent_x == 0.0 {
+        Some(false)
+    } else if extent_y == 0.0 {
+        Some(true)
+    } else {
+        cardinal
+    };
+    let horizontal = axis?;
+    let projection = if cardinal == axis {
+        // Rotated axial footprints project their reach one float below unity before normalization.
+        if angle == 0.0 { 1.0 } else { f32::from_bits(0x3f7f_ffff) }
+    } else if horizontal {
+        cosine.abs()
+    } else {
+        sine.abs()
+    };
+    let reach = (if horizontal { extent_x } else { extent_y }) * projection;
+    Some((horizontal, reach))
+}
+
+fn axial_step(horizontal: bool, reach: f32) -> [f32; 2] {
+    if !horizontal {
+        [0.0, -1.0]
+    } else if reach <= 1.0 {
+        [-1.0, 0.0]
+    } else {
+        [1.0, 0.0]
+    }
+}
+
+fn oblique_step(context: &CookContext<'_>, [sample_x, sample_y]: [f32; 2]) -> Option<[f32; 2]> {
+    // Normalize the offsets in texture coordinates so the longer side keeps its texel scale
+    let u = sample_x / context.w as f32;
+    let v = sample_y / context.h as f32;
+    // Tap order affects the fused sum. A rectangular image can change which UV axis dominates
+    let dominant = if u.abs() > v.abs() { u } else { v };
+    if dominant == 0.0 {
+        return None;
+    }
+    let span = -dominant;
+    Some([u / span, v / span])
+}
+
+pub(super) fn gpu_pass(context: &CookContext<'_>, kind: craft_texture::Kind) -> Option<super::MaterialPass> {
+    use super::MaterialPass;
+    let size = [context.w, context.h];
+    let tile = context.tiling_axes();
+    let (extents @ [extent_x, extent_y], stretched) = extents(context);
     let angle = context.f("angle");
-    if extent_x == 0.0 || extent_y == 0.0 || (angle * 4.0).fract() == 0.0 || context.tiling_axes() != [true; 2] {
+    if extents == [0.0; 2] {
+        return Some(MaterialPass::Copy);
+    }
+    if !size.into_iter().all(u32::is_power_of_two) {
         return None;
     }
 
     let (radians, sine, cosine) = projected_direction(angle)?;
+    let short = |reach: f32, step: [f32; 2]| {
+        let offset = if reach > 1.0 { 2.0 - 1.0 / reach } else { 1.0 };
+        let delta = std::array::from_fn(|i| step[i] * offset / size[i] as f32);
+        let center = 0.5 / (0.5 + reach);
+        MaterialPass::ShortBlur { delta, tile, center, edge: reach * center }
+    };
+    if let Some((horizontal, reach)) = projected_axis(angle, extents, sine, cosine) {
+        if reach <= 2.0 {
+            return Some(short(reach, axial_step(horizontal, reach)));
+        }
+        let dimension = usize::from(!horizontal);
+        let axis = super::BlurAxis { reach, horizontal, tile: tile[dimension] };
+        return (kind == craft_texture::Kind::Gray && axis.supports_normalized_window(size[dimension])).then_some(MaterialPass::AxisBlur { axis });
+    }
+
     let [reach_x, reach_y] = [extent_x * cosine, extent_y * sine];
-    if reach_x.abs().max(reach_y.abs()) <= 1.0 {
+    let reach = reach_x.abs().max(reach_y.abs());
+    if reach <= 1.0 {
+        let step = oblique_step(context, if stretched { [reach_x, reach_y] } else { [cosine, sine] })?;
+        return Some(short(reach, step));
+    }
+    if tile != [true; 2] || kind != craft_texture::Kind::Gray {
         return None;
     }
 
-    let (axis, slope) = shear(context, radians, [extent_x, extent_y], [reach_x, reach_y], stretched);
-    let [length, across] = if axis.horizontal { [context.w, context.h] } else { [context.h, context.w] };
+    let (axis, slope) = shear(context, radians, extents, [reach_x, reach_y], stretched);
+    let [length, across] = if axis.horizontal { size } else { [context.h, context.w] };
     let uv_slope = slope * (length as f32 / across as f32);
-    (length.is_power_of_two() && across.is_power_of_two() && axis.reach + 0.5 <= length as f32 && uv_slope.is_finite()).then_some((axis, uv_slope))
+    (axis.reach + 0.5 <= length as f32 && uv_slope.is_finite()).then_some(MaterialPass::ShearedBlur { axis, uv_slope })
 }
 
 fn extents(context: &CookContext<'_>) -> ([f32; 2], bool) {
