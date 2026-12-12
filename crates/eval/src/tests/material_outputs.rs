@@ -103,6 +103,95 @@ fn nested_blend_retries_opacity_on_failed_readback_and_invalidates_changed_input
 }
 
 #[test]
+fn directional_warp_restores_both_properties_and_invalidates_each_independently() {
+    use materialcraft_core::ValueType;
+
+    let mut graph = Graph::new("Nested direction");
+    graph.size = [7; 2];
+    let input = graph.add_node("input_grayscale", [0.0; 2]);
+    graph.node_mut(input).unwrap().params.insert("identifier".into(), Value::Text("source".into()));
+    let warp = graph.add_node("directional_warp", [0.0; 2]);
+    for port in ["input", "intensity_input"] {
+        graph.connect(input, "output", warp, port).unwrap();
+    }
+    for name in ["angle", "intensity"] {
+        let mut function = FunctionGraph::input(name, ValueType::Float);
+        let half = function.add_constant(Value::Float(0.5));
+        function.output = Some(function.add("mul", &[function.output.unwrap(), half], None));
+        graph.node_mut(warp).unwrap().functions.insert(name.into(), function);
+    }
+
+    let mut package = Package::new("Direction");
+    package.graphs.push(graph);
+    let cache = Mutex::new(Cache::default());
+    let executor = TestExecutor { retry_failed_downloads: true, ..Default::default() };
+    let mut options = Options::new(&|_| None);
+    options.depth = 1;
+    options.blur_executor = Some(&executor);
+    options.keep_device_outputs = true;
+    options.inputs.insert("source".into(), Image::gray(128, 128, |x, y| ((x + 3 * y) % 17) as f32 / 16.0));
+    let mut previous = None;
+    for (angle, intensity) in [(0.0, 8.0), (0.5, 8.0), (0.5, -12.0)] {
+        options.overrides.insert("angle".into(), Value::Float(angle));
+        options.overrides.insert("intensity".into(), Value::Float(intensity));
+        let result = cook(&package, 0, &options, &cache);
+        let oracle = cook(&package, 0, &Options { blur_executor: None, ..options.clone() }, &Mutex::new(Cache::default()));
+        assert!(matches!(result.nodes[&warp].outputs[0], NodeOutput::Device(_)));
+        let image = result.image(warp, 0).unwrap();
+        assert_eq!(image, oracle.image(warp, 0).unwrap());
+        assert_ne!(previous.as_ref(), Some(image));
+        previous = Some(image.clone());
+    }
+}
+
+#[test]
+fn nested_assignment_cannot_change_an_earlier_direction_on_retry() {
+    use materialcraft_core::{GraphInstance, ValueType};
+    use std::{borrow::Cow, collections::BTreeMap};
+
+    let mut graph = Graph::new("Direction");
+    let warp = graph.add_node("directional_warp", [0.0; 2]);
+    let node = graph.node_mut(warp).unwrap();
+    let mut angle = FunctionGraph::input("phase", ValueType::Float);
+    angle.output = Some(angle.add("abs", &[angle.output.unwrap()], None));
+    node.functions.insert("angle".into(), angle);
+
+    let mut body = FunctionGraph::default();
+    let value = body.add_constant(Value::Float(3.0));
+    body.output = Some(body.add("set", &[value], Some(Value::Text("phase".into()))));
+    let mut intensity = FunctionGraph::default();
+    intensity.output = Some(intensity.add("instance", &[], None));
+    let call = intensity.nodes.last_mut().unwrap();
+    call.instance = Some(GraphInstance {
+        graph: "Write".into(),
+        package: String::new(),
+        label: String::new(),
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        defaults: BTreeMap::new(),
+    });
+    call.source = Some(Ok(Arc::new(body)));
+    node.functions.insert("intensity".into(), intensity);
+
+    let before = Value::Float(0.25);
+    let mut variables = Cow::Owned(BTreeMap::from([("phase".to_owned(), before.clone())]));
+    let values = crate::parameter::resolve_parameters(
+        &Package::new("Direction"),
+        node,
+        materialcraft_nodes::find("directional_warp"),
+        &mut variables,
+        Default::default(),
+        &[],
+        None,
+        &["angle", "intensity"],
+    )
+    .unwrap();
+    assert_ne!(variables["phase"], before);
+    assert_eq!(values.values["angle"], before);
+    assert_eq!(values.values["intensity"], variables["phase"]);
+}
+
+#[test]
 fn nested_warp_retries_intensity_and_declines_programs_outside_cook_limits() {
     use materialcraft_core::ValueType;
 

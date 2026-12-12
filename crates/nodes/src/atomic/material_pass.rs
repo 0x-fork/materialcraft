@@ -5,6 +5,7 @@ use crate::CookContext;
 use craft_texture::{Image, Kind};
 use materialcraft_core::OutputFormat;
 use resize_plan::ResizePlan;
+use std::collections::BTreeMap;
 use std::sync::{Arc, atomic::AtomicBool};
 
 /// Normalized material filters accepted by the native executor.
@@ -32,8 +33,10 @@ pub enum MaterialPass {
     Hsl { shifts: [f32; 3] },
     Warp { scale: [f32; 2], tile: [bool; 2], directional: bool, nearest: bool },
     DynamicWarp { scale: [f32; 2], tile: [bool; 2], nearest: bool, intensity: crate::function::GpuFunction },
+    DynamicDirectionalWarp { scale: [f32; 2], tile: [bool; 2], intensity: Option<crate::function::GpuFunction>, angle: Option<crate::function::GpuFunction> },
     Transform { nearest: bool, transpose: bool, tile: [bool; 2], source: [u32; 2], scale: [f32; 2], translation: [f32; 2] },
     AffineTransform { nearest: bool, matrix: [f32; 4], translation: [f32; 2], tile: [bool; 2], matte: [f32; 4] },
+    DynamicTransform { nearest: bool, matrix: [f32; 4], translation: [f32; 2], tile: [bool; 2], matte: [f32; 4], offset: crate::function::GpuFunction },
     Uniform { color: [f32; 4] },
     Normal { intensity: f32, directx: bool, tile: bool, height_alpha: bool },
 }
@@ -95,6 +98,17 @@ impl MaterialPass {
         executor: &dyn BlurExecutor,
         cancel: Option<&AtomicBool>,
     ) -> Option<(Kind, Arc<dyn MaterialPlane>, BlurExecution)> {
+        Self::execute_impl(definition, context, inputs, BTreeMap::new(), executor, cancel)
+    }
+
+    fn execute_impl(
+        definition: &str,
+        context: &CookContext<'_>,
+        inputs: &[Option<MaterialInput<'_>>],
+        mut functions: BTreeMap<String, crate::function::GpuFunction>,
+        executor: &dyn BlurExecutor,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<(Kind, Arc<dyn MaterialPlane>, BlurExecution)> {
         let size = [context.w, context.h];
         let normalized = |format| matches!(format, OutputFormat::U8 | OutputFormat::U16 | OutputFormat::Inherit);
         let source = |i: usize| inputs.get(i).copied().flatten();
@@ -121,15 +135,20 @@ impl MaterialPass {
         let mut prepared = [None, None, None];
         let mut selected_pass = None;
         if definition == "transformation" {
+            let offset_function = functions.remove("offset");
+            const MAX_TRANSFORM_COMPONENT: f32 = 8192.0;
             let matrix = context.v4("matrix");
-            let offset = context.v2("offset");
+            let offset = if offset_function.is_some() { [0.0; 2] } else { context.v2("offset") };
             let original = source(0)?.size();
             let kind = source(0)?.kind();
             let transpose = matrix[0] == 0.0 && matrix[3] == 0.0;
             let scale = if transpose { [matrix[2], matrix[1]] } else { [matrix[0], matrix[3]] };
             if !stored(0)
                 || !super::transformation::supports_matrix(matrix)
-                || !matrix.into_iter().chain(offset).all(|x| x.is_finite() && x.abs() <= 8192.0)
+                || !matrix.into_iter().chain(offset).all(|x| x.is_finite() && x.abs() <= MAX_TRANSFORM_COMPONENT)
+                || offset_function.as_ref().is_some_and(|function| {
+                    function.kind != materialcraft_core::ValueType::Float2 || !(0.0..=MAX_TRANSFORM_COMPONENT).contains(&function.magnitude)
+                })
                 || !original.into_iter().chain(size).all(u32::is_power_of_two)
             {
                 return None;
@@ -139,28 +158,43 @@ impl MaterialPass {
             let axis_aligned = transpose || (matrix[1] == 0.0 && matrix[2] == 0.0);
             let centered = axis_aligned && offset == [0.0; 2] && scale[0].abs() == 1.0 && scale[1].abs() == 1.0;
             let resize_centered = centered && !nearest && context.i("mip_mode") == 0;
+            let target = if transpose { [size[1], size[0]] } else { size };
+            let tile = context.tiling_axes();
+
             let mip = if resize_centered {
                 // As in resize_intermediate_levels, leave the final two-axis filter to the transform
-                let size = if transpose { [size[1], size[0]] } else { size };
-                std::array::from_fn(|i| if size[i] < original[i] { (size[i] * 2).min(original[i]) } else { (size[i] / 2).max(original[i]) })
+                std::array::from_fn(|i| if target[i] < original[i] { (target[i] * 2).min(original[i]) } else { (target[i] / 2).max(original[i]) })
             } else {
                 let level = super::transformation::mip_level(original, matrix, context);
                 original.map(|side| (side >> level).max(1))
             };
+
+            // A zero offset can select a different mip chain or extend the untiled edge
+            // Keep the host decision whenever those paths can give different samples
+            if offset_function.is_some() && centered && !nearest {
+                let different_mips = resize_centered && (mip != original || super::transformation::mip_level(original, matrix, context) != 0);
+                if different_mips || tile != [true; 2] && mip != target {
+                    return None;
+                }
+            }
+
             if original != mip {
                 let (plane, execution, _) = resize(0, mip, context.format, !resize_centered)?;
                 prepared[0] = Some(MaterialImage::new(mip, kind, context.format, plane, || None));
                 stats = Some(execution);
             }
             let translation = super::transformation::translation(matrix, offset);
-            let tile = context.tiling_axes();
-            let pass = if axis_aligned && (centered || tile == [true; 2]) {
-                Self::Transform { nearest, transpose, tile: context.tiling_axes(), source: mip, scale, translation }
+            let pass = if offset_function.is_none() && axis_aligned && (centered || tile == [true; 2]) {
+                Self::Transform { nearest, transpose, tile, source: mip, scale, translation }
             } else {
                 // The sample border is stored at the precision of the selected mip
                 let format = if original == mip { context.input_formats[0] } else { context.format };
                 let matte = crate::output_precision::store_pixel(context.v4("matte"), format);
-                Self::AffineTransform { nearest, matrix, translation, tile, matte }
+                if let Some(offset) = offset_function {
+                    Self::DynamicTransform { nearest, matrix, translation, tile, matte, offset }
+                } else {
+                    Self::AffineTransform { nearest, matrix, translation, tile, matte }
+                }
             };
             selected_pass = Some((pass, kind));
         } else if matches!(definition, "blend" | "levels" | "warp" | "directional_warp" | "blur" | "directional_blur") {
@@ -224,25 +258,59 @@ impl MaterialPass {
             }
         }
         let (pass, kind) = selected_pass.or_else(|| Self::prepare(definition, context, &sources))?;
+        let pass = if let Self::Warp { tile, directional: true, .. } = pass
+            && !functions.is_empty()
+        {
+            let intensity = functions.remove("intensity");
+            let angle = functions.remove("angle");
+            let strength = intensity.as_ref().map_or_else(|| context.f("intensity").abs(), |shader| shader.magnitude);
+            if !warp_addresses_fit([strength / super::WarpSampling::BASE_RESOLUTION; 2], size) {
+                return None;
+            }
+
+            // A static angle leaves only a per-axis multiplication for the device
+            let scale = if angle.is_some() {
+                [context.f("intensity"), super::WarpSampling::BASE_RESOLUTION.recip()]
+            } else {
+                super::WarpSampling::new(context.w, context.h, 1.0, context.f("angle"), tile, context.format).step
+            };
+            Self::DynamicDirectionalWarp { scale, tile, intensity, angle }
+        } else {
+            pass
+        };
         let (plane, execution) = executor.material_pass(&pass, &sources, size, kind, context.format, cancel)?;
         crate::pattern::accumulate_execution(&mut stats, execution);
         Some((kind, plane, stats?))
     }
 
-    /// Feed a device scalar directly to a same-size filter.
-    pub fn with_function(
+    /// Feed device functions directly to a material filter.
+    pub fn with_functions(
         definition: &str,
         context: &CookContext<'_>,
         inputs: &[Option<MaterialInput<'_>>],
-        scalar: crate::function::GpuFunction,
+        mut functions: BTreeMap<String, crate::function::GpuFunction>,
         executor: &dyn BlurExecutor,
         cancel: Option<&AtomicBool>,
     ) -> Option<(Kind, Arc<dyn MaterialPlane>, BlurExecution)> {
+        if matches!(definition, "transformation" | "directional_warp") {
+            if functions.is_empty()
+                || functions.keys().any(|key| !matches!((definition, key.as_str()), ("transformation", "offset") | ("directional_warp", "angle" | "intensity")))
+            {
+                return None;
+            }
+
+            return Self::execute_impl(definition, context, inputs, functions, executor, cancel);
+        }
+
         let size = [context.w, context.h];
         let (pass, kind) = Self::prepare(definition, context, inputs)?;
         let pass = match pass {
-            Self::Blend { mode: mode @ 0..=8, alpha, color_blending, .. } => Self::DynamicBlend { mode, opacity: scalar, alpha, color_blending },
+            Self::Blend { mode: mode @ 0..=8, alpha, color_blending, .. } => {
+                Self::DynamicBlend { mode, opacity: functions.remove("opacity")?, alpha, color_blending }
+            }
             Self::Warp { tile, directional: false, nearest, .. } => {
+                let scalar = functions.remove("intensity")?;
+
                 // Equal square power-of-two maps leave a single exact scaling step
                 if context.w != context.h || context.w < super::warp::REFERENCE_SIDE || inputs.iter().flatten().any(|image| image.size() != size) {
                     return None;

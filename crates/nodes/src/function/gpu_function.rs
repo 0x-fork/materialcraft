@@ -15,6 +15,12 @@ use gpu_program::GpuProgram;
 mod gpu_binding_step;
 use gpu_binding_step::GpuBindingStep;
 
+#[path = "gpu_offset.rs"]
+mod gpu_offset;
+
+#[path = "gpu_linked.rs"]
+mod gpu_linked;
+
 pub struct GpuFunction {
     pub source: String,
     pub uniforms: Vec<[f32; 4]>,
@@ -66,7 +72,9 @@ pub fn gpu_parameter(program: &Program, frame: &EvaluationContext<'_>) -> Option
         return None;
     }
 
-    bind_program(program, frame, &[], &BTreeMap::new(), None, || None)
+    gpu_offset::lower(program, frame)
+        .or_else(|| gpu_linked::lower(program, frame))
+        .or_else(|| bind_program(program, frame, &[], &BTreeMap::new(), None, || None))
 }
 
 fn bind_program(

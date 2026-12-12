@@ -5,11 +5,25 @@
 const OPERATION = 2u;
 const FILTER_PARAMETERS = 3u;
 const WARP = 9u;
+const AFFINE_TRANSFORM = 16u;
 
 @compute @workgroup_size(1)
 fn material_scalar() {
-    let value = evaluate_function(vec2f(0.5)).x;
-    if filter_settings[OPERATION].x == WARP {
+    let result = evaluate_function(vec2f(0.5));
+    let operation = filter_settings[OPERATION];
+    if operation.x == AFFINE_TRANSFORM {
+        let translation = bitcast<vec2f>(operation.yz) + result.xy;
+        filter_settings[OPERATION] = vec4u(operation.x, bitcast<vec2u>(translation), operation.w);
+        return;
+    }
+
+    let value = result.x;
+    if operation.x == WARP {
+        // A pending angle pass consumes the signed strength before writing both steps
+        if operation.z != 0u && operation.w != 0u {
+            filter_settings[FILTER_PARAMETERS].x = bitcast<u32>(value);
+            return;
+        }
         let scale = filter_settings[FILTER_PARAMETERS];
         let displacement = bitcast<vec2f>(scale.xy) * value;
         filter_settings[FILTER_PARAMETERS] = vec4u(bitcast<vec2u>(displacement), scale.zw);

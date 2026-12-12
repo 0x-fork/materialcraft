@@ -442,12 +442,16 @@ impl BlurDevice {
                 let [sr, sg, sb] = shadow.map(f32::to_bits);
                 ([11, r, g, b], [sr, sg, sb, repeat], load(1, input(1)?)?, (0, empty.clone()))
             }
-            MaterialPass::Warp { scale, tile, nearest, .. } | MaterialPass::DynamicWarp { scale, tile, nearest, .. } => {
-                let directional = matches!(pass, MaterialPass::Warp { directional: true, .. });
+            MaterialPass::Warp { scale, tile, .. }
+            | MaterialPass::DynamicWarp { scale, tile, .. }
+            | MaterialPass::DynamicDirectionalWarp { scale, tile, .. } => {
+                let directional = matches!(pass, MaterialPass::Warp { directional: true, .. } | MaterialPass::DynamicDirectionalWarp { .. });
+                let nearest = matches!(pass, MaterialPass::Warp { nearest: true, .. } | MaterialPass::DynamicWarp { nearest: true, .. });
+                let pending_angle = matches!(pass, MaterialPass::DynamicDirectionalWarp { angle: Some(_), .. });
                 let gradient = load(1, input(1)?)?;
                 let repeat = u32::from(tile[0]) | (u32::from(tile[1]) << 1);
                 (
-                    [9, repeat, u32::from(directional), u32::from(*nearest)],
+                    [9, repeat, u32::from(directional), u32::from(nearest || pending_angle)],
                     [scale[0].to_bits(), scale[1].to_bits(), input(0)?.size()[0], input(0)?.size()[1]],
                     gradient,
                     (0, empty.clone()),
@@ -459,7 +463,8 @@ impl BlurDevice {
                 (0, empty.clone()),
                 (0, empty.clone()),
             ),
-            MaterialPass::AffineTransform { nearest, matrix, translation, tile, .. } => (
+            MaterialPass::AffineTransform { nearest, matrix, translation, tile, .. }
+            | MaterialPass::DynamicTransform { nearest, matrix, translation, tile, .. } => (
                 [16, translation[0].to_bits(), translation[1].to_bits(), u32::from(*nearest) | (u32::from(tile[0]) << 1) | (u32::from(tile[1]) << 2)],
                 matrix.map(f32::to_bits),
                 (0, empty.clone()),
@@ -476,28 +481,36 @@ impl BlurDevice {
         let [bw, bh] = input(1).map_or(size, |image| image.size());
         let inputs = match pass {
             MaterialPass::Emboss { light, .. } => [a_mode, b_mode, light[0].to_bits(), light[1].to_bits()],
-            MaterialPass::AffineTransform { matte, .. } => {
+            MaterialPass::AffineTransform { matte, .. } | MaterialPass::DynamicTransform { matte, .. } => {
                 let [r, g, b, a] = matte.map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u32);
                 [a_mode, 0, r | (g << 16), b | (a << 16)]
             }
-            MaterialPass::Warp { .. } | MaterialPass::DynamicWarp { .. } => [a_mode, b_mode, input(1)?.size()[0], input(1)?.size()[1]],
+            MaterialPass::Warp { .. } | MaterialPass::DynamicWarp { .. } | MaterialPass::DynamicDirectionalWarp { .. } => {
+                [a_mode, b_mode, input(1)?.size()[0], input(1)?.size()[1]]
+            }
             _ => [a_mode, b_mode, mask_mode, 0],
         };
         let settings = [[size[0], size[1], maximum, kind.channels() as u32], inputs, operation, parameters, [aw, ah, bw, bh]];
-        let scalar = match pass {
-            MaterialPass::DynamicBlend { opacity, .. } => Some(opacity),
-            MaterialPass::DynamicWarp { intensity, .. } => Some(intensity),
-            _ => None,
+        let (scalar, angle) = match pass {
+            MaterialPass::DynamicBlend { opacity, .. } => (Some(opacity), None),
+            MaterialPass::DynamicWarp { intensity, .. } => (Some(intensity), None),
+            MaterialPass::DynamicDirectionalWarp { intensity, angle, .. } => (intensity.as_ref(), angle.as_ref()),
+            MaterialPass::DynamicTransform { offset, .. } => (Some(offset), None),
+            _ => (None, None),
         };
+        let parameter_passes = u32::from(scalar.is_some()) + u32::from(angle.is_some());
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Material filter settings"),
             contents: bytemuck::cast_slice(&settings),
-            usage: if scalar.is_some() { Usage::UNIFORM | Usage::STORAGE } else { Usage::UNIFORM },
+            usage: if parameter_passes > 0 { Usage::UNIFORM | Usage::STORAGE } else { Usage::UNIFORM },
         });
         let output = buffer(device, "Material intermediate", bytes, Usage::STORAGE | Usage::COPY_SRC);
         let mut encoder = device.create_command_encoder(&Default::default());
         if let Some(shader) = scalar {
-            material.scalar.encode_scalar(device, &mut encoder, shader, &uniform)?;
+            material.scalar.encode_scalar(device, &mut encoder, shader, &uniform, false)?;
+        }
+        if let Some(shader) = angle {
+            material.scalar.encode_scalar(device, &mut encoder, shader, &uniform, true)?;
         }
 
         let (mask, coefficients, dispatches, storage) = if let MaterialPass::Distance { jumps, .. } = pass {
@@ -506,7 +519,7 @@ impl BlurDevice {
             let bytes = output.size() + 2 * sites.size();
             (sites, &distance.roots, 2 + jumps.len() as u32, bytes)
         } else {
-            (mask, &material.reciprocal, 1 + u32::from(scalar.is_some()), output.size())
+            (mask, &material.reciprocal, 1 + parameter_passes, output.size())
         };
         let bound = [&uniform, &a, &b, &mask, &output, &self.normalized, coefficients];
         let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {

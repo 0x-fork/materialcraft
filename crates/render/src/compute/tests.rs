@@ -1,3 +1,6 @@
+mod directional_warp;
+mod linked_direction;
+mod transform;
 mod unreadable;
 
 use super::*;
@@ -1392,7 +1395,8 @@ fn blend_opacity_function_writes_filter_settings_without_readback() {
         let expected = output_precision::apply((definition.cook)(&context).unwrap().remove(0), context.format);
         let shader = compile_gpu_function(&function, 0, &fixed, &frame, &[], &BTreeMap::new(), None).unwrap();
 
-        let (_, plane, stats) = MaterialPass::with_function("blend", &context, &sources, shader, &executor, None).unwrap();
+        let functions = BTreeMap::from([("opacity".to_owned(), shader)]);
+        let (_, plane, stats) = MaterialPass::with_functions("blend", &context, &sources, functions, &executor, None).unwrap();
 
         assert!(stats.dispatches > 1);
         assert_eq!(stats.readback_bytes, 0);
@@ -1446,7 +1450,8 @@ fn warp_intensity_function_scales_signed_displacement_without_readback() {
 
         let shader = gpu_parameter(&program, &frame).unwrap();
         let deferred = CookContext { params: &BTreeMap::new(), ..context };
-        let (_, plane, stats) = MaterialPass::with_function("warp", &deferred, &sources, shader, &executor, None).unwrap();
+        let functions = BTreeMap::from([("intensity".to_owned(), shader)]);
+        let (_, plane, stats) = MaterialPass::with_functions("warp", &deferred, &sources, functions, &executor, None).unwrap();
 
         assert!(stats.dispatches > 1);
         assert_eq!(stats.readback_bytes, 0);

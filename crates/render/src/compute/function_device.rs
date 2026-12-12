@@ -27,6 +27,7 @@ impl FunctionDevice {
         encoder: &mut wgpu::CommandEncoder,
         shader: &GpuFunction,
         settings: &wgpu::Buffer,
+        warp_angle: bool,
     ) -> Option<()> {
         use wgpu::util::DeviceExt;
 
@@ -36,7 +37,15 @@ impl FunctionDevice {
             return None;
         }
 
-        let pipeline = self.pipeline(device, &shader.source, 2, "material_scalar", || [include_str!("material_scalar.wgsl"), &shader.source].join("\n"))?;
+        let angle_source;
+        let source = if warp_angle {
+            angle_source = [include_str!("warp_angle.wgsl"), &shader.source].join("\n");
+            &angle_source
+        } else {
+            &shader.source
+        };
+        let entry = if warp_angle { "warp_angle" } else { "material_scalar" };
+        let pipeline = self.pipeline(device, source, 2, entry, || [include_str!("material_scalar.wgsl"), source].join("\n"))?;
 
         // Function uniforms start after the slot reserved for pixel dimensions
         let mut uniforms = Vec::with_capacity(shader.uniforms.len() + 1);

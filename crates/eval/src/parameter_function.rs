@@ -37,6 +37,7 @@ pub(crate) fn material_scalar(
     base: crate::ResolvedBaseParameters,
     definition: &NodeDefinition,
     parameters: &BTreeMap<String, Value>,
+    parameter: &str,
 ) -> Option<GpuFunction> {
     if definition.id == "blend" && !(0..=8).contains(&parameters.get("mode")?.as_i32()?) {
         return None;
@@ -44,13 +45,14 @@ pub(crate) fn material_scalar(
 
     let frame = node_frame(variables, base.size);
     let shader = gpu_parameter(program, &frame)?;
-    if shader.kind != ValueType::Float || !shader.bindings.is_empty() {
+    let expected = if (definition.id, parameter) == ("transformation", "offset") { ValueType::Float2 } else { ValueType::Float };
+    if shader.kind != expected || !shader.bindings.is_empty() {
         return None;
     }
 
-    // Warp consumes signed intensity directly without a shader clamp
-    if definition.id == "warp" {
-        let (lo, hi) = definition.params.iter().find(|setting| setting.id == "intensity")?.hard_limits();
+    // These controls consume the raw function result without a shader clamp
+    if definition.id == "warp" || (definition.id, parameter) == ("directional_warp", "angle") {
+        let (lo, hi) = definition.params.iter().find(|setting| setting.id == parameter)?.hard_limits();
         if !shader.magnitude.is_finite() || -shader.magnitude < lo || shader.magnitude > hi {
             return None;
         }

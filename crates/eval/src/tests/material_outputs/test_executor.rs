@@ -78,7 +78,13 @@ impl BlurExecutor for TestExecutor {
         let accepted = if self.static_filters_only {
             matches!(pass, MaterialPass::Blend { .. } | MaterialPass::Warp { .. })
         } else {
-            matches!(pass, MaterialPass::DynamicBlend { .. } | MaterialPass::DynamicWarp { .. })
+            matches!(
+                pass,
+                MaterialPass::DynamicBlend { .. }
+                    | MaterialPass::DynamicWarp { .. }
+                    | MaterialPass::DynamicDirectionalWarp { .. }
+                    | MaterialPass::DynamicTransform { .. }
+            )
         };
         if accepted && self.retry_failed_downloads {
             return Some((Arc::new(UnreadablePlane), device_stats()));

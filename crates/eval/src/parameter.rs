@@ -8,7 +8,7 @@ pub(crate) struct ResolvedParameters {
     pub values: BTreeMap<String, Value>,
     pub instance_literals: Vec<String>,
     pub dynamic_blend_opacity: bool,
-    pub gpu_scalar: Option<(GpuFunction, Program)>,
+    pub gpu_functions: BTreeMap<String, (GpuFunction, Program)>,
     pub bound_image_property: bool,
 }
 
@@ -33,7 +33,7 @@ pub(crate) fn resolve_parameters(
     base: ResolvedBaseParameters,
     literal_inputs: &[String],
     mut assigned_integers: Option<&mut Vec<String>>,
-    deferred_property: Option<&str>,
+    deferred_properties: &[&str],
 ) -> Result<ResolvedParameters, String> {
     let mut parameters = match definition {
         Some(definition) if node.def != "graph_instance" => resolve_params(definition, &node.params),
@@ -88,8 +88,26 @@ pub(crate) fn resolve_parameters(
     }
 
     let mut gray_pattern_opacity = None;
-    let mut gpu_scalar = None;
+    let mut gpu_functions: BTreeMap<String, (GpuFunction, Program)> = BTreeMap::new();
     for (parameter, function) in &node.functions {
+        let function_error = |error| format!("function of `{parameter}`: {error}");
+        let program = compile_with_literal_inputs(function, base.seed, literal_inputs).map_err(function_error)?;
+        if program.reads_graph_parameter(variables) {
+            record_drawing_input(parameter);
+        }
+
+        // A later assignment can change the inputs needed by a deferred property's
+        // host retry. Resolve earlier values before the assignment takes effect
+        if !gpu_functions.is_empty()
+            && program.exports_assignments()
+            && let Some(definition) = definition
+        {
+            for (name, (_, earlier)) in std::mem::take(&mut gpu_functions) {
+                crate::parameter_function::restore_scalar(definition, &name, &earlier, variables, base.size, &mut parameters)
+                    .map_err(|error| format!("function of `{name}`: {error}"))?;
+            }
+        }
+
         let current = parameters.get(parameter).ok_or_else(|| format!("unknown function parameter `{parameter}`"))?;
         let expected = ValueType::of(current).ok_or_else(|| format!("parameter `{parameter}` cannot have a function"))?;
         let mode = match (node.def.as_str(), parameter.as_str(), base.format) {
@@ -101,18 +119,11 @@ pub(crate) fn resolve_parameters(
             ("fx_map", "opacity", _) if parameters.get("color_mode") == Some(&Value::Bool(false)) => ParameterMode::GrayPatternOpacity,
             _ => ParameterMode::Opaque,
         };
-        let function_error = |error| format!("function of `{parameter}`: {error}");
-        let program = compile_with_literal_inputs(function, base.seed, literal_inputs).map_err(function_error)?;
-        if program.reads_graph_parameter(variables) {
-            record_drawing_input(parameter);
-        }
-
-        if deferred_property == Some(parameter.as_str())
-            && node.functions.len() == 1
+        if deferred_properties.contains(&parameter.as_str())
             && let Some(definition) = definition
-            && let Some(shader) = crate::parameter_function::material_scalar(&program, variables, base, definition, &parameters)
+            && let Some(shader) = crate::parameter_function::material_scalar(&program, variables, base, definition, &parameters, parameter)
         {
-            gpu_scalar = Some((shader, program));
+            gpu_functions.insert(parameter.clone(), (shader, program));
             parameters.remove(parameter);
             continue;
         }
@@ -165,7 +176,7 @@ pub(crate) fn resolve_parameters(
         Vec::new()
     };
 
-    Ok(ResolvedParameters { values: parameters, instance_literals: fixed, dynamic_blend_opacity, gpu_scalar, bound_image_property })
+    Ok(ResolvedParameters { values: parameters, instance_literals: fixed, dynamic_blend_opacity, gpu_functions, bound_image_property })
 }
 
 pub(crate) fn inspection_parameters(node: &Node, parameters: &mut BTreeMap<String, Value>) {

@@ -214,23 +214,28 @@ pub(crate) async fn cook_node<'a>(
 
     let seed = base.seed;
 
-    // Keep host values available for inspection, mip forwarding and resizing
-    let deferred_property = match node.def.as_str() {
-        "blend" => Some("opacity"),
-        "warp" => Some("intensity"),
-        _ => None,
-    }
-    .filter(|_| {
-        !node.disabled
-            && options.depth != 0
-            && options.blur_executor.is_some()
-            && matches!(base.format, OutputFormat::Inherit | OutputFormat::U8 | OutputFormat::U16)
-            && !prepared.probed_switches
-            && !image_outputs.iter().any(|output| matches!(output, Some(NodeOutput::BaseLevel(_))))
-            && sources.iter().flatten().all(|source| source.size() == [w, h])
-    });
-    let ResolvedParameters { values: mut parameters, instance_literals, dynamic_blend_opacity, gpu_scalar, bound_image_property } =
-        match resolve_parameters(package, node, definition, &mut variables, base, &fixed, pattern_writes, deferred_property) {
+    // Preserve inspection, switch probes and mip forwarding
+    let deferred_properties: &[&str] = if !node.disabled
+        && options.depth != 0
+        && !node.functions.is_empty()
+        && options.blur_executor.is_some()
+        && matches!(base.format, OutputFormat::Inherit | OutputFormat::U8 | OutputFormat::U16)
+        && !(prepared.probed_switches && node.def == "blend")
+        && !image_outputs.iter().any(|output| matches!(output, Some(NodeOutput::BaseLevel(_))))
+    {
+        let same_size = sources.iter().flatten().all(|source| source.size() == [w, h]);
+        match node.def.as_str() {
+            "blend" if same_size && node.functions.len() == 1 => &["opacity"],
+            "warp" if same_size => &["intensity"],
+            "directional_warp" => &["intensity", "angle"],
+            "transformation" => &["offset"],
+            _ => &[],
+        }
+    } else {
+        &[]
+    };
+    let ResolvedParameters { values: mut parameters, instance_literals, dynamic_blend_opacity, gpu_functions, bound_image_property } =
+        match resolve_parameters(package, node, definition, &mut variables, base, &fixed, pattern_writes, deferred_properties) {
             Ok(parameters) => parameters,
             Err(error) => return fail(error, 0),
         };
@@ -341,9 +346,9 @@ pub(crate) async fn cook_node<'a>(
         input_image.as_ref().map(|(image, upstream, bitmap, base_level)| (image_key(image, cache), upstream, bitmap, wired, base_level)),
         (variable_key(node, &parameters, &bindings), &instance_literals),
     ));
-    if let Some((shader, _)) = &gpu_scalar {
+    for (name, (shader, _)) in &gpu_functions {
         let inputs = shader.uniforms.iter().map(|value| value.map(f32::to_bits)).collect::<Vec<_>>();
-        key = hash_of(&(key, &shader.source, inputs));
+        key = hash_of(&(key, name, &shader.source, inputs));
     }
 
     if options.previous_sampling.is_some() && (input_image.is_some() || device_input.is_some() && direct_device_input.is_none()) {
@@ -443,23 +448,27 @@ pub(crate) async fn cook_node<'a>(
             && sources.get(2).is_none_or(Option::is_none)
             && image_outputs.iter().take(2).any(|output| matches!(output, Some(NodeOutput::BaseLevel(_))))
             && (context.f("opacity") <= 0.0 || context.f("opacity") >= 1.0 && matches!(context.i("mode"), 0 | 7));
-        let (scalar, mut fallback_program) = gpu_scalar.unzip();
-        let mut result = if let Some(scalar) = scalar {
-            MaterialPass::with_function(&node.def, &context, &sources, scalar, executor, options.cancel)
+        let mut fallback_programs = BTreeMap::new();
+        let mut result = if !gpu_functions.is_empty() {
+            let mut shaders = BTreeMap::new();
+            for (name, (shader, program)) in gpu_functions {
+                shaders.insert(name.clone(), shader);
+                fallback_programs.insert(name, program);
+            }
+            MaterialPass::with_functions(&node.def, &context, &sources, shaders, executor, options.cancel)
         } else if preserve_levels {
             None
         } else {
             MaterialPass::execute(&node.def, &context, &sources, executor, options.cancel)
         };
 
-        // A refused scalar dispatch can still use the ordinary filter on resident inputs
-        if result.is_none()
-            && !cancelled()
-            && let Some((program, name)) = fallback_program.take().zip(deferred_property)
-        {
+        // A refused dispatch can still use the ordinary filter on resident inputs
+        if result.is_none() && !cancelled() && !fallback_programs.is_empty() {
             let mut restored = parameters.clone();
-            if let Err(error) = crate::parameter_function::restore_scalar(definition, name, &program, variables, base.size, &mut restored) {
-                return fail(format!("function of `{name}`: {error}"), key);
+            for (name, program) in std::mem::take(&mut fallback_programs) {
+                if let Err(error) = crate::parameter_function::restore_scalar(definition, &name, &program, variables, base.size, &mut restored) {
+                    return fail(format!("function of `{name}`: {error}"), key);
+                }
             }
 
             let context = CookContext { params: &restored, ..context };
@@ -490,29 +499,19 @@ pub(crate) async fn cook_node<'a>(
             let format = base.format;
             let mut fallback_variables: BTreeMap<String, Value> =
                 ["$pixelsize", "$pixelratio", "$tiling"].into_iter().filter_map(|name| variables.get(name).map(|value| (name.into(), value.clone()))).collect();
-            if fallback_program.is_some()
-                && executor.retain_host_fallback()
-                && let Some(graph) = deferred_property.and_then(|name| node.functions.get(name))
-            {
-                // Keep the getters and signed size exponent needed for a deferred retry
+            // Keep each deferred program's getters for a late readback retry
+            for graph in fallback_programs.keys().filter(|_| executor.retain_host_fallback()).filter_map(|name| node.functions.get(name)) {
                 let getters = graph.nodes.iter().filter_map(|op| match &op.value {
                     Some(Value::Text(name)) if op.op.starts_with("get_") => Some(name.strip_prefix('%').unwrap_or(name)),
                     None if op.op.starts_with("get_") => Some(""),
                     _ => None,
                 });
-                fallback_variables.extend(getters.chain(["$sizelog2"]).filter_map(|name| variables.get_key_value(name).map(|(k, v)| (k.clone(), v.clone()))));
+                fallback_variables
+                    .extend(getters.chain(["$sizelog2", "$randomseed"]).filter_map(|name| variables.get_key_value(name).map(|(k, v)| (k.clone(), v.clone()))));
             }
             let image = MaterialImage::from_compute(options.blur_executor, [w, h], kind, format, plane, move || {
-                if let Some(program) = fallback_program {
-                    crate::parameter_function::restore_scalar(
-                        definition,
-                        deferred_property?,
-                        &program,
-                        &fallback_variables,
-                        base.size,
-                        &mut fallback_parameters,
-                    )
-                    .ok()?;
+                for (name, program) in fallback_programs {
+                    crate::parameter_function::restore_scalar(definition, &name, &program, &fallback_variables, base.size, &mut fallback_parameters).ok()?;
                 }
 
                 let images = fallback_inputs
