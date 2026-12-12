@@ -384,6 +384,8 @@ pub(crate) async fn cook_node<'a>(
                 | "emboss"
                 | "transformation"
                 | "gradient_map"
+                | "curve"
+                | "gradient_dynamic"
                 | "normal"
                 | "blur"
                 | "directional_blur"
@@ -411,7 +413,13 @@ pub(crate) async fn cook_node<'a>(
             resource: &|_| None,
             vars: &bindings,
         };
-        if let Some((kind, plane, execution)) = MaterialPass::execute(&node.def, &context, &sources, executor, options.cancel) {
+        // A selected host texture can carry a restricted mip chain through an unchanged Blend
+        let preserve_levels = node.def == "blend"
+            && !dynamic_blend_opacity
+            && sources.get(2).is_none_or(Option::is_none)
+            && image_outputs.iter().take(2).any(|output| matches!(output, Some(NodeOutput::BaseLevel(_))))
+            && (context.f("opacity") <= 0.0 || context.f("opacity") >= 1.0 && matches!(context.i("mode"), 0 | 7));
+        if !preserve_levels && let Some((kind, plane, execution)) = MaterialPass::execute(&node.def, &context, &sources, executor, options.cancel) {
             if let Some(work) = options.device_work {
                 work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record(&node.def, &execution);
             }

@@ -752,7 +752,7 @@ fn resident_blur_reads_its_shared_input_in_place_and_matches_the_cpu() {
 fn packed_material_uploads_preserve_channels_and_reuse_native_storage() {
     let executor = NativeFilters::new(true, None);
     let limits = craft_texture::Limits::default();
-    let pass = MaterialPass::Shuffle { selectors: [0, 1, 2, 3] };
+    let pass = MaterialPass::Shuffle { selectors: [0, 1, 2, 3], tile: false };
 
     for kind in [Kind::Gray, Kind::Color] {
         let width = 256;
@@ -791,7 +791,21 @@ fn pixel_filters_keep_normalized_color_and_grayscale_on_device() {
     })
     .with_integer_sampling(true);
     let vars = BTreeMap::from([("$tiling".into(), Value::Int(1))]);
+    let ramp = output_precision::apply(Image::generate(7, 5, Kind::Color, |x, y| [x as f32 / 6.0, y as f32 / 4.0, 0.6, 0.4]), OutputFormat::U16);
+    let curve = materialcraft_core::Curve { points: [(0.0, 0.2), (0.25, 0.75), (1.0, 0.4)].map(|(x, y)| materialcraft_core::CurvePoint::new(x, y)).into() };
     for (name, settings, images) in [
+        ("curve", BTreeMap::from([("curve".into(), Value::Curve(curve.clone()))]), [Some(gray.clone()), None]),
+        ("curve", BTreeMap::from([("curve".into(), Value::Curve(curve))]), [Some(color.clone()), None]),
+        ("gradient_dynamic", BTreeMap::from([("position".into(), Value::Float(0.23))]), [Some(gray.clone()), Some(ramp.clone())]),
+        (
+            "gradient_dynamic",
+            BTreeMap::from([("position".into(), Value::Float(0.71)), ("orientation".into(), Value::Enum(1))]),
+            [Some(gray.clone()), Some(ramp.clone())],
+        ),
+        ("channels_shuffle", BTreeMap::from([("alpha".into(), Value::Enum(4))]), [Some(color.clone()), Some(ramp)]),
+        ("blend", BTreeMap::from([("mode".into(), Value::Enum(1))]), [None, Some(color.clone())]),
+        ("blend", BTreeMap::new(), [Some(color.clone()), None]),
+        ("blend", BTreeMap::new(), [Some(gray.clone()), Some(color.clone())]),
         ("levels", BTreeMap::from([("in_mid".into(), Value::Float4([0.6, 0.3, 0.7, 0.45]))]), [Some(color.clone()), None]),
         ("levels", BTreeMap::from([("out_low".into(), Value::Float(0.13))]), [Some(gray.clone()), None]),
         (
@@ -1211,6 +1225,11 @@ fn mixed_grid_material_filters_preserve_stored_pixels_without_host_copies() {
             ("levels", BTreeMap::new(), vec![small.clone()]),
             ("blend", BTreeMap::new(), vec![color.clone(), field(32, 16, Kind::Color), small.clone()]),
         ];
+        jobs.push((
+            "channels_shuffle",
+            BTreeMap::from([("alpha".into(), Value::Enum(4))]),
+            vec![field(64, 32, Kind::Color), Image::filled(4, 4, Kind::Gray, [1.0; 4]).with_integer_sampling(true)],
+        ));
         for mode in [4, 5, 6] {
             jobs.push((
                 "blend",
@@ -1251,6 +1270,58 @@ fn mixed_grid_material_filters_preserve_stored_pixels_without_host_copies() {
             for (i, (actual, expected)) in image.data().iter().zip(reference.data().iter()).enumerate() {
                 assert_eq!(actual, expected, "{def} {params:?} {format:?} sample {i}");
             }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires an admitted compute adapter"]
+fn normalized_blend_interpretations_match_the_cpu_with_a_mask() {
+    use materialcraft_core::Value;
+    let executor = NativeFilters::new(true, None);
+    let definition = find("blend").unwrap();
+    let variables = BTreeMap::new();
+    let field = |phase: u32| {
+        Some(output_precision::apply(
+            Image::generate(16, 8, Kind::Color, |x, y| {
+                let code = (x + 3 * y + phase) % 8;
+                let v = code as f32 / 7.0;
+                [v, 1.0 - v, 0.25, (y % 4) as f32 / 3.0]
+            }),
+            OutputFormat::U16,
+        ))
+    };
+    let images = [field(0), field(2), field(3)];
+    let sources = images.each_ref().map(|slot| slot.as_ref().map(MaterialInput::Host));
+    for mode in 0..=15 {
+        for interpretation in 0..=3 {
+            let params = resolve_params(
+                definition,
+                &BTreeMap::from([
+                    ("mode".into(), Value::Enum(mode)),
+                    ("color_blending".into(), Value::Enum(interpretation)),
+                    ("opacity".into(), Value::Float(0.73)),
+                ]),
+            );
+            let context = CookContext {
+                w: 16,
+                h: 8,
+                format: OutputFormat::U16,
+                seed: 0,
+                tile: true,
+                inputs: &images,
+                input_formats: &[OutputFormat::U16; 3],
+                params: &params,
+                resource: &|_| None,
+                vars: &variables,
+            };
+            let reference = output_precision::apply((definition.cook)(&context).unwrap().remove(0), context.format);
+            let (_, plane, stats) = MaterialPass::execute("blend", &context, &sources, &executor, None).unwrap();
+            assert_eq!(stats.readback_bytes, 0);
+            let result = plane.download().unwrap();
+            assert_eq!(result.kind(), reference.kind());
+            let delta = result.data().iter().zip(reference.data()).map(|(&actual, &expected)| (actual - expected).abs()).fold(0.0, f32::max);
+            assert!(delta <= 1.01 / 65535.0, "mode {mode}, interpretation {interpretation} exceeds one U16 level: {delta}");
         }
     }
 }

@@ -8,11 +8,13 @@ use std::sync::{Arc, atomic::AtomicBool};
 pub enum MaterialPass {
     Blend { mode: i32, opacity: f32, alpha: bool, color_blending: i32 },
     Gradient { table: Image },
+    Curve { table: Image },
+    GradientDynamic { position: f32, vertical: bool },
     Blur { passes: [super::BlurAxis; 2] },
     ShearedBlur { axis: super::BlurAxis, uv_slope: f32 },
     Levels { curve: super::LevelsCurve },
     Grayscale { weights: [f32; 4], flatten: bool, matte: f32 },
-    Shuffle { selectors: [u32; 4] },
+    Shuffle { selectors: [u32; 4], tile: bool },
     Sharpen { weights: [f32; 3], tile: [bool; 2] },
     Emboss { light: [f32; 2], highlight: [f32; 3], shadow: [f32; 3], tile: [bool; 2] },
     Hsl { shifts: [f32; 3] },
@@ -164,26 +166,33 @@ impl MaterialPass {
             }
             let translation = std::array::from_fn(|i| 0.5 - 0.5 * scale[i] + offset[i]);
             selected_pass = Some((Self::Transform { nearest, transpose, tile: context.tiling_axes(), source: mip, scale, translation }, kind));
-        } else if matches!(definition, "blend" | "levels" | "warp" | "directional_warp") {
+        } else if matches!(definition, "blend" | "levels" | "warp" | "directional_warp" | "blur" | "directional_blur") {
             let sampled = matches!(definition, "warp" | "directional_warp");
+            let mut copy = None;
             if definition == "blend" {
-                let opacity = context.f("opacity").clamp(0.0, 1.0);
                 let mode = context.i("mode");
-                if !matches!(mode, 0..=7) || !matches!(context.i("color_blending"), 0 | 1) {
+                let opacity = context.f("opacity");
+                if !(0..crate::ops::BLEND_MODES.len() as i32).contains(&mode) || !matches!(context.i("color_blending"), 0..=3) || !opacity.is_finite() {
                     return None;
                 }
-                if source(2).is_none() && (opacity == 0.0 || opacity == 1.0 && (mode == 7 || mode == 0 && source(0)?.kind() == Kind::Gray)) {
-                    let slot = usize::from(opacity == 0.0);
-                    // The host bridge also carries BaseLevel information on unchanged inputs.
-                    if mode == 7
-                        && [0, 1].into_iter().all(|i| source(i).is_some_and(|input| input.kind() == Kind::Gray) && stored(i))
-                        && (source(slot)?.size() != size || matches!(source(slot)?, MaterialInput::Device(_)))
-                    {
-                        let (plane, execution, _) = resize(slot, size, context.format, false)?;
-                        return Some((Kind::Gray, plane, execution));
-                    }
-                    return None;
+                if mode <= 8 && opacity <= 0.0 {
+                    copy = Some(1);
+                } else if source(2).is_none() && opacity >= 1.0 && (mode == 7 || mode == 0 && source(0).is_some_and(|image| image.kind() == Kind::Gray)) {
+                    copy = Some(0);
                 }
+
+                // Switch can copy the selected grayscale texture without reading its inactive branch
+                if mode == 7
+                    && source(2).is_none()
+                    && let Some(slot) = copy
+                    && stored(slot)
+                    && [0, 1].into_iter().all(|i| source(i).is_none_or(|input| input.kind() == Kind::Gray))
+                {
+                    let (plane, execution, _) = resize(slot, size, context.format, false)?;
+                    return Some((Kind::Gray, plane, execution));
+                }
+            } else if matches!(definition, "blur" | "directional_blur") && context.f("intensity") == 0.0 {
+                copy = Some(0);
             }
             for (i, output) in prepared.iter_mut().enumerate() {
                 let Some(input) = source(i) else { continue };
@@ -194,8 +203,7 @@ impl MaterialPass {
                 if !stored(i) {
                     return None;
                 }
-                let format =
-                    if context.format == OutputFormat::U8 && context.input_formats[i] == OutputFormat::U8 { OutputFormat::U8 } else { OutputFormat::U16 };
+                let format = if copy == Some(i) { context.format } else { super::input_resize::working_format(context.input_formats[i], context.format) };
                 let (plane, execution, format) = resize(i, size, format, false)?;
                 *output = Some(MaterialImage::new(size, input.kind(), format, plane, || None));
                 crate::pattern::accumulate_execution(&mut stats, execution);
@@ -216,9 +224,23 @@ impl MaterialPass {
     /// Resolve a pass from the same parameters used by the CPU implementation.
     pub fn prepare(definition: &str, context: &CookContext<'_>, inputs: &[Option<MaterialInput<'_>>]) -> Option<(Self, Kind)> {
         if !matches!(context.format, OutputFormat::U8 | OutputFormat::U16 | OutputFormat::Inherit)
-            || inputs.iter().flatten().any(|input| {
+            || inputs.iter().enumerate().any(|(index, input)| {
+                let Some(input) = input else { return false };
                 let size = [context.w, context.h];
-                input.size() != size && !(matches!(definition, "warp" | "directional_warp") && direct_sample(input.size(), size))
+                let source = input.size();
+                if source == size {
+                    return false;
+                }
+                match definition {
+                    "warp" | "directional_warp" => !direct_sample(source, size),
+                    "gradient_dynamic" => index != 1,
+                    // Image::resize uses a box reduction for integer ratios. Four taps cover at most 2x2
+                    "channels_shuffle" => {
+                        source.into_iter().zip(size).all(|(from, to)| from.is_multiple_of(to))
+                            && source.into_iter().zip(size).any(|(from, to)| from > to.saturating_mul(2))
+                    }
+                    _ => true,
+                }
             })
         {
             return None;
@@ -227,22 +249,26 @@ impl MaterialPass {
         let input = |index: usize| inputs.get(index).copied().flatten();
         match definition {
             "blend" => {
-                let foreground = input(0)?;
-                let background = input(1)?;
-                let mask = input(2);
                 let mode = context.i("mode");
                 let color_blending = context.i("color_blending");
-                let opacity = context.f("opacity").clamp(0.0, 1.0);
-                if !matches!(mode, 0..=7) || !matches!(color_blending, 0 | 1) || mask.is_some_and(|mask| mask.kind() != Kind::Gray) {
+                let opacity = context.f("opacity");
+                if !(0..crate::ops::BLEND_MODES.len() as i32).contains(&mode) || !matches!(color_blending, 0..=3) || !opacity.is_finite() {
                     return None;
                 }
-                // Leave fully selected inputs to the CPU bridge, which retains their sampling levels.
-                if mask.is_none() && (opacity == 0.0 || opacity == 1.0 && (mode == 7 || mode == 0 && foreground.kind() == Kind::Gray)) {
-                    return None;
-                }
-                let kind = if foreground.kind() == Kind::Color || background.kind() == Kind::Color { Kind::Color } else { Kind::Gray };
-                let alpha = context.b("alpha") && foreground.kind() == Kind::Color;
+                let opacity = if mode <= 8 { opacity.clamp(0.0, 1.0) } else { opacity };
+                let kind = if inputs.iter().take(2).flatten().any(|image| image.kind() == Kind::Color) { Kind::Color } else { Kind::Gray };
+                let alpha = context.b("alpha") && input(0).map_or(kind, |image| image.kind()) == Kind::Color;
                 Some((Self::Blend { mode, opacity, alpha, color_blending }, kind))
+            }
+            "curve" => {
+                let table = super::curve::lookup_table(&context.curve("curve")).ok()?;
+                table.data().iter().all(|v| v.is_finite()).then_some((Self::Curve { table }, input(0).map_or(Kind::Gray, |image| image.kind())))
+            }
+            "gradient_dynamic" => {
+                let Some(gradient) = input(1) else { return Some((Self::Uniform { color: [0.0; 4] }, Kind::Gray)) };
+                let position = context.f("position");
+                let vertical = context.i("orientation") == 1;
+                position.is_finite().then_some((Self::GradientDynamic { position, vertical }, gradient.kind()))
             }
             "gradient_map" if input(0)?.kind() == Kind::Gray => {
                 let gray = !context.b("color_mode");
@@ -269,7 +295,7 @@ impl MaterialPass {
                 let (weights, flatten, matte) = super::grayscale_conversion::controls(context);
                 weights.into_iter().chain([matte]).all(f32::is_finite).then_some((Self::Grayscale { weights, flatten, matte }, Kind::Gray))
             }
-            "channels_shuffle" => Some((Self::Shuffle { selectors: super::channels_shuffle::selectors(context) }, Kind::Color)),
+            "channels_shuffle" => Some((Self::Shuffle { selectors: super::channels_shuffle::selectors(context), tile: context.tile }, Kind::Color)),
             "sharpen" => {
                 let weights = super::sharpen::weights(context);
                 let kind = input(0)?.kind();

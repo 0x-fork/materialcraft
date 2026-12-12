@@ -3,6 +3,7 @@ struct Settings {
     inputs: vec4<u32>, // Gray float = 1, RGBA float = 2, RGBA16 = 3, RGBA8 = 4, gray16 = 5, gray8 = 6
     operation: vec4<u32>,
     parameters: vec4<u32>,
+    source_sizes: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> settings: Settings;
@@ -11,6 +12,7 @@ struct Settings {
 @group(0) @binding(3) var<storage, read> mask: array<u32>;
 @group(0) @binding(4) var<storage, read_write> destination: array<u32>;
 @group(0) @binding(5) var<storage, read> unorm16: array<f32>;
+@group(0) @binding(6) var<uniform> coefficients: array<vec4<i32>, 128>;
 
 fn unpack_words(lo: u32, hi: u32) -> vec4<f32> {
     return vec4<f32>(unorm16[lo & 65535u], unorm16[lo >> 16u], unorm16[hi & 65535u], unorm16[hi >> 16u]);
@@ -63,42 +65,96 @@ fn second(i: u32) -> vec4<f32> {
     }
 }
 
+fn blend_mask(i: u32) -> f32 {
+    let layout_code = settings.inputs.z;
+    var rgb: vec3f;
+    switch layout_code {
+        case 0u: { return 1.0; }
+        case 1u, 5u, 6u: { return unpack_gray(mask[gray_index(i, layout_code)], i, layout_code); }
+        case 3u: { rgb = unpack_words(mask[2u * i], mask[2u * i + 1u]).rgb; }
+        case 4u: { rgb = unpack_bytes(mask[i]).rgb; }
+        default: { rgb = bitcast<vec3f>(vec3u(mask[4u * i], mask[4u * i + 1u], mask[4u * i + 2u])); }
+    }
+    return dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+}
+
+fn blend_channel(mode: u32, bg: f32, fg: f32) -> f32 {
+    switch mode {
+        case 1u: { return bg + fg; }
+        case 2u: { return bg - fg; }
+        case 3u: { return fma(bg, fg, 0.0); }
+        case 4u: { return (bg + 2.0 * fg) - 1.0; }
+        case 5u: { return max(bg, fg); }
+        case 6u: { return min(bg, fg); }
+        case 8u: {
+            // Divide uses the same finite sentinel as the CPU even for 0 / 0
+            if fg == 0.0 { return 16777216.0; }
+            return bg * material_reciprocal(fg);
+        }
+        case 9u, 15u: {
+            if select(bg, fg, mode == 15u) < 0.5 { return 2.0 * bg * fg; }
+            return 1.0 - 2.0 * (1.0 - bg) * (1.0 - fg);
+        }
+        case 10u: { return 1.0 - (1.0 - bg) * (1.0 - fg); }
+        case 11u: {
+            if fg <= 0.5 { return bg - (1.0 - 2.0 * fg) * bg * (1.0 - bg); }
+            let d = select(sqrt(bg), ((16.0 * bg - 12.0) * bg + 4.0) * bg, bg <= 0.25);
+            return bg + (2.0 * fg - 1.0) * (d - bg);
+        }
+        case 12u: { return abs(bg - fg); }
+        case 13u: {
+            if fg >= 1.0 { return select(0.0, 1.0, bg > 0.0); }
+            return min(1.0, bg / (1.0 - fg));
+        }
+        case 14u: {
+            if fg <= 0.0 { return select(0.0, 1.0, bg >= 1.0); }
+            return 1.0 - min(1.0, (1.0 - bg) / fg);
+        }
+        default: { return fg; }
+    }
+}
+
 fn blend_pixel(i: u32) -> vec4<f32> {
     let mode = settings.operation.y;
     let use_alpha = settings.operation.z != 0u;
-    let ignore_source_alpha = settings.operation.w != 0u;
-    let fg = first(i);
-    let bg = second(i);
-    var coverage = 1.0;
-    if settings.inputs.z != 0u { coverage = unpack_gray(mask[gray_index(i, settings.inputs.z)], i, settings.inputs.z); }
+    let interpretation = settings.operation.w;
+    let fg = select(first(i), vec4f(0.0, 0.0, 0.0, 1.0), settings.inputs.x == 0u && settings.size.w == 1u);
+    let bg = select(second(i), vec4f(0.0, 0.0, 0.0, 1.0), settings.inputs.y == 0u);
+    var coverage = blend_mask(i);
     // Round the transparency before converting it back to coverage. A driver
     // can otherwise cancel the two subtractions across a U16 rounding boundary.
-    if mode >= 3u || !ignore_source_alpha { coverage = 1.0 - max(0.0, 1.0 - coverage); }
+    let weighted = (mode <= 2u && interpretation == 0u) || ((mode >= 3u && mode <= 6u || mode == 8u) && interpretation != 2u);
+    if weighted || mode == 3u || mode == 7u || mode == 8u { coverage = 1.0 - max(0.0, 1.0 - coverage); }
     let opacity = bitcast<f32>(settings.parameters.x) * coverage;
     if mode == 7u {
         return fma(bg, vec4<f32>(1.0 - opacity), fg * opacity);
     }
 
-    var mixed = fg.rgb;
-    switch mode {
-        case 1u: { mixed = bg.rgb + fg.rgb; }
-        case 2u: { mixed = bg.rgb - fg.rgb; }
-        case 3u: { mixed = fma(bg.rgb, fg.rgb, vec3<f32>(0.0)); }
-        case 4u: { mixed = (bg.rgb + 2.0 * fg.rgb) - vec3f(1.0); }
-        case 5u: { mixed = max(bg.rgb, fg.rgb); }
-        case 6u: { mixed = min(bg.rgb, fg.rgb); }
-        default: {}
+    let mixed = vec3f(blend_channel(mode, bg.r, fg.r), blend_channel(mode, bg.g, fg.g), blend_channel(mode, bg.b, fg.b));
+    if weighted {
+        let alpha = select(1.0 - max(0.0, 1.0 - fg.a), 1.0, interpretation == 1u);
+        let source_weight = alpha * opacity;
+        let background_weight = fma(-alpha, opacity, 1.0);
+        let color = fma(bg.rgb, vec3<f32>(background_weight), mixed * source_weight);
+        return vec4<f32>(color, select(bg.a, fma(1.0 - bg.a, max(0.0, fg.a * opacity), bg.a), use_alpha));
     }
-    if ignore_source_alpha && mode < 3u {
-        let t = opacity * fg.a;
-        let alpha = select(bg.a, bg.a * (1.0 - t) + t, use_alpha);
-        return vec4<f32>(bg.rgb * (1.0 - opacity) + mixed * opacity, alpha);
+    let t = opacity * fg.a;
+    let combined = bg.a * (1.0 - t) + t;
+    let premultiplied_copy = interpretation == 3u && mode == 0u;
+    let alpha = select(bg.a, combined, use_alpha || interpretation == 2u || premultiplied_copy);
+    var color = bg.rgb * (1.0 - t) + mixed * t;
+    if interpretation == 1u {
+        color = bg.rgb * (1.0 - opacity) + mixed * opacity;
+    } else if interpretation == 2u {
+        color = bg.rgb;
+        if combined > 0.0 {
+            let bounded = clamp(mixed, vec3f(0.0), vec3f(1.0));
+            color = (bg.rgb * bg.a * (1.0 - t) + fg.rgb * t * (1.0 - bg.a) + bounded * bg.a * t) / combined;
+        }
+    } else if premultiplied_copy {
+        color = bg.rgb * (1.0 - t) + fg.rgb * opacity;
     }
-    let alpha = select(1.0 - max(0.0, 1.0 - fg.a), 1.0, ignore_source_alpha);
-    let source_weight = alpha * opacity;
-    let background_weight = fma(-alpha, opacity, 1.0);
-    let color = fma(bg.rgb, vec3<f32>(background_weight), mixed * source_weight);
-    return vec4<f32>(color, select(bg.a, fma(1.0 - bg.a, max(0.0, fg.a * opacity), bg.a), use_alpha));
+    return vec4f(color, alpha);
 }
 
 fn gradient_pixel(i: u32) -> vec4<f32> {
@@ -151,6 +207,8 @@ fn material(@builtin(global_invocation_id) id: vec3<u32>) {
             pixel = sample_material(st, settings.operation.yz, repeat, (settings.operation.w & 1u) != 0u);
         }
         case 11u: { pixel = emboss_pixel(id.xy, i); }
+        case 12u: { pixel = curve_pixel(i); }
+        case 13u: { pixel = dynamic_gradient(i); }
         default: { pixel = bitcast<vec4<f32>>(settings.parameters); }
     }
     let maximum = settings.size.z;

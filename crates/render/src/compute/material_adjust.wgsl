@@ -18,9 +18,68 @@ fn grayscale_pixel(i: u32) -> vec4<f32> {
     return vec4<f32>(weighted);
 }
 
+fn curve_lookup(value: f32) -> f32 {
+    let width = settings.parameters.x;
+    let u = (value * f32(width - 1u) + 0.5) / f32(width);
+    let tap = axis(u, width, false);
+    let weight = f32(tap.z) / 256.0;
+    return second_gray(tap.x) * (1.0 - weight) + second_gray(tap.y) * weight;
+}
+
+fn curve_pixel(i: u32) -> vec4f {
+    let p = first(i);
+    if settings.size.w == 1u { return vec4f(curve_lookup(p.x)); }
+    return vec4f(curve_lookup(p.r), curve_lookup(p.g), curve_lookup(p.b), p.a);
+}
+
+fn material_read(i: u32, right: bool) -> vec4f {
+    if right { return second(i); }
+    return first(i);
+}
+
+// Image::sample uses continuous weights, unlike the quantized sampler used by Transform
+fn sample_image(point: vec2f, size: vec2u, tile: bool, right: bool) -> vec4f {
+    let texel = clamp(point, vec2f(0.0), vec2f(1.0)) * vec2f(size) - 0.5;
+    let base = vec2i(floor(texel));
+    let extent = vec2i(size);
+    var lo = clamp(base, vec2i(0), extent - 1);
+    var hi = clamp(base + 1, vec2i(0), extent - 1);
+    if tile {
+        lo = (base + extent) % extent;
+        hi = (lo + 1) % extent;
+    }
+    let top = vec2u(u32(lo.x), u32(hi.x)) + u32(lo.y) * size.x;
+    let bottom = vec2u(u32(lo.x), u32(hi.x)) + u32(hi.y) * size.x;
+    let t = fract(texel);
+    let s = vec2f(1.0) - t;
+    return material_read(top.x, right) * (s.x * s.y) + material_read(top.y, right) * (t.x * s.y)
+         + material_read(bottom.x, right) * (s.x * t.y) + material_read(bottom.y, right) * (t.x * t.y);
+}
+
+fn dynamic_gradient(i: u32) -> vec4f {
+    let p = first(i);
+    let gray = settings.inputs.x == 1u || settings.inputs.x >= 5u;
+    let intensity = select(dot(p.rgb, vec3f(0.2126, 0.7152, 0.0722)), p.x, gray);
+    let point = vec2f(intensity, bitcast<f32>(settings.parameters.x));
+    return sample_image(select(point, point.yx, settings.operation.y != 0u), settings.source_sizes.zw, false, true);
+}
+
 fn shuffle_pixel(i: u32) -> vec4<f32> {
-    let left = first(i);
-    let right = second(i);
+    let pos = vec2u(i % settings.size.x, i / settings.size.x);
+    let point = (vec2f(pos) + 0.5) * (vec2f(1.0) / vec2f(settings.size.xy));
+    let tile = settings.operation.y != 0u;
+    var left: vec4f;
+    var right: vec4f;
+    if all(settings.source_sizes.xy == settings.size.xy) {
+        left = first(i);
+    } else {
+        left = sample_image(point, settings.source_sizes.xy, tile, false);
+    }
+    if all(settings.source_sizes.zw == settings.size.xy) {
+        right = second(i);
+    } else {
+        right = sample_image(point, settings.source_sizes.zw, tile, true);
+    }
     var result: vec4<f32>;
     for (var channel = 0u; channel < 4u; channel++) {
         let selector = settings.parameters[channel];
@@ -87,11 +146,11 @@ fn reciprocal_product(coefficient: i32, fraction: u32) -> vec2<i32> {
 fn material_reciprocal(value: f32) -> f32 {
     let bits = bitcast<u32>(value);
     let exponent = (bits >> 23u) & 255u;
-    let bin = ((bits >> 16u) & 127u) * 3u;
+    let bin = coefficients[(bits >> 16u) & 127u];
     let fraction = bits & 65535u;
-    let constant = bitcast<i32>(b[bin]);
-    let slope = reciprocal_product(bitcast<i32>(b[bin + 1u]), fraction);
-    let curve = reciprocal_product(bitcast<i32>(b[bin + 2u]), square_fraction(fraction));
+    let constant = bin.x;
+    let slope = reciprocal_product(bin.y, fraction);
+    let curve = reciprocal_product(bin.z, square_fraction(fraction));
     let low = ((constant & 3) << 13u) + slope.y + curve.y + 18407;
     let significand = (constant >> 2u) + slope.x + curve.x + (low >> 15u);
     return bitcast<f32>(((252u - exponent) << 23u) + u32(significand));

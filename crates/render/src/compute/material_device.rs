@@ -35,7 +35,7 @@ pub(super) struct MaterialDevice {
     pipeline: wgpu::ComputePipeline,
     empty: wgpu::Buffer,
     uploads: Vec<(ImageBacking, wgpu::Buffer)>,
-    reciprocal: Option<wgpu::Buffer>,
+    reciprocal: wgpu::Buffer,
 }
 
 pub(super) struct BufferPlane {
@@ -444,7 +444,14 @@ impl MaterialDevice {
             compilation_options: Default::default(),
             cache: None,
         });
-        Self { pipeline, empty: buffer(device, "Unused material input", 16, Usage::STORAGE), uploads: Vec::new(), reciprocal: None }
+        // A fourth lane gives each coefficient triple the array stride required by WGSL uniforms
+        let coefficients = materialcraft_nodes::function::gpu_reciprocal_coefficients().map(|[a, b, c]| [a, b, c, 0]);
+        let reciprocal = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Material reciprocal coefficients"),
+            contents: bytemuck::bytes_of(&coefficients),
+            usage: Usage::UNIFORM,
+        });
+        Self { pipeline, empty: buffer(device, "Unused material input", 16, Usage::STORAGE), uploads: Vec::new(), reciprocal }
     }
 
     fn input(&mut self, device: &wgpu::Device, input: MaterialInput<'_>, previous: Option<wgpu::Buffer>, uploaded: &mut u64) -> Option<(u32, wgpu::Buffer)> {
@@ -618,13 +625,20 @@ impl BlurDevice {
         let (operation, parameters, (b_mode, b), (mask_mode, mask)) = match pass {
             MaterialPass::Blur { .. } | MaterialPass::ShearedBlur { .. } => return None,
             MaterialPass::Blend { mode, opacity, alpha, color_blending } => {
-                let bg = load(1, input(1)?)?;
+                let bg = if let Some(input) = input(1) { load(1, input)? } else { (0, empty.clone()) };
                 let mask = if let Some(input) = input(2) { load(2, input)? } else { (0, empty.clone()) };
                 ([0, *mode as u32, u32::from(*alpha), *color_blending as u32], [opacity.to_bits(), 0, 0, 0], bg, mask)
             }
             MaterialPass::Gradient { table, .. } => {
                 let b = super::upload_plane(device, "Material gradient table", table)?;
                 ([1, 0, 0, 0], [table.width(), 0, 0, 0], (RGBA_FLOAT, b), (0, empty.clone()))
+            }
+            MaterialPass::Curve { table } => {
+                let b = super::upload_plane(device, "Material curve table", table)?;
+                ([12, 0, 0, 0], [table.width(), 0, 0, 0], (GRAY_FLOAT, b), (0, empty.clone()))
+            }
+            MaterialPass::GradientDynamic { position, vertical } => {
+                ([13, u32::from(*vertical), 0, 0], [position.to_bits(), 0, 0, 0], load(1, input(1)?)?, (0, empty.clone()))
             }
             MaterialPass::Levels { curve } => {
                 let table = curve.table();
@@ -638,9 +652,9 @@ impl BlurDevice {
             MaterialPass::Grayscale { weights, flatten, matte } => {
                 ([5, u32::from(*flatten), matte.to_bits(), 0], weights.map(f32::to_bits), (0, empty.clone()), (0, empty.clone()))
             }
-            MaterialPass::Shuffle { selectors } => {
+            MaterialPass::Shuffle { selectors, tile } => {
                 let second = if let Some(input) = input(1) { load(1, input)? } else { (0, empty.clone()) };
-                ([6, 0, 0, 0], *selectors, second, (0, empty.clone()))
+                ([6, u32::from(*tile), 0, 0], *selectors, second, (0, empty.clone()))
             }
             MaterialPass::Sharpen { weights: [horizontal, vertical, center], tile } => (
                 [7, u32::from(tile[0]), u32::from(tile[1]), 0],
@@ -649,18 +663,7 @@ impl BlurDevice {
                 (0, empty.clone()),
             ),
             MaterialPass::Hsl { shifts: [hue, saturation, lightness] } => {
-                let reciprocal = material
-                    .reciprocal
-                    .get_or_insert_with(|| {
-                        let coefficients = materialcraft_nodes::function::gpu_reciprocal_coefficients();
-                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("HSL reciprocal coefficients"),
-                            contents: bytemuck::bytes_of(&coefficients),
-                            usage: Usage::STORAGE,
-                        })
-                    })
-                    .clone();
-                ([8, 0, 0, 0], [hue.to_bits(), saturation.to_bits(), lightness.to_bits(), 0], (0, reciprocal), (0, empty.clone()))
+                ([8, 0, 0, 0], [hue.to_bits(), saturation.to_bits(), lightness.to_bits(), 0], (0, empty.clone()), (0, empty.clone()))
             }
             MaterialPass::Emboss { highlight, shadow, tile, .. } => {
                 let repeat = u32::from(tile[0]) | (u32::from(tile[1]) << 1);
@@ -690,23 +693,25 @@ impl BlurDevice {
             }
         };
         // Emboss has no mask, so both spare input words can carry the full precision light vector
+        let [aw, ah] = input(0).map_or(size, |image| image.size());
+        let [bw, bh] = input(1).map_or(size, |image| image.size());
         let inputs = match pass {
             MaterialPass::Emboss { light, .. } => [a_mode, b_mode, light[0].to_bits(), light[1].to_bits()],
             MaterialPass::Warp { .. } => [a_mode, b_mode, input(1)?.size()[0], input(1)?.size()[1]],
             _ => [a_mode, b_mode, mask_mode, 0],
         };
-        let settings = [[size[0], size[1], maximum, kind.channels() as u32], inputs, operation, parameters];
+        let settings = [[size[0], size[1], maximum, kind.channels() as u32], inputs, operation, parameters, [aw, ah, bw, bh]];
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Material filter settings"),
             contents: bytemuck::cast_slice(&settings),
             usage: Usage::UNIFORM,
         });
         let output = buffer(device, "Material intermediate", bytes, Usage::STORAGE | Usage::COPY_SRC);
-        let bound = [&uniform, &a, &b, &mask, &output, &self.normalized];
+        let bound = [&uniform, &a, &b, &mask, &output, &self.normalized, &material.reciprocal];
         let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Material filter inputs"),
             layout: &material.pipeline.get_bind_group_layout(0),
-            entries: &std::array::from_fn::<_, 6, _>(|slot| wgpu::BindGroupEntry { binding: slot as u32, resource: bound[slot].as_entire_binding() }),
+            entries: &std::array::from_fn::<_, 7, _>(|slot| wgpu::BindGroupEntry { binding: slot as u32, resource: bound[slot].as_entire_binding() }),
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         {
