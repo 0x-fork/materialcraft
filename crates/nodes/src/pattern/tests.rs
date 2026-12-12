@@ -4052,9 +4052,15 @@ fn bound_draw_analysis_only_probes_texels_and_keeps_unknown_dependencies() {
     use crate::atomic::{MaterialImage, MaterialPlane};
     use craft_texture::{Image, Kind};
     use materialcraft_core::{OutputFormat, ValueType};
-    use std::sync::{Arc, atomic::AtomicBool};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
 
-    struct Probe(Option<f32>);
+    struct Probe {
+        value: Option<f32>,
+        reads: AtomicUsize,
+    }
     impl MaterialPlane for Probe {
         fn as_any(&self) -> &dyn std::any::Any {
             self
@@ -4064,7 +4070,8 @@ fn bound_draw_analysis_only_probes_texels_and_keeps_unknown_dependencies() {
         }
         fn read_texels(&self, texels: &[[u32; 2]], pixels: &mut [[f32; 4]], _: Option<&AtomicBool>) -> Option<u64> {
             assert!((1..=4).contains(&texels.len()));
-            pixels.fill([self.0?; 4]);
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            pixels.fill([self.value?; 4]);
             Some(texels.len() as u64 * 4)
         }
         fn bytes(&self) -> u64 {
@@ -4072,26 +4079,41 @@ fn bound_draw_analysis_only_probes_texels_and_keeps_unknown_dependencies() {
         }
     }
 
-    // Both branches affect dependencies, but this one never draws
-    let mut pattern = PatternGraph::with_root(PatternNodeKind::Switch);
-    pattern.nodes[0].children[1] = Some(pattern.add(PatternNodeKind::Quadrant).unwrap());
-    pattern.nodes[0].parameters.insert("switch".into(), Value::Bool(false));
     let mut shape = FunctionGraph::default();
     let uv = shape.add_constant(Value::Float2([0.5; 2]));
     let sample = shape.add("samplelum", &[uv], Some(Value::Int2([0, 1])));
     shape.output = Some(shape.add("toint1", &[sample], None));
-    pattern.nodes[1].parameters.insert("patterntype".into(), Value::Function(Box::new(shape)));
-    pattern.nodes[1].parameters.insert("opacity".into(), Value::Function(Box::new(FunctionGraph::input("amount", ValueType::Float))));
-    let params = resolve_params(find("fx_map").unwrap(), &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern)))]));
     let vars = BTreeMap::from([("amount".into(), Value::Float(1.0))]);
     let format = OutputFormat::F32;
-    let context = CookContext { w: 8, h: 8, seed: 1, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
 
-    for (value, expected) in [(Some(0.0), false), (Some(2.0), true), (None, true)] {
-        let image = MaterialImage::new([8, 8], Kind::Gray, format, Arc::new(Probe(value)), || None);
+    for (leaves, value, expected) in [(1, Some(0.0), false), (1, Some(2.0), true), (1, None, true), (64, Some(0.0), true)] {
+        // The probe considers both switch branches. Only the false chain executes.
+        let mut pattern = PatternGraph::with_root(PatternNodeKind::Switch);
+        let mut index = 0;
+        for remaining in (0..leaves).rev() {
+            pattern.nodes[index].parameters.insert("switch".into(), Value::Bool(false));
+            pattern.nodes[index].children[1] = Some(pattern.add(PatternNodeKind::Quadrant).unwrap());
+            let leaf = pattern.nodes.last_mut().unwrap();
+            leaf.parameters.insert("patterntype".into(), Value::Function(Box::new(shape.clone())));
+            leaf.parameters.insert("opacity".into(), Value::Function(Box::new(FunctionGraph::input("amount", ValueType::Float))));
+            if remaining > 0 {
+                pattern.nodes[index].children[0] = Some(pattern.add(PatternNodeKind::Switch).unwrap());
+                index = pattern.nodes.len() - 1;
+            }
+        }
+        let params = resolve_params(find("fx_map").unwrap(), &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern)))]));
+        let context =
+            CookContext { w: 8, h: 8, seed: 1, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
+        let probe = Arc::new(Probe { value, reads: AtomicUsize::new(0) });
+        let image = MaterialImage::new([8, 8], Kind::Gray, format, probe.clone(), || None);
         let (_, bound, _) = super::cook_with_material_inputs(&context, &[], false, format, &[None, Some(&image)], None, None).unwrap();
 
-        assert_eq!(bound, expected, "{value:?}");
+        assert_eq!(bound, expected, "{leaves} leaves, {value:?}");
+        let reads = probe.reads.load(Ordering::Relaxed);
+        assert!(reads > 0);
+        if leaves > 1 {
+            assert!(reads < leaves, "the dependency probe waited for all {reads} leaves");
+        }
         assert!(image.host_pending());
     }
 }

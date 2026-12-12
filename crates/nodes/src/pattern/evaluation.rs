@@ -562,6 +562,10 @@ fn evaluate(
     let mut variables = PatternVariables::new(context.vars.graph_values());
     // A connected image can select a slot without ever being sampled
     let probe_bytes = std::cell::Cell::new(0_u64);
+    // Dependency analysis also visits branches the cook may skip. Limit serial
+    // device waits, then keep the dependency conservatively when the shape is unknown.
+    const MAX_DEPENDENCY_DEVICE_READS: usize = 16;
+    let remaining_probe_reads = std::cell::Cell::new(MAX_DEPENDENCY_DEVICE_READS);
     let sample_input = |slot: usize, uv, bilinear, repeat, probe: bool| {
         let Some(index) = slot.checked_add(1) else { return Ok(None) };
         let format = context.input_formats.get(index).copied().unwrap_or(OutputFormat::F32);
@@ -569,6 +573,10 @@ fn evaluate(
             image
         } else if let Some(Some(image)) = device_inputs.get(index) {
             if probe {
+                if image.ready_host().is_none() {
+                    let remaining = remaining_probe_reads.get().checked_sub(1).ok_or("pattern dependency probe exhausted device read allowance")?;
+                    remaining_probe_reads.set(remaining);
+                }
                 let (pixel, bytes) = image.sample_uniform(uv, format, bilinear, repeat, cancel).ok_or("pattern input could not be sampled")?;
                 probe_bytes.set(probe_bytes.get().saturating_add(bytes));
                 return Ok(Some((pixel, image.kind)));
