@@ -110,10 +110,39 @@ fn initial_session(args: &Args) -> Session {
 }
 
 fn icon() -> Option<egui::IconData> {
-    let bytes = if launch_profile::current().is_nightly() { ICON_NIGHTLY_PNG } else { ICON_PNG };
-    let img = image::load_from_memory(bytes).ok()?.into_rgba8();
-    let (w, h) = img.dimensions();
-    Some(egui::IconData { rgba: img.into_raw(), width: w, height: h })
+    let macos = cfg!(target_os = "macos");
+    let executable = if macos { std::env::current_exe().ok() } else { None };
+    window_icon(macos, executable.as_deref(), launch_profile::current().is_nightly())
+}
+
+fn window_icon(macos: bool, executable: Option<&std::path::Path>, nightly: bool) -> Option<egui::IconData> {
+    // An explicit empty icon tells eframe to keep the bundle's ICNS instead of installing its fallback
+    if macos && executable.is_some_and(in_app_bundle) {
+        return Some(egui::IconData::default());
+    }
+
+    let bytes = if nightly { ICON_NIGHTLY_PNG } else { ICON_PNG };
+    let tile = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let image = if macos {
+        // Match the 824/1024 tile in packaging/icons.sh for standalone launches
+        let side = tile.width();
+        let inset = side * 100 / 1024;
+        let inner = side - inset * 2;
+        let scaled = image::imageops::resize(&tile, inner, inner, image::imageops::FilterType::Lanczos3);
+        let mut canvas = image::RgbaImage::new(side, side);
+        image::imageops::replace(&mut canvas, &scaled, inset.into(), inset.into());
+        canvas
+    } else {
+        tile
+    };
+    let (width, height) = image.dimensions();
+    Some(egui::IconData { rgba: image.into_raw(), width, height })
+}
+
+fn in_app_bundle(executable: &std::path::Path) -> bool {
+    let Some(directory) = executable.parent() else { return false };
+    directory.ends_with("Contents/MacOS")
+        && directory.ancestors().nth(2).and_then(std::path::Path::extension).is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
 }
 
 /// A scripted run (`--control` or `MATERIALCRAFT_NO_PREFS`) gets no update prompt over the window it drives
@@ -376,6 +405,31 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_bundles_keep_their_own_icon_and_standalone_runs_leave_a_margin() {
+        use std::path::Path;
+        let bundled = Path::new("/Applications/MaterialCraft Nightly.app/Contents/MacOS/materialcraft");
+        let standalone = Path::new("target/release/materialcraft");
+
+        for nightly in [false, true] {
+            let bundle = window_icon(true, Some(bundled), nightly).unwrap();
+            let dock = window_icon(true, Some(standalone), nightly).unwrap();
+            let desktop = window_icon(false, Some(bundled), nightly).unwrap();
+
+            assert!(bundle.is_empty(), "eframe must leave the bundle icon in place");
+            let opaque_span = |icon: &egui::IconData| {
+                let middle = icon.rgba.chunks_exact(icon.width as usize * 4).nth(icon.height as usize / 2).unwrap();
+                let mut pixels = middle.as_chunks::<4>().0.iter();
+                let left = pixels.position(|pixel| pixel[3] > 0).unwrap();
+                let right = pixels.rev().position(|pixel| pixel[3] > 0).unwrap();
+                assert_eq!(left, right, "the icon stays centred");
+                icon.width as usize - left - right
+            };
+            assert!(opaque_span(&dock) < dock.width as usize);
+            assert_eq!(opaque_span(&desktop), desktop.width as usize);
+        }
+    }
 
     /// `materialcraft-cli mcp` finds the window's connection file in the folder the app keeps its
     /// settings in; it looks it up without eframe, so the two must name the same folder.
