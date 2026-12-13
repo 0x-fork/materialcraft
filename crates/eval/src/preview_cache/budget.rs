@@ -17,7 +17,7 @@ pub(super) fn allowance(total: u64, free: u64, size: [u32; 2]) -> u64 {
     (total.saturating_sub(BASE_RESERVE) / TOTAL_DIVISOR).min(headroom / FREE_DIVISOR)
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Budget {
     pub(super) initial: Option<u64>,
     pub(super) had_measurement: bool,

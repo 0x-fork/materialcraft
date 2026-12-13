@@ -18,6 +18,35 @@ mod cook_tests {
         panic!("background cook never finished");
     }
 
+    #[test]
+    fn cpu_preview_releases_intermediates_and_recovers_selected_pixels_without_history() {
+        let mut session = materialcraft_engine::new_session();
+        let graph = session.graph_mut().unwrap();
+        graph.size = [8, 7];
+        let source = graph.add_node("uniform", [0.0; 2]);
+        let output = graph.add_node("output", [0.0; 2]);
+        graph.connect(source, "output", output, "input").unwrap();
+        let mut app = MaterialCraftApp::headless(session, UiState::default());
+        let ctx = egui::Context::default();
+        execute(&mut app.session, "session.resources", &json!({"gpuFilters":false, "cacheMib":0})).unwrap();
+
+        start(&mut app, &ctx);
+        wait_and_drive(&mut app, &ctx);
+
+        let cooked = &app.session.cooked;
+        assert!(cooked.nodes[&source].outputs[0].is_thumbnail());
+        assert!(cooked.nodes[&source].outputs[0].ready_image().is_none());
+        let expected = cooked.image(output, 0).unwrap().clone();
+
+        execute(&mut app.session, "graph.select", &json!({"ids":[source.0]})).unwrap();
+        wait_and_drive(&mut app, &ctx);
+
+        let selected = &app.session.cooked.nodes[&source].outputs[0];
+        assert!(!selected.is_thumbnail());
+        assert_eq!(selected.ready_image(), Some(&expected));
+        assert!(app.session.blur_executor.is_none());
+    }
+
     /// A background cook of version A lands after a synchronous cook of version B (as in
     /// `session.inspect`): B's results must survive.
     #[test]

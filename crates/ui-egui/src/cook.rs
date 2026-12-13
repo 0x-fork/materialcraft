@@ -332,7 +332,7 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         visible.insert(*selected);
     }
     let previous_ms = s.cooked.node_times();
-    let selective = keep_device_outputs && blur_executor.is_some();
+    let selective = keep_device_outputs || blur_executor.is_none();
     if selective {
         s.cooked.trim_preview_cache();
     }
@@ -402,8 +402,8 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
                 let _ = screen_pictures.send(picture);
                 wake.request_repaint();
             }
-            if selective && let Some(executor) = &blur_executor {
-                opts.enable_editor_preview(&pkg, gi, dec.clone(), executor.clone(), &cache, previous, pinned.clone());
+            if selective {
+                opts.enable_editor_preview(&pkg, gi, dec.clone(), blur_executor.clone(), &cache, previous, pinned.clone());
             }
             Ok(PreviewCook::with_previous(&pkg, gi, &materials, &opts, &cache, &sampling))
         });

@@ -100,7 +100,7 @@ impl PreviewCache {
     }
 
     fn refresh(&mut self, editor: &EditorPreview) {
-        let executor = editor.source.executor.as_ref();
+        let Some(executor) = editor.source.executor.as_deref() else { return };
         self.had_measurement |= editor.budget.had_measurement;
         let admission = if let Some(measured) = editor.budget.measured(executor) {
             self.had_measurement = true;
@@ -191,7 +191,8 @@ impl Cooked {
         if self.preview_cache.is_empty() {
             return;
         }
-        let Some((total, free)) = source.executor.preview_memory() else { return };
+        let Some(executor) = source.executor.as_deref() else { return };
+        let Some((total, free)) = executor.preview_memory() else { return };
         let Some(size) = self.parent_size else { return };
         self.preview_cache.had_measurement = true;
         let budget = allowance(total, free, size);
@@ -202,7 +203,7 @@ impl Cooked {
             }
             let admission = self.preview_cache.admission().min(budget);
             self.preview_cache.admission = Some(admission);
-            source.executor.set_preview_storage_limit(admission / 8);
+            executor.set_preview_storage_limit(admission / 8);
             self.preview_cache.budget = budget;
             self.preview_cache.trim(&mut self.nodes, source, None);
         }

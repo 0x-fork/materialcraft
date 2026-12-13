@@ -15,7 +15,7 @@ pub struct PreviewSource {
     pub(super) graph: usize,
     pub(super) environment: EvaluationEnvironment,
     pub(super) decoder: Arc<Decoder>,
-    pub(crate) executor: Arc<dyn BlurExecutor>,
+    pub(crate) executor: Option<Arc<dyn BlurExecutor>>,
     pub(super) cache: Weak<Mutex<Cache>>,
     pub(super) generation: u64,
     pub(super) sampling: Option<Arc<PreviewSampling>>,
@@ -28,6 +28,14 @@ impl std::fmt::Debug for PreviewSource {
 }
 
 impl PreviewSource {
+    pub(super) fn same_executor(&self, current: &Option<Arc<dyn BlurExecutor>>) -> bool {
+        match (&self.executor, current) {
+            (None, None) => true,
+            (Some(previous), Some(current)) => Arc::ptr_eq(previous, current),
+            _ => false,
+        }
+    }
+
     pub(crate) fn compact(self: &Arc<Self>, id: NodeId, port: usize, result: &mut NodeResult) -> bool {
         let Some(output @ NodeOutput::Device(image)) = result.outputs.get(port) else { return false };
         if output.is_thumbnail() {
@@ -64,8 +72,8 @@ impl PreviewSource {
     pub(super) fn replay(&self, roots: Vec<NodeId>, observer: Option<&crate::CookObserver<'_>>) -> Cooked {
         let cache = self.cache.upgrade().unwrap_or_else(|| Arc::new(Mutex::new(Cache::new(0))));
         let mut options = Options::new(self.decoder.as_ref());
-        options.blur_executor = Some(self.executor.as_ref());
-        options.keep_device_outputs = true;
+        options.blur_executor = self.executor.as_deref();
+        options.keep_device_outputs = self.executor.is_some();
         options.environment = self.environment;
         options.inputs.clone_from(&self.inputs);
         options.overrides.clone_from(&self.overrides);

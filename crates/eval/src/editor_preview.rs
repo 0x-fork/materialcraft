@@ -57,7 +57,7 @@ impl Options<'_> {
         package: &Package,
         graph: usize,
         decoder: Arc<Decoder>,
-        executor: Arc<dyn BlurExecutor>,
+        executor: Option<Arc<dyn BlurExecutor>>,
         cache: &Arc<Mutex<Cache>>,
         previous: Option<Cooked>,
         mut pinned: BTreeSet<NodeId>,
@@ -69,9 +69,16 @@ impl Options<'_> {
         if !self.snapshot_inputs() {
             return;
         }
-        if !self.keep_device_outputs || self.max_size.is_some() || self.only.is_some() {
+
+        // A CPU-only worker can replay without a presentation device
+        if self.max_size.is_some()
+            || self.only.is_some()
+            || (executor.is_some() && !self.keep_device_outputs)
+            || (executor.is_none() && self.blur_executor.is_some())
+        {
             return;
         }
+
         let (enabled, generation) = {
             let history = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (history.enabled(), history.generation)
@@ -84,7 +91,7 @@ impl Options<'_> {
             && source.graph == graph
             && source.generation == generation
             && source.cache.ptr_eq(&Arc::downgrade(cache))
-            && Arc::ptr_eq(&source.executor, &executor)
+            && source.same_executor(&executor)
             && old.nodes.values().all(|result| result.error.is_none() && !result.outputs.is_empty())
         {
             let mut changed = crate::preview_delta::changed_values(&source.overrides, &self.overrides);
@@ -110,10 +117,13 @@ impl Options<'_> {
         let index = materialcraft_core::GraphIndex::new(document);
         let mut readers = BTreeMap::<NodeId, BTreeSet<NodeId>>::new();
         let measured_before = previous.as_ref().is_some_and(|old| {
-            let same_executor = old.preview_source.as_ref().is_some_and(|source| Arc::ptr_eq(&source.executor, &executor));
+            let same_executor = old.preview_source.as_ref().is_some_and(|source| source.same_executor(&executor));
             !old.cancelled && same_executor && old.preview_cache.had_measurement()
         });
-        let budget = crate::preview_cache::Budget::new(executor.as_ref(), document.parent_size_px(), enabled, measured_before);
+        let budget = executor
+            .as_deref()
+            .map(|device| crate::preview_cache::Budget::new(device, document.parent_size_px(), enabled, measured_before))
+            .unwrap_or_default();
         let mut candidates = BTreeMap::<NodeId, f64>::new();
         for edge in &document.connections {
             readers.entry(edge.from).or_default().insert(edge.to);

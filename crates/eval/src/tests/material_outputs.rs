@@ -48,7 +48,7 @@ fn automatic_preview_releases_shared_inputs_before_image_and_value_recovery() {
     options.observer = Some(&observer);
     options.blur_executor = Some(executor.as_ref());
     options.keep_device_outputs = true;
-    options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, None, [transform, value, pixel].into());
+    options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, None, [transform, value, pixel].into());
 
     let result = cook(&package, 0, &options, &cache);
 
@@ -314,7 +314,7 @@ fn editor_replays_caller_images_and_invalidates_changed_arguments() {
         options.keep_device_outputs = true;
         options.inputs.insert("source".into(), image.clone());
         options.overrides.insert("ink".into(), Value::Float4([level; 4]));
-        options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, [ink].into());
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, previous, [ink].into());
         cook(&package, 0, &options, &cache)
     };
     let a = Image::filled(128, 128, Kind::Color, [0.25; 4]);
@@ -343,7 +343,7 @@ fn small_intermediates_do_not_escape_a_zero_preview_budget() {
     let mut options = Options::new(&|_| None);
     options.blur_executor = Some(executor.as_ref());
     options.keep_device_outputs = true;
-    options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, None, [consumer].into());
+    options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, None, [consumer].into());
 
     let result = cook(&package, 0, &options, &cache);
 
@@ -374,7 +374,7 @@ fn failed_compaction_stays_charged_and_other_images_can_still_retire() {
         let mut options = Options::new(&|_| None);
         options.blur_executor = Some(executor.as_ref());
         options.keep_device_outputs = true;
-        options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, None, Default::default());
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, None, Default::default());
         let mut result = cook(&package, 0, &options, &cache);
         assert_eq!(result.nodes[&other].outputs[0].is_thumbnail(), initially_full);
         executor.pressure.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -409,7 +409,7 @@ fn first_edit_of_a_shared_output_reuses_its_input_until_memory_pressure() {
         let mut options = Options::new(&|_| None);
         options.blur_executor = Some(executor.as_ref());
         options.keep_device_outputs = true;
-        options.enable_editor_preview(package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, Default::default());
+        options.enable_editor_preview(package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, previous, Default::default());
         cook(package, 0, &options, &cache)
     };
 
@@ -463,7 +463,7 @@ fn speculative_inputs_yield_to_shared_and_edited_inputs_under_a_tight_budget() {
         options.blur_executor = Some(executor.as_ref());
         options.keep_device_outputs = true;
         let editing = previous.is_some();
-        options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, previous.take(), Default::default());
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, previous.take(), Default::default());
 
         let result = cook(&package, 0, &options, &cache);
 
@@ -506,7 +506,7 @@ fn missing_memory_samples_preserve_reused_planes_without_funding_replacements() 
         let mut options = Options::new(&|_| None);
         options.blur_executor = Some(executor.as_ref());
         options.keep_device_outputs = true;
-        options.enable_editor_preview(package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, [left, right, other].into());
+        options.enable_editor_preview(package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, previous, [left, right, other].into());
         cook(package, 0, &options, &cache)
     };
 
@@ -552,7 +552,7 @@ fn memory_pressure_evicts_shared_images_and_keeps_the_selected_output() {
     let mut options = Options::new(&|_| None);
     options.blur_executor = Some(executor.as_ref());
     options.keep_device_outputs = true;
-    options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, None, [first].into());
+    options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, None, [first].into());
     let mut result = cook(&package, 0, &options, &cache);
     assert!(result.preview_cache.bytes() > 0);
     assert!(!result.nodes[&source].outputs[0].is_thumbnail());
@@ -585,7 +585,7 @@ fn editor_reuses_compact_intermediates_and_restores_full_pixels_on_selection() {
         let mut options = Options::new(&|_| None);
         options.blur_executor = Some(executor.as_ref());
         options.keep_device_outputs = true;
-        options.enable_editor_preview(package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, pinned);
+        options.enable_editor_preview(package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, previous, pinned);
         cook(package, 0, &options, &cache)
     };
 
@@ -766,7 +766,7 @@ fn compact_instance_replays_with_and_without_editor_sampling() {
 
         // PreviewCook::run sets the effective mode on a clone after editor setup
         options.previous_sampling = None;
-        options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, Default::default());
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, previous, Default::default());
         let mut effective = options.clone();
         effective.previous_sampling = history;
         let cooked = cook(&package, 0, &effective, &cache);
@@ -1056,7 +1056,7 @@ fn automatic_preview_recomputes_signed_zero_divisors_in_pixel_functions() {
         options.blur_executor = Some(executor.as_ref());
         options.keep_device_outputs = true;
         options.overrides.insert("divisor".into(), Value::Float(argument));
-        options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, [pixel].into());
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, previous, [pixel].into());
         let result = cook(&package, 0, &options, &cache);
         let color = result.image(pixel, 0).unwrap().get(0, 0, false);
         (color, result)
@@ -1093,7 +1093,7 @@ fn first_edit_of_a_single_output_reuses_a_multi_pass_input_until_pressure() {
         let mut options = Options::new(&|_| None);
         options.blur_executor = Some(executor.as_ref());
         options.keep_device_outputs = true;
-        options.enable_editor_preview(package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, Default::default());
+        options.enable_editor_preview(package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, previous, Default::default());
         cook(package, 0, &options, &cache)
     };
     let first = preview(&package, None);
@@ -1138,7 +1138,7 @@ fn an_evicted_host_filter_replays_and_recovers_when_selected() {
     let expected = oracle.image(levels, 0).unwrap();
     assert!(oracle.nodes[&levels].outputs[0].ready_image().is_some());
 
-    options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, None, Default::default());
+    options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, None, Default::default());
     let first = cook(&package, 0, &options, &cache);
 
     let card = &first.nodes[&levels].outputs[0];
@@ -1156,7 +1156,7 @@ fn an_evicted_host_filter_replays_and_recovers_when_selected() {
     assert!(card.ready_image().is_none());
     assert_eq!(first.image(levels, 0).unwrap(), expected);
 
-    options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, Some(first), [levels].into());
+    options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, Some(first), [levels].into());
     let selected = cook(&package, 0, &options, &cache);
 
     assert!(!selected.nodes[&levels].outputs[0].is_thumbnail());
