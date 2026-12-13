@@ -247,7 +247,8 @@ fn switch_property_probes_share_instance_digests_with_the_pixel_cook() {
     let options = Options { only: Some(vec![blend]), ..Options::new(&no_res) };
     let calls = crate::graph_calls::GraphCalls::for_graph(&package.graphs[0], &[], Default::default(), Default::default());
     let prepared = crate::prepared_graph::PreparedGraph::new(&package, &package.graphs[0], &options, &Default::default());
-    assert!(pollster::block_on(crate::switch_plan::properties(&package, 0, &prepared, &options, &calls)).is_some());
+    assert!(crate::switch_plan::eligible(&package, &package.graphs[0], &prepared, &options, &calls));
+    assert!(pollster::block_on(crate::switch_plan::properties(&package, 0, None, &options, &calls)).is_some());
     let hashed = calls.digests.lock().unwrap().bodies_hashed;
     assert!(hashed > 0);
     let cache = Mutex::new(Cache::default());
@@ -288,4 +289,63 @@ fn nested_fractional_switches_share_property_frames_with_later_probes() {
     assert_eq!(result.image(root, 0).unwrap(), expected.image(root, 0).unwrap());
     assert!(properties.frames.load(std::sync::atomic::Ordering::Relaxed) <= 3 * LEVELS);
     assert!(history.lock().unwrap().is_empty());
+}
+
+#[test]
+fn nested_switch_reuses_the_pattern_and_skips_unrequested_transformed_levels() {
+    use materialcraft_core::{PatternGraph, PatternNodeKind};
+    let mut graph = Graph::new("Octaves");
+    graph.size = [5; 2];
+    graph.format = OutputFormat::U16;
+    let pattern = graph.add_node("fx_map", [0.0; 2]);
+    let mut drawing = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    drawing.nodes[0].parameters.insert("patterntype".into(), Value::Int(2));
+    graph.node_mut(pattern).unwrap().params.extend([("pattern".into(), Value::PatternGraph(Box::new(drawing))), ("color_mode".into(), Value::Bool(false))]);
+    let transform = graph.add_node("transformation", [0.0; 2]);
+    let gradient = graph.add_node("gradient_map", [0.0; 2]);
+    graph.node_mut(gradient).unwrap().params.insert("color_mode".into(), Value::Bool(false));
+    let extra = graph.add_node("levels", [0.0; 2]);
+    let levels = graph.node_mut(extra).unwrap();
+    levels.base.size_mode = SizeMode::Absolute;
+    levels.base.size = [4, 3];
+    levels.base.format = OutputFormat::U8;
+    levels.params.insert("out_high".into(), Value::Float4([0.25; 4]));
+    let shared = graph.add_node("blur", [0.0; 2]);
+    let switch = graph.add_node("blend", [0.0; 2]);
+    let blend = graph.node_mut(switch).unwrap();
+    blend.params.insert("mode".into(), Value::Enum(7));
+    blend.functions.insert("opacity".into(), FunctionGraph::input("Detail", ValueType::Float));
+    let output = graph.add_node("output", [0.0; 2]);
+    graph.connect(pattern, "output", transform, "input").unwrap();
+    graph.connect(transform, "output", gradient, "input").unwrap();
+    graph.connect(gradient, "output", extra, "input").unwrap();
+    graph.connect(pattern, "output", shared, "input").unwrap();
+    graph.connect(shared, "output", switch, "foreground").unwrap();
+    graph.connect(extra, "output", switch, "background").unwrap();
+    graph.connect(switch, "output", output, "input").unwrap();
+    let mut package = Package::new("Switch");
+    package.graphs.push(graph);
+    let history = Mutex::new(Cache::default());
+    let mut options = Options { depth: 1, ..Options::new(&no_res) };
+    for (detail, preview) in [(1.0, false), (1.0, true), (0.0, false), (0.5, false)] {
+        options.overrides.insert("Detail".into(), Value::Float(detail));
+        options.only = None;
+        let reference = cook(&package, 0, &options, &Mutex::new(Cache::new(0)));
+        options.only = Some(if preview { vec![output, gradient] } else { vec![output] });
+        let result = cook(&package, 0, &options, &history);
+        assert!(result.nodes.values().all(|node| node.error.is_none()));
+        assert_eq!(result.image(output, 0).unwrap(), reference.image(output, 0).unwrap());
+        assert_eq!(result.nodes[&switch].base.format, reference.nodes[&switch].base.format);
+        assert_eq!(result.nodes[&switch].base.size, reference.nodes[&switch].base.size);
+        assert_eq!(result.nodes.contains_key(&extra), detail < 1.0);
+        assert_eq!(result.nodes.contains_key(&transform), detail < 1.0 || preview);
+        if preview {
+            assert_eq!(result.image(gradient, 0).unwrap(), reference.image(gradient, 0).unwrap());
+        }
+    }
+
+    options.overrides.insert("Detail".into(), Value::Float(1.0));
+    package.graphs[0].node_mut(transform).unwrap().params.insert("matrix".into(), Value::Float4([0.0; 4]));
+    let invalid = cook(&package, 0, &options, &history);
+    assert!(invalid.nodes[&transform].error.is_some());
 }

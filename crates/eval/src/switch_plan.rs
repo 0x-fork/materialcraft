@@ -4,7 +4,7 @@ use materialcraft_core::{Connection, Graph, Node, OutputFormat, Package, Value};
 use materialcraft_nodes::ops::SWITCH_BLEND_MODE;
 use std::{collections::HashSet, sync::Mutex};
 
-fn switch(node: &Node) -> bool {
+pub(crate) fn switch(node: &Node) -> bool {
     node.def == "blend"
         && (node.params.get("mode").and_then(Value::as_i32) == Some(SWITCH_BLEND_MODE)
             || node.bindings.contains_key("mode")
@@ -62,7 +62,10 @@ fn image_only(registry: &Package, package: &Package, root: &Graph, prepared: &Pr
                 return false;
             }
             match node.def.as_str() {
-                "input_grayscale" | "input_color" | "output" => true,
+                "input_grayscale" | "input_color" | "output" | "transformation" | "gradient_map" => true,
+                // Only this frame can supply the evaluated generator. A caller probing through an
+                // instance must never traverse an FX program at scratch resolution.
+                "fx_map" => std::ptr::eq(graph, root) && prepared.index.incoming(node.id).is_empty(),
                 "graph_instance" => {
                     let Some((child, _, graph)) = crate::graph_instance::resolve(registry, source, node) else { return false };
                     pending.push((child, graph));
@@ -80,31 +83,47 @@ fn image_only(registry: &Package, package: &Package, root: &Graph, prepared: &Pr
             return false;
         }
     }
-    if partial {
+    if partial || root.nodes.iter().any(|node| node.def == "fx_map") {
         seen.remove(&(std::ptr::from_ref(root) as usize));
     }
     known.extend(seen);
     true
 }
 
-pub(crate) async fn properties(
+pub(crate) fn eligible(
     package: &Package,
-    graph_index: usize,
+    graph: &Graph,
     prepared: &PreparedGraph<'_>,
     options: &Options<'_>,
     calls: &crate::graph_calls::GraphCalls<'_>,
-) -> Option<Cooked> {
-    let graph = package.graphs.get(graph_index)?;
+) -> bool {
     // Editor thumbnails verify the original full-graph key, including both Switch inputs
-    if options.replay
-        || options.only.is_none()
-        || options.max_size == Some(1)
-        || !prepared.order.iter().filter_map(|&id| prepared.index.node(id)).any(switch)
-        || !image_only(options.registry.unwrap_or(package), package, graph, prepared, &calls.properties.image_only)
-    {
-        return None;
-    }
+    !options.replay
+        && options.only.is_some()
+        && options.max_size != Some(1)
+        && prepared.order.iter().filter_map(|&id| prepared.index.node(id)).any(switch)
+        && image_only(options.registry.unwrap_or(package), package, graph, prepared, &calls.properties.image_only)
+}
 
+pub(crate) async fn properties(
+    package: &Package,
+    graph_index: usize,
+    source: Option<(materialcraft_core::NodeId, &crate::NodeResult)>,
+    options: &Options<'_>,
+    calls: &crate::graph_calls::GraphCalls<'_>,
+) -> Option<Cooked> {
+    let probe_source = if let Some((id, result)) = source {
+        if result.error.is_some() {
+            return None;
+        }
+        let (_, kind) = result.outputs.first()?.image_info()?;
+        let image = Image::filled(1, 1, kind, [0.0; 4]).with_integer_sampling(normalized(result.base.format));
+        let mut sample = result.clone();
+        sample.outputs = std::sync::Arc::new(vec![crate::NodeOutput::Image(image)]);
+        Some((id, std::sync::Arc::new(sample)))
+    } else {
+        None
+    };
     // Parameter functions see the authored size, seed and bindings. Only the scratch raster is one texel
     let inputs = options
         .inputs
@@ -117,6 +136,7 @@ pub(crate) async fn properties(
         .collect();
     let probe = Options {
         max_size: Some(1),
+        probe_source,
         inputs,
         device_inputs: Default::default(),
         observer: None,

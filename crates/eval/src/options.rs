@@ -15,6 +15,8 @@ pub struct Options<'a> {
     pub keep_device_outputs: bool,
     pub(crate) editor: Option<std::sync::Arc<crate::editor_preview::EditorPreview>>,
     pub(crate) replay: bool,
+    /// One-texel stand-in for a generator already evaluated by the enclosing instance.
+    pub(crate) probe_source: Option<(NodeId, std::sync::Arc<crate::NodeResult>)>,
     pub(crate) device_work: Option<&'a std::sync::Mutex<crate::GpuWork>>,
     pub environment: materialcraft_core::EvaluationEnvironment,
     pub parent_tiling: Option<[bool; 2]>,
@@ -74,6 +76,7 @@ impl<'a> Options<'a> {
             keep_device_outputs: false,
             editor: None,
             replay: false,
+            probe_source: None,
             device_work: None,
             environment: Default::default(),
             parent_tiling: None,

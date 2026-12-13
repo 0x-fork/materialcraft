@@ -45,21 +45,42 @@ pub(crate) async fn cook_graph<'a>(
     let variables = graph_variables(graph, options);
 
     let mut prepared = PreparedGraph::new(package, graph, options, &variables);
-    let mut device_graph = None;
-    if let Some(roots) = &options.only
-        && let Some(properties) = crate::switch_plan::properties(package, graph_index, &prepared, options, calls).await
-    {
-        crate::switch_plan::apply(&mut prepared, &properties);
-        if !prepared.inactive.is_empty() {
-            let needed = prepared.required_nodes(roots);
-            prepared.order.retain(|id| needed.contains(id));
-        }
-        device_graph = crate::gray_filter_graph::GrayFilterGraph::new(&prepared, &properties, options);
-    }
     let mut sampling = crate::PreviewSampling::default();
     sampling.context = (prepared.parent_base.size, prepared.parent_base.seed, options.max_size);
     sampling.caller_format = options.parent_base.map(|base| base.format);
     let previous = options.previous_sampling.filter(|p| p.context == sampling.context);
+    let mut device_graph = None;
+    let mut source = options.probe_source.as_ref().map(|(id, result)| (*id, (**result).clone()));
+    if let Some(roots) = &options.only
+        && crate::switch_plan::eligible(package, graph, &prepared, options, calls)
+    {
+        let mut patterns = prepared.order.iter().filter_map(|&id| prepared.index.node(id)).filter(|node| node.def == "fx_map");
+        let pattern = patterns.next();
+        // Evaluate the source once with the real device and seed so errors and bound drawing
+        // properties survive. Leave focus ordering and incremental editor previews untouched.
+        if let Some(node) = pattern
+            && options.observer.is_none()
+            && options.editor.is_none()
+            && patterns.next().is_none()
+            && !options.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            let reuse = crate::cook_reuse::CookReuse::new(cache_enabled, false, generation);
+            let result =
+                cook_node(package, graph_index, calls, &prepared, node, &cooked, &reuse, &variables, options, None, cache, previous, &mut sampling).await;
+            source = Some((node.id, result));
+        }
+        if (pattern.is_none() || source.is_some())
+            && let Some(properties) =
+                crate::switch_plan::properties(package, graph_index, source.as_ref().map(|(id, result)| (*id, result)), options, calls).await
+        {
+            crate::switch_plan::apply(&mut prepared, &properties);
+            if !prepared.inactive.is_empty() {
+                let needed = prepared.required_nodes(roots);
+                prepared.order.retain(|id| needed.contains(id));
+            }
+            device_graph = crate::gray_filter_graph::GrayFilterGraph::new(&prepared, &properties, options);
+        }
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let workers = if calls.sliced() { 1 } else { crate::branch_schedule::workers(&prepared, options) };
     #[cfg(target_arch = "wasm32")]
@@ -73,6 +94,9 @@ pub(crate) async fn cook_graph<'a>(
             let properties = &calls.properties;
             let execute = |id, parents: &Cooked| {
                 let mut partial_sampling = crate::PreviewSampling::default();
+                if let Some((_, result)) = source.as_ref().filter(|(source_id, _)| *source_id == id) {
+                    return Some((result.clone(), partial_sampling));
+                }
                 if let Some(result) = options.editor.as_ref().and_then(|e| e.reused(id, &mut partial_sampling)) {
                     return Some((result, partial_sampling));
                 }
@@ -129,7 +153,9 @@ pub(crate) async fn cook_graph<'a>(
                 }
                 break;
             }
-            let result = if let Some(hit) = options.editor.as_ref().and_then(|e| e.reused(id, &mut sampling)) {
+            let result = if let Some((_, result)) = source.take_if(|(source_id, _)| *source_id == id) {
+                result
+            } else if let Some(hit) = options.editor.as_ref().and_then(|e| e.reused(id, &mut sampling)) {
                 hit
             } else {
                 let input = input_image(graph, node, options, &mut previews);

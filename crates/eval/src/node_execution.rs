@@ -220,7 +220,7 @@ pub(crate) async fn cook_node<'a>(
         && !node.functions.is_empty()
         && options.blur_executor.is_some()
         && matches!(base.format, OutputFormat::Inherit | OutputFormat::U8 | OutputFormat::U16)
-        && !(prepared.probed_switches && node.def == "blend")
+        && !(prepared.probed_switches && crate::switch_plan::switch(node))
         && !image_outputs.iter().any(|output| matches!(output, Some(NodeOutput::BaseLevel(_))))
     {
         let same_size = sources.iter().flatten().all(|source| source.size() == [w, h]);
