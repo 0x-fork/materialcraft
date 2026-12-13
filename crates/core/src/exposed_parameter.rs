@@ -30,6 +30,9 @@ pub struct ExposedParameter {
     /// Labels when the value is an enum
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// When the input is shown, as a condition over the graph's inputs (see [`crate::visibility`])
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub visible_if: String,
 }
 
 fn one() -> f32 {

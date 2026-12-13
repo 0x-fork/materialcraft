@@ -357,6 +357,7 @@ impl<'text> SbsReader<'text, '_> {
 
             let group = child_value(input, "group").unwrap_or("").to_string();
             let mut exposed = ExposedParameter {
+                visible_if: String::new(),
                 id,
                 label,
                 group,
@@ -371,6 +372,7 @@ impl<'text> SbsReader<'text, '_> {
                 step: None,
             };
             super::parameter_widget::read(input, &mut exposed);
+            exposed.visible_if = child_value(input, "visibleIf").unwrap_or_default().to_string();
             if let Some(current) =
                 child_element(input, "materialcraftValue").and_then(sbs_constant).and_then(|raw| to_param_value(&exposed.default, &raw, exposed.options.len()))
             {
