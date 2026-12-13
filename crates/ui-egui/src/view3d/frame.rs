@@ -476,11 +476,25 @@ fn inputs(app: &mut MaterialCraftApp, ctx: &egui::Context, supersample: u32, res
     let channels = frame_maps(&settings, &outputs);
     let relief = materialcraft_render::relief_of(&scene.view).is_some_and(|value| value.depth > 0.0);
     outputs.retain(|(usage, _)| (*usage == "height" && relief) || channels.contains(&(*usage, true)));
-    let mut ready = true;
+
+    // Limit simultaneous readbacks to one 4K color plane, or a single larger channel
+    const READBACK_BYTES: u64 = 4096 * 4096 * size_of::<[u16; 4]>() as u64;
+    let mut pending = 0_u64;
     for (_, output) in &outputs {
-        ready &= request_host(output, ctx);
+        if let NodeOutput::Device(image) = output
+            && image.host_pending()
+        {
+            let bytes = image.plane.bytes().max(1);
+            if pending > 0 && pending.saturating_add(bytes) > READBACK_BYTES {
+                return None;
+            }
+
+            if !request_host(output, ctx) {
+                pending = pending.saturating_add(bytes);
+            }
+        }
     }
-    if !ready {
+    if pending > 0 {
         return None;
     }
 
@@ -521,7 +535,8 @@ fn start_gpu(
 
         outputs.iter().find(|(usage, _)| *usage == channel).map(|(_, output)| (*output).clone())
     });
-    let job = super::viewport_job::ViewportJob { key, content, full, area, pixels: [pixels.0, pixels.1], scene, light, settings, maps };
+    let executor = app.session.blur_executor.clone();
+    let job = super::viewport_job::ViewportJob { key, content, full, area, pixels: [pixels.0, pixels.1], scene, light, settings, maps, executor };
     let started = app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.start(ctx, job));
     if started {
         app.view3d.map_error = false;

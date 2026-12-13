@@ -9,6 +9,27 @@ use crate::compute::material_device::resident_plane;
 
 pub(super) const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+// Every channel becomes RGBA16Float, including scalar inputs
+// Queue writes keep their staging data until the frame is submitted
+pub(super) fn fits(missing: impl Iterator<Item = ([u32; 2], bool)>, available: impl FnOnce() -> u64) -> bool {
+    const TEXEL_BYTES: u64 = size_of::<[u16; 4]>() as u64;
+    const STANDARD_MAP_BYTES: u64 = 4096 * 4096 * TEXEL_BYTES;
+    let mut largest = 0;
+    let mut working = 0_u64;
+    for ([width, height], upload) in missing {
+        let row = u64::from(width) * TEXEL_BYTES;
+        let bytes = row.saturating_mul(u64::from(height));
+        largest = largest.max(bytes);
+        working = working.saturating_add(bytes);
+        if upload {
+            let staging = row.next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)).saturating_mul(u64::from(height));
+            working = working.saturating_add(staging);
+        }
+    }
+
+    largest <= STANDARD_MAP_BYTES || working <= available()
+}
+
 pub(super) struct MapTexture {
     source: Source,
     size: [u32; 2],
@@ -132,4 +153,18 @@ pub(super) fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, mip_level: u3
         wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size[0] * size_of::<[u16; 4]>() as u32), rows_per_image: None },
         extent(size),
     );
+}
+
+#[test]
+fn large_maps_charge_every_new_texture_and_the_host_uploads_together() {
+    let device = ([8192; 2], false);
+    let host = ([8192; 2], true);
+    let room_for_two = || 1 << 30;
+
+    assert!(fits([device, device].into_iter(), room_for_two));
+    assert!(fits([host].into_iter(), room_for_two));
+    assert!(!fits([device, host].into_iter(), room_for_two));
+    assert!(!fits([device].into_iter(), || 0));
+    assert!(fits([([2048; 2], true)].into_iter(), || 0));
+    assert!(fits(std::iter::empty(), || 0));
 }

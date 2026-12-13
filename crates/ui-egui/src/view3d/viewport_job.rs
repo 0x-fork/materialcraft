@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use materialcraft_engine::eval::NodeOutput;
+use materialcraft_engine::{eval::NodeOutput, nodes::atomic::BlurExecutor};
 use materialcraft_render::{Lighting, Settings};
 
 use super::frame_scene::FrameScene;
@@ -15,4 +15,5 @@ pub(super) struct ViewportJob {
     pub light: Arc<Lighting>,
     pub settings: Settings,
     pub maps: [Option<NodeOutput>; 8],
+    pub executor: Option<Arc<dyn BlurExecutor>>,
 }

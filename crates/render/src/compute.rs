@@ -30,8 +30,8 @@ use blur_device::BlurDevice;
 use craft_texture::Image;
 use filter_device_state::FilterDeviceState;
 use filter_gpu::FilterGpu;
-pub(crate) use large_plane::ordinary_limit;
 pub use large_plane::request_material_limits;
+pub(crate) use large_plane::{headroom, ordinary_limit};
 use materialcraft_core::OutputFormat;
 use materialcraft_nodes::{
     atomic::{BlurAxis, BlurExecution, BlurExecutor, GrayFilter, MaterialInput, MaterialPass, MaterialPlane, WarpSampling},

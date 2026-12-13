@@ -20,7 +20,7 @@ pub(crate) fn ordinary_limit(limits: &wgpu::Limits) -> u64 {
     limits.max_buffer_size.min(limits.max_storage_buffer_binding_size).min(wgpu::Limits::default().max_storage_buffer_binding_size)
 }
 
-fn headroom(memory: Option<(u64, u64)>, reserved: Option<u64>) -> u64 {
+pub(crate) fn headroom(memory: Option<(u64, u64)>, reserved: Option<u64>) -> u64 {
     let (Some((total, free)), Some(reserved)) = (memory, reserved) else { return 0 };
 
     // Leave half the card for other work and at least two packed color planes for display and readback

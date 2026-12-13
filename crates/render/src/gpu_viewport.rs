@@ -112,6 +112,19 @@ impl GpuViewport {
         settings: &Settings,
         size: [u32; 2],
     ) -> Result<ViewportFrame, RenderError> {
+        self.render_with_memory(scene, maps, light, settings, size, || None)
+    }
+
+    /// Include the presentation adapter's latest (total, free) byte counts for large map sets.
+    pub fn render_with_memory(
+        &mut self,
+        scene: &Arc<Scene>,
+        maps: [Option<MaterialInput<'_>>; CHANNELS],
+        light: &Arc<Lighting>,
+        settings: &Settings,
+        size: [u32; 2],
+        memory: impl FnOnce() -> Option<(u64, u64)>,
+    ) -> Result<ViewportFrame, RenderError> {
         let limit = self.device.limits().max_texture_dimension_2d;
         if !self.health.is_ok() || !Self::supports(settings) || size.into_iter().any(|side| side == 0 || side > limit) {
             return Err(RenderError::Unsupported);
@@ -130,6 +143,20 @@ impl GpuViewport {
                 *old = None;
             }
         }
+
+        // Account for every missing channel before queuing the first texture write
+        let missing = self.maps.iter().zip(maps).filter_map(|(old, input)| {
+            let input = input?;
+            old.is_none().then(|| (input.size(), matches!(input, MaterialInput::Host(_))))
+        });
+        if !map_texture::fits(missing, || {
+            let reserved = self.device.generate_allocator_report().map(|report| report.total_reserved_bytes);
+            crate::compute::headroom(memory(), reserved)
+        }) {
+            self.maps.fill_with(|| None);
+            return Err(RenderError::Unsupported);
+        }
+
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if self.geometry.as_ref().is_none_or(|geometry| !geometry.matches(scene)) {
             self.geometry = Geometry::new(&self.device, scene);

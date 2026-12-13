@@ -176,7 +176,8 @@ impl GpuView {
                 Some(output) => output.ready_image().map(MaterialInput::Host),
                 None => None,
             });
-            let frame = viewport.render(&job.scene.scene, maps, &job.light, &job.settings, job.pixels);
+            let memory = || job.executor.as_ref().and_then(|executor| executor.preview_memory());
+            let frame = viewport.render_with_memory(&job.scene.scene, maps, &job.light, &job.settings, job.pixels, memory);
             let milliseconds = start.elapsed().as_secs_f32() * 1_000.0;
             let _ = sender.send(Finished { viewport, frame, scene: job.scene, milliseconds });
             repaint.request_repaint_of(viewport_id);
