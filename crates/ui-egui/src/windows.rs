@@ -186,6 +186,17 @@ pub fn import_resource(app: &mut MaterialCraftApp, vector: bool) {
     import_resource_into(app, vector, "Resources");
 }
 
+/// The Bitmap or SVG quick button's From file...: pick an image, then add it as a resource with its node in the open
+/// graph.
+pub(crate) fn import_node(app: &mut MaterialCraftApp, vector: bool) {
+    if !app.session.has_package() {
+        return;
+    }
+    let target = crate::native_dialogs::GraphRef::active(app);
+    let then = if vector { crate::native_dialogs::Then::ImportVector(target) } else { crate::native_dialogs::Then::ImportBitmap(target) };
+    crate::native_dialogs::ask(app, resource_dialog(vector), then);
+}
+
 /// Import an asset into `folder` of the active package, which the pick keeps as its target
 pub(crate) fn import_resource_into(app: &mut MaterialCraftApp, vector: bool, folder: &str) {
     if !app.session.has_package() {

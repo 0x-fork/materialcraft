@@ -6,7 +6,7 @@ use craft_ui::{
     buttons::{IconButton, ToggleButton},
     canvas::{ViewCommands, ViewRequest},
     choice::Checkbox,
-    contract::{Bind, Entry, PopupKind, Props as _, Show as _, ShowContainer as _, TooltipSpec, Trigger},
+    contract::{Bind, Entry, PopupKind, Props as _, Show as _, ShowContainer as _, TooltipSpec, Trigger, overlay::Anchor},
     display::{Divider, Shade, Text},
     layout_components::Row,
     menu::{Menu, MenuItem},
@@ -55,13 +55,19 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     } else {
         atomic_items()
     };
-    let annotations = [
-        ("graph.pin.add", json!({"at": [center.x as f32, center.y as f32]}), "Pin"),
-        ("graph.comment.add", json!({}), "Comment"),
-        ("graph.frame.add", annotation_frame(app, &selection), "Frame"),
+    let mut annotations = vec![
+        ("map-pin", CommandRef::with_params("graph.pin.add", json!({"at": [center.x as f32, center.y as f32]})), "Pin"),
+        ("note", CommandRef::with_params("graph.comment.add", json!({})), "Comment"),
+        ("rect_dashed", CommandRef::with_params("graph.frame.add", annotation_frame(app, &selection)), "Frame"),
     ];
+    if !function && !pattern {
+        annotations.push((DOT.1, CommandRef::with_params("ui.graph.quickAdd", json!({"def": DOT.0})), "Dot Node"));
+    }
+    let shared = std::cell::RefCell::new(&mut *app);
     let bar = Bar::new(tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Sm);
-    bar.trailing(|ui, _| node_tools(app, ui, function || pattern)).show(ui, |ui, _| {
+    // The annotation buttons lead the bar's end group: they are used most, so they stay on the row while the quick
+    // nodes before them scroll in a narrow panel
+    let _ = bar.trailing(|ui, _| node_tools(&mut shared.borrow_mut(), ui, function || pattern, &annotations)).show(ui, |ui, _| {
         let items = groups.iter().enumerate().flat_map(|(section, group)| {
             group.iter().map(move |(def, text)| {
                 let item = BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16);
@@ -71,14 +77,32 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 }
             })
         });
-        let section = groups.len() as u16;
-        let annotations =
-            annotations.iter().map(|(id, params, label)| BarItem::new(CommandRef::with_params(*id, params.clone())).label(tr(label)).section(section));
-        let dot = (!function && !pattern)
-            .then(|| BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": DOT.0}))).label(tr("Dot Node")).section(section));
         // Tool-sized icons, as large as the Add node menu rows' (review on #347).
-        BarItems::new(items.chain(annotations).chain(dot).collect()).glyphs(craft_ui::style::GlyphRole::Tool).show(ui);
+        let strip = BarItems::new(items.collect()).glyphs(craft_ui::style::GlyphRole::Tool).show(ui);
+        import_menu(&mut shared.borrow_mut(), ui, &strip.response);
     });
+}
+
+/// The Bitmap or SVG quick button's menu, at the pointer that pressed it: the node's image comes from a file, or from a
+/// new resource.
+fn import_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, strip: &egui::Response) {
+    let Some(vector) = app.graph.import_menu else { return };
+    let mut open = true;
+    let mut from_file = false;
+    let shown = Menu::new(tr(if vector { "SVG" } else { "Bitmap" }))
+        .opened_by(strip, Trigger::Manual)
+        .open(Bind::bound(&mut open))
+        .anchor(Anchor::Pointer)
+        .show(ui, |ui, _| {
+            from_file = MenuItem::new(tr("From file...")).show(ui).ran;
+            let _ = MenuItem::new(format!("{} ({})", tr("From new resource..."), tr("Not available yet"))).enabled(false).show(ui);
+        });
+    if from_file || !open || shown.output.closed.is_some() {
+        app.graph.import_menu = None;
+    }
+    if from_file {
+        crate::windows::import_node(app, vector);
+    }
 }
 
 /// A disabled tool: its tooltip names it and says it is not available yet.
@@ -129,9 +153,17 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     });
 }
 
-/// The end of row 2: the parent size of a material graph, then the alignment tools when they are shown.
-fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui, editor: bool) {
+/// The end of row 2: the annotation and Dot Node buttons, the parent size of a material graph, then the alignment
+/// tools when they are shown.
+fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui, editor: bool, annotations: &[(&'static str, CommandRef, &'static str)]) {
     Row::new().show(ui, |ui, _| {
+        for (icon, command, label) in annotations {
+            IconButton::command(craft_ui::primitives::IconSpec::svg(IconId::new(icon)), command.clone())
+                .label(tr(label))
+                .tooltip(tr(label))
+                .glyphs(craft_ui::style::GlyphRole::Tool)
+                .show(ui);
+        }
         if !editor {
             parent_size(app, ui);
         }

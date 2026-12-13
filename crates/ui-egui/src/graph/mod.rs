@@ -97,4 +97,4 @@ pub(crate) fn pointer_over_canvas(app: &crate::MaterialCraftApp, ctx: &egui::Con
 
 pub use navigation::import_bitmap_bytes;
 #[cfg(not(target_arch = "wasm32"))]
-pub use navigation::import_bitmap_file;
+pub use navigation::{import_bitmap_file, import_vector_file};

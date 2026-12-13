@@ -19,6 +19,8 @@ pub(crate) enum Then {
         before_action: bool,
     },
     ImportBitmap(GraphRef),
+    /// The SVG quick button's file: an SVG resource and its node in the graph
+    ImportVector(GraphRef),
     ImportResource {
         document: u64,
         vector: bool,
@@ -269,7 +271,7 @@ fn downloaded(app: &mut MaterialCraftApp, then: Then) {
 fn chosen_bytes(app: &mut MaterialCraftApp, then: Then, name: &str, bytes: Vec<u8>) {
     match then {
         Then::OpenPackage => crate::web_files::load(app, name, bytes, false),
-        Then::ImportBitmap(target) => {
+        Then::ImportBitmap(target) | Then::ImportVector(target) => {
             if GraphRef::active(app) == target {
                 crate::web_files::load(app, name, bytes, true);
             } else {
@@ -305,6 +307,13 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
         Then::ImportBitmap(target) => {
             if GraphRef::active(app) == target {
                 crate::graph::import_bitmap_file(app, &picked);
+            } else {
+                not_applied(app);
+            }
+        }
+        Then::ImportVector(target) => {
+            if GraphRef::active(app) == target {
+                crate::graph::import_vector_file(app, &picked);
             } else {
                 not_applied(app);
             }
