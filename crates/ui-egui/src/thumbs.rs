@@ -22,13 +22,18 @@ pub struct Thumbs {
     last_pending_face: std::cell::Cell<Option<u64>>,
 }
 
+#[path = "node_face.rs"]
+mod node_face;
+pub use node_face::NodeFace;
+
 #[path = "node_thumbnail.rs"]
 mod node_thumbnail;
 pub use node_thumbnail::color_image;
 
 /// The largest texture uploaded for a node card, shared across graph zoom and display scale.
-const NODE_FACE_SIDE: u32 = 96;
+use materialcraft_engine::eval::NODE_FACE_SIDE;
 const NODE_THUMB_STORE: &str = "materialcraft-node-thumbs";
+const TEMPLATE_STORE: &str = "materialcraft-template-thumbs";
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "preview_cache_settings.rs"]
@@ -44,38 +49,6 @@ pub struct NodeThumb {
     pub cook: u64,
     /// The output port.
     pub port: usize,
-}
-
-/// A cooked node output. Large reductions use the thumbnail store’s existing job queue.
-pub struct NodeFace<'a> {
-    /// The cooked output.
-    pub image: &'a Image,
-}
-
-impl NodeFace<'_> {
-    pub(crate) fn state(&self, ctx: &egui::Context, store: &Thumbnails<NodeThumb>, key: &NodeThumb) -> TextureState {
-        store.state(ctx, self, key, &ThumbRequest::for_cell(NODE_FACE_SIDE as f32, 1.0), Priority::VISIBLE)
-    }
-}
-
-impl ThumbSource<NodeThumb> for NodeFace<'_> {
-    // The key is the cook hash of the pixels, so one key never changes picture
-    fn revision(&self, _key: &NodeThumb, _request: &ThumbRequest) -> Revision {
-        Revision::new(0)
-    }
-
-    fn render(&self, _key: &NodeThumb, request: &ThumbRequest) -> ThumbRender {
-        let side = request.side.clamp(1, NODE_FACE_SIDE);
-        if self.image.width().max(self.image.height()) <= side {
-            return ThumbRender::Ready(node_thumbnail::native_size(self.image));
-        }
-
-        let image = self.image.clone();
-        ThumbRender::Later(Box::new(move |cancel| {
-            let picture = node_thumbnail::render(&image, side, &|| cancel.is_cancelled());
-            Ok(picture.map_or(LoadedPicture::Blank, LoadedPicture::Image))
-        }))
-    }
 }
 
 /// The key of a library picture: a node's preview or a library graph's.
@@ -178,6 +151,10 @@ fn library_render(library: &Arc<NodeLibrary>, key: &LibraryThumb, side: u32, can
 #[path = "template_preview.rs"]
 mod template_preview;
 
+#[path = "template_source.rs"]
+mod template_source;
+pub use template_source::TemplateSource;
+
 impl Thumbs {
     /// The store of node output pictures, kept in the context.
     pub fn nodes(&self, ctx: &egui::Context) -> Thumbnails<NodeThumb> {
@@ -187,7 +164,10 @@ impl Thumbs {
         Thumbnails::in_context(ctx, NODE_THUMB_STORE, options)
     }
 
-    pub(crate) fn node_face(&self, ctx: &egui::Context, store: &Thumbnails<NodeThumb>, key: &NodeThumb, image: &Image) -> TextureState {
+    pub(crate) fn node_face<'a, T>(&self, ctx: &egui::Context, store: &Thumbnails<NodeThumb>, key: &NodeThumb, image: &'a T) -> TextureState
+    where
+        NodeFace<'a, T>: ThumbSource<NodeThumb>,
+    {
         let state = NodeFace { image }.state(ctx, store, key);
         if matches!(state, TextureState::Loading { .. }) {
             self.last_pending_face.set(Some(ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT)));
@@ -195,16 +175,14 @@ impl Thumbs {
         state
     }
 
-    /// The loader keeps requests from the preceding frame. Even a hidden graph needs one
-    /// more frame to prune abandoned reductions and release their source images.
+    /// Give a hidden graph one more frame to release abandoned thumbnail requests.
     pub(crate) fn finish_node_frame(&self, ctx: &egui::Context) {
         let Some(last) = self.last_pending_face.get() else { return };
         match ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT).saturating_sub(last) {
             0 => {}
             1 => ctx.request_repaint(),
             _ => {
-                // Asking for an absent key services the pinned loader without submitting a render.
-                // Real ports index an output Vec and can never have this index.
+                // Service the loader using a port index that no output can have
                 let loader = craft_ui::primitives::TextureLoader::in_context(ctx, NODE_THUMB_STORE, Default::default());
                 let _ = loader.ask(ctx, &NodeThumb { cook: 0, port: usize::MAX }, Revision::new(0), Priority::VISIBLE);
                 self.last_pending_face.set(None);
@@ -215,10 +193,13 @@ impl Thumbs {
     /// The store of the library's pictures, kept in the context: one render at a time, so the foreground cook keeps
     /// the other cores.
     pub fn library_thumbs(&self, ctx: &egui::Context) -> Thumbnails<LibraryThumb> {
-        // The browser has no threads; zero lanes runs one job a frame inline
+        const MAX_LIBRARY_SIDE_PX: u32 = 80;
+
+        // Zero lanes runs one job per frame inline in the browser
         let lanes = if cfg!(target_arch = "wasm32") { 0 } else { 1 };
-        let options = ThumbnailOptions::new().max_side(80).lanes(lanes);
-        // A thread even under a headless app's inline host jobs, which would render every visible tile in one frame.
+        let options = ThumbnailOptions::new().max_side(MAX_LIBRARY_SIDE_PX).lanes(lanes);
+
+        // Use native workers even when the headless host runs its jobs inline
         #[cfg(not(target_arch = "wasm32"))]
         let options = options.jobs(craft_host::default_jobs());
         Thumbnails::in_context(ctx, "materialcraft-library-thumbs", options)
@@ -226,16 +207,19 @@ impl Thumbs {
 
     /// The store of template pictures, kept in the context.
     pub fn templates(&self, ctx: &egui::Context) -> Thumbnails<ThumbKey> {
-        let options = ThumbnailOptions::new().max_side(96);
+        const MAX_TEMPLATE_SIDE_PX: u32 = 96;
+        let options = ThumbnailOptions::new().max_side(MAX_TEMPLATE_SIDE_PX);
         #[cfg(not(target_arch = "wasm32"))]
         let options = options.lanes(1).jobs(craft_host::default_jobs());
-        Thumbnails::in_context(ctx, "materialcraft-template-thumbs", options)
+
+        Thumbnails::in_context(ctx, TEMPLATE_STORE, options)
     }
 
-    pub(crate) fn template_source(&self) -> template_preview::TemplateSource {
-        template_preview::TemplateSource {
+    pub(crate) fn template_source(&self) -> template_preview::TemplatePreview {
+        template_preview::TemplatePreview {
             #[cfg(not(target_arch = "wasm32"))]
             persistence: self.persistence.as_ref().map(|persistence| persistence.settings.clone()),
+            ..Default::default()
         }
     }
 
@@ -250,20 +234,21 @@ impl Thumbs {
         }
     }
 
-    /// Once per frame from `step`: library and template pictures hold while `busy` or while a cache clear is pending. Returns a
-    /// cache error to report. Reads no input, so a second pass in the frame sets the same hold.
+    /// Defers new thumbnail requests during foreground cooks and disk cache clears.
+    /// Returns any cache maintenance error.
     pub fn frame(&mut self, ctx: &egui::Context, busy: bool) -> Option<String> {
         #[cfg(not(target_arch = "wasm32"))]
-        let clear_pending = self.persistence.as_ref().is_some_and(|persistence| persistence.settings.get().clear_pending);
+        let (error, clear_pending) = self.persistence.as_mut().map_or((None, false), |persistence| {
+            let error = persistence.tick(ctx);
+            (error, persistence.settings.get().clear_pending)
+        });
         #[cfg(target_arch = "wasm32")]
-        let clear_pending = false;
+        let (error, clear_pending) = (None, false);
+
         self.library_thumbs(ctx).hold(busy || clear_pending);
         self.templates(ctx).hold(busy || clear_pending);
 
-        #[cfg(target_arch = "wasm32")]
-        return None;
-        #[cfg(not(target_arch = "wasm32"))]
-        self.persistence.as_mut().and_then(|persistence| persistence.tick(ctx))
+        error
     }
 
     /// Opt in only for a native app window; offscreen harnesses never use the user's cache.
@@ -282,8 +267,9 @@ impl Thumbs {
         }
 
         if clear {
-            self.library_thumbs(ctx).cache().clear(ctx);
-            self.templates(ctx).cache().clear(ctx);
+            // Retire pending jobs as well as textures so old results cannot republish
+            self.library_thumbs(ctx).retain(ctx, |_| false);
+            self.templates(ctx).retain(ctx, |_| false);
         }
     }
 
@@ -401,7 +387,8 @@ mod tests {
     fn a_graph_that_stops_drawing_releases_queued_planes_without_another_card_request() {
         let ctx = egui::Context::default();
         let thumbs = Thumbs::default();
-        // Leave the reduction queued until a later frame so the test controls the exact teardown.
+
+        // Leave the reduction queued to control when it is abandoned
         let store = Thumbnails::in_context(&ctx, NODE_THUMB_STORE, ThumbnailOptions::new().lanes(0));
         let image = Image::filled(512, 512, Kind::Gray, [0.5; 4]);
         let weak = Arc::downgrade(image.shared_data());

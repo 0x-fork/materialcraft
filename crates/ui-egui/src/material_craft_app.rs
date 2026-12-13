@@ -101,6 +101,9 @@ pub struct MaterialCraftApp {
     pub(crate) hooks: control_hooks::Hooks,
     /// The file picks in flight and what each does.
     pub(crate) picks: std::collections::HashMap<craft_host::PickId, crate::native_dialogs::Then>,
+    /// A snapshot of the displayed GPU frame being copied or saved.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) render_export: Option<view3d::RenderExport>,
     /// The export downloads waiting for the open pick to be answered, each with its bytes.
     pub(crate) downloads: std::collections::VecDeque<(craft_host::PickRequest, Vec<u8>)>,
     /// The unsaved-changes prompt, while it is open.
@@ -216,6 +219,14 @@ impl MaterialCraftApp {
         let (settings, report) = craft_settings::SettingsStore::open_with(craft_settings::OpenOptions::new(options.settings).legacy(legacy));
         log::info!("settings loaded from {:?}", report.source);
         let mut app = MaterialCraftApp::headless(session, settings.get().clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(display) = &cc.wgpu_render_state
+            && let Some(health) = app.view3d.attach_gpu(display)
+        {
+            app.view2d.attach_gpu(display, health.clone());
+            let (device, queue, info) = (display.device.clone(), display.queue.clone(), display.adapter.get_info());
+            app.session.install_blur_factory(move || materialcraft_render::presentation_executor(device.clone(), queue.clone(), info.clone(), health.clone()));
+        }
         app.settings = settings;
         app.frame = options.frame;
         app.ui.windows.home = app.ui.prefs.show_home && app.session.path.is_none();
@@ -254,6 +265,10 @@ impl MaterialCraftApp {
                 menu_or_quit_fallback(craft_menu::mac::install(&cc.egui_ctx, &app.menu), || craft_menu::mac::install_app_menu(&cc.egui_ctx, name));
         }
         app
+    }
+
+    pub(crate) fn viewport_gpu_available(&self) -> bool {
+        self.session.cook_resources.gpu_filters && self.view3d.gpu_available()
     }
 
     /// The Host's services every app shares: the app's identity and icon (the update dialogs show both) and the
@@ -304,6 +319,8 @@ impl MaterialCraftApp {
             fired: Vec::new(),
             hooks: Default::default(),
             picks: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            render_export: None,
             downloads: Default::default(),
             unsaved: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -386,13 +403,10 @@ impl MaterialCraftApp {
         }
 
         // Bound saved camera values before applying them
-        let default_view = self.ui.prefs.default_view3d.clone().map(|view| {
-            let mut view = view.sanitized();
-            view.target = self.session.camera.clamp_target(view.target);
-            view
-        });
-        if self.session.default_view3d != default_view {
-            self.session.default_view3d = default_view;
+        let mut view = self.ui.prefs.initial_view3d().sanitized();
+        view.target = self.session.camera.clamp_target(view.target);
+        if self.session.default_view3d.as_ref() != Some(&view) {
+            self.session.default_view3d = Some(view);
         }
 
         // A new `Arc` rebuilds the runtime's keymap, so only a change replaces it.
@@ -662,6 +676,7 @@ impl MaterialCraftApp {
         if self.host.lang() != lang {
             self.host = Arc::new(self.host.with_lang(lang));
         }
+
         let now = ctx.input(|i| i.time);
         let dt = (now - self.last_time) as f32;
         if dt > 0.0 {
@@ -674,6 +689,7 @@ impl MaterialCraftApp {
         crate::native_dialogs::poll(self);
         #[cfg(not(target_arch = "wasm32"))]
         {
+            view3d::poll_render(self, ctx);
             crate::export::poll(self);
             if self.material_export.waiting() {
                 ctx.request_repaint_after(crate::export::RETRY_AFTER);
@@ -685,6 +701,10 @@ impl MaterialCraftApp {
         }
 
         crate::edit_commit::step_pending_text(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.viewport_gpu_available() {
+            self.view3d.release_gpu();
+        }
         cook::drive(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -695,23 +715,26 @@ impl MaterialCraftApp {
             }
             crate::updates_ui::tick(self, ctx);
         }
+
         self.thumbs.configure_cache(ctx, self.ui.prefs.library_cache, self.session.library_cache_clear_epoch);
-        let busy = self.cooker.busy() || self.session.dirty;
+        let busy = self.cooker.busy() || (self.session.dirty && !self.cooker.suspended);
         if let Some(error) = self.thumbs.frame(ctx, busy) {
             self.toast(error, true);
         }
 
-        // The catalog's generation follows the library's (sh.A13), so a new node list rebuilds the node commands.
+        // Rebuild the command catalog when the installed library changes
         if self.catalog.generation() != self.session.library_generation() {
             self.catalog = commands::catalog(craft_keymap::Platform::current(), &self.session.library_entries(), self.session.library_generation());
         }
+
         let fired = std::mem::take(&mut self.fired);
         commands::run_fired(self, ctx, &fired);
-        // Input an agent queued stays its own until the commands its last step fired have run: they run here, a frame
-        // after the pass that took the step. The window host holds the queued steps, also once the agent link is gone.
+
+        // Keep injected input scoped until its deferred commands have run
         if self.agent_input && craft_ui::runtime::windows::WindowHost::of(ctx).injected_idle() {
             self.agent_input = false;
         }
+
         #[cfg(target_os = "macos")]
         if let Some(mut native) = self.native_menu.take() {
             native.poll(ctx);
@@ -730,7 +753,7 @@ impl MaterialCraftApp {
             self.notices.post(ctx, &craft_ui::notices::PostedNotice::new(toast.text).tone(tone), &[]);
         }
 
-        // The close goes through `embed::logic`, where `unsaved::close_requested` lets it pass once the quit is confirmed.
+        // The close guard in embed::logic allows the confirmed quit
         if self.quit_confirmed && !ctx.input(|input| input.viewport().close_requested()) {
             craft_ui::runtime::windows::WindowHost::of(ctx).act(egui::ViewportId::ROOT, craft_ui::runtime::windows::WindowAction::Close);
         }

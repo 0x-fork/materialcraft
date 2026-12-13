@@ -59,7 +59,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let templates = app.thumbs.templates(ui.ctx());
     let source = app.thumbs.template_source();
     let title = if app.ui.new_graph_kind == GraphKind::Function { tr("New function graph") } else { tr("New graph") };
-    // "All templates" lists every card in one grid with no kind headings; each card's line names its kind
+
+    // Each card names its kind, so the All templates grid needs no headings
     let categories: Vec<PresetCategory<TemplateCard>> = CATEGORIES
         .iter()
         .map(|&(kind, label)| {
@@ -71,7 +72,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut tab = category_id(app.ui.new_graph_category).to_owned();
     let mut open = app.ui.windows.new_graph;
 
-    // The foot's dismiss button reads Cancel, as 0.4.1's did; the framework's dialog names it Close
+    // Keep the existing Cancel label for the framework's Close action
     let cancel = WordRows::new().row(Word::keyed("newDocument.close", "Close"), tr("Cancel"));
     let output = with_env(
         ui,
@@ -92,16 +93,19 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(&(kind, _)) = CATEGORIES.iter().find(|(kind, _)| category_id(*kind) == tab) {
         app.ui.new_graph_category = kind;
     }
+
     graph.store(app);
     if let Some(result) = output.result {
         result.options.store(app);
-        // The framework Create path does not check DocumentSettings::fits; keep a closed package from being used.
+
+        // The framework Create path can submit a package that has since closed
         let created = if result.options.fits() {
             run(app)
         } else {
             app.toast(tr("The package chosen for the graph is no longer open"), true);
             false
         };
+
         if created {
             result.remember(ui.ctx());
         } else {

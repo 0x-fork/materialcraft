@@ -37,6 +37,15 @@ impl Drop for PreviewSampling {
 }
 
 impl PreviewSampling {
+    pub(crate) fn copy_node(&mut self, id: NodeId, old: &Self) {
+        if let Some(stamp) = old.stamps.get(&id) {
+            self.stamps.insert(id, stamp.clone());
+        }
+        if let Some(instance) = old.instances.get(&id) {
+            self.instances.insert(id, instance.clone());
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn append(&mut self, other: &mut Self) {
         self.stamps.append(&mut other.stamps);

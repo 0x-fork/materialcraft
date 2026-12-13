@@ -17,9 +17,12 @@ const MAX_DECODE_BYTES: u64 = 1024 * 1024;
 const FILE_TOUCH_INTERVAL_SECS: u64 = 3600;
 const MAX_SIDE: u32 = 128;
 
+// Bump when cooking or display changes can make cached pixels stale
+const RENDERER_REVISION: u32 = 1;
+
 pub(super) struct PreviewDiskCache {
     root: PathBuf,
-    renderer: u32,
+    renderer_revision: u32,
     settings: PreviewCacheSettings,
     epoch: u64,
 }
@@ -31,20 +34,18 @@ impl PreviewDiskCache {
             Some(path) if path.is_empty() => return None,
             Some(path) => PathBuf::from(path),
             None if cfg!(test) || std::env::var_os("MATERIALCRAFT_NO_PREFS").is_some() => return None,
-            // A Nightly profile owns its previews, never the stable per-user cache.
+            // Nightly previews belong to the active profile
             None if crate::data_root::root().is_some() => crate::data_root::sub("cache")?,
             // The shared resolver honors redirected Windows profiles and absolute XDG paths
             None => craft_update::Paths::per_user("materialcraft").ok()?.cache,
         };
+
         Some(Self::open(root.join("previews"), settings))
     }
 
     pub fn open(root: PathBuf, settings: PreviewCacheSettings) -> Self {
-        // Bump when cooking or display changes invalidate existing pixels across materials.
-        // Ordinary builds share previews. Graph inputs and output dimensions have their own keys.
-        const RENDERER_REVISION: u32 = 1;
         let epoch = settings.get().epoch;
-        Self { root, renderer: RENDERER_REVISION, settings, epoch }
+        Self { root, renderer_revision: RENDERER_REVISION, settings, epoch }
     }
 
     pub fn get_or_render(&self, key: [u8; 32], side: u32, cancel: &Cancel, render: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
@@ -64,7 +65,7 @@ impl PreviewDiskCache {
 
         // Optional storage failure must not hide a rendered tile
         if let Err(error) = self.write(&path, side, &pixels) {
-            log::debug!("Library preview persistence skipped: {error}");
+            log::debug!("Preview persistence skipped: {error}");
         }
 
         Some(pixels)
@@ -73,7 +74,7 @@ impl PreviewDiskCache {
     fn path(&self, key: [u8; 32], side: u32) -> PathBuf {
         let mut hash = Sha256::new();
         hash.update(b"materialcraft-preview-png-v1");
-        hash.update(self.renderer.to_le_bytes());
+        hash.update(self.renderer_revision.to_le_bytes());
         hash.update(key);
         hash.update(side.to_le_bytes());
         self.root.join(format!("{:x}.png", hash.finalize()))
@@ -94,7 +95,8 @@ impl PreviewDiskCache {
         #[cfg(windows)]
         let file = if refresh_age {
             use std::os::windows::fs::OpenOptionsExt;
-            // SetFileTime needs attribute access. Asking for data writes would conflict with other readers.
+
+            // Request SetFileTime access without requesting writes to the PNG
             const GENERIC_READ: u32 = 0x8000_0000;
             const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
             File::options().access_mode(GENERIC_READ | FILE_WRITE_ATTRIBUTES).open(path).or_else(|_| File::open(path))
@@ -252,9 +254,10 @@ fn staging_name(name: &str) -> bool {
     let Some((file, suffix)) = name.strip_prefix('.').and_then(|name| name.strip_suffix(".craft_tmp")).and_then(|name| name.rsplit_once('.')) else {
         return false;
     };
+
     let stem = file.split_once('.').map_or(file, |(stem, _)| stem);
 
-    // craft_atomic stages `{digest}.png` as `.{digest}.png.{pid}-{n}.craft_tmp`.
+    // Account for the PNG extension before the staging file identifier
     let suffix = suffix.strip_prefix("png.").unwrap_or(suffix);
     digest_name(stem) && suffix.split_once('-').is_some_and(|(pid, counter)| pid.parse::<u32>().is_ok_and(|pid| pid > 0) && counter.parse::<u64>().is_ok())
 }
