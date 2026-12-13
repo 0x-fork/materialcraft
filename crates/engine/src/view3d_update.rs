@@ -153,6 +153,8 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
         ("resolution", &mut view.show_resolution),
         ("sceneStats", &mut view.scene_stats),
         ("fps", &mut view.fps),
+        ("renderTime", &mut view.render_time),
+        ("showSamples", &mut view.show_samples),
         ("physicalSize", &mut view.physical_size),
         ("shadows", &mut view.shadows),
         ("displacement", &mut view.displacement),

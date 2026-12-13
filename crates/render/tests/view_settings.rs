@@ -24,9 +24,10 @@ fn brightness(color: [u8; 3]) -> u32 {
     color.iter().map(|&channel| channel as u32).sum()
 }
 
-/// A new view in front of one color, so that every pixel beside the mesh is the same
+/// A new view in front of one color, so that every pixel beside the mesh is the same, with the
+/// faces that point away hidden
 fn plain() -> View3d {
-    View3d { background: Background::Color, ..View3d::default() }
+    View3d { background: Background::Color, backface_culling: true, ..View3d::default() }
 }
 
 /// How many pixels differ from the top-left corner, which always shows the background
@@ -73,7 +74,8 @@ fn the_default_studio_separates_the_two_visible_cube_faces() {
         left.abs_diff(right)
     };
     let studio = View3d::default();
-    let front_lit = View3d { env_rotation: 0.0, ..studio.clone() };
+    // Turned back by the angle that puts the key behind the starting camera
+    let front_lit = View3d { env_rotation: 315.0, ..studio.clone() };
     assert!(faces(&studio) > 2 * faces(&front_lit));
 }
 
@@ -107,11 +109,11 @@ fn the_studio_backdrop_is_gray_and_darkens_toward_the_corners() {
 fn the_environment_background_differs_from_the_uniform_one_and_turns_with_the_environment() {
     let uniform = frame("sphere", &Maps::default(), &plain());
     // Aim toward the studio softbox. Its rotation is visible even after display quantization.
-    let environment = View3d { background: Background::Environment, yaw: -165.0, pitch: -30.0, env_rotation: 0.0, ..plain() };
+    let environment = View3d { background: Background::Environment, yaw: -165.0, pitch: -30.0, env_rotation: 315.0, ..plain() };
     let shown = frame("sphere", &Maps::default(), &environment);
     assert_ne!(pixel(&shown, 0, 0), pixel(&uniform, 0, 0));
 
-    let turned = frame("sphere", &Maps::default(), &View3d { env_rotation: 120.0, ..environment.clone() });
+    let turned = frame("sphere", &Maps::default(), &View3d { env_rotation: 75.0, ..environment.clone() });
     assert_ne!(pixel(&turned, 2, 2), pixel(&shown, 2, 2));
 
     // Without the environment nothing is behind the mesh and nothing lights it

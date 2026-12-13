@@ -116,6 +116,7 @@ const VIEW_KEYS: &[(CommandScope, &str, &str, &str)] = &[
     (VIEW3D_SCOPE, "view3d.resetSelected", "Reset Selected", "Shift+R"),
     (VIEW3D_SCOPE, "view3d.saveRender", "Save Render...", "Alt+S"),
     (VIEW3D_SCOPE, "view3d.copyRender", "Copy Render to Clipboard", "Alt+C"),
+    (VIEW3D_SCOPE, "view3d.tool.select", "Selection tool", "V"),
     (VIEW3D_SCOPE, "view3d.tool.camera", "Camera tool", "C"),
     (VIEW3D_SCOPE, "view3d.tool.light", "Light tool", "L"),
 ];

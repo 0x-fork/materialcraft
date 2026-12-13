@@ -140,6 +140,8 @@ fn rendered_part(view: &View3d) -> View3d {
         show_resolution: fresh.show_resolution,
         scene_stats: fresh.scene_stats,
         fps: fresh.fps,
+        render_time: fresh.render_time,
+        show_samples: fresh.show_samples,
         ..view.clone()
     }
 }

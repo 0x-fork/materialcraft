@@ -27,21 +27,23 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         if button(ui, "tree-view", "Scene browser", browser).1 {
             app.view3d.scene_browser = !browser;
         }
-        tool(app, ui, "mouse_pointer_2", "Select: click the mesh (Shift+click with any tool)", Tool::Select);
-        tool(app, ui, "video-camera", "Camera: drag to orbit, pan and zoom (C)", Tool::Camera);
-        tool(app, ui, "lightbulb", "Light: drag to move the first point light, which switches it on (L)", Tool::Light);
+        tool(app, ui, "mouse_pointer_2", "Selection (V)", Tool::Select);
+        tool(app, ui, "video-camera", "Camera (C)", Tool::Camera);
         Divider::vertical().show(ui);
 
         let view = app.session.view3d.clone();
         let environment_shown = view.background == Background::Environment;
-        if button(ui, "globe-hemisphere-west", "Show the environment behind the mesh", environment_shown).1 {
-            let background = if environment_shown { Background::default() } else { Background::Environment };
+        if button(ui, "globe-hemisphere-west", "Show environment as background", environment_shown).1 {
+            let background = if environment_shown { View3d::default().background } else { Background::Environment };
             app.run("view.3d", json!({"background": background.id()}));
         }
-        if button(ui, "adjustments", "Renderer settings", false).1 {
+        tool(app, ui, "lightbulb", "Light (L)", Tool::Light);
+        if button(ui, "adjustments", "Edit the Renderer properties", false).1 {
             super::inspect(app, Subject::Renderer);
         }
-        setting(app, ui, "sun-horizon", "The point lights cast shadows", "shadows", view.shadows);
+        unavailable(ui, "sphere", "Enable path tracer");
+        setting(app, ui, "sun-horizon", "Enable shadows", "shadows", view.shadows);
+        unavailable(ui, "rows", "Enable ground plane");
         displacement(app, ui, body, &view);
         Divider::vertical().show(ui);
 
@@ -66,6 +68,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 fn button(ui: &mut Ui, icon: &'static str, tooltip: &'static str, on: bool) -> (egui::Response, bool) {
     let output = IconButton::new(IconId::new(icon)).label(tr(tooltip)).tooltip(tr(tooltip)).selected(on).show(ui);
     (output.response, output.clicks > 0)
+}
+
+/// A button for a feature the view does not have yet: shown switched off, with its name and why
+fn unavailable(ui: &mut Ui, icon: &'static str, tooltip: &'static str) {
+    let why = format!("{}: {}", tr(tooltip), tr("Not available yet"));
+    let _ = IconButton::new(IconId::new(icon)).label(tr(tooltip)).tooltip(why).enabled(false).show(ui);
 }
 
 /// A button that makes `tool` the one dragging uses

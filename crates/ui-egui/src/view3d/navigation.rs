@@ -181,6 +181,7 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) -
         "view3d.resetSelected" => reset_selected(app),
         "view3d.saveRender" => super::output::save_render(app, ctx),
         "view3d.copyRender" => super::output::copy_render(app, ctx),
+        "view3d.tool.select" => app.view3d.tool = Tool::Select,
         "view3d.tool.camera" => app.view3d.tool = Tool::Camera,
         "view3d.tool.light" => app.view3d.tool = Tool::Light,
         _ => return false,
