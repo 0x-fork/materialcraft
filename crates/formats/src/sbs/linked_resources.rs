@@ -52,8 +52,17 @@ pub(super) fn read(reader: &mut SbsReader<'_, '_>, content: Node<'_, '_>, pkg: &
     for (file, paths) in needed.into_iter().take(MAX_SOURCE_PACKAGES) {
         let result = (|| -> Result<(), String> {
             let bytes = linked(&file).ok_or("source package is unavailable")?;
-            remaining = remaining.checked_sub(bytes.len()).ok_or("linked resource XML exceeds 64 MiB")?;
-            let package_doc = craft_sbs::PackageDocument::parse_with_limits(&bytes, MAX_SOURCE_BYTES as u64, MAX_XML_NODES).map_err(|err| match err {
+            // Account for the expanded XML even when the dependency is stored as an archive
+            let archive = crate::project::is_archive(&bytes)
+                .then(|| crate::project::unpack_bounded(&bytes, remaining as u64))
+                .transpose()
+                .map_err(|error| error.to_string())?;
+            let xml = match &archive {
+                Some(files) => files.xml().map_err(|error| error.to_string())?,
+                None => &bytes,
+            };
+            remaining = remaining.checked_sub(xml.len()).ok_or("linked resource XML exceeds 64 MiB")?;
+            let package_doc = craft_sbs::PackageDocument::parse_with_limits(xml, MAX_SOURCE_BYTES as u64, MAX_XML_NODES).map_err(|err| match err {
                 craft_sbs::Error::InvalidUtf8(_) => "source package is not UTF-8",
                 craft_sbs::Error::NotPackage => "source is not an SBS package",
                 _ => "source package is not valid XML",
@@ -72,6 +81,13 @@ pub(super) fn read(reader: &mut SbsReader<'_, '_>, content: Node<'_, '_>, pkg: &
 
                 let identifier = child_value(resource, "identifier").unwrap_or("resource");
                 let name = reader.read_resource(resource, identifier, &path, pkg, &|reference| {
+                    if let Some(archive) = &archive
+                        && !reference.starts_with("sbs://")
+                    {
+                        let data = archive.files.get(reference)?;
+                        return (data.len() <= remaining_data).then(|| data.as_slice().to_vec());
+                    }
+
                     linked(&relative_to(&file, reference)).filter(|bytes| bytes.len() <= remaining_data)
                 });
                 if let Some(imported) = pkg.resources.last_mut() {

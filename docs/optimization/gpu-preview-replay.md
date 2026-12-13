@@ -41,9 +41,9 @@ Run one material at a time after the builds finish.
 
 | Bundled file under `assets/sbs/materials/pbr/` | Nodes | Blend ID | Sizes |
 | --- | ---: | ---: | --- |
-| `classic_brown_concrete.sbs` | 41 | 4 | 1024², 2048² |
-| `bricks_001.sbs` | 144 | 126 | 1024², 2048² |
-| `concrete_005.sbs` | 194 | 153 | 1024², 2048² |
+| `classic_brown_concrete.mcraft` | 41 | 4 | 1024², 2048² |
+| `bricks_001.mcraft` | 144 | 126 | 1024², 2048² |
+| `concrete_005.mcraft` | 194 | 153 | 1024², 2048² |
 
 Example payload for `command.run` on Bricks
 
@@ -103,7 +103,7 @@ Its failure can print full image arrays. Keep those out of source control.
 ## Concrete 002 at 2K
 
 Use the same native editor setup as the Bricks seed test. Open
-`assets/sbs/materials/pbr/concrete_002.sbs` after startup, enable displacement
+`assets/sbs/materials/pbr/concrete_002.mcraft` after startup, enable displacement
 and tessellation, use eight Rayon workers and a 2032 MiB host history, and
 switch from 256 to 2048 pixels per side. Set seeds 17, 18 and 19 in order.
 Wait for idle and inspect after each change. Each row gives the three raw

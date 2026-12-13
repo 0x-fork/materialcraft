@@ -59,6 +59,40 @@ pub fn contains_file(path: &std::path::Path) -> bool {
     path.parent().and_then(|parent| parent.canonicalize().ok()).is_some_and(|parent| parent.starts_with(root))
 }
 
+/// Package links always use the SBS spelling, independent of the storage format.
+#[cfg(not(target_arch = "wasm32"))]
+fn package_alias(relative: &str) -> Option<String> {
+    let (stem, extension) = relative.rsplit_once('.')?;
+    if extension.eq_ignore_ascii_case(crate::project::EXT) {
+        Some(format!("sbs://{stem}.sbs"))
+    } else if extension.eq_ignore_ascii_case("sbs") {
+        Some(format!("sbs://{relative}"))
+    } else {
+        None
+    }
+}
+
+/// Resolve storage before checking the canonical target. A broken or escaping archive must
+/// fail the read instead of silently selecting a different package.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn disk_path(root: &std::path::Path, uri: &str) -> Result<std::path::PathBuf, String> {
+    let relative = relative_path(uri)?;
+    let mut file = root.join(relative);
+    if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sbs")) {
+        let archive = file.with_extension(crate::project::EXT);
+        if !matches!(archive.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+            file = archive;
+        }
+    }
+
+    let file = file.canonicalize().map_err(|error| format!("Missing library asset {uri}: {error}"))?;
+    if !file.starts_with(root) {
+        return Err("SBS library symlink escapes its asset directory".into());
+    }
+
+    Ok(file)
+}
+
 /// Return a portable package link for an unchanged bundled file beneath the canonical library root.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn bundled_package_uri(canonical_root: &std::path::Path, path: &std::path::Path) -> Option<String> {
@@ -69,8 +103,11 @@ pub fn bundled_package_uri(canonical_root: &std::path::Path, path: &std::path::P
     }
     let file = path.canonicalize().ok()?;
     let relative = file.strip_prefix(canonical_root).ok()?.to_str()?.replace('\\', "/");
-    let uri = format!("sbs://{relative}");
-    relative_path(&uri).ok()?;
+    let uri = package_alias(&relative)?;
+    if disk_path(canonical_root, &uri).ok()? != file {
+        return None;
+    }
+
     BUNDLED.binary_search(&uri.as_str()).ok()?;
 
     // A locally edited package at a shipped path must keep pointing to those edits.
@@ -104,13 +141,16 @@ pub fn read(uri: &str) -> Result<Vec<u8>, String> {
         let root = root();
         if root.exists() || std::env::var_os("MATERIALCRAFT_SBS_DIR").is_some() {
             let root = root.canonicalize().map_err(|error| error.to_string())?;
-            let file = root.join(relative).canonicalize().map_err(|error| format!("Missing library asset {uri}: {error}"))?;
-            if !file.starts_with(&root) {
-                return Err("SBS library symlink escapes its asset directory".into());
-            }
-
-            return std::fs::read(file).map_err(|error| error.to_string());
+            return std::fs::read(disk_path(&root, uri)?).map_err(|error| error.to_string());
         }
+    }
+
+    read_embedded_alias(relative)
+}
+
+fn read_embedded_alias(relative: &str) -> Result<Vec<u8>, String> {
+    if let Some(stem) = relative.strip_suffix(".sbs") {
+        return read_embedded(&format!("{stem}.mcraft"));
     }
 
     read_embedded(relative)
@@ -182,7 +222,7 @@ const MAX_DEPTH: usize = 6;
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_FILES: usize = 2048;
 
-/// Every SBS package in the library as `sbs://` paths, sorted: the files under the asset folder
+/// Every library package as a stable `sbs://` path, sorted: the files under the asset folder
 /// (resource folders skipped), or the bundled packages when there is no folder
 pub fn files() -> Vec<String> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -192,6 +232,7 @@ pub fn files() -> Vec<String> {
             let mut found = Vec::new();
             scan(&root, "", 0, &mut found);
             found.sort();
+            found.dedup();
             return found;
         }
     }
@@ -211,12 +252,14 @@ fn scan(directory: &std::path::Path, prefix: &str, depth: usize, found: &mut Vec
 
         let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
         let Ok(kind) = entry.file_type() else { continue };
-        let uri = format!("sbs://{prefix}{name}");
 
         // Symlinks are skipped: `read` refuses files that leave the asset folder anyway
         if kind.is_dir() && depth < MAX_DEPTH && !name.ends_with(".resources") && !name.starts_with('.') {
             scan(&entry.path(), &format!("{prefix}{name}/"), depth + 1, found);
-        } else if kind.is_file() && name.to_ascii_lowercase().ends_with(".sbs") && relative_path(&uri).is_ok() {
+        } else if kind.is_file()
+            && let Some(uri) = package_alias(&format!("{prefix}{name}"))
+            && relative_path(&uri).is_ok()
+        {
             found.push(uri);
         }
     }
@@ -257,7 +300,11 @@ mod tests {
         let files = files();
         for uri in BUNDLED {
             assert!(files.iter().any(|file| file == uri), "{uri} in {files:?}");
-            assert!(!read(uri).unwrap().is_empty());
+            let disk = read(uri).unwrap();
+            assert!(!disk.is_empty());
+            let embedded = read_embedded_alias(relative_path(uri).unwrap()).unwrap();
+            assert_eq!(disk, embedded, "{uri}");
+            assert!(crate::project::is_archive(&embedded), "{uri}");
         }
         let mut unique = files.clone();
         unique.dedup();

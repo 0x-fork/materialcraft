@@ -46,12 +46,11 @@ impl crate::Session {
             let aliases: Vec<_> = self
                 .library_sources
                 .iter()
-                .filter_map(|(uri, owned)| {
-                    let relative = library::relative_path(uri).ok()?;
-                    (self.linked_sources.get(uri).is_some_and(|source| Arc::ptr_eq(source, owned))
-                        && root.join(relative).canonicalize().ok()?.as_path() == file)
-                        .then(|| uri.clone())
+                .filter(|(uri, owned)| {
+                    self.linked_sources.get(*uri).is_some_and(|source| Arc::ptr_eq(source, owned))
+                        && library::disk_path(&root, uri).is_ok_and(|path| path == file)
                 })
+                .map(|(uri, _)| uri.clone())
                 .collect();
             if !aliases.is_empty() {
                 let mut registry = Package { dependencies: self.linked_sources.clone(), ..Default::default() };

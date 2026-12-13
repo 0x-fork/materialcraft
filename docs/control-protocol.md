@@ -354,9 +354,12 @@ These fields describe the live view without downloading its pixels.
 
 ## Node library
 
-Every `.sbs` file in the library folder (`assets/sbs`, or `MATERIALCRAFT_SBS_DIR`; installed and
-browser builds embed all library packages and shared resources) loads once per process, and its graphs join every
-session's dependencies. Function graphs are listed under Functions using recognized Tags, then
+The library loads once per process from `assets/sbs`, `MATERIALCRAFT_SBS_DIR` or the embedded
+packages. Every session uses the same library graphs. Keep the `.sbs` extension in `sbs://` links.
+For example, `sbs://clouds_3.sbs` resolves to `assets/sbs/clouds_3.mcraft` first, then to the
+loose SBS file if the archive is absent. Nested links preserve the complete relative path.
+
+Function graphs are listed under Functions using recognized Tags, then
 Category or package-path fallbacks (`Functions/colorValues` → Color, `Functions/easings` → Easings).
 Other graphs use the category in their attributes. A package whose graphs group nodes in titled frames lays the library
 out instead: a frame titled `Top - Sub` (or `Top`) is a Library category, and every node inside it

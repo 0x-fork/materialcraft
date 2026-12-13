@@ -189,15 +189,15 @@ mod gpu_pixel_processor {
     use materialcraft_engine::{
         NodeLibrary, commands,
         core::{OutputFormat, SizeMode},
-        formats::sbs::read_sbs,
+        formats::project,
     };
     use std::sync::Arc;
 
     #[test]
     #[ignore = "requires a hardware compute adapter"]
     fn smart_auto_tile_edge_mask_matches_cpu_after_a_gpu_parameter_edit() {
-        let source = include_bytes!("../../../assets/sbs/smart_auto_tile.sbs");
-        let mut pkg = read_sbs(source, "smart_auto_tile.sbs", &|_| None).unwrap().pkg;
+        let source = include_bytes!("../../../assets/sbs/smart_auto_tile.mcraft");
+        let mut pkg = project::read(source, "smart_auto_tile.mcraft").unwrap().pkg;
         let graph = pkg.graphs.first_mut().unwrap();
 
         // Isolate the procedural mask from downstream bitmap reads

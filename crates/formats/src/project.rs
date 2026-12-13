@@ -80,9 +80,14 @@ fn resolve(owner: &str, reference: &str) -> Result<String> {
     Ok(components.join("/"))
 }
 
-pub fn read(bytes: &[u8], identity: &str) -> Result<sbs::SbsRead> {
-    let mut archive = craft_zip::Archive::open(bytes, craft_zip::Limits { max_entries: MAX_ENTRIES as u64, max_total_bytes: MAX_TOTAL_EXPANDED_BYTES })
-        .map_err(|error| bad(error.to_string()))?;
+/// Validate and unpack the archive once, including when the catalog needs the layout XML.
+pub fn unpack(bytes: &[u8]) -> Result<ProjectFiles> {
+    unpack_bounded(bytes, MAX_TOTAL_EXPANDED_BYTES)
+}
+
+pub(crate) fn unpack_bounded(bytes: &[u8], max_total_bytes: u64) -> Result<ProjectFiles> {
+    let mut archive =
+        craft_zip::Archive::open(bytes, craft_zip::Limits { max_entries: MAX_ENTRIES as u64, max_total_bytes }).map_err(|error| bad(error.to_string()))?;
     if archive.has_duplicate_names() {
         return Err(bad("Invalid or duplicate archive entry"));
     }
@@ -107,7 +112,7 @@ pub fn read(bytes: &[u8], identity: &str) -> Result<sbs::SbsRead> {
 
         let content = archive.read_index(index, MAX_ENTRY_BYTES).map_err(|error| bad(error.to_string()))?.ok_or_else(|| bad("Missing archive entry"))?;
 
-        files.insert(name, content);
+        files.insert(name, materialcraft_core::ResourceBytes::new(content));
     }
 
     let roots: Vec<_> = files.keys().filter(|name| !name.contains('/') && name.to_ascii_lowercase().ends_with(".sbs")).cloned().collect();
@@ -115,7 +120,24 @@ pub fn read(bytes: &[u8], identity: &str) -> Result<sbs::SbsRead> {
         return Err(bad("A MaterialCraft archive must contain exactly one SBS file at its root"));
     }
 
-    let root = roots.first().ok_or_else(|| bad("Missing SBS entry"))?.clone();
+    let entry = roots.first().ok_or_else(|| bad("Missing SBS entry"))?.clone();
+    Ok(ProjectFiles { entry, files })
+}
+
+pub fn read(bytes: &[u8], identity: &str) -> Result<sbs::SbsRead> {
+    read_files(&unpack(bytes)?, identity, None, &|reference| sbs::library::read(reference).ok())
+}
+
+/// The catalog has already parsed the root to inspect its layout. Use the same document for
+/// the graph and record external reads through the catalog's resource tracker.
+pub fn read_files(
+    archive: &ProjectFiles,
+    identity: &str,
+    catalog_document: Option<&sbs::SbsDocument<'_>>,
+    linked: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Result<sbs::SbsRead> {
+    let root = &archive.entry;
+    let files = &archive.files;
     let prefix = format!("mcraft://{identity}!/");
     let mut packages = BTreeMap::new();
     let mut pending = vec![root.clone()];
@@ -128,12 +150,15 @@ pub fn read(bytes: &[u8], identity: &str) -> Result<sbs::SbsRead> {
         let content = files.get(&file).ok_or_else(|| bad(format!("Missing archived package `{file}`")))?;
         let reader = |reference: &str| {
             if reference.starts_with("sbs://") {
-                sbs::library::read(reference).ok()
+                linked(reference)
             } else {
-                resolve(&file, reference).ok().and_then(|path| files.get(&path).cloned())
+                resolve(&file, reference).ok().and_then(|path| files.get(&path).map(|bytes| bytes.as_slice().to_vec()))
             }
         };
-        let mut read = sbs::read_sbs(content, &file, &reader)?;
+        let mut read = match catalog_document {
+            Some(document) if file == *root => document.read(identity, &reader)?,
+            _ => sbs::read_sbs(content.as_slice(), &file, &reader)?,
+        };
 
         warnings.append(&mut read.warnings);
         let mut names = BTreeMap::new();
@@ -155,7 +180,9 @@ pub fn read(bytes: &[u8], identity: &str) -> Result<sbs::SbsRead> {
         packages.insert(file, read.pkg);
     }
 
-    let mut root_package = packages.get(&root).cloned().ok_or_else(|| bad("Missing SBS package"))?;
+    // Single-package library archives already have a catalog identity
+    let mut root_package = if catalog_document.is_some() && packages.len() == 1 { packages.remove(root) } else { packages.get(root).cloned() }
+        .ok_or_else(|| bad("Missing SBS package"))?;
     root_package.dependencies = packages.into_iter().map(|(path, package)| (format!("{prefix}{path}"), std::sync::Arc::new(package))).collect();
     Ok(sbs::SbsRead { pkg: root_package, warnings })
 }

@@ -322,9 +322,7 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
             Some(known) => (**known).clone(),
             None => {
                 let bytes = library::read(package_uri).ok()?;
-                let mut read = materialcraft_formats::sbs::read_sbs(&bytes, package_uri, &linked_files(package_uri)).ok()?;
-                crate::linked_files::normalize_references(&mut read.pkg, package_uri);
-                read.pkg
+                read_package_bytes(&bytes, package_uri, &linked_files(package_uri)).ok()?.pkg
             }
         };
 
@@ -335,7 +333,7 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
                 continue;
             }
             let path = if instance.package.starts_with("sbs://") {
-                root.join(library::relative_path(&instance.package).ok()?)
+                library::disk_path(root, &instance.package).ok()?
             } else {
                 Path::new(&instance.package).to_path_buf()
             };

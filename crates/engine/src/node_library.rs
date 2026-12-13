@@ -1,4 +1,4 @@
-//! The node library. Every SBS package in the library folder (`assets/sbs`, or the bundled copies)
+//! The node library. Every MaterialCraft or SBS package in the library folder (`assets/sbs`, or the bundled copies)
 //! is loaded once per process and lends its graphs: function graphs go under Functions (sorted by
 //! their classification tags, with folder fallbacks), other graphs under the category their
 //! attributes name (`library_category`); graphs marked hidden stay out. Native nodes, function operations,
@@ -167,6 +167,7 @@ impl NodeLibrary {
             match result {
                 Ok(library_source::Loaded::Package(package, source)) => {
                     out.warnings.extend(source.warnings.iter().cloned());
+                    out.packages.extend(source.dependencies.clone());
                     out.sources.insert(uri.clone(), source);
                     out.packages.insert(uri.clone(), package);
                 }

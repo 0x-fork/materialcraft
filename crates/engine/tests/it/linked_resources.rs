@@ -12,7 +12,7 @@ const TILE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height
 fn bundled_voronoi_bitmaps_load_the_shared_resource_and_survive_portable_saving() {
     let path = "sbs://noise_voronoi.sbs";
     let bytes = sbs::library::read(path).unwrap();
-    let read = sbs::read_sbs(&bytes, path, &file_cmds::linked_files(path)).unwrap();
+    let read = materialcraft_engine::formats::project::read(&bytes, path).unwrap();
 
     assert!(!read.warnings.iter().any(|warning| warning.contains("resource")), "{:?}", read.warnings);
 
@@ -26,7 +26,7 @@ fn bundled_voronoi_bitmaps_load_the_shared_resource_and_survive_portable_saving(
         let resource = read.pkg.resource(name).unwrap();
 
         assert_eq!(resource.bytes.as_slice(), expected);
-        assert_eq!(resource.source, "resources/perm.png");
+        assert_eq!(resource.source, "sbs://resources/perm.png");
     }
 
     // Exercise the repaired bitmaps independently of remaining Voronoi function limitations
@@ -238,5 +238,34 @@ fn reload_reuses_unchanged_packages_and_rechecks_missing_and_changed_sidecars() 
         let revised = NodeLibrary::reload();
         assert!(revised.packages[key].graph_by_name("Revised").is_some());
         assert!(Arc::ptr_eq(&restored.packages[other], &revised.packages[other]));
+    });
+}
+
+#[test]
+fn a_nested_sbs_link_prefers_the_archive_and_falls_back_to_xml() {
+    with_library_files("a_nested_sbs_link_prefers_the_archive_and_falls_back_to_xml", |root| {
+        use materialcraft_engine::{NodeLibrary, formats::project::ProjectFiles};
+
+        let uri = "sbs://nested/source.sbs";
+        let archive = root.join("assets/sbs/nested/source.mcraft");
+        let mut package = resource_package("");
+        package.graphs[0].name = "Archived".into();
+        package.resources[0].bytes = ResourceBytes::new(TILE.to_vec());
+        ProjectFiles::build(&package, "source.mcraft", true).unwrap().write_archive(&archive).unwrap();
+
+        let library = NodeLibrary::shared();
+        assert_eq!(sbs::library::files().iter().map(String::as_str).filter(|path| path.contains("nested/source.")).collect::<Vec<_>>(), [uri]);
+        assert!(library.packages[uri].graph_by_name("Archived").is_some());
+        assert_eq!(library.packages[uri].resources[0].bytes.as_slice(), TILE);
+
+        let mut session = materialcraft_engine::new_session();
+        file_cmds::open_file(&mut session, uri).unwrap();
+        assert_eq!(session.path.as_deref(), Some(uri));
+        assert_eq!(session.graph().unwrap().name, "Archived");
+
+        std::fs::remove_file(archive).unwrap();
+        execute(&mut session, "file.reload", &json!({})).unwrap();
+        assert_eq!(session.graph().unwrap().name, "Constant");
+        assert_eq!(session.path.as_deref(), Some(uri));
     });
 }
