@@ -29,7 +29,7 @@ pub(crate) struct ViewportInk {
     pub grid: Rgba,
     /// The tile edge and the UV lines.
     pub accent: Rgba,
-    /// The thin outline around a picture, so its edge shows on the pasteboard whatever its own edge colour.
+    /// A thin dark outline around a picture.
     pub frame: Rgba,
 }
 

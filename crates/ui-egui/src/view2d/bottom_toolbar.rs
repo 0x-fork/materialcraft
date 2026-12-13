@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::shown::Shown;
 use crate::MaterialCraftApp;
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::state::ImageCamera;
 
 /// The channels the view can show: the `view.2d` id, the label and the key that picks it over the view
@@ -95,9 +95,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
     let label = CHANNELS.iter().find(|(id, ..)| *id == current).map_or("RGB", |(_, label, _)| label);
     let name = tr("Channels shown");
+    // The tooltip names the shown channel, as the icon alone does not
+    let tooltip = trf("Channels shown: {channel}", &[("channel", &tr(label))]);
     let opener = IconButton::new(icon("layers"))
         .label(name)
-        .tooltip(name)
+        .tooltip(tooltip)
         .popup(PopupKind::Menu)
         .popup_mark(PopupMark::Menu)
         .choice(tr(label))

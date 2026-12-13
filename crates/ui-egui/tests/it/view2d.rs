@@ -352,6 +352,12 @@ fn the_channel_menu_settles_and_accepts_keyboard_selection() {
 
     // The button is an icon: it is named for what it does and carries the shown channel as its value
     assert_eq!(harness.get_by_label("Channels shown").value().as_deref(), Some("RGB"));
+    // Sighted users read the shown channel in the tooltip
+    harness.get_by_label("Channels shown").hover();
+    for _ in 0..30 {
+        harness.step();
+    }
+    assert!(harness.query_by_label_contains("Channels shown: RGB").is_some(), "the tooltip names the shown channel");
 
     harness.get_by_label("Channels shown").click();
     harness.run();
@@ -460,15 +466,16 @@ fn a_thin_dark_frame_marks_the_edge_of_the_image_and_tiling_swaps_it_for_the_til
     let is_image =
         |(rect, _): &(Rect, egui::Stroke)| (rect.width() - side).abs() < 3.0 && (rect.height() - side).abs() < 3.0 && area.contains_rect(rect.shrink(2.0));
 
+    // Dark means darker than the pasteboard the image sits on
+    let pasteboard = craft_ui::canvas::PasteboardColor::DarkGray.fill().expect("a fixed pasteboard").0;
+    let darker = |color: egui::Color32| color.r() < pasteboard.r() && color.g() < pasteboard.g() && color.b() < pasteboard.b();
+
     let plain = frames(&harness);
     let frame = plain.iter().find(|stroke| is_image(stroke)).expect("a stroke around the image");
-    assert!(frame.1.color.r() < 16 && frame.1.color.g() < 16 && frame.1.color.b() < 16, "the frame is dark: {frame:?}");
+    assert!(darker(frame.1.color), "the frame is darker than the pasteboard {pasteboard:?}: {frame:?}");
 
     harness.state_mut().run("view.2d", json!({"tiled": true})).unwrap();
     harness.run();
     let tiled = frames(&harness);
-    assert!(
-        !tiled.iter().any(|(rect, stroke)| is_image(&(*rect, *stroke)) && stroke.color.r() < 16 && stroke.color.g() < 16 && stroke.color.b() < 16),
-        "{tiled:?}"
-    );
+    assert!(!tiled.iter().any(|(rect, stroke)| is_image(&(*rect, *stroke)) && darker(stroke.color)), "{tiled:?}");
 }
