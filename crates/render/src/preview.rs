@@ -239,8 +239,11 @@ pub struct Settings {
     pub env_rotation: f32,
     /// Interpret the green channel as DirectX (-Y) instead of OpenGL (+Y).
     pub normal_y_flip: bool,
-    /// 1 = one ray per pixel, 2 = 2×2 supersampling.
+    /// Rays per pixel, 1 to [`MAX_SUPERSAMPLE`]: a square count in a grid, any other count spread
+    /// over the pixel along a Hammersley set.
     pub supersample: u32,
+    /// How strongly ambient occlusion (the material's map and the traced rays) darkens, 0 to 1.
+    pub ao_opacity: f32,
     /// Ray-traced ambient occlusion rays per sample (0 = off): darkens the crevices of a
     /// displaced scene.
     pub ao_rays: u32,
@@ -316,6 +319,27 @@ fn tex(img: &Option<Image>, uv: Vec2) -> Option<[f32; 4]> {
 #[inline]
 fn tex_gray(img: &Option<Image>, uv: Vec2, default: f32) -> f32 {
     img.as_ref().map_or(default, |i| i.sample_gray(uv.x, uv.y, true))
+}
+
+/// The most rays a pixel takes ([`Settings::supersample`])
+pub const MAX_SUPERSAMPLE: u32 = 16;
+
+/// Where in pixel (`x`, `y`) its ray `sample` of `samples` goes, and the seed of its noise. A square
+/// count (`side` × `side`) fills a grid in rows; any other count follows a Hammersley set.
+fn sample_offset(sample: u32, samples: u32, side: u32, grid: bool, x: u32, y: u32) -> (Vec2, (u32, u32)) {
+    if grid {
+        let (column, row) = (sample % side, sample / side);
+        let offset = Vec2::new((column as f32 + 0.5) / side as f32, (row as f32 + 0.5) / side as f32);
+        return (offset, (x * side + column, y * side + row));
+    }
+
+    let offset = Vec2::new((sample as f32 + 0.5) / samples as f32, sample.reverse_bits() as f32 / 4_294_967_296.0);
+    (offset, (x * samples + sample, y))
+}
+
+/// An occlusion factor (1 = open) weakened by `opacity`: 0 leaves the surface as lit, 1 applies it fully
+fn occlusion(factor: f32, opacity: f32) -> f32 {
+    1.0 - opacity.clamp(0.0, 1.0) * (1.0 - factor)
 }
 
 /// Narkowicz's fit of the ACES filmic curve.
@@ -710,6 +734,7 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
     let rough = if look.roughness_map { tex_gray(&maps.roughness, uv, uniform_rough) } else { uniform_rough }.clamp(0.02, 1.0);
     let metal = if look.metalness_map { tex_gray(&maps.metallic, uv, look.metalness) } else { look.metalness }.clamp(0.0, 1.0);
     let ao = if look.ambient_occlusion_map { tex_gray(&maps.ao, uv, look.ambient_occlusion) } else { look.ambient_occlusion }.clamp(0.0, 1.0);
+    let ao = occlusion(ao, s.ao_opacity);
     let normal_map = if look.normal_map { tex(&maps.normal, uv) } else { None };
     let stored = normal_map.map_or(look.normal, |c| Vec3::new(c[0], c[1], c[2]));
     let n = if normal_map.is_some() || (stored - Vec3::new(0.5, 0.5, 1.0)).length_squared() > 1e-6 {
@@ -735,7 +760,7 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         _ => physical(scene, light, s, px, &surface),
     };
     if s.ao_rays > 0 {
-        color *= ambient_occlusion(scene, p, face, s.ao_rays, px.jitter);
+        color *= occlusion(ambient_occlusion(scene, p, face, s.ao_rays, px.jitter), s.ao_opacity);
     }
     color += emission;
 
@@ -825,7 +850,9 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
     let (w, h) = (w.clamp(1, 4096), h.clamp(1, 4096));
     let cam = camera(scene, s);
     let aspect = w as f32 / h as f32;
-    let ss = s.supersample.clamp(1, 4);
+    let samples = s.supersample.clamp(1, MAX_SUPERSAMPLE);
+    let side = (samples as f32).sqrt().round() as u32;
+    let grid = side * side == samples;
     let output = Output::of(s);
     let k = if output == Output::Lit { 2f32.powf(s.exposure) } else { 1.0 };
     let environment = light.specular.first();
@@ -863,24 +890,23 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
 
         for x in 0..w as usize {
             let mut acc = Vec3::ZERO;
-            for sy in 0..ss {
-                for sx in 0..ss {
-                    let px = (x as f32 + (sx as f32 + 0.5) / ss as f32) / w as f32 * 2.0 - 1.0;
-                    let py = 1.0 - (y as f32 + (sy as f32 + 0.5) / ss as f32) / h as f32 * 2.0;
-                    let ray = cam.ray(Vec2::new(px, py), aspect);
-                    let (origin, reach) = clipped(&cam, &ray, s.clip);
-                    let p = Px { key, jitter: jitter(x as u32 * ss + sx, y as u32 * ss + sy), footprint, ray_start: ray.origin };
-                    let miss = match (s.background, environment) {
-                        (Background::Studio, _) => behind(backdrop(Vec2::new(px, py), studio)),
-                        (Background::Color, _) => uniform,
-                        (Background::Environment, Some(e)) if s.env_light => behind(e.sample(rotate_y(ray.dir, -s.env_rotation)) * exposure),
-                        (Background::Environment, _) => Vec3::ZERO,
-                    };
-                    acc += trace(scene, maps, light, s, origin, ray.dir, reach, &p, k, miss);
-                }
+            for sample in 0..samples {
+                let (offset, seed) = sample_offset(sample, samples, side, grid, x as u32, y as u32);
+                let px = (x as f32 + offset.x) / w as f32 * 2.0 - 1.0;
+                let py = 1.0 - (y as f32 + offset.y) / h as f32 * 2.0;
+                let ray = cam.ray(Vec2::new(px, py), aspect);
+                let (origin, reach) = clipped(&cam, &ray, s.clip);
+                let p = Px { key, jitter: jitter(seed.0, seed.1), footprint, ray_start: ray.origin };
+                let miss = match (s.background, environment) {
+                    (Background::Studio, _) => behind(backdrop(Vec2::new(px, py), studio)),
+                    (Background::Color, _) => uniform,
+                    (Background::Environment, Some(e)) if s.env_light => behind(e.sample(rotate_y(ray.dir, -s.env_rotation)) * exposure),
+                    (Background::Environment, _) => Vec3::ZERO,
+                };
+                acc += trace(scene, maps, light, s, origin, ray.dir, reach, &p, k, miss);
             }
 
-            let c = acc / (ss * ss) as f32;
+            let c = acc / samples as f32;
             let display = |v: f32| match output {
                 Output::Lit => linear_to_srgb(tone_map(s.color_space, v)),
                 Output::Color => linear_to_srgb(v.clamp(0.0, 1.0)),

@@ -88,10 +88,13 @@ pub struct View3d {
     /// How finely the displaced mesh is subdivided, 1 (coarse) to 8
     pub tessellation: f32,
 
-    /// Rays per pixel along each side of a resting frame
+    /// Rays per pixel of a resting frame (a view saved when this counted rays along each side of
+    /// a pixel reads its old number as a smaller count)
     pub samples: u32,
     /// Ambient occlusion rays per sample (0 = off)
     pub ambient_occlusion: u32,
+    /// How strongly ambient occlusion darkens the surface, 0 (not at all) to 1
+    pub ambient_occlusion_opacity: f32,
     /// The point lights cast shadows
     pub shadows: bool,
     /// Raise the mesh by the height output
@@ -114,7 +117,7 @@ impl View3d {
     pub const CLIP: std::ops::RangeInclusive<f32> = 0.001..=1_000_000.0;
     pub const MIN_RENDER_SIDE: u32 = 16;
     pub const TESSELLATION: std::ops::RangeInclusive<f32> = 1.0..=8.0;
-    pub const MAX_SAMPLES: u32 = 4;
+    pub const MAX_SAMPLES: u32 = 16;
     pub const MAX_AMBIENT_OCCLUSION: u32 = 32;
     pub const MAX_RENDER_SIDE: u32 = 4096;
     pub const RENDER_SCALES: [u32; 4] = [25, 50, 100, 200];
@@ -202,6 +205,7 @@ impl View3d {
         self.tessellation = held(self.tessellation, fresh.tessellation, View3d::TESSELLATION);
         self.samples = self.samples.clamp(1, View3d::MAX_SAMPLES);
         self.ambient_occlusion = self.ambient_occlusion.min(View3d::MAX_AMBIENT_OCCLUSION);
+        self.ambient_occlusion_opacity = held(self.ambient_occlusion_opacity, fresh.ambient_occlusion_opacity, 0.0..=1.0);
 
         // A stored value stays only if its parameter exists, takes it and it is not the default
         let material = std::mem::take(&mut self.material);
@@ -328,8 +332,9 @@ impl Default for View3d {
             material: BTreeMap::new(),
             disabled: BTreeSet::new(),
             tessellation: 4.0,
-            samples: 2,
+            samples: 8,
             ambient_occlusion: 0,
+            ambient_occlusion_opacity: 0.8,
             shadows: false,
             displacement: true,
             view_channels: ViewChannels::Rgb,
@@ -419,7 +424,7 @@ mod tests {
 
         let view = view.sanitized();
         assert_eq!((view.distance, view.focal_length, view.tiling), (20.0, 35.0, 0.1));
-        assert_eq!((view.near_clip, view.far_clip, view.render_scale, view.samples), (50.0, 50.0, 100, 4));
+        assert_eq!((view.near_clip, view.far_clip, view.render_scale, view.samples), (50.0, 50.0, 100, View3d::MAX_SAMPLES));
         assert_eq!(view.lights[0].intensity, 1.0);
         assert_eq!(view.material.into_iter().collect::<Vec<_>>(), [("coatWeight".to_string(), MaterialValue::Number(1.0))]);
         assert!(view.disabled.is_empty());

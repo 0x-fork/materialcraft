@@ -218,16 +218,18 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
 fn render_viewport(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = p[7].xy;
     if (any(id.xy >= vec2<u32>(size))) { return; }
-    let samples = u32(p[7].z);
+    // A square count of rays fills a grid in rows; any other count follows a Hammersley set
+    let samples = max(u32(p[7].z), 1u);
+    let side = u32(round(sqrt(f32(samples))));
+    let grid = side * side == samples;
     var accumulated = vec3(0.0);
-    for (var y = 0u; y < samples; y++) {
-        for (var x = 0u; x < samples; x++) {
-            let subpixel = (vec2<f32>(f32(x), f32(y)) + 0.5) / f32(samples);
-            let ndc = ((vec2<f32>(id.xy) + subpixel) / size * 2.0 - 1.0) * vec2(1.0, -1.0);
-            accumulated += trace(ndc);
-        }
+    for (var sample = 0u; sample < samples; sample++) {
+        var subpixel = vec2((f32(sample) + 0.5) / f32(samples), f32(reverseBits(sample)) * 2.3283064e-10);
+        if (grid) { subpixel = (vec2<f32>(f32(sample % side), f32(sample / side)) + 0.5) / f32(side); }
+        let ndc = ((vec2<f32>(id.xy) + subpixel) / size * 2.0 - 1.0) * vec2(1.0, -1.0);
+        accumulated += trace(ndc);
     }
-    var color = accumulated / f32(samples * samples);
+    var color = accumulated / f32(samples);
     if (!flag(0u)) {
         if (p[16].w != 1.0) { color = tone(color); }
         color = srgb(color);

@@ -366,7 +366,7 @@ impl Headless {
         let tiling = o.tiling.unwrap_or(v.tiling).clamp(0.1, 64.0);
         let depth = o.displacement.unwrap_or(v.height_scale).clamp(0.0, 0.5);
         let view = materialcraft_engine::View3d { yaw: o.yaw.unwrap_or(v.yaw), pitch: o.pitch.unwrap_or(v.pitch), tiling, height_scale: depth, ..v.clone() };
-        let mut settings = Settings { supersample: view.samples.max(2), ..Settings::for_view(&view) };
+        let mut settings = Settings { supersample: view.samples.max(4), ..Settings::for_view(&view) };
 
         let (w, h) = (o.width.unwrap_or(1024).clamp(16, max), o.height.unwrap_or(768).clamp(16, max));
         let maps = Maps::from_usages(self.session.material_maps());
@@ -375,7 +375,7 @@ impl Headless {
         let displaced = materialcraft_render::raised(scene, &maps, &view, triangles);
 
         if o.hq {
-            settings.supersample = 3;
+            settings.supersample = 9;
             settings.ao_rays = 8;
             settings.key_light = 2.5;
         }

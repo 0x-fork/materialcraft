@@ -20,6 +20,7 @@ impl Settings {
             normal_y_flip: view.normal_y_flip,
             supersample: 1,
             ao_rays: view.ambient_occlusion.min(View3d::MAX_AMBIENT_OCCLUSION),
+            ao_opacity: view.ambient_occlusion_opacity,
             key_light: 0.0,
             transparency: view.transparency,
             alpha_view: view.alpha_view,

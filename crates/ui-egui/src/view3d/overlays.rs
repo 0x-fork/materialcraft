@@ -93,8 +93,8 @@ pub(super) fn prepare(app: &mut MaterialCraftApp, area: Rect, view_rect: Rect, p
     };
     let mut render = Vec::new();
     if view.show_samples {
-        // Rays per pixel: the view's samples run along each side of the pixel
-        let samples = shown_view.samples.max(1).pow(2);
+        // Rays per pixel of the shown frame's settings
+        let samples = shown_view.samples.max(1);
         render.push(trf("{label}: {samples}", &[("label", &tr("Samples")), ("samples", &samples)]));
     }
     if view.render_time {

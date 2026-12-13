@@ -254,13 +254,16 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
     section(ui, "view3d-renderer", tr("Renderer"), |ui| {
-        let samples = slider(ui, "Samples per pixel side", view.samples as f32, 1.0..=View3d::MAX_SAMPLES as f32, None, 0, true);
+        let samples = slider(ui, "Samples", view.samples as f32, 1.0..=View3d::MAX_SAMPLES as f32, None, 0, true);
         set(app, "samples", &samples.map(|samples| samples as u32));
+        let opacity = slider(ui, "Ambient occlusion opacity", view.ambient_occlusion_opacity, 0.0..=1.0, None, 2, true);
+        set(app, "ambientOcclusionOpacity", &opacity);
+        set(app, "displacement", &checkbox(ui, "Enable displacement", view.displacement, true));
+        set(app, "backfaceCulling", &checkbox(ui, "Enable backface culling", view.backface_culling, true));
         let rays = slider(ui, "Ambient occlusion rays", view.ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true);
         set(app, "ambientOcclusion", &rays.map(|rays| rays as u32));
         set(app, "shadows", &checkbox(ui, "Shadows", view.shadows, true));
         set(app, "transparency", &checkbox(ui, "Transparency (alpha)", view.transparency, true));
-        set(app, "displacement", &checkbox(ui, "Raise the mesh by the height output", view.displacement, true));
     });
 }
 

@@ -25,16 +25,16 @@ use crate::MaterialCraftApp;
 /// Seconds the view's size and the camera rest before the full-quality frame renders.
 pub const SETTLE: f64 = 0.15;
 
-/// What a moving frame is drawn with, smallest first: (fraction of the view's pixels, rays per
-/// pixel along each side). The first is the bare minimum a slow machine falls back to
-const MOVE_LEVELS: [(f32, u32); 4] = [(0.5, 1), (0.5, 2), (0.75, 2), (1.0, 2)];
+/// What a moving frame is drawn with, smallest first: (fraction of the view's pixels along each
+/// side, rays per pixel). The first is the bare minimum a slow machine falls back to
+const MOVE_LEVELS: [(f32, u32); 4] = [(0.5, 1), (0.5, 4), (0.75, 4), (1.0, 4)];
 /// Milliseconds a moving frame may take before it is drawn smaller
 const MOVE_BUDGET_MS: f32 = 32.0;
 
 /// Rays per pixel times the pixel count, relative to the view: what a level costs
 fn move_cost(level: usize) -> f32 {
     let (scale, rays) = MOVE_LEVELS[level.min(MOVE_LEVELS.len() - 1)];
-    (scale * rays as f32).powi(2)
+    scale * scale * rays as f32
 }
 
 /// The level (an index of [`MOVE_LEVELS`]) for the next moving frame, given the level of the last

@@ -116,6 +116,7 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     view.height_level = number("heightLevel", view.height_level, 0.0..=1.0);
     view.focal_length = number("focalLength", view.focal_length, View3d::FOCAL_LENGTH);
     view.tessellation = number("tessellation", view.tessellation, View3d::TESSELLATION);
+    view.ambient_occlusion_opacity = number("ambientOcclusionOpacity", view.ambient_occlusion_opacity, 0.0..=1.0);
     view.near_clip = number("nearClip", view.near_clip, View3d::CLIP);
     view.far_clip = number("farClip", view.far_clip, View3d::CLIP).max(view.near_clip);
     view.yaw = f32p(parameters, "yaw").map_or(view.yaw, |yaw| yaw.rem_euclid(360.0));

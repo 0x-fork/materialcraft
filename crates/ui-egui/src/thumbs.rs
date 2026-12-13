@@ -176,7 +176,7 @@ fn render_template(id: &str, side: u32, cancel: &Cancel) -> Result<LoadedPicture
     // The thumbnails keep their studio backdrop and filmic look, whatever a new 3D view starts with
     let settings = materialcraft_render::Settings {
         distance: 2.7,
-        supersample: 2,
+        supersample: 4,
         background: materialcraft_engine::geom::view::Background::Studio,
         color_space: materialcraft_engine::geom::view::ColorSpace::Aces,
         ..Default::default()

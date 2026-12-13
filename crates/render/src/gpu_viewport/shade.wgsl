@@ -176,6 +176,8 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     if (has_map(2u)) { roughness = gray(textureSampleLevel(rough_map, map_sampler, uv, 0.0)); }
     if (has_map(3u)) { metalness = gray(textureSampleLevel(metal_map, map_sampler, uv, 0.0)); }
     if (has_map(4u)) { ao = gray(textureSampleLevel(ao_map, map_sampler, uv, 0.0)); }
+    // The renderer's occlusion opacity weakens the darkening
+    ao = 1.0 - p[38].w * (1.0 - clamp(ao, 0.0, 1.0));
     var stored = p[10].rgb;
     if (has_map(1u)) { stored = textureSampleLevel(normal_map, map_sampler, uv, 0.0).rgb; }
     let t = stored * 2.0 - 1.0;

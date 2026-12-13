@@ -331,7 +331,7 @@ fn large_render_counts_clamp_before_narrowing() {
 
     let view = execute(&mut session, "view.3d", &json!({"samples": 4_294_967_297_u64, "ambientOcclusion": 4_294_967_296_u64})).unwrap();
 
-    assert_eq!(view["samples"], 4);
+    assert_eq!(view["samples"], materialcraft_engine::View3d::MAX_SAMPLES);
     assert_eq!(view["ambientOcclusion"], 32);
 }
 

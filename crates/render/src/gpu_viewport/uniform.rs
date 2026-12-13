@@ -16,7 +16,7 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     let [alpha, cull, transparent, ortho, manual_clip, aces, env, parallax] =
         [s.alpha_view, s.backface_culling, s.transparency, s.ortho, s.clip.is_some(), s.color_space == ColorSpace::Aces, s.env_light, s.look.parallax];
     let flags = [alpha, cull, transparent, ortho, manual_clip, aces, env, parallax].into_iter().enumerate().fold(0, |f, (i, flag)| f | (u32::from(flag) << i));
-    p[7] = [w as f32, h as f32, s.supersample.clamp(1, 4) as f32, flags as f32];
+    p[7] = [w as f32, h as f32, s.supersample.clamp(1, crate::preview::MAX_SUPERSAMPLE) as f32, flags as f32];
     let look = &s.look;
     p[8] = look.base_color.extend(look.base_weight).to_array();
     p[9] = [look.roughness, look.metalness, look.opacity, look.ambient_occlusion];
@@ -80,7 +80,7 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     p[35] = look.coat_color.extend(look.coat_weight).to_array();
     p[36] = [look.coat_ior, look.coat_roughness, look.coat_darkening, look.fuzz_roughness];
     p[37] = look.transmission_color.extend(look.transmission_weight).to_array();
-    p[38] = [look.thin_film_weight, look.thin_film_thickness, look.thin_film_ior, 0.0];
+    p[38] = [look.thin_film_weight, look.thin_film_thickness, look.thin_film_ior, s.ao_opacity.clamp(0.0, 1.0)];
     p
 }
 
