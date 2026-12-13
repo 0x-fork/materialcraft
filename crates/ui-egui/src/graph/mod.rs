@@ -60,6 +60,7 @@ mod node_look_tests;
 mod node_style;
 pub(crate) mod search;
 pub(crate) mod selection_commands;
+pub(crate) mod tabs;
 pub(crate) mod toolbar;
 pub(crate) mod value_text;
 pub(crate) mod wire_actions;

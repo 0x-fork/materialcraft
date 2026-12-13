@@ -174,7 +174,9 @@ mod title_bar_tests {
         let native = decision(TitleBarPref::System);
         assert_eq!(native.frame, Frame::Native);
         let shown = labels(native);
-        assert!(!shown.iter().any(|label| label.starts_with("Close")), "the system draws the window buttons: {shown:?}");
+        // A graph tab's close button is "Close <graph>"; the window's own buttons are the bare words
+        let window_button = |label: &String| label == "Close" || label.starts_with("Minimize") || label.starts_with("Maximize");
+        assert!(!shown.iter().any(window_button), "the system draws the window buttons: {shown:?}");
 
         let integrated = decision(TitleBarPref::Integrated);
         assert!(matches!(integrated.frame, Frame::Integrated(_)));

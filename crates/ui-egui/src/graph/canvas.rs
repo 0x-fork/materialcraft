@@ -26,7 +26,7 @@ use egui_phosphor::regular as icon;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// The graph panel: toolbar row and canvas
+/// The graph panel: graph tabs, toolbar rows and canvas
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if ui.rect_contains_pointer(ui.available_rect_before_wrap()) && ui.input(|input| input.pointer.primary_pressed() || input.pointer.secondary_pressed()) {
         app.inspected_graph = None;
@@ -46,6 +46,9 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
     }
 
+    if !super::tabs::show(app, ui) {
+        return;
+    }
     crate::annotation::activate(app, crate::annotation::target(app));
     super::toolbar::show(app, ui);
     if app.function_editor.is_some() {

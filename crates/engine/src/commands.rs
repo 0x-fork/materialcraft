@@ -72,6 +72,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::graph_grid_commands::specs());
         v.extend(crate::embedded_edit_commands::specs());
         v.extend(crate::graph_cmds::specs());
+        v.extend(crate::graph_tabs::specs());
         v.extend(crate::exposed_input_commands::specs());
         v.extend(crate::graph_property_commands::specs());
         v.extend(crate::alignment_commands::specs());
@@ -105,6 +106,13 @@ pub fn find(id: &str) -> Option<&'static CommandSpec> {
 
 /// Run a command by id with JSON params (empty params = defaults, never a dialog)
 pub fn execute(s: &mut Session, id: &str, params: &J) -> Result<J> {
+    let result = run(s, id, params);
+    // Whatever the command opened, removed, renamed or restored, the graph tabs follow it
+    s.sync_graph_tabs();
+    result
+}
+
+fn run(s: &mut Session, id: &str, params: &J) -> Result<J> {
     let spec = find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
     if matches!(id, "edit.delete" | "edit.deleteRelink") && params.get("wires").is_some_and(|wires| wires.as_array().is_none_or(|wires| !wires.is_empty())) {
         return crate::edit_cmds::delete_with_wires(s, id, params);

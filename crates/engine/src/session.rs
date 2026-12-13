@@ -67,6 +67,8 @@ pub struct Session {
     pub(crate) recovery_origin: Option<String>,
     /// Index of the graph being edited.
     pub graph: usize,
+    /// The graphs the graph editor's tabs hold open, across the open packages; the open graph's tab is the active one
+    pub(crate) graph_tabs: crate::graph_tabs::GraphTabs,
     pub selection: Vec<NodeId>,
     pub annotation_selection: Option<AnnotationSelection>,
     pub annotation_target: crate::AnnotationTarget,
@@ -188,6 +190,7 @@ impl Session {
             path: None,
             recovery_origin: None,
             graph: 0,
+            graph_tabs: Default::default(),
             selection: Vec::new(),
             annotation_selection: None,
             annotation_target: Default::default(),
@@ -239,6 +242,7 @@ impl Session {
 
         session.library = library;
         session.library_installed();
+        session.sync_graph_tabs();
         session
     }
 

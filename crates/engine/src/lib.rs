@@ -62,6 +62,7 @@ pub mod edit_cmds;
 pub mod file_cmds;
 pub mod graph_cmds;
 mod graph_property_commands;
+mod graph_tabs;
 mod graph_target;
 mod history_prefs;
 mod library_cache_commands;

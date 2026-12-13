@@ -118,6 +118,13 @@ impl Session {
     }
 
     pub fn activate_document(&mut self, id: u64) -> Result<()> {
+        self.switch_document(id)?;
+        self.sync_graph_tabs();
+        Ok(())
+    }
+
+    /// Makes package `id` the active one, leaving the graph tabs as they are.
+    pub(crate) fn switch_document(&mut self, id: u64) -> Result<()> {
         if self.document_open && id == self.document_id {
             return Ok(());
         }
@@ -152,6 +159,7 @@ impl Session {
             self.documents.insert(document.id, document);
         }
         self.refresh_links();
+        self.sync_graph_tabs();
         Ok(())
     }
 
