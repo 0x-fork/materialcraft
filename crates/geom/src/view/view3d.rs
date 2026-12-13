@@ -39,7 +39,7 @@ pub struct View3d {
     /// Camera lens, in millimeters on a 36 x 24 mm frame
     pub focal_length: f32,
     pub projection: Projection,
-    /// What shows behind the mesh: the studio backdrop of a new view, one color or the environment
+    /// What shows behind the mesh: the studio backdrop, one color (a new view: near black) or the environment
     pub background: Background,
     /// Linear RGB of the uniform background
     pub background_color: [f32; 3],
@@ -295,7 +295,7 @@ impl Default for View3d {
             alpha_view: false,
             focal_length: 35.0,
             projection: Projection::Perspective,
-            background: Background::Studio,
+            background: Background::Color,
             // sRGB 4, as dark as a view can be without reading as off
             background_color: [0.0012; 3],
             override_resolution: false,
@@ -329,7 +329,7 @@ impl Default for View3d {
             shadows: false,
             displacement: true,
             view_channels: ViewChannels::Rgb,
-            color_space: ColorSpace::Aces,
+            color_space: ColorSpace::Srgb,
         }
     }
 }

@@ -939,7 +939,7 @@ mod tests {
         let (scene, light) = (Scene::builtin("sphere"), Lighting::new("studio"));
         let red = |a: f32| Maps { base_color: Some(Image::filled(16, 16, Kind::Color, [0.8, 0.1, 0.1, a])), ..Maps::default() };
         let c = ((24 * 64 + 32) * 4) as usize;
-        let s = Settings::default();
+        let s = Settings { background: Background::Studio, ..Settings::default() };
         let opaque = render(&scene, &red(1.0), &light, &s, 64, 48);
         let clear = render(&scene, &red(0.0), &light, &s, 64, 48);
 

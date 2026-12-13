@@ -173,7 +173,14 @@ impl ThumbSource<ThumbKey> for TemplateSource {
 fn render_template(id: &str, side: u32, cancel: &Cancel) -> Result<LoadedPicture, LoadFailure> {
     let light = materialcraft_render::Lighting::new("studio");
     let scene = materialcraft_render::Scene::builtin("sphere");
-    let settings = materialcraft_render::Settings { distance: 2.7, supersample: 2, ..Default::default() };
+    // The thumbnails keep their studio backdrop and filmic look, whatever a new 3D view starts with
+    let settings = materialcraft_render::Settings {
+        distance: 2.7,
+        supersample: 2,
+        background: materialcraft_engine::geom::view::Background::Studio,
+        color_space: materialcraft_engine::geom::view::ColorSpace::Aces,
+        ..Default::default()
+    };
     let mut session = materialcraft_engine::Session::new(materialcraft_engine::core::Package::new("t"));
     session.pkg.graphs.push(materialcraft_engine::samples::template(id, "t", 8).map_err(|_| LoadFailure::Missing)?);
     session.material_preview = materialcraft_engine::MaterialPreview::for_graph(&session.pkg, 0);

@@ -89,9 +89,8 @@ fn the_uniform_background_shows_as_chosen_in_either_color_space() {
 }
 
 #[test]
-fn a_new_view_stands_in_front_of_a_gray_backdrop_that_darkens_toward_the_corners() {
-    let view = View3d::default();
-    assert_eq!(view.background, Background::Studio);
+fn the_studio_backdrop_is_gray_and_darkens_toward_the_corners() {
+    let view = View3d { background: Background::Studio, ..View3d::default() };
 
     let shown = frame("sphere", &Maps::default(), &view);
     let (corner, beside) = (pixel(&shown, 0, 0), pixel(&shown, 6, HEIGHT / 2));
@@ -238,7 +237,7 @@ fn the_channel_choice_shows_one_channel_as_gray_and_the_color_space_changes_brig
     }
 
     let exposed = View3d { exposure: 2.0, ..plain() };
-    let filmic = center(&frame("sphere", &red, &exposed));
+    let filmic = center(&frame("sphere", &red, &View3d { color_space: ColorSpace::Aces, ..exposed.clone() }));
     let plain = center(&frame("sphere", &red, &View3d { color_space: ColorSpace::Srgb, ..exposed }));
     assert_ne!(filmic, plain);
 }

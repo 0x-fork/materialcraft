@@ -1,5 +1,6 @@
-//! Built-in meshes with clean, non-overlapping UVs: material ball, sphere, (rounded) cube,
-//! cylinder, torus and plane. Y is up; triangles are counter-clockwise seen from outside.
+//! Built-in meshes with clean UVs: material ball, sphere, (rounded) cube, cylinder, torus and
+//! plane. Texels are square and, within a mesh, about one size; the texture wraps without a seam
+//! where a mesh closes around itself. Y is up; triangles are counter-clockwise seen from outside.
 
 use std::f32::consts::{PI, TAU};
 
@@ -18,9 +19,6 @@ impl UvRect {
     const FULL: UvRect = UvRect { o: Vec2::ZERO, s: Vec2::ONE };
     fn map(&self, u: f32, v: f32) -> Vec2 {
         self.o + self.s * Vec2::new(u, v)
-    }
-    fn inset(&self, m: f32) -> UvRect {
-        UvRect { o: self.o + Vec2::splat(m), s: self.s - Vec2::splat(2.0 * m) }
     }
 }
 
@@ -92,11 +90,13 @@ fn sphere_into(b: &mut Builder, center: Vec3, radius: f32, segs: usize, rings: u
     });
 }
 
-/// A box with rounded edges (`bevel` = edge radius; 0 gives a plain cube). Faces are laid out
-/// in a 3×2 UV atlas.
+/// A box with rounded edges (`bevel` = edge radius; 0 gives a plain cube). Each face is split
+/// along its diagonals into four triangles, and each triangle takes its UVs from the edge it
+/// touches: the texture runs over every edge and its rounding without a seam, and the seams lie
+/// on the face diagonals. Texels are square and the same size on every face.
 pub fn rounded_box(half: Vec3, bevel: f32) -> Mesh {
     let mut b = Builder::default();
-    rounded_box_into(&mut b, Vec3::ZERO, half, bevel, UvRect::FULL);
+    rounded_box_into(&mut b, Vec3::ZERO, half, bevel, box_uv_unit(half, bevel));
     b.finish("Box")
 }
 
@@ -110,8 +110,27 @@ pub fn cube(size: f32) -> Mesh {
     m
 }
 
-fn rounded_box_into(b: &mut Builder, center: Vec3, half: Vec3, bevel: f32, r: UvRect) {
-    let bevel = bevel.clamp(0.0, half.min_element() * 0.95);
+/// The bevel radius a box of `half` extents can have
+fn box_bevel(half: Vec3, bevel: f32) -> f32 {
+    bevel.clamp(0.0, half.min_element() * 0.95)
+}
+
+/// Surface distance from the middle of a face to the middle of an edge's rounding, along an
+/// axis of half extent `half`
+fn surface_half(half: f32, bevel: f32) -> f32 {
+    half - bevel + bevel * PI * 0.25
+}
+
+/// Surface distance per UV unit that keeps a box's UVs inside 0..1: its widest face spans one
+/// texture repeat
+fn box_uv_unit(half: Vec3, bevel: f32) -> f32 {
+    let bevel = box_bevel(half, bevel);
+    2.0 * half.to_array().into_iter().map(|side| surface_half(side, bevel)).fold(f32::EPSILON, f32::max)
+}
+
+/// `unit` is the surface distance that one UV unit covers.
+fn rounded_box_into(b: &mut Builder, center: Vec3, half: Vec3, bevel: f32, unit: f32) {
+    let bevel = box_bevel(half, bevel);
 
     // (normal, U = right, V = down) per face, seen from outside
     let faces = [
@@ -139,21 +158,75 @@ fn rounded_box_into(b: &mut Builder, center: Vec3, half: Vec3, bevel: f32, r: Uv
         }
         v
     };
+
+    // Surface distance from the middle of a face to the point at face coordinate `x` along an
+    // axis of half extent `h`: straight on the flat part, along the arc on the rounding
+    let surface = |x: f32, h: f32| -> f32 {
+        let inner = h - bevel;
+        if x.abs() <= inner || bevel <= 0.0 {
+            return x;
+        }
+        x.signum() * (inner + bevel * ((x.abs() - inner) / bevel).atan())
+    };
+
+    // A distinct number for each face direction
+    let order = |direction: Vec3| direction.dot(Vec3::new(1.0, 3.0, 9.0));
+
     let inner = half - Vec3::splat(bevel);
-    for (f, (n, u, v)) in faces.iter().enumerate() {
-        let cell = UvRect { o: r.map((f % 3) as f32 / 3.0, (f / 3) as f32 / 2.0), s: r.s * Vec2::new(1.0 / 3.0, 0.5) }.inset(0.01 * r.s.x);
-        let (hu, hv, hn) = ((*u * half).abs().max_element(), (*v * half).abs().max_element(), (*n * half).abs().max_element());
+    for (n, u, v) in faces {
+        let (hu, hv, hn) = ((u * half).abs().max_element(), (v * half).abs().max_element(), (n * half).abs().max_element());
         let (cu, cv) = (coords(hu), coords(hv));
         let (cols, rows) = (cu.len() - 1, cv.len() - 1);
-        b.grid(rows, cols, |i, j| {
+
+        // The UV of grid point (i, j) in the quarter of the face that borders the neighbor `toward`
+        let quarter = |toward: Vec3, i: usize, j: usize| -> Vec2 {
             let (a, c) = (cu[j], cv[i]);
-            let q = *n * hn + *u * a + *v * c;
-            let clamped = q.clamp(-inner, inner);
-            let dir = (q - clamped).try_normalize().unwrap_or(*n);
-            let p = if bevel > 0.0 { clamped + dir * bevel } else { q };
-            let nn = if bevel > 0.0 { dir } else { *n };
-            (center + p, nn, cell.map((a + hu) / (2.0 * hu), (c + hv) / (2.0 * hv)))
-        });
+            let (across, h_across, along, h_along, axis) =
+                if toward.dot(u).abs() > 0.5 { (a * toward.dot(u), hu, c, hv, v) } else { (c * toward.dot(v), hv, a, hu, u) };
+            // Measured into this face from the middle of the edge's rounding
+            let into = surface_half(h_across, bevel) - surface(across, h_across);
+            // Along the edge in world terms, so both faces of the edge agree
+            let world_axis = axis.abs();
+            let along = surface(along, h_along) * axis.dot(world_axis);
+            // One face of the edge counts V up from the edge, the other down, so V runs on across it
+            let side = if order(n) > order(toward) { 1.0 } else { -1.0 };
+            // Keep the mapping unmirrored, as on the other meshes: U × V points into the surface
+            let sign = if world_axis.cross(-toward * side).dot(n) < 0.0 { 1.0 } else { -1.0 };
+            Vec2::new(0.5 + sign * along / unit, 0.5 + side * into / unit)
+        };
+
+        // One vertex per grid point and quarter that uses it
+        let mut made = std::collections::HashMap::new();
+        let mut vertex = |b: &mut Builder, toward: Vec3, quarter_index: usize, i: usize, j: usize| -> u32 {
+            *made.entry((quarter_index, i, j)).or_insert_with(|| {
+                let q = n * hn + u * cu[j] + v * cv[i];
+                let clamped = q.clamp(-inner, inner);
+                let dir = (q - clamped).try_normalize().unwrap_or(n);
+                let (p, normal) = if bevel > 0.0 { (clamped + dir * bevel, dir) } else { (q, n) };
+                b.vert(center + p, normal, quarter(toward, i, j))
+            })
+        };
+
+        // Split each cell along the face diagonal it lies on, so that no triangle crosses one
+        let middle = |k: f32, count: usize| 2.0 * k / count as f32 - 1.0;
+        for i in 0..rows {
+            for j in 0..cols {
+                let (x, y) = (middle(j as f32 + 0.5, cols), middle(i as f32 + 0.5, rows));
+                let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+                let triangles = if x * y > 0.0 { [[0, 1, 2], [0, 2, 3]] } else { [[0, 1, 3], [3, 1, 2]] };
+                for triangle in triangles {
+                    let (ti, tj) = triangle.iter().fold((0.0, 0.0), |(ti, tj), &k| (ti + corners[k].0 as f32 / 3.0, tj + corners[k].1 as f32 / 3.0));
+                    let (x, y) = (middle(tj, cols), middle(ti, rows));
+                    let (toward, quarter_index) =
+                        if x.abs() >= y.abs() { (u * x.signum(), usize::from(x > 0.0)) } else { (v * y.signum(), 2 + usize::from(y > 0.0)) };
+                    for k in triangle {
+                        let (ci, cj) = corners[k];
+                        let index = vertex(b, toward, quarter_index, ci, cj);
+                        b.idx.push(index);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -187,6 +260,31 @@ fn lathe_into(b: &mut Builder, center: Vec3, profile: &[(f32, f32)], segs: usize
     });
 }
 
+/// Length of a `(radius, y)` profile
+fn profile_length(profile: &[(f32, f32)]) -> f32 {
+    profile.windows(2).map(|w| Vec2::new(w[1].0 - w[0].0, w[1].1 - w[0].1).length()).sum()
+}
+
+/// Gap between UV islands
+const ISLAND_GAP: f32 = 0.02;
+
+/// A surface of revolution with its flat caps `(height, radius, facing up)`, all with square
+/// texels of one size: the side wraps the texture once around its widest circle without a seam,
+/// and the caps sit side by side below it.
+fn revolved_into(b: &mut Builder, center: Vec3, profile: &[(f32, f32)], segs: usize, caps: &[(f32, f32, bool)]) {
+    let widest = profile.iter().map(|(radius, _)| *radius).fold(f32::EPSILON, f32::max);
+    let per_unit = 1.0 / (TAU * widest);
+    let side = profile_length(profile) * per_unit;
+    lathe_into(b, center, profile, segs, UvRect { o: Vec2::ZERO, s: Vec2::new(1.0, side) });
+
+    let mut left = 0.0;
+    for &(height, radius, up) in caps {
+        let size = 2.0 * radius * per_unit;
+        disk_into(b, center + Vec3::Y * height, radius, up, segs, UvRect { o: Vec2::new(left, side + ISLAND_GAP), s: Vec2::splat(size) });
+        left += size + ISLAND_GAP;
+    }
+}
+
 /// A flat disk facing up (+Y) or down, with planar UVs inside `r`.
 fn disk_into(b: &mut Builder, center: Vec3, radius: f32, up: bool, segs: usize, r: UvRect) {
     let n = if up { Vec3::Y } else { Vec3::NEG_Y };
@@ -214,9 +312,7 @@ fn disk_into(b: &mut Builder, center: Vec3, radius: f32, up: bool, segs: usize, 
 pub fn cylinder(radius: f32, height: f32, segs: usize) -> Mesh {
     let mut b = Builder::default();
     let h = height * 0.5;
-    lathe_into(&mut b, Vec3::ZERO, &[(radius, h), (radius, -h)], segs.max(3), UvRect { o: Vec2::ZERO, s: Vec2::new(1.0, 0.5) }.inset(0.01));
-    disk_into(&mut b, Vec3::Y * h, radius, true, segs.max(3), UvRect { o: Vec2::new(0.0, 0.5), s: Vec2::splat(0.5) }.inset(0.01));
-    disk_into(&mut b, -Vec3::Y * h, radius, false, segs.max(3), UvRect { o: Vec2::new(0.5, 0.5), s: Vec2::splat(0.5) }.inset(0.01));
+    revolved_into(&mut b, Vec3::ZERO, &[(radius, h), (radius, -h)], segs.max(3), &[(h, radius, true), (-h, radius, false)]);
     b.finish("Cylinder")
 }
 
@@ -224,13 +320,16 @@ pub fn cylinder(radius: f32, height: f32, segs: usize) -> Mesh {
 pub fn torus(major: f32, minor: f32, segs: usize, sides: usize) -> Mesh {
     let mut b = Builder::default();
     let (segs, sides) = (segs.max(3), sides.max(3));
+    // Whole repeats around the ring, as many as keep the texels square around the tube, so
+    // neither way round has a seam
+    let repeats = (major / minor.max(f32::EPSILON)).round().max(1.0);
     b.grid(sides, segs, |i, j| {
         let (u, v) = (j as f32 / segs as f32, i as f32 / sides as f32);
         let phi = u * TAU + PI * 1.5;
         let theta = v * TAU;
         let dir = Vec3::new(phi.cos(), 0.0, -phi.sin());
         let n = dir * theta.cos() - Vec3::Y * theta.sin();
-        (dir * major + n * minor, n, Vec2::new(u, v))
+        (dir * major + n * minor, n, Vec2::new(u * repeats, v))
     });
     b.finish("Torus")
 }
@@ -294,9 +393,7 @@ pub fn material_ball() -> Mesh {
         let a = k as f32 / 6.0 * PI * 0.5;
         profile.push((r - bev + bev * a.cos(), bot + bev - bev * a.sin()));
     }
-    lathe_into(&mut base, Vec3::ZERO, &profile, 128, UvRect { o: Vec2::ZERO, s: Vec2::new(1.0, 0.5) }.inset(0.01));
-    disk_into(&mut base, Vec3::new(0.0, top + 0.06, 0.0), 0.42, true, 128, UvRect { o: Vec2::new(0.0, 0.5), s: Vec2::splat(0.5) }.inset(0.01));
-    disk_into(&mut base, Vec3::new(0.0, bot, 0.0), r - bev, false, 128, UvRect { o: Vec2::new(0.5, 0.5), s: Vec2::splat(0.5) }.inset(0.01));
+    revolved_into(&mut base, Vec3::ZERO, &profile, 128, &[(top + 0.06, 0.42, true), (bot, r - bev, false)]);
     let base = base.finish("Base");
     ball.append(&base);
     ball
@@ -306,10 +403,13 @@ pub fn material_ball() -> Mesh {
 /// materials (used for demo projects and tests of multiple texture sets).
 pub fn crate_scene() -> Mesh {
     let mut body = Builder::default();
-    rounded_box_into(&mut body, Vec3::new(0.0, 0.8, 0.0), Vec3::new(1.2, 0.8, 0.8), 0.12, UvRect::FULL);
+    let (body_half, lid_half) = (Vec3::new(1.2, 0.8, 0.8), Vec3::new(1.28, 0.12, 0.88));
+    // The lid and the body show the material at the same scale
+    let unit = box_uv_unit(body_half, 0.12).max(box_uv_unit(lid_half, 0.08));
+    rounded_box_into(&mut body, Vec3::new(0.0, 0.8, 0.0), body_half, 0.12, unit);
     let mut m = body.finish("Crate");
     let mut lid = Builder::default();
-    rounded_box_into(&mut lid, Vec3::new(0.0, 1.72, 0.0), Vec3::new(1.28, 0.12, 0.88), 0.08, UvRect::FULL);
+    rounded_box_into(&mut lid, Vec3::new(0.0, 1.72, 0.0), lid_half, 0.08, unit);
     m.append(&lid.finish("Lid"));
     let mut handle = torus(0.32, 0.07, 64, 24);
     for p in &mut handle.positions {
@@ -383,9 +483,7 @@ pub fn rounded_cylinder(radius: f32, height: f32, bevel: f32, segments: usize) -
         (0..=ROUNDED_EDGE_STEPS).map(|step| (radius - bevel + bevel * quarter(step).sin(), half - bevel + bevel * quarter(step).cos())).collect();
     profile.extend((0..=ROUNDED_EDGE_STEPS).map(|step| (radius - bevel + bevel * quarter(step).cos(), -half + bevel - bevel * quarter(step).sin())));
 
-    lathe_into(&mut builder, Vec3::ZERO, &profile, segments, UvRect { o: Vec2::ZERO, s: Vec2::new(1.0, 0.5) }.inset(0.01));
-    disk_into(&mut builder, Vec3::Y * half, radius - bevel, true, segments, UvRect { o: Vec2::new(0.0, 0.5), s: Vec2::splat(0.5) }.inset(0.01));
-    disk_into(&mut builder, -Vec3::Y * half, radius - bevel, false, segments, UvRect { o: Vec2::new(0.5, 0.5), s: Vec2::splat(0.5) }.inset(0.01));
+    revolved_into(&mut builder, Vec3::ZERO, &profile, segments, &[(half, radius - bevel, true), (-half, radius - bevel, false)]);
     builder.finish("Rounded cylinder")
 }
 
@@ -502,7 +600,13 @@ mod tests {
         for (id, _) in BUILTINS {
             let m = builtin(id).unwrap();
             assert!(m.triangle_count() > 0, "{id}");
-            check(&m, if id == "udim_plane" || id == "sphere_2_tiles" { 2.0 } else { 1.0 });
+            let max_u = match id {
+                "udim_plane" | "sphere_2_tiles" => 2.0,
+                "torus" => 3.0,
+                "crate" => 5.0,
+                _ => 1.0,
+            };
+            check(&m, max_u);
         }
         assert!(builtin("nope").is_none());
         assert_eq!(udim_plane().uv_tiles(0).into_iter().collect::<Vec<_>>(), vec![(0, 0), (1, 0)]);
@@ -549,6 +653,88 @@ mod tests {
                 assert!(mesh.positions[rim..rim + segments].iter().any(|rim_position| (*cap_position - *rim_position).length() < 1e-5));
             }
         }
+    }
+
+    /// Per triangle of material `m`: (surface area, stretch = longer over shorter side of a
+    /// square texel on the surface, surface length per UV unit)
+    fn texels(mesh: &Mesh, m: usize) -> Vec<(f32, f32, f32)> {
+        mesh.triangles_of(m)
+            .filter_map(|t| {
+                let [a, b, c] = mesh.tri(t)?;
+                let (p1, p2) = (mesh.positions[b] - mesh.positions[a], mesh.positions[c] - mesh.positions[a]);
+                let (t1, t2) = (mesh.uvs[b] - mesh.uvs[a], mesh.uvs[c] - mesh.uvs[a]);
+                let det = t1.x * t2.y - t2.x * t1.y;
+                let area = p1.cross(p2).length() * 0.5;
+                if det.abs() < 1e-12 || area < 1e-12 {
+                    return None;
+                }
+
+                // Surface direction per unit of U and of V, and the singular values of that map
+                let (du, dv) = ((p1 * t2.y - p2 * t1.y) / det, (p2 * t1.x - p1 * t2.x) / det);
+                let (e, f, g) = (du.dot(du), du.dot(dv), dv.dot(dv));
+                let root = ((e - g) * (e - g) + 4.0 * f * f).sqrt();
+                let (long, short) = (((e + g + root) * 0.5).sqrt(), ((e + g - root).max(0.0) * 0.5).sqrt());
+                Some((area, long / short.max(1e-12), (long * short).sqrt()))
+            })
+            .collect()
+    }
+
+    /// The value below which `share` of the surface lies
+    fn by_area(mut values: Vec<(f32, f32)>, share: f32) -> f32 {
+        values.sort_by(|x, y| x.1.total_cmp(&y.1));
+        let total: f32 = values.iter().map(|(area, _)| area).sum();
+        let mut sum = 0.0;
+        for (area, value) in &values {
+            sum += area;
+            if sum >= total * share {
+                return *value;
+            }
+        }
+        values.last().map_or(0.0, |(_, value)| *value)
+    }
+
+    #[test]
+    fn sample_meshes_show_square_texels_of_one_size() {
+        // (mesh, material): the boxes and the cylinders. A rounded rim is narrower around than
+        // the side, so its texels are somewhat narrower too
+        for (id, m) in [("cube", 0), ("rounded_cube", 0), ("cylinder", 0), ("rounded_cylinder", 0), ("crate", 0), ("crate", 1)] {
+            let texels = texels(&builtin(id).unwrap(), m);
+            let stretch = |share| by_area(texels.iter().map(|(area, stretch, _)| (*area, *stretch)).collect(), share);
+            assert!(stretch(0.5) < 1.05 && stretch(0.95) < 1.3, "{id}/{m}: texels stretched {} to {}", stretch(0.5), stretch(0.95));
+
+            let density = texels.iter().map(|(area, _, density)| (*area, *density)).collect::<Vec<_>>();
+            let (small, large) = (by_area(density.clone(), 0.05), by_area(density, 0.95));
+            assert!(large < small * 1.1, "{id}/{m}: texels {small} to {large} across");
+        }
+
+        // A torus is wider around its outside than its inside, so its texels can only be square
+        // halfway round the tube; most of them stay close to it
+        let torus = texels(&torus(1.0, 0.35, 128, 48), 0);
+        let stretch = by_area(torus.iter().map(|(area, stretch, _)| (*area, *stretch)).collect(), 0.5);
+        assert!(stretch < 1.3, "torus texels stretched {stretch}");
+    }
+
+    #[test]
+    fn the_texture_runs_over_the_rounded_cube_edges_without_a_seam() {
+        let mesh = builtin("rounded_cube").unwrap();
+        let (half, bevel) = (1.0, 0.15);
+        let middle = half - bevel + bevel * std::f32::consts::FRAC_1_SQRT_2;
+
+        // The middle of each of the twelve edges is shared by the two faces that meet there
+        let mut edges = 0;
+        for axis in 0..3 {
+            for (s, t) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                let mut point = Vec3::splat(0.0);
+                point[(axis + 1) % 3] = s * middle;
+                point[(axis + 2) % 3] = t * middle;
+                let uvs = mesh.positions.iter().zip(&mesh.uvs).filter(|(p, _)| (**p - point).length() < 1e-4).map(|(_, uv)| *uv).collect::<Vec<_>>();
+
+                assert!(uvs.len() >= 2, "both faces reach {point:?}");
+                assert!(uvs.iter().all(|uv| (*uv - uvs[0]).length() < 1e-4), "one UV at {point:?}: {uvs:?}");
+                edges += 1;
+            }
+        }
+        assert_eq!(edges, 12);
     }
 
     #[test]

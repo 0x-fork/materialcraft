@@ -1,7 +1,7 @@
 choice! {
     /// How rendered light becomes display colors
     ColorSpace {
-        Aces => "aces", "ACES sRGB (default)";
-        Srgb => "srgb", "sRGB";
+        Srgb => "srgb", "sRGB (default)";
+        Aces => "aces", "ACES sRGB";
     }
 }

@@ -39,7 +39,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 super::inspect(&mut app.borrow_mut(), Subject::Renderer);
             }
             Divider::horizontal().show(ui);
-            MenuItem::new(tr("CPU ray tracer")).radio_mark(true).enabled(false).show(ui);
+            // The view picks the renderer itself: the GPU one where the device can run it
+            let shown = super::renderer_label(&app.borrow());
+            for (_, label) in super::RENDERERS {
+                MenuItem::new(tr(label)).radio_mark(shown == Some(label)).enabled(false).show(ui);
+            }
         }),
     ];
     MenuBar::new(tr("3D view menu"), titles).in_view(true).keyboard(false).show(ui);

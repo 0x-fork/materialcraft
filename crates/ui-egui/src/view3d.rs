@@ -71,6 +71,15 @@ pub fn scene_label(app: &MaterialCraftApp) -> String {
     SCENES.iter().find(|(scene, _)| scene == id).map_or(id.as_str(), |(_, label)| label).to_string()
 }
 
+/// The renderers the 3D view picks between, in menu order: (backend, English label)
+pub(crate) const RENDERERS: [(&str, &str); 2] = [("gpu", "GPU ray tracer"), ("cpu", "CPU ray tracer")];
+
+/// The English label of the renderer that drew the shown frame, `None` before the first frame
+pub fn renderer_label(app: &MaterialCraftApp) -> Option<&'static str> {
+    let backend = app.view3d.backend();
+    RENDERERS.iter().find(|(id, _)| *id == backend).map(|(_, label)| *label)
+}
+
 /// What the Properties panel shows besides the 3D view: when it changes, the panel goes back to it
 fn panel_context(app: &MaterialCraftApp) -> u64 {
     let mut hasher = DefaultHasher::new();
