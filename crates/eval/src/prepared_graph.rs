@@ -100,16 +100,18 @@ impl<'a> PreparedGraph<'a> {
 
     /// Finish long input chains first, keeping independent full-resolution intermediates out of each other's way.
     pub fn group_dependencies(&mut self, nested: bool) {
-        let mut depth = BTreeMap::new();
+        let mut rank = BTreeMap::new();
         for &id in &self.order {
-            let before = self.dependencies(id).filter_map(|edge| depth.get(&edge.from)).copied().max().unwrap_or(0usize);
-            depth.insert(id, before + 1);
+            let before = self.dependencies(id).filter_map(|edge| rank.get(&edge.from)).copied().max().unwrap_or(0usize);
+
+            // A reference holds its arguments and all requested outputs until return
+            // Finish wider operations early so their inputs can retire before a sibling starts
+            let weight = if nested { self.dependencies(id).count().max(1) } else { 1 };
+            rank.insert(id, before.saturating_add(weight));
         }
 
-        // A reference keeps every requested result alive until return
-        // Finish its deepest branch before materializing simpler siblings
         if nested {
-            self.order.sort_by_key(|id| depth.get(id));
+            self.order.sort_by_key(|id| rank.get(id));
         }
 
         // Visit only this cook's pruned or dirty nodes, starting from the sinks
@@ -129,8 +131,8 @@ impl<'a> PreparedGraph<'a> {
 
                 stack.push((id, true));
                 let start = stack.len();
-                stack.extend(self.dependencies(id).filter(|edge| depth.contains_key(&edge.from)).map(|edge| (edge.from, false)));
-                stack[start..].sort_by_key(|(parent, _)| depth.get(parent));
+                stack.extend(self.dependencies(id).filter(|edge| rank.contains_key(&edge.from)).map(|edge| (edge.from, false)));
+                stack[start..].sort_by_key(|(parent, _)| rank.get(parent));
             }
         }
         self.order = order;

@@ -9,6 +9,9 @@ const NVIDIA: u32 = 0x10de;
 const AMD: u32 = 0x1002;
 const REFRESH: Duration = Duration::from_secs(1);
 
+// Bound cancellation latency even when a driver query stalls
+const RECHECK: Duration = Duration::from_millis(150);
+
 // Expire stale readings even when the driver takes longer to respond
 const MAX_AGE: Duration = Duration::from_secs(5);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -28,17 +31,30 @@ impl PreviewMemory {
     }
 
     pub(super) fn sample(shared: &Arc<Mutex<Self>>, gpu: &super::filter_gpu::FilterGpu) -> Option<(Memory, u64)> {
-        Self::read(shared, gpu, false)
+        Self::read(shared, gpu, None)
     }
 
     /// Only the cook worker waits, and only before declining an otherwise supported pass.
-    pub(super) fn recheck(shared: &Arc<Mutex<Self>>, gpu: &super::filter_gpu::FilterGpu) -> Option<(Memory, u64)> {
-        Self::read(shared, gpu, true)
+    pub(super) fn recheck(shared: &Arc<Mutex<Self>>, gpu: &super::filter_gpu::FilterGpu, reserved: u64) -> Option<(Memory, u64)> {
+        Self::read(shared, gpu, Some(reserved))
     }
 
-    fn read(shared: &Arc<Mutex<Self>>, gpu: &super::filter_gpu::FilterGpu, recheck: bool) -> Option<(Memory, u64)> {
-        // Coalesce pressure checks and bound cancellation latency even if a driver query stalls
-        const RECHECK: Duration = Duration::from_millis(150);
+    fn needs_query(&self, now: Instant, recheck: Option<u64>) -> bool {
+        if self.running {
+            return false;
+        }
+
+        // A burst of allocations can exhaust the estimate before the refresh interval
+        // expires. Reusing the same reading would always reject the pending pass.
+        let interval = match recheck {
+            Some(current) if self.reading.is_some_and(|(_, _, baseline)| current > baseline) => return true,
+            Some(_) => RECHECK,
+            None => REFRESH,
+        };
+        self.requested.is_none_or(|last| now.duration_since(last) >= interval)
+    }
+
+    fn read(shared: &Arc<Mutex<Self>>, gpu: &super::filter_gpu::FilterGpu, recheck: Option<u64>) -> Option<(Memory, u64)> {
         let (vendor, device) = (gpu.info.vendor, gpu.info.device);
         if !Self::supported(vendor) {
             return None;
@@ -46,8 +62,7 @@ impl PreviewMemory {
 
         let mut state = shared.try_lock().ok()?;
         let now = Instant::now();
-        let interval = if recheck { RECHECK } else { REFRESH };
-        if !state.running && state.requested.is_none_or(|last| now.duration_since(last) >= interval) {
+        if state.needs_query(now, recheck) {
             state.requested = Some(now);
             let shared = Arc::clone(shared);
             let allocator = gpu.device.clone();
@@ -73,7 +88,7 @@ impl PreviewMemory {
                 .is_ok();
         }
 
-        if recheck && state.running {
+        if recheck.is_some() && state.running {
             let ready = state.ready.clone();
             (state, _) = ready.wait_timeout_while(state, RECHECK, |state| state.running).ok()?;
             if state.running {
@@ -183,6 +198,20 @@ fn amd_memory(device: u32) -> Option<Memory> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pressure_check_refreshes_after_growth_and_joins_an_active_query() {
+        let now = Instant::now();
+        let plane = 512 << 20;
+        let mut state = PreviewMemory { requested: Some(now), reading: Some((now, (16 * plane, 8 * plane), plane)), ..Default::default() };
+
+        assert!(!state.needs_query(now, None));
+        assert!(!state.needs_query(now, Some(plane)));
+        assert!(state.needs_query(now, Some(2 * plane)));
+
+        state.running = true;
+        assert!(!state.needs_query(now, Some(2 * plane)));
+    }
 
     #[test]
     fn matching_cards_bound_free_memory_in_bytes() {

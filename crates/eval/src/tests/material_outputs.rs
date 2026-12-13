@@ -536,6 +536,56 @@ fn missing_memory_samples_preserve_reused_planes_without_funding_replacements() 
 }
 
 #[test]
+fn a_large_reference_finishes_a_multi_input_blend_before_holding_a_longer_single_input_branch() {
+    let mut graph = Graph::new("Nested");
+    graph.size = [13; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    let foreground = graph.add_node("transformation", [0.0; 2]);
+    let background = graph.add_node("uniform", [0.0; 2]);
+    let mask = graph.add_node("uniform", [0.0; 2]);
+    let wide = graph.add_node("blend", [0.0; 2]);
+    graph.connect(source, "output", foreground, "input").unwrap();
+    graph.connect(foreground, "output", wide, "foreground").unwrap();
+    graph.connect(background, "output", wide, "background").unwrap();
+    graph.connect(mask, "output", wide, "mask").unwrap();
+
+    let start = graph.add_node("uniform", [0.0; 2]);
+    let mut previous = start;
+    for _ in 0..3 {
+        let next = graph.add_node("transformation", [0.0; 2]);
+        graph.connect(previous, "output", next, "input").unwrap();
+        previous = next;
+    }
+    let join = graph.add_node("blend", [0.0; 2]);
+    graph.connect(previous, "output", join, "foreground").unwrap();
+    graph.connect(wide, "output", join, "background").unwrap();
+
+    // Exercise the oversized parent schedule with small individual buffers
+    for node in &mut graph.nodes {
+        node.base.size_mode = materialcraft_core::SizeMode::Absolute;
+        node.base.size = [4; 2];
+    }
+    let mut package = Package::new("Material");
+    package.graphs.push(graph);
+    let executor = TestExecutor::default();
+    let order = Mutex::new(Vec::new());
+    let finished = |id, _: &crate::NodeResult| order.lock().unwrap().push(id);
+    let mut options = Options::new(&|_| None);
+    options.depth = 1;
+    options.only = Some(vec![join]);
+    options.blur_executor = Some(&executor);
+    let observer = crate::CookObserver { focus: None, previous_ms: Default::default(), finished: &finished };
+    options.observer = Some(&observer);
+
+    let cooked = cook(&package, 0, &options, &Mutex::new(Cache::new(0)));
+
+    assert!(cooked.nodes[&join].error.is_none());
+    let order = order.into_inner().unwrap();
+    let position = |id| order.iter().position(|&entry| entry == id).unwrap();
+    assert!(position(wide) < position(start));
+}
+
+#[test]
 fn a_distant_input_survives_a_checkpoint_and_a_refused_restore() {
     let mut graph = Graph::new("Preview");
     graph.size = [13; 2];

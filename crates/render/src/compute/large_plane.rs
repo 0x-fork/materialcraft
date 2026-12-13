@@ -69,7 +69,7 @@ impl BlurDevice {
             return false;
         }
 
-        needed <= available(PreviewMemory::recheck(shared, &self.opened), reserved())
+        needed <= available(PreviewMemory::recheck(shared, &self.opened, current), reserved())
     }
 }
 
