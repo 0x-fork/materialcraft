@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(crate) struct Readers {
     counts: BTreeMap<NodeId, usize>,
+    retained_host_bytes: usize,
 
     // Estimated cost of rebuilding the input chain up to the nearest retained cut
     cost: BTreeMap<NodeId, f64>,
@@ -16,7 +17,7 @@ pub(crate) struct Readers {
 impl Readers {
     pub fn new(graph: &PreparedGraph<'_>, options: &Options<'_>) -> Self {
         let mut counts = BTreeMap::new();
-        if options.editor.is_some() || options.replay || (options.depth > 0 && options.blur_executor.is_some() && options.only.is_some()) {
+        if options.editor.is_some() || options.replay || (options.depth > 0 && options.only.is_some()) {
             for &id in &graph.order {
                 counts.entry(id).or_default();
                 for edge in graph.dependencies(id) {
@@ -32,8 +33,9 @@ impl Readers {
             }
         }
         let consumers = if options.editor.is_some() { counts.clone() } else { BTreeMap::new() };
-        Self { counts, consumers, cost: BTreeMap::new() }
+        Self { counts, consumers, ..Self::default() }
     }
+
     pub fn finish(&mut self, graph: &PreparedGraph<'_>, options: &Options<'_>, id: NodeId, cooked: &mut Cooked, reuse: &CookReuse) {
         if self.counts.is_empty() {
             return;
@@ -42,7 +44,7 @@ impl Readers {
             let Some(left) = self.counts.get_mut(&edge.from) else { continue };
             *left -= 1;
             if *left == 0 {
-                Self::retire(options, edge.from, cooked, reuse, &self.cost);
+                self.retire(options, edge.from, cooked, reuse);
             }
         }
         if let Some(editor) = &options.editor {
@@ -67,19 +69,33 @@ impl Readers {
             self.cost.insert(id, f64::from(own.max(0.01)) + upstream);
         }
         if self.counts.get(&id) == Some(&0) {
-            Self::retire(options, id, cooked, reuse, &self.cost);
+            self.retire(options, id, cooked, reuse);
         }
     }
-    fn retire(options: &Options<'_>, id: NodeId, cooked: &mut Cooked, reuse: &CookReuse, cost: &BTreeMap<NodeId, f64>) {
+
+    fn retire(&mut self, options: &Options<'_>, id: NodeId, cooked: &mut Cooked, reuse: &CookReuse) {
         let Some(result) = cooked.nodes.get_mut(&id) else { return };
         if result.error.is_some() {
             return;
         }
+
         if let Some(editor) = &options.editor {
-            crate::PreviewCache::retire(cooked, editor, id, cost.get(&id).copied().unwrap_or_default(), reuse);
-        } else if result.outputs.iter().any(|port| matches!(port, NodeOutput::Device(_) | NodeOutput::DeviceValue(_))) {
-            reuse.release(result.key);
-            cooked.nodes.remove(&id);
+            crate::PreviewCache::retire(cooked, editor, id, self.cost.get(&id).copied().unwrap_or_default(), reuse);
+            return;
         }
+
+        // Nested graphs only return requested roots. Stage small CPU results for
+        // history, but never hold more retired host images than history could admit
+        if !options.replay && !result.outputs.iter().any(|port| matches!(port, NodeOutput::Device(_) | NodeOutput::DeviceValue(_))) {
+            let bytes = result.outputs.iter().flat_map(NodeOutput::planes).map(|plane| crate::expandable_plane::allocation(plane).1);
+            let retained = bytes.fold(self.retained_host_bytes, usize::saturating_add);
+            if retained <= reuse.history_limit {
+                self.retained_host_bytes = retained;
+                return;
+            }
+        }
+
+        reuse.release(result.key);
+        cooked.nodes.remove(&id);
     }
 }

@@ -34,14 +34,15 @@ pub(crate) async fn cook_graph<'a>(
     let mut cooked = Cooked::default();
     let Some(graph) = package.graphs.get(graph_index) else { return cooked };
 
-    let (generation, cache_enabled) = {
+    let (generation, history_limit) = {
         let mut history = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let generation = *calls.history_generation.get_or_init(|| {
             history.refresh_storage();
             history.generation
         });
-        (generation, history.enabled() && generation == history.generation)
+        (generation, if generation == history.generation { history.limit() } else { 0 })
     };
+    let cache_enabled = history_limit != 0;
     let mut sampling = crate::PreviewSampling::default();
     let session = options.session.as_ref().filter(|preview| cache_enabled && !calls.sliced() && preview.matches(graph_index, cache, options));
     let dirty = session.and_then(|preview| preview.resume(package, options, generation, &mut cooked, &mut sampling));
@@ -94,7 +95,7 @@ pub(crate) async fn cook_graph<'a>(
             && patterns.next().is_none()
             && !options.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
         {
-            let reuse = crate::cook_reuse::CookReuse::new(cache_enabled, false, generation);
+            let reuse = crate::cook_reuse::CookReuse::new(history_limit, false, generation);
             let result =
                 cook_node(package, graph_index, calls, &prepared, node, &cooked, &reuse, &variables, options, None, cache, previous, &mut sampling).await;
             source = Some((node.id, result));
@@ -115,7 +116,7 @@ pub(crate) async fn cook_graph<'a>(
     let workers = if calls.sliced() { 1 } else { crate::branch_schedule::workers(&prepared, options) };
     #[cfg(target_arch = "wasm32")]
     let workers = 1;
-    let reuse = crate::cook_reuse::CookReuse::new(cache_enabled, workers > 1, generation);
+    let reuse = crate::cook_reuse::CookReuse::new(history_limit, workers > 1, generation);
     if workers > 1 {
         #[cfg(not(target_arch = "wasm32"))]
         {

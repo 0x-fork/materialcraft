@@ -1848,6 +1848,36 @@ fn input_change_recooks_only_readers() {
 }
 
 #[test]
+fn a_nested_cook_releases_oversized_host_inputs_after_their_last_reader() {
+    let (mut package, source, filter, output) = sample();
+    let graph = &mut package.graphs[0];
+    graph.node_mut(source).unwrap().params.insert("color".into(), Value::Color([0.2, 0.3, 0.4, 1.0]));
+    let second = graph.add_node("levels", [0.0; 2]);
+    graph.connect(source, "output", second, "input").unwrap();
+    let reference = cook(&package, 0, &Options::new(&no_res), &Mutex::new(Cache::new(0)));
+
+    let mut options = Options::new(&no_res);
+    options.depth = 1;
+    options.only = Some(vec![output, second]);
+    let cache = Mutex::new(Cache::new(1));
+    let produced = Mutex::new(None);
+    let finished = |id, result: &NodeResult| {
+        if id == source {
+            *produced.lock().unwrap() = Some(Arc::downgrade(&result.outputs));
+        }
+    };
+    let observer = CookObserver { focus: None, previous_ms: Default::default(), finished: &finished };
+    options.observer = Some(&observer);
+    let cooked = cook(&package, 0, &options, &cache);
+
+    for id in [output, second] {
+        assert_eq!(cooked.image(id, 0).unwrap(), reference.image(id, 0).unwrap());
+    }
+    assert!(!cooked.nodes.contains_key(&filter));
+    assert!(produced.lock().unwrap().as_ref().unwrap().upgrade().is_none());
+}
+
+#[test]
 fn partial_cooks_keep_shared_dependencies_and_first_duplicate_node() {
     let mut graph = Graph::new("Partial cook");
     graph.size = [4, 4];

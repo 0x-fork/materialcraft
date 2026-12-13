@@ -84,6 +84,10 @@ impl Cache {
         self.entries.is_empty()
     }
 
+    pub(crate) fn limit(&self) -> usize {
+        self.cap
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         self.cap != 0
     }

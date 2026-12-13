@@ -221,7 +221,7 @@ mod tests {
             &graph,
             &options,
             4,
-            &crate::cook_reuse::CookReuse::new(false, true, 0),
+            &crate::cook_reuse::CookReuse::new(0, true, 0),
             |id, parents| {
                 if id == slow {
                     let mut state = events.lock().unwrap();
