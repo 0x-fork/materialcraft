@@ -14,6 +14,8 @@ pub(super) const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Fl
 pub(super) fn fits(missing: impl Iterator<Item = ([u32; 2], bool)>, available: impl FnOnce() -> u64) -> bool {
     const TEXEL_BYTES: u64 = size_of::<[u16; 4]>() as u64;
     const STANDARD_MAP_BYTES: u64 = 4096 * 4096 * TEXEL_BYTES;
+    // One standard map uploaded from the host: its texture plus a staging copy with 256-byte-aligned rows
+    const STANDARD_UPLOAD_BYTES: u64 = 2 * STANDARD_MAP_BYTES;
     let mut largest = 0;
     let mut working = 0_u64;
     for ([width, height], upload) in missing {
@@ -27,7 +29,8 @@ pub(super) fn fits(missing: impl Iterator<Item = ([u32; 2], bool)>, available: i
         }
     }
 
-    largest <= STANDARD_MAP_BYTES || working <= available()
+    // Several standard maps together can still exceed what a single one needs
+    largest <= STANDARD_MAP_BYTES && working <= STANDARD_UPLOAD_BYTES || working <= available()
 }
 
 // The first reading is queried asynchronously. Its absence is not a refusal of the map set
@@ -187,6 +190,37 @@ fn large_maps_charge_every_new_texture_and_the_host_uploads_together() {
     assert!(!fits([device].into_iter(), || 0));
     assert!(fits([([2048; 2], true)].into_iter(), || 0));
     assert!(fits(std::iter::empty(), || 0));
+}
+
+#[test]
+fn standard_maps_together_are_charged_against_the_reading() {
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    let two_4k_uploads = || [([4096; 2], true), ([4096; 2], true)].into_iter();
+    let asked = std::cell::Cell::new(0);
+    let low = || {
+        asked.set(asked.get() + 1);
+        256 * MIB
+    };
+
+    assert!(!fits(two_4k_uploads(), low));
+    assert_eq!(asked.get(), 1, "the batch consults the headroom");
+
+    let reserved = || Some(0);
+    let sampled = std::cell::Cell::new(false);
+    let sufficient = || {
+        sampled.set(true);
+        Some((32 * GIB, 16 * GIB))
+    };
+    assert_eq!(admit(two_4k_uploads(), sufficient, reserved), Ok(()));
+    assert!(sampled.get());
+    assert_eq!(admit(two_4k_uploads(), || Some((32 * GIB, GIB)), reserved), Err(RenderError::Unsupported));
+    assert_eq!(admit(two_4k_uploads(), || None, reserved), Err(RenderError::MemoryPending));
+
+    asked.set(0);
+    assert!(fits([([2048; 2], true)].into_iter(), low));
+    assert!(fits([([4096; 2], true)].into_iter(), low));
+    assert_eq!(asked.get(), 0, "a single standard map keeps the fast path");
 }
 
 #[test]
