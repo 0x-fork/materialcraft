@@ -40,7 +40,7 @@ fn descend(parent: Visit, slot: u32) -> Visit {
         seed = (seed * factors.x + factors.y) & 0xffffffu;
     }
     let centers = quadrant_centers(parent);
-    return Visit(centers[slot], parent.extent * 0.5, depth, 0u, seed, parent.node, 0u);
+    return Visit(centers[slot], parent.extent * 0.5, depth, 0u, seed, select(parent.node, ROOT_CHILDREN[slot], depth == 1u), 0u);
 }
 
 @compute @workgroup_size(64)

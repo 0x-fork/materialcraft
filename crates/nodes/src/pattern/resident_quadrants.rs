@@ -43,6 +43,10 @@ impl ResidentQuadrants<'_> {
     pub fn submission_plans() -> [[[u32; 4]; 37]; 2] {
         TileCopies::submission_plans()
     }
+
+    pub fn deep_submission_plans() -> Vec<[u32; 4]> {
+        TileCopies::deep_submission_plans()
+    }
 }
 
 /// Values match the submission layouts consumed by the count and rank passes.
@@ -53,10 +57,11 @@ pub enum CopyOrder {
     Terminal,
     Sparse,
     Paired,
+    Deep,
 }
 
 pub(super) fn copy_order(graph: &PatternGraph, depth: u32) -> CopyOrder {
-    if depth != 8 {
+    if !matches!(depth, 8 | 9) {
         return CopyOrder::Traversal;
     }
 
@@ -76,6 +81,10 @@ pub(super) fn copy_order(graph: &PatternGraph, depth: u32) -> CopyOrder {
         }
         next = node.children.iter().flatten().next().copied();
     }
+    if depth == 9 {
+        return if draws == 0b11_1000_0000 { CopyOrder::Deep } else { CopyOrder::Traversal };
+    }
+
     match draws {
         0b1_1000_0000 if paired => CopyOrder::Paired,
         0b1_1000_0000 => CopyOrder::Terminal,
@@ -173,6 +182,9 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
     }
     let copy_order = if parallel { copy_order(graph, depth) } else { CopyOrder::Traversal };
     let [x, y] = context.tiling_axes();
+    if copy_order == CopyOrder::Deep && (!x || draws != 0b11_1000_0000) {
+        return None;
+    }
     if copy_order == CopyOrder::Sparse && x != y {
         return None;
     }

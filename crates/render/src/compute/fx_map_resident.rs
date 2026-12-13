@@ -10,8 +10,9 @@ use wgpu::util::DeviceExt;
 
 const ORDERED_CAPACITY: u32 = 96 * 1024;
 const SUBTREES: usize = 64;
-const MAX_RUNS: usize = 36;
-const ORDER_WORDS: usize = SUBTREES / 4 + MAX_RUNS;
+const DEEP_SUBTREES: usize = 256;
+const MAX_RUNS: usize = 96;
+const ORDER_WORDS: usize = DEEP_SUBTREES / 4 + MAX_RUNS;
 // A few early draws can cover the entire image more than once.
 // Store their IDs ahead of the per-tile heads instead of linking every tile.
 const WIDE_DRAWS: u32 = 256;
@@ -22,10 +23,12 @@ pub(super) struct QuadrantPipelines {
     count: wgpu::ComputePipeline,
     rank: wgpu::ComputePipeline,
     plans: wgpu::Buffer,
+    deep_plans: wgpu::Buffer,
     reciprocals: wgpu::Buffer,
     rotations: wgpu::Buffer,
     prepare: wgpu::ComputePipeline,
     composite: wgpu::ComputePipeline,
+    composite_deep: wgpu::ComputePipeline,
     bitmap: Option<wgpu::ComputePipeline>,
     finish: wgpu::ComputePipeline,
 }
@@ -37,6 +40,7 @@ impl QuadrantPipelines {
         include_str!("fx_map_sparse.wgsl"),
         include_str!("fx_map_order.wgsl"),
         include_str!("fx_map_rank.wgsl"),
+        include_str!("fx_map_deep_rank.wgsl"),
         include_str!("fx_map_scale.wgsl"),
         include_str!("fx_map_axis.wgsl"),
         include_str!("fx_map_rotation.wgsl"),
@@ -93,7 +97,13 @@ impl QuadrantPipelines {
             contents: bytemuck::cast_slice(ResidentQuadrants::submission_plans().as_flattened()),
             usage: Usage::UNIFORM,
         });
+        let deep_plans = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("FX-Map depth-nine submission plans"),
+            contents: bytemuck::cast_slice(&ResidentQuadrants::deep_submission_plans()),
+            usage: Usage::STORAGE,
+        });
         Self {
+            deep_plans,
             count: pipeline("count_copies"),
             rank: pipeline("rank_copies"),
             plans,
@@ -101,6 +111,7 @@ impl QuadrantPipelines {
             rotations,
             prepare: pipeline("prepare"),
             composite: pipeline("composite"),
+            composite_deep: pipeline("composite_deep"),
             bitmap: None,
             finish: pipeline("finish"),
         }
@@ -134,6 +145,7 @@ impl BlurDevice {
         if !job.sampled_images.is_empty() || cancelled() {
             return None;
         }
+        let deep = params.copy_order == materialcraft_nodes::pattern::CopyOrder::Deep;
         let paired = params.copy_order == materialcraft_nodes::pattern::CopyOrder::Paired;
         let repeated = depth == 0 && job.quadrant_groups == 0;
         // A switch can skip individual draws, so the root iteration count
@@ -157,10 +169,11 @@ impl BlurDevice {
         let [w, h] = params.size;
         let groups = [w / TILE_SIDE, h / TILE_SIDE];
         let count = job.max_records.checked_sub(1)?;
+        let ordered_depth = if deep { 9 } else { 8 };
         if visits as usize > job.visit_limit
             || blocks == 0
             || !subtrees.is_multiple_of(lanes)
-            || if ordered { depth != 8 || blocks != 1 || count != visits } else { !(1..=44_032).contains(&count) }
+            || if ordered { depth != ordered_depth || blocks != 1 || count != visits } else { !(1..=44_032).contains(&count) }
             || !ResidentQuadrants::supports_size(params.size)
         {
             return None;
@@ -175,12 +188,21 @@ impl BlurDevice {
         // Stamp in fx_map_bins.wgsl has a 32-byte projection, two bounds,
         // a tint and a copy count. Eight chain heads per spatial bin.
         let wide = if ordered { 0 } else { count.min(WIDE_DRAWS) };
-        let stamp_slots = if ordered { ORDERED_CAPACITY } else { count * 4 + wide * COPIES_PER_WIDE_DRAW };
+        let stamp_slots = if deep {
+            4 * ORDERED_CAPACITY
+        } else if ordered {
+            ORDERED_CAPACITY
+        } else {
+            count * 4 + wide * COPIES_PER_WIDE_DRAW
+        };
         let stamp_bytes = u64::from(stamp_slots) * 56;
         // Repeated analytic stamps can cover many workgroups even at 2K. Share
         // their candidate lists while retaining exact per-pixel coverage and order.
         let max_bins = if repeated && !bitmap {
             128
+        } else if deep {
+            // The final three levels can otherwise exhaust the bin links at 2K
+            64
         } else if paired {
             256
         } else {
@@ -190,12 +212,14 @@ impl BlurDevice {
         let columns = w >> shift[0];
         let rows = h >> shift[1];
         let bins = u64::from(columns) * u64::from(rows);
-        // The copy ranking pass borrows the heads for 64 counts and an inactive-draw flag.
-        let heads = (bins * 8).max(SUBTREES as u64 + 1);
+        // The copy ranking pass borrows the heads for subtree counts and an inactive-draw flag
+        let rank_groups = if deep { DEEP_SUBTREES } else { SUBTREES };
+        let heads = (bins * 8).max(rank_groups as u64 + 1);
         let state_bytes = HEAD_OFFSET + heads * 4;
         // A non-wide stamp has at most four periodic copies, each linked at most
         // once per bin. Small noise sources need only a fraction of the normal pool.
-        let link_limit = (pixels * 2).clamp(512 * 1024, 2 * 1024 * 1024);
+        const MAX_LINKS: u64 = 2 * 1024 * 1024;
+        let link_limit = if deep { MAX_LINKS } else { (pixels * 2).clamp(512 * 1024, MAX_LINKS) };
         let link_bytes = if ordered { link_limit } else { link_limit.min(bins * u64::from(count) * 4) } * 8;
         let constants = bytemuck::cast_slice(&job.constants);
         if limits.max_storage_buffers_per_shader_stage < (if bitmap { 7 } else { 4 })
@@ -306,20 +330,18 @@ impl BlurDevice {
                     ),
                 )
             } else {
-                (
-                    &pipelines.composite,
-                    bind(device, &pipelines.composite, &[(0, &config), (2, &state), (3, &stamps), (4, &links), (5, &output), (6, &fx.exponentials)]),
-                )
+                let paint = if deep { &pipelines.composite_deep } else { &pipelines.composite };
+                (paint, bind(device, paint, &[(0, &config), (2, &state), (3, &stamps), (4, &links), (5, &output), (6, &fx.exponentials)]))
             };
             let finish = bind(device, &pipelines.finish, &[(0, &config), (5, &output), (7, &self.normalized)]);
             if ordered {
                 // Reuse the tile heads for subtree counts until the submission order is ready.
                 let count = bind(device, &pipelines.count, &[(0, &config), (1, &records), (2, &state), (4, &links), (12, &pipelines.rotations)]);
-                let rank = bind(device, &pipelines.rank, &[(0, &config), (2, &state), (10, &pipelines.plans), (11, &order)]);
+                let rank = bind(device, &pipelines.rank, &[(0, &config), (2, &state), (10, &pipelines.plans), (11, &order), (13, &pipelines.deep_plans)]);
                 encoder.clear_buffer(&records, 0, None);
                 encoder.clear_buffer(&state, 0, None);
                 dispatch(&mut encoder, &traversal, &traverse, [job.quadrant_groups, 1]);
-                dispatch(&mut encoder, &pipelines.count, &count, [SUBTREES as u32, 1]);
+                dispatch(&mut encoder, &pipelines.count, &count, [rank_groups as u32, 1]);
                 dispatch(&mut encoder, &pipelines.rank, &rank, [1, 1]);
             }
             for block in 0..blocks {

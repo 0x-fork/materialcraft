@@ -352,11 +352,22 @@ fn build(
     let traversal = include_str!("gpu_traversal.wgsl").replace("// SCOPE_FIELDS", &shader.scope_fields);
     let layout = regular_quadrants(graph, &ids).filter(|_| shader.scope_bytes == 0);
     let (tree_depth, leaf_mask) = layout.unwrap_or((0, 0));
+    let mut root_children = [0; 4];
+    if layout.is_some() {
+        let first = graph.nodes.get((root - 1) as usize)?;
+        for (slot, child) in root_children.iter_mut().zip(&first.children) {
+            *slot = *ids.get(&(*child)?)?;
+        }
+    }
     let (entry, records, quadrant_groups) = if let Some((depth, mask)) = layout {
         // Each group owns three full levels, their connected leaves and its share of the prefix.
         // Every block except the first shares some ancestors with earlier blocks
-        // A depth-eight copy permutation spans both halves, so retain that tree in a single block
-        let group_limit = if super::resident_quadrants::copy_order(graph, depth) != super::CopyOrder::Traversal { 1024 } else { 512 };
+        // A copy permutation spans the full tree and needs every record for ranking
+        let group_limit = match super::resident_quadrants::copy_order(graph, depth) {
+            super::CopyOrder::Traversal => 512,
+            super::CopyOrder::Deep => 4096,
+            _ => 1024,
+        };
         let groups = (1_u32 << (2 * (depth - 3))).min(group_limit);
         let mut ancestors = groups;
         let mut visits = groups * (21 + 16 * mask.count_ones());
@@ -371,7 +382,11 @@ fn build(
         (include_str!("serial_traversal.wgsl"), records, 0)
     };
     let source = format!(
-        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\nconst TREE_DEPTH = {tree_depth}u;\nconst LEAF_MASK = {leaf_mask}u;\nconst QUADRANT_GROUPS = {quadrant_groups}u;\n{}\n{}\n{}\n{entry}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
+        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\nconst ROOT_CHILDREN = vec4u({}u, {}u, {}u, {}u);\nconst TREE_DEPTH = {tree_depth}u;\nconst LEAF_MASK = {leaf_mask}u;\nconst QUADRANT_GROUPS = {quadrant_groups}u;\n{}\n{}\n{}\n{entry}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
+        root_children[0],
+        root_children[1],
+        root_children[2],
+        root_children[3],
         traversal,
         include_str!("../function/value_sampler.wgsl"),
         shader.source
@@ -405,6 +420,22 @@ fn regular_quadrants(graph: &PatternGraph, ids: &BTreeMap<u32, u32>) -> Option<(
         }
         id = *node.children.iter().flatten().next()?;
         if node.children.as_slice() != [Some(id); 4] {
+            // The four root branches may use distinct offsets or seeds if they
+            // converge on the same grandchildren before the next descent
+            if depth == 0 {
+                let grandchildren = &graph.nodes.get((*ids.get(&id)? - 1) as usize)?.children;
+                for child in &node.children {
+                    let branch = graph.nodes.get((*ids.get(&(*child)?)? - 1) as usize)?;
+                    if branch.kind != PatternNodeKind::Quadrant
+                        || branch.children != *grandchildren
+                        || branch.parameters.get("patterntype").is_some_and(|shape| shape.as_i32() != Some(0))
+                    {
+                        return None;
+                    }
+                }
+                continue;
+            }
+
             if depth != 7 || node.children.iter().flatten().any(|&child| child != id) {
                 return None;
             }

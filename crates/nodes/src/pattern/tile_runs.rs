@@ -564,6 +564,35 @@ impl TileCopies {
         cuts.into_iter().collect()
     }
 
+    /// One plan holds a header and up to 96 runs, matching the device rank buffer.
+    /// The shader selects a layout only when its copy counts satisfy the same
+    /// branch conditions as `layout`. Any other layout uses the host planner.
+    pub(super) fn deep_submission_plans() -> Vec<[u32; 4]> {
+        use super::mixed_depth_runs::FOUR_CHILDREN_AND_GRANDCHILDREN as ORDINARY;
+
+        let layouts = [
+            Cow::Borrowed(ORDINARY),
+            Self::shift_horizontal_boundaries(ORDINARY, None, true),
+            Cow::Borrowed(PairedBatches::ThirdFromEnd.layout()),
+            Cow::Borrowed(paired_batches::ALL_FULL_PAIRS),
+        ];
+        let mut rows = vec![[0; 4]; layouts.len() * 97];
+        for (plan, layout) in rows.chunks_exact_mut(97).zip(&layouts) {
+            plan[0] = [layout.len() as u32, COPIES_PER_BATCH, layouts.len() as u32, 0];
+            let mut start = 0;
+            for (run, &(end, rank)) in layout.iter().enumerate() {
+                let split = !end.is_multiple_of(DEPTH_FOUR_PARENTS) || layout.get(run + 1).is_some_and(|&(next, _)| next == end);
+                let draws = ((end - start) * 21) as u32;
+                plan[run + 1][0] = end as u32;
+                plan[run + 1][1] = u32::from(split);
+                plan[rank + 1][2] = run as u32;
+                plan[run + 1][3] = draws.div_ceil(COPIES_PER_BATCH) * COPIES_PER_BATCH;
+                start = end;
+            }
+        }
+        rows
+    }
+
     /// Compile the two depth-eight layouts once. The GPU fills in the cuts that depend on wrapped copies.
     pub(super) fn submission_plans() -> [[[u32; 4]; 37]; 2] {
         [FOUR_CHILDREN, four_children::FILLED_FIRST_PAIR].map(|layout| {

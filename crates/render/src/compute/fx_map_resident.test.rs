@@ -168,6 +168,34 @@ fn resident_multiperiod_stamps_preserve_overlaps_and_traversal_order() {
     }
 }
 
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_deep_branches_keep_wrapped_additive_order() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    let mut pattern = overlapping_quadrants(9);
+    for node in &mut pattern.nodes[7..] {
+        node.parameters.insert("patterntype".into(), Value::Int(6));
+    }
+
+    let branch = pattern.add(PatternNodeKind::Quadrant).unwrap();
+    let children = pattern.nodes[1].children.clone();
+    let alternate = pattern.nodes.last_mut().unwrap();
+    alternate.children = children;
+    alternate.parameters.insert("patterntype".into(), Value::Int(0));
+    alternate.parameters.insert("branchoffset".into(), Value::Float2([0.03, -0.07]));
+    pattern.nodes[0].children[..2].fill(Some(branch));
+
+    for width in [2.0, 5.0] {
+        for node in &mut pattern.nodes[7..=9] {
+            node.parameters.insert("patternsize".into(), Value::Float2([width, 5.0]));
+        }
+
+        let (host_bytes, resident_bytes, _) = compare_tiled(&gpu, pattern.clone(), OutputFormat::F32, [256, 256], &[], 0.265924, 1);
+        assert!(resident_bytes < host_bytes / 100, "resident {resident_bytes}, host {host_bytes}");
+    }
+}
+
 fn check(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w, h]: [u32; 2]) {
     compare(gpu, pattern, format, [w, h], &[]);
 }
@@ -284,6 +312,18 @@ fn compare_pixels(
     inputs: &[Option<Image>],
     opacity: f32,
 ) -> (u64, u64, u64) {
+    compare_tiled(gpu, pattern, format, [w, h], inputs, opacity, 3)
+}
+
+fn compare_tiled(
+    gpu: &NativeFilters,
+    pattern: PatternGraph,
+    format: OutputFormat,
+    [w, h]: [u32; 2],
+    inputs: &[Option<Image>],
+    opacity: f32,
+    tiling: i32,
+) -> (u64, u64, u64) {
     let params = resolve_params(
         find("fx_map").unwrap(),
         &BTreeMap::from([
@@ -292,7 +332,7 @@ fn compare_pixels(
             ("opacity".into(), Value::Float(opacity)),
         ]),
     );
-    let vars = BTreeMap::new();
+    let vars = BTreeMap::from([("$tiling".into(), Value::Int(tiling))]);
     let context = CookContext { w, h, seed: 17, format, tile: true, inputs, input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
     let render = |executor: &dyn BlurExecutor| {
         let (output, _, stats) = cook_with_material_inputs(&context, &[], false, format, &[], Some(executor), None).unwrap();

@@ -1,8 +1,8 @@
 // One workgroup counts the 256 parents in a depth-three subtree
 // Their local copy offsets stay on the device even when a run ends inside a draw
 struct CopyOrder {
-    starts: array<vec4u, 16>,
-    runs: array<vec4u, 36>,
+    starts: array<vec4u, 64>,
+    runs: array<vec4u, 96>,
 }
 @group(0) @binding(9) var<uniform> order: CopyOrder;
 var<workgroup> prefix: array<u32, 256>;
@@ -36,9 +36,52 @@ fn copy_count(draw: Draw, radius: vec2f) -> vec2u {
     return vec2u(1u) + vec2u(wraps);
 }
 
+// One workgroup covers 64 parents, each with four children and sixteen grandchildren
+fn count_grandchildren(subtree: u32, lane: u32) {
+    let path = subtree * 64u + lane;
+    let digits = countOneBits(path) + countOneBits(path & 0xaaaaaaaau);
+    let first = 7u + (path * 64u - digits) / 3u;
+    var total = 0u;
+    if lane < 64u {
+        for (var i = 0u; i < 21u; i++) {
+            let draw = records.entries[first + i];
+            let depth = select(select(9u, 8u, i % 5u == 1u), 7u, i == 0u);
+            let gain = abs(draw.alpha * settings.levels[depth].z);
+            if draw.depth != depth || draw.shape != settings.pattern || any(abs(draw.size) < vec2f(1e-8))
+                || !(gain >= 1.17549435e-38 && gain <= 3.40282346e38) {
+                atomicStore(&state.failed, 1u);
+            }
+            let copies = copy_count(draw, draw_radius(draw, draw_frame(draw)));
+            links[arrayLength(&links) - 1u - first - i].x = total;
+            total += copies.x * copies.y;
+        }
+    }
+
+    prefix[lane] = total;
+    workgroupBarrier();
+    for (var step = 1u; step < 64u; step <<= 1u) {
+        var partial = 0u;
+        if lane >= step { partial = prefix[lane - step]; }
+        workgroupBarrier();
+        prefix[lane] += partial;
+        workgroupBarrier();
+    }
+    if lane == 63u { atomicStore(&state.heads[subtree], prefix[lane]); }
+    if lane < 64u {
+        let start = (subtree << 16u) + prefix[lane] - total;
+        for (var i = 0u; i < 21u; i++) {
+            links[arrayLength(&links) - 1u - first - i].x += start;
+        }
+    }
+}
+
 @compute @workgroup_size(256)
 fn count_copies(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lane: u32) {
     // The depth-first offset from parallel_quadrants.wgsl for a depth-seven parent
+    if settings.runs == 4u {
+        count_grandchildren(id.x / 256u, lane);
+        return;
+    }
     let path = id.x;
     let digits = countOneBits(path) + countOneBits(path & 0xaaaaaaaau);
     let paired = settings.runs == 3u;
