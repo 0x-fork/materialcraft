@@ -59,6 +59,7 @@ pub(crate) static APP_ICONS: AppIcons = AppIcons::new(
         "plus-circle",
         "person-simple",
         "arrows-out-cardinal",
+        "intersect-square",
     ],
 );
 

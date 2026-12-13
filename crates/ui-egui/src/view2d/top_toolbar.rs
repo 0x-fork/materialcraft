@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use craft_behavior::IconId;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{IconButton, PopupMark, ToggleButton};
-use craft_ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui::buttons::{Button, IconButton, PopupMark};
+use craft_ui::contract::{PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui::controls::disclosure::DisclosureGlyph;
 use craft_ui::display::Divider;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
@@ -47,15 +48,15 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         #[cfg(not(target_arch = "wasm32"))]
         {
             let in_use = view.background.is_some();
-            let name = if in_use { tr("Remove the background image") } else { tr("Background image...") };
-            if IconButton::new(icon("image")).label(name).tooltip(name).selected(in_use).show(ui).clicked() {
+            let name = tr("Background Image");
+            if IconButton::new(icon("intersect-square")).label(name).tooltip(name).selected(in_use).show(ui).clicked() {
                 acts.push(Act::Background);
             }
-            if IconButton::new(icon("save")).label(tr("Save image...")).tooltip(tr("Save image...")).enabled(full_image).show(ui).clicked() {
+            if IconButton::new(icon("save")).label(tr("Save Image...")).tooltip(tr("Save Image...")).enabled(full_image).show(ui).clicked() {
                 acts.push(Act::Save);
             }
         }
-        let copy = tr("Copy image to the clipboard");
+        let copy = tr("Copy Image to Clipboard");
         if IconButton::new(icon("copy")).label(copy).tooltip(copy).enabled(full_image).show(ui).clicked() {
             acts.push(Act::Copy);
         }
@@ -64,13 +65,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         }
         Divider::vertical().show(ui);
 
-        let mut uv = view.uv;
-        ToggleButton::new("UV", Bind::bound(&mut uv)).tooltip(tr("Draw the UV layout of the 3D view's mesh over the image")).show(ui);
-        if uv != view.uv {
-            acts.push(Act::View(json!({"uv": uv})));
+        // Greyed until the 3D view's Scene menu turns Display UVs in 2D View on; then it shows the mesh's UVs and a
+        // press turns them off again
+        let uv = Button::new("UV").trailing_icon(DisclosureGlyph::menu_button()).tooltip("UV").selected(view.uv).enabled(view.uv).show(ui);
+        if uv.clicked() {
+            acts.push(Act::View(json!({"uv": false})));
         }
         for (glyph, name, parameter, on) in
-            [("info", "Image information", "information", view.information), ("chart_line", "Histogram", "histogram", view.histogram)]
+            [("info", "Image Information", "information", view.information), ("chart_line", "Display Histogram", "histogram", view.histogram)]
         {
             if IconButton::new(icon(glyph)).label(tr(name)).tooltip(tr(name)).selected(on).show(ui).clicked() {
                 acts.push(Act::View(json!({parameter: !on})));

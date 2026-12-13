@@ -66,9 +66,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 
             // The backdrop and alpha handling only act with all channels; the bar keeps its members either way
             let all_channels = channel == "rgba";
-            setting(ui, &mut body_acts, "checkerboard", "Show a checkerboard behind transparent pixels", "checkerboard", settings.checkerboard, all_channels);
-            setting(ui, &mut body_acts, "blend", "The colors are already multiplied by their alpha", "premultiplied", settings.premultiplied, all_channels);
-            setting(ui, &mut body_acts, "monitor", "The values are sRGB encoded; off shows them as linear light", "srgb", settings.srgb, true);
+            setting(ui, &mut body_acts, "checkerboard", "Show Checkerboard", "checkerboard", settings.checkerboard, all_channels);
+            setting(ui, &mut body_acts, "columns", "Consider image is alpha premultiplied.", "premultiplied", settings.premultiplied, all_channels);
+            setting(ui, &mut body_acts, "monitor", "Consider image in sRGB color space.", "srgb", settings.srgb, true);
         },
     );
 
@@ -131,7 +131,14 @@ fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engi
     setting(ui, acts, "grid", "Repeat the image to check its tiling", "tiled", settings.tiled, true);
     setting(ui, acts, "person-simple", "Show the image in the proportions of the graph's physical size", "physicalSize", settings.physical_size, true);
 
-    if IconButton::new(icon("corners-out")).label(tr("Fit")).tooltip(tr("Fit")).selected(fit).enabled(has_image).show(ui).clicked() {
+    if IconButton::new(icon("corners-out"))
+        .label(tr("Make the image fit in the view"))
+        .tooltip(tr("Make the image fit in the view"))
+        .selected(fit)
+        .enabled(has_image)
+        .show(ui)
+        .clicked()
+    {
         acts.push(Act::Fit);
     }
     if IconButton::new(icon("arrows-out-cardinal")).label("1:1").tooltip(tr("Actual pixels")).enabled(has_image).show(ui).clicked() {
@@ -151,6 +158,13 @@ fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engi
     }
     Divider::vertical().show(ui);
 
-    let lock = if settings.maintain_zoom { "lock" } else { "lock_open" };
-    setting(ui, acts, lock, "Keep the zoom when the image size changes; off keeps the image's size on screen", "maintainZoom", settings.maintain_zoom, true);
+    // The lock is named for what it keeps; its tooltip also says what each state does
+    let name = tr("Maintain zoom");
+    let tooltip = format!("{name}\n{}\n{}", tr("ON: Maintain pixel size"), tr("OFF: Zoom to fit largest dimension"));
+    let mut maintain = settings.maintain_zoom;
+    let lock = if maintain { "lock" } else { "lock_open" };
+    ToggleButton::new(name, Bind::bound(&mut maintain)).icon(icon(lock)).icon_only().tooltip(tooltip).show(ui);
+    if maintain != settings.maintain_zoom {
+        acts.push(Act::View(json!({"maintainZoom": maintain})));
+    }
 }

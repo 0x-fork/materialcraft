@@ -49,7 +49,7 @@ fn copied_within_frames(harness: &mut Harness<'static, MaterialCraftApp>) -> Str
 }
 
 /// The menu row whose name starts with `label`; the name may go on with the row's shortcut text. Only menu rows count:
-/// a view's toolbar button may start with the same word ("Copy image to the clipboard").
+/// a view's toolbar button may start with the same word ("Copy Image to Clipboard").
 fn row<'h>(harness: &'h Harness<'static, MaterialCraftApp>, label: &'h str) -> Node<'h> {
     harness
         .query_all_by_label_contains(label)

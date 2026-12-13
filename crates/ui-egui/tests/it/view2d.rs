@@ -58,10 +58,10 @@ fn fit_can_show_an_image_wider_than_the_manual_zoom_limit() {
     assert!(camera.zoom < view2d::ZOOM_SCHEME.rungs[0], "Fit needs to use the whole available width; zoom was {}", camera.zoom);
 }
 
-/// Presses "Copy image to the clipboard", replaces the displayed buffer with `pixels` while the button is held, and
+/// Presses "Copy Image to Clipboard", replaces the displayed buffer with `pixels` while the button is held, and
 /// releases it: the copy reads the buffer at the click
 fn copy_with(harness: &mut Harness<'static, MaterialCraftApp>, pixels: (u32, u32, Vec<u8>)) {
-    let position = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Copy image to the clipboard").rect().center();
+    let position = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Copy Image to Clipboard").rect().center();
     harness.event(Event::PointerMoved(position));
     harness.event(Event::PointerButton { pos: position, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     harness.step();
@@ -159,7 +159,7 @@ fn the_zoom_buttons_step_the_zoom_and_fit_fills_the_view_exactly() {
     click(&mut harness, "1:1");
     assert!((harness.state().ui.image_camera.zoom - 1.0).abs() < 1.0e-9, "{:?}", harness.state().ui.image_camera);
 
-    click(&mut harness, "Fit");
+    click(&mut harness, "Make the image fit in the view");
     let refitted = harness.state().ui.image_camera;
     assert!(refitted.fit);
     assert!((refitted.zoom - fitted.zoom).abs() < 1.0e-9, "{fitted:?} then {refitted:?}");
@@ -177,8 +177,8 @@ fn dragging_pans_until_the_information_panel_gives_the_primary_button_to_the_sam
     assert_eq!(harness.state().session.view2d.sampler, None);
 
     // With the panel open a click places the sampler under the pointer and the image stays put
-    click(&mut harness, "Fit");
-    click(&mut harness, "Image information");
+    click(&mut harness, "Make the image fit in the view");
+    click(&mut harness, "Image Information");
     let center = image_area(&harness).center();
     let fitted = harness.state().ui.image_camera.center;
     drag(&mut harness, PointerButton::Primary, center, center);
@@ -287,7 +287,7 @@ fn resizing_from_fit_draws_a_resampled_image_on_the_first_frame_until_exact_pixe
         let label = format!("{width} x {height} (");
         assert_eq!(h.get(By::new().label_contains(&label)).accesskit_node().live(), egui::accesskit::Live::Polite);
         assert!(h.query(By::new().label_contains("Rendering · resized from")).is_some());
-        assert!(h.get_by_label("Copy image to the clipboard").accesskit_node().is_disabled());
+        assert!(h.get_by_label("Copy Image to Clipboard").accesskit_node().is_disabled());
         assert_eq!(copy(h.state_mut())["ok"], false);
         h.step();
         assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
@@ -319,7 +319,7 @@ fn resizing_from_fit_draws_a_resampled_image_on_the_first_frame_until_exact_pixe
     assert_eq!([*width, *height], [GRAPH_SIZE / 2, GRAPH_SIZE * 2]);
     assert!(!Arc::ptr_eq(&source, full));
     assert!(h.query(By::new().label_contains("Rendering · resized from")).is_none());
-    assert!(!h.get_by_label("Copy image to the clipboard").accesskit_node().is_disabled());
+    assert!(!h.get_by_label("Copy Image to Clipboard").accesskit_node().is_disabled());
     assert_eq!(copy(h.state_mut())["ok"], true);
 }
 
@@ -379,12 +379,12 @@ fn the_zoom_controls_come_in_groups_in_reading_order() {
     let controls = [
         at("Repeat the image to check its tiling"),
         at("Show the image in the proportions of the graph's physical size"),
-        at("Fit"),
+        at("Make the image fit in the view"),
         at("1:1"),
         at("Zoom out"),
         at("Zoom"),
         at("Zoom in"),
-        at("Keep the zoom when the image size changes; off keeps the image's size on screen"),
+        at("Maintain zoom"),
     ];
     for pair in controls.windows(2) {
         assert!(pair[0].max.x <= pair[1].min.x, "{pair:?} are out of reading order");
@@ -399,7 +399,7 @@ fn the_zoom_controls_come_in_groups_in_reading_order() {
 #[test]
 fn the_histogram_panel_selects_a_range_and_changes_how_it_counts() {
     let mut harness = harness(app(true));
-    click(&mut harness, "Histogram");
+    click(&mut harness, "Display Histogram");
 
     let plot = harness.get_by_label("Histogram plot").rect();
     drag(&mut harness, PointerButton::Primary, plot.left_center() + vec2(plot.width() * 0.25, 0.0), plot.left_center() + vec2(plot.width() * 0.75, 0.0));
