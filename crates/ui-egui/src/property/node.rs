@@ -49,8 +49,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     }
     let saved = super::caption::saved_node(app, node.id).cloned();
     let base_unsaved = |parameter: BaseParameter| saved.as_ref().is_some_and(|saved| parameter.value(&saved.base) != parameter.value(&node.base));
-    let title = marked(tr("Base parameters"), BaseParameter::ALL.into_iter().any(base_unsaved));
-    section(ui, "base", &title, |ui| base_params(app, ui, node));
+    // A reroute only passes its input on, so it has no image base parameters of its own.
+    if node.def != "dot" {
+        let title = marked(tr("Base parameters"), BaseParameter::ALL.into_iter().any(base_unsaved));
+        section(ui, "base", &title, |ui| base_params(app, ui, node));
+    }
     crate::value_input_editor::show(app, ui, node);
     if node.def == "input_value"
         && let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default")

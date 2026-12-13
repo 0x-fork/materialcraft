@@ -129,3 +129,17 @@ fn every_slider_spans_the_panel_with_its_number_at_the_end() {
         assert!((track.width() - first_track.width()).abs() < 1.0, "{name}: every track is as long: {all:?}");
     }
 }
+
+/// The Properties panel for a node of `def` in a material graph.
+fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let id = app.run("graph.node.add", json!({"def": def})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.select", json!({"ids": [id]})).unwrap();
+    panel(app, def)
+}
+
+#[test]
+fn a_dot_shows_no_image_base_parameters() {
+    assert!(node_of("transformation").query_all_by_label("Base parameters").count() > 0, "an image node shows its base parameters");
+    assert!(node_of("dot").query_all_by_label("Base parameters").count() == 0, "a reroute makes no image of its own");
+}
