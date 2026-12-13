@@ -91,6 +91,13 @@ impl MaterialImage {
         Arc::new(Self::with_host(self.size, self.kind, self.format, self.host.clone(), self.host.clone()))
     }
 
+    /// A restored plane has the same pixels as its checkpoint. Keep the existing host view
+    /// so another eviction or a CPU reader never needs to download it twice.
+    pub fn restored(&self, plane: Arc<dyn MaterialPlane>) -> Option<Self> {
+        self.ready_host()?;
+        Some(Self::with_host(self.size, self.kind, self.format, plane, self.host.clone()))
+    }
+
     /// Match the function sampler without creating a host copy of the full plane.
     pub fn sample_uniform(&self, uv: [f32; 2], format: OutputFormat, bilinear: bool, repeat: bool, cancel: Option<&AtomicBool>) -> Option<([f32; 4], u64)> {
         use crate::texture_sampler::{UniformSample, sample_uniform};

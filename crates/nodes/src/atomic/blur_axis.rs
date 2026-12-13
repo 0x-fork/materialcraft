@@ -140,6 +140,11 @@ pub trait BlurExecutor: Send + Sync {
         None
     }
 
+    /// Restore a full, normalized preview checkpoint without running its producer again.
+    fn restore_preview(&self, _image: &Image, _cancel: Option<&AtomicBool>) -> Option<(Arc<dyn super::MaterialPlane>, super::BlurExecution)> {
+        None
+    }
+
     fn material_pass(
         &self,
         _pass: &super::MaterialPass,

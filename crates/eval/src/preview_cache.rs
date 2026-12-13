@@ -68,6 +68,11 @@ impl PreviewCache {
         Some(entry)
     }
 
+    pub(crate) fn release_plane(&mut self, plane: usize) {
+        self.required.remove(&plane);
+        self.remove(plane);
+    }
+
     fn victim(&self) -> Option<usize> {
         self.planes
             .iter()

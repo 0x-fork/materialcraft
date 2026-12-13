@@ -398,7 +398,7 @@ impl BlurDevice {
         Some(output)
     }
 
-    pub(super) fn blur_sizes(&self, [width, height]: [u32; 2], kind: Kind, passes: &[BlurAxis], sheared: bool) -> Option<(u64, u64)> {
+    pub(super) fn blur_sizes(&self, [width, height]: [u32; 2], kind: Kind, passes: &[BlurAxis], sheared: bool, resident_gray: bool) -> Option<(u64, u64)> {
         let bytes = u64::from(width) * u64::from(height) * kind.channels() as u64 * size_of::<f32>() as u64;
         let deepest = passes.iter().map(|axis| reduction_levels(*axis, [width, height], sheared)).max()?;
         let pyramid_bytes = bytes * 2 - (bytes >> deepest);
@@ -408,8 +408,14 @@ impl BlurDevice {
         // The copying variant binds the whole pyramid
         let largest = if self.bound_base { bytes } else { pyramid_bytes };
 
-        // Include input conversion, scratch, result and color packing alongside the pyramid
-        let working = bytes.saturating_mul(4).saturating_add(pyramid_bytes);
+        // A bound gray input already owns level zero. The axes need at most two writable planes
+        let working = if self.bound_base && resident_gray {
+            let planes = if sheared || passes.len() > 1 { 2 } else { 1 };
+            bytes.saturating_mul(planes).saturating_add((pyramid_bytes - bytes).max(4))
+        } else {
+            // Include input conversion, scratch, result and color packing alongside the pyramid
+            bytes.saturating_mul(4).saturating_add(pyramid_bytes)
+        };
         (self.admits_planes(largest, working) && width.max(height).div_ceil(WORKGROUP_SIDE) <= limits.max_compute_workgroups_per_dimension)
             .then_some((bytes, pyramid_bytes))
     }
@@ -432,7 +438,8 @@ impl BlurDevice {
             _ => (None, None),
         };
         let sheared = uv_slope.is_some();
-        let (bytes, pyramid_bytes) = self.blur_sizes([width, height], kind, passes, sheared)?;
+        let (bytes, pyramid_bytes) =
+            self.blur_sizes([width, height], kind, passes, sheared, kind == Kind::Gray && matches!(source, BlurSource::Resident { .. }))?;
         let limits = self.opened.device.limits();
         let device = &self.opened.device;
         let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });

@@ -536,6 +536,46 @@ fn missing_memory_samples_preserve_reused_planes_without_funding_replacements() 
 }
 
 #[test]
+fn a_distant_input_survives_a_checkpoint_and_a_refused_restore() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [13; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    let first = graph.add_node("transformation", [0.0; 2]);
+    let second = graph.add_node("transformation", [0.0; 2]);
+    let blend = graph.add_node("blend", [0.0; 2]);
+    graph.node_mut(source).unwrap().params.insert("color".into(), Value::Color([0.8, 0.4, 0.2, 1.0]));
+    for node in &mut graph.nodes {
+        node.base.size_mode = materialcraft_core::SizeMode::Absolute;
+        node.base.size = if node.id == source { [11; 2] } else { [5; 2] };
+    }
+    graph.connect(source, "output", first, "input").unwrap();
+    graph.connect(first, "output", second, "input").unwrap();
+    graph.connect(second, "output", blend, "background").unwrap();
+    graph.connect(source, "output", blend, "foreground").unwrap();
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+
+    let run = |pressure| {
+        let cache = Arc::new(Mutex::new(Cache::new(0)));
+        let executor = Arc::new(TestExecutor { pressure: AtomicBool::new(pressure), ..Default::default() });
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(executor.as_ref());
+        options.keep_device_outputs = true;
+        options.enable_editor_preview(&package, 0, Arc::new(|_| None), Some(executor.clone()), &cache, None, [blend].into());
+        let result = cook(&package, 0, &options, &cache);
+        assert!(result.nodes.values().all(|node| node.error.is_none()));
+        assert!(result.nodes[&source].outputs[0].is_thumbnail());
+        (result.gpu_work.input_upload_bytes, result.image(blend, 0).unwrap().clone())
+    };
+    let (uploaded, restored) = run(false);
+    let (declined, fallback) = run(true);
+
+    assert!(uploaded > declined);
+    assert_eq!(restored, fallback);
+    assert!(restored.data().iter().any(|&value| value > 0.0));
+}
+
+#[test]
 fn memory_pressure_evicts_shared_images_and_keeps_the_selected_output() {
     let mut graph = Graph::new("Preview");
     graph.size = [8; 2];

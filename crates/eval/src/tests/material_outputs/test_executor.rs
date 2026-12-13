@@ -66,6 +66,15 @@ impl BlurExecutor for TestExecutor {
         Some((plane, device_stats()))
     }
 
+    fn restore_preview(&self, image: &Image, _: Option<&AtomicBool>) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
+        if self.pressure.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+
+        let stats = BlurExecution { input_upload_bytes: image.storage_bytes() as u64, dispatches: 0, ..device_stats() };
+        Some((Arc::new(TestPlane(image.clone(), false)), stats))
+    }
+
     fn material_pass(
         &self,
         pass: &MaterialPass,

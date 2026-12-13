@@ -84,6 +84,11 @@ fn resident_quadrants_match_host_planned_raster_bit_for_bit() {
     super::logs();
     let gpu = NativeFilters::new(true, None);
     check(&gpu, overlapping_quadrants(10), OutputFormat::F32, [256, 64]);
+
+    // An 8K axis shares bins across workgroups while retaining the same wrapped stamp order
+    let (host, resident, _) = compare_pixels(&gpu, overlapping_quadrants(5), OutputFormat::U16, [8192, 64], &[], 0.265924);
+    assert!(resident < host);
+
     // A fixed-size noise source can be smaller than the tree's grid of leaf stamps.
     let mut tiny = overlapping_quadrants(5);
     let params = &mut tiny.nodes[5].parameters;

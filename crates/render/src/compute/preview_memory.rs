@@ -1,7 +1,7 @@
 //! On-demand VRAM readings for the presentation adapter. Never wait for a driver query on the UI thread.
 use std::{
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
@@ -18,7 +18,8 @@ type Memory = (u64, u64);
 pub(super) struct PreviewMemory {
     requested: Option<Instant>,
     running: bool,
-    reading: Option<(Instant, Memory)>,
+    ready: Arc<Condvar>,
+    reading: Option<(Instant, Memory, u64)>,
 }
 
 impl PreviewMemory {
@@ -26,36 +27,62 @@ impl PreviewMemory {
         (vendor == NVIDIA && cfg!(any(windows, target_os = "linux"))) || (vendor == AMD && cfg!(target_os = "linux"))
     }
 
-    pub(super) fn sample(shared: &Arc<Mutex<Self>>, info: &wgpu::AdapterInfo) -> Option<Memory> {
-        let (vendor, device) = (info.vendor, info.device);
+    pub(super) fn sample(shared: &Arc<Mutex<Self>>, gpu: &super::filter_gpu::FilterGpu) -> Option<(Memory, u64)> {
+        Self::read(shared, gpu, false)
+    }
+
+    /// Only the cook worker waits, and only before declining an otherwise supported pass.
+    pub(super) fn recheck(shared: &Arc<Mutex<Self>>, gpu: &super::filter_gpu::FilterGpu) -> Option<(Memory, u64)> {
+        Self::read(shared, gpu, true)
+    }
+
+    fn read(shared: &Arc<Mutex<Self>>, gpu: &super::filter_gpu::FilterGpu, recheck: bool) -> Option<(Memory, u64)> {
+        // Coalesce pressure checks and bound cancellation latency even if a driver query stalls
+        const RECHECK: Duration = Duration::from_millis(150);
+        let (vendor, device) = (gpu.info.vendor, gpu.info.device);
         if !Self::supported(vendor) {
             return None;
         }
 
         let mut state = shared.try_lock().ok()?;
         let now = Instant::now();
-        if !state.running && state.requested.is_none_or(|last| now.duration_since(last) >= REFRESH) {
+        let interval = if recheck { RECHECK } else { REFRESH };
+        if !state.running && state.requested.is_none_or(|last| now.duration_since(last) >= interval) {
             state.requested = Some(now);
             let shared = Arc::clone(shared);
+            let allocator = gpu.device.clone();
             state.running = std::thread::Builder::new()
                 .name("preview-memory".into())
                 .spawn(move || {
+                    // Only give credit for reservations observed on both sides of the driver query
+                    let reserved = || allocator.generate_allocator_report().map_or(0, |report| report.total_reserved_bytes);
+                    let before = reserved();
                     let result = match vendor {
                         NVIDIA => nvidia_memory(device),
                         #[cfg(target_os = "linux")]
                         AMD => amd_memory(device),
                         _ => None,
                     };
+                    let baseline = before.min(reserved());
                     if let Ok(mut state) = shared.lock() {
-                        state.reading = result.map(|reading| (Instant::now(), reading));
+                        state.reading = result.map(|reading| (now, reading, baseline));
                         state.running = false;
+                        state.ready.notify_all();
                     }
                 })
                 .is_ok();
         }
 
-        let (started, reading) = state.reading?;
-        (now.duration_since(started) < MAX_AGE).then_some(reading)
+        if recheck && state.running {
+            let ready = state.ready.clone();
+            (state, _) = ready.wait_timeout_while(state, RECHECK, |state| state.running).ok()?;
+            if state.running {
+                return None;
+            }
+        }
+
+        let (started, reading, baseline) = state.reading?;
+        (started.elapsed() < MAX_AGE).then_some((reading, baseline))
     }
 }
 

@@ -159,6 +159,11 @@ pub(crate) async fn cook_graph<'a>(
             cooked = crate::branch_schedule::run(&prepared, options, workers, &reuse, execute, &mut sampling, cooked);
         }
     } else {
+        let nested = options.depth > 0 && options.only.is_some();
+        if device_graph.is_none() && (options.editor.is_some() || nested) && crate::preview_batch::PreviewBatch::oversized(&prepared, options) {
+            prepared.group_dependencies(nested);
+        }
+
         if device_graph.is_some() {
             prepared.order.sort_by_key(|&id| prepared.index.node(id).is_none_or(|n| n.def != "input_grayscale"));
         } else if let Some(focus) = options.observer.and_then(|observer| observer.focus) {
@@ -167,7 +172,8 @@ pub(crate) async fn cook_graph<'a>(
         }
         let mut readers = crate::readers::Readers::new(&prepared, options);
         let mut previews = BTreeMap::new();
-        for &id in &prepared.order {
+        let mut batch = crate::preview_batch::PreviewBatch::new(&prepared, options);
+        for (position, &id) in prepared.order.iter().enumerate() {
             calls.checkpoint().await;
             if options.cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
                 cooked.cancelled = true;
@@ -189,6 +195,9 @@ pub(crate) async fn cook_graph<'a>(
             } else if let Some(hit) = options.editor.as_ref().and_then(|e| e.reused(id, &mut sampling)) {
                 hit
             } else {
+                if let Some(batch) = &mut batch {
+                    batch.prepare(position, options, &mut cooked, &reuse, &node.def);
+                }
                 let input = input_image(graph, node, options, &mut previews);
                 cook_node(package, graph_index, calls, &prepared, node, &cooked, &reuse, &variables, options, input, cache, previous, &mut sampling).await
             };
@@ -201,6 +210,9 @@ pub(crate) async fn cook_graph<'a>(
             }
             cooked.nodes.insert(id, result);
             readers.finish(&prepared, options, id, &mut cooked, &reuse);
+            if let Some(batch) = &mut batch {
+                batch.observe(id, &cooked);
+            }
         }
     }
 

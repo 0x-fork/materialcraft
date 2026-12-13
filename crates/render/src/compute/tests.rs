@@ -841,9 +841,15 @@ fn packed_material_uploads_preserve_channels_and_reuse_native_storage() {
             assert!(cold.input_upload_bytes < plane_bytes(&image) as u64);
             assert_eq!(warm.input_upload_bytes, 0);
             assert_eq!(warm.reused_input_bytes, cold.input_upload_bytes);
-            assert_eq!(first.download().unwrap(), image);
+            let checkpoint = first.download().unwrap();
+            assert_eq!(checkpoint, image);
             assert_eq!(second.download().unwrap(), image);
             assert!(image.pixel_allocation().2, "upload should leave packed host storage intact");
+
+            let (restored, transfer) = executor.restore_preview(&checkpoint, None).unwrap();
+            assert_eq!(transfer.input_upload_bytes, first.bytes());
+            assert_eq!(restored.download().unwrap(), checkpoint);
+            assert_eq!(transfer.dispatches, 0);
         }
     }
 }

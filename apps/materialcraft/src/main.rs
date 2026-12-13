@@ -317,7 +317,7 @@ fn main() {
         let original = setup.device_descriptor.clone();
         setup.device_descriptor = std::sync::Arc::new(move |adapter| {
             let mut descriptor = original(adapter);
-            materialcraft_ui_egui::request_material_limits(&mut descriptor.required_limits, adapter);
+            materialcraft_ui_egui::configure_material_device(&mut descriptor, adapter);
             descriptor
         });
     }

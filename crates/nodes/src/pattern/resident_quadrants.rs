@@ -40,7 +40,9 @@ pub struct ResidentQuadrants<'a> {
 impl ResidentQuadrants<'_> {
     /// Aligned projections require power-of-two dimensions and complete raster workgroups.
     pub fn supports_size(size: [u32; 2]) -> bool {
-        size.into_iter().all(|side| side.is_power_of_two() && (super::TILE_SIDE..=4096).contains(&side))
+        // An 8K square still fits the u32 sample counter at the rasterizer's scaled work limit
+        const MAX_SIDE: u32 = 8192;
+        size.into_iter().all(|side| side.is_power_of_two() && (super::TILE_SIDE..=MAX_SIDE).contains(&side))
     }
 
     /// Parent endpoints, run ordering and batch capacities shared with the host planner.

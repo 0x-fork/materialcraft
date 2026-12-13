@@ -1067,7 +1067,7 @@ pub(crate) async fn cook_node<'a>(
     result
 }
 
-fn materialize<'a>(image: &'a MaterialImage, options: &Options<'_>) -> Option<&'a Image> {
+pub(crate) fn materialize<'a>(image: &'a MaterialImage, options: &Options<'_>) -> Option<&'a Image> {
     let host = image.host()?;
     record_readback(image.take_download_bytes(), options);
     Some(host)

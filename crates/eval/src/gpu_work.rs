@@ -48,7 +48,7 @@ impl GpuWork {
         self.record_submission(execution);
     }
 
-    fn record_submission(&mut self, execution: &BlurExecution) {
+    pub(crate) fn record_submission(&mut self, execution: &BlurExecution) {
         self.dispatches = self.dispatches.saturating_add(u64::from(execution.dispatches));
         self.input_upload_bytes = self.input_upload_bytes.saturating_add(execution.input_upload_bytes);
         self.reused_input_bytes = self.reused_input_bytes.saturating_add(execution.reused_input_bytes);

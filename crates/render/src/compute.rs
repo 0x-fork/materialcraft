@@ -30,7 +30,7 @@ use blur_device::BlurDevice;
 use craft_texture::Image;
 use filter_device_state::FilterDeviceState;
 use filter_gpu::FilterGpu;
-pub use large_plane::request_material_limits;
+pub use large_plane::configure_material_device;
 pub(crate) use large_plane::{headroom, ordinary_limit};
 use materialcraft_core::OutputFormat;
 use materialcraft_nodes::{
@@ -124,7 +124,7 @@ impl BlurExecutor for NativeFilters {
 
     fn preview_memory(&self) -> Option<(u64, u64)> {
         let gpu = self.gpu.as_ref()?;
-        preview_memory::PreviewMemory::sample(&self.memory, &gpu.info)
+        preview_memory::PreviewMemory::sample(&self.memory, gpu).map(|(reading, _)| reading)
     }
 
     fn set_preview_storage_limit(&self, bytes: u64) {
@@ -223,6 +223,10 @@ impl BlurExecutor for NativeFilters {
             return None;
         }
         self.run(None, false, cancel, |device, cancelled| device.fx_map(batch, maximum, cancelled))
+    }
+
+    fn restore_preview(&self, image: &Image, cancel: Option<&AtomicBool>) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
+        self.run(None, false, cancel, |device, cancelled| device.restore_preview(image, cancelled))
     }
 
     fn material_pass(

@@ -98,6 +98,44 @@ impl<'a> PreparedGraph<'a> {
         self.index.incoming(id).iter().copied().filter(move |edge| unused.is_none_or(|(inactive, _)| inactive.to_port != edge.to_port))
     }
 
+    /// Finish long input chains first, keeping independent full-resolution intermediates out of each other's way.
+    pub fn group_dependencies(&mut self, nested: bool) {
+        let mut depth = BTreeMap::new();
+        for &id in &self.order {
+            let before = self.dependencies(id).filter_map(|edge| depth.get(&edge.from)).copied().max().unwrap_or(0usize);
+            depth.insert(id, before + 1);
+        }
+
+        // A reference keeps every requested result alive until return
+        // Finish its deepest branch before materializing simpler siblings
+        if nested {
+            self.order.sort_by_key(|id| depth.get(id));
+        }
+
+        // Visit only this cook's pruned or dirty nodes, starting from the sinks
+        let mut seen = BTreeSet::new();
+        let mut stack = Vec::new();
+        let mut order = Vec::with_capacity(self.order.len());
+        for &root in self.order.iter().rev() {
+            stack.push((root, false));
+            while let Some((id, ready)) = stack.pop() {
+                if ready {
+                    order.push(id);
+                    continue;
+                }
+                if !seen.insert(id) {
+                    continue;
+                }
+
+                stack.push((id, true));
+                let start = stack.len();
+                stack.extend(self.dependencies(id).filter(|edge| depth.contains_key(&edge.from)).map(|edge| (edge.from, false)));
+                stack[start..].sort_by_key(|(parent, _)| depth.get(parent));
+            }
+        }
+        self.order = order;
+    }
+
     pub fn required_nodes(&self, roots: &[NodeId]) -> BTreeSet<NodeId> {
         if self.inactive.is_empty() {
             return self.index.required_nodes(roots);

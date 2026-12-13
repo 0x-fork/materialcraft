@@ -260,6 +260,36 @@ impl BlurDevice {
         }
     }
 
+    pub(super) fn restore_preview(&mut self, image: &Image, cancelled: &dyn Fn() -> bool) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
+        let start = Instant::now();
+        let (layout, samples) = material_samples(image);
+        let bytes = samples.len() as u64;
+
+        // Only BufferPlane downloads use these layouts. Float FX-Map accumulators use a different sampler
+        if !image.integer_sampling() || !matches!(layout, GRAY_FLOAT | RGBA_WORDS) || !self.admits_planes(bytes, bytes.saturating_mul(2)) || cancelled() {
+            return None;
+        }
+
+        let input = super::initialized_buffer(&self.opened.device, "Restored preview", Usage::STORAGE | Usage::COPY_SRC, samples)?;
+
+        // Flush mapped staging before restoring another input to the same filter
+        self.submit_plane(self.opened.device.create_command_encoder(&Default::default()), bytes, cancelled)?;
+        let execution = BlurExecution {
+            adapter: self.name.clone(),
+            dispatches: 0,
+            input_upload_bytes: bytes,
+            reused_input_bytes: 0,
+            device_copy_bytes: 0,
+            readback_bytes: 0,
+            window_uploads: 0,
+            setup_ms: 0.0,
+            encode_ms: start.elapsed().as_secs_f64() * 1000.0,
+            submit_to_host_ms: 0.0,
+            device_pass_ms: None,
+        };
+        Some((self.device_plane(input, [image.width(), image.height()], image.kind()), execution))
+    }
+
     pub(super) fn material(
         &mut self,
         pass: &MaterialPass,
@@ -287,7 +317,7 @@ impl BlurDevice {
             }
 
             // Check the larger working layout before allocating or unpacking an RGBA plane
-            let (bytes, _) = self.blur_sizes(size, kind, passes, uv_slope.is_some())?;
+            let (bytes, _) = self.blur_sizes(size, kind, passes, uv_slope.is_some(), kind == Kind::Gray && matches!(input, MaterialInput::Device(_)))?;
             let unpack = kind == Kind::Color && matches!(input, MaterialInput::Device(_));
             let (buffer, private, uploaded, reused) = match input {
                 MaterialInput::Device(input) => {
