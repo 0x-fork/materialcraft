@@ -10,6 +10,7 @@ use super::{
     catalog,
     evaluation::{self, PropertyPrograms},
     pattern_stamp::PatternStamp,
+    quadrant_program::QuadrantProgram,
     traversal_program::TraversalProgram,
     variables::PatternVariables,
 };
@@ -21,6 +22,9 @@ use crate::{
 };
 
 pub const TRAVERSAL_WORDS: usize = 16;
+
+// The count, status and selector reset between blocks. The next word tracks the subtree cursor
+pub const BLOCK_STATUS_BYTES: u64 = 3 * size_of::<u32>() as u64;
 const VISITS_PER_DISPATCH: u32 = 8192;
 
 pub struct GpuTraversal<'a> {
@@ -130,12 +134,19 @@ fn build(
     }
     shader.constants.extend(coefficients);
     shader.declare_scopes(functions.iter().filter(|((id, _), _)| reachable.contains_key(id)).map(|(_, (_, names))| names), opacity_depth, bound_draw)?;
+    let layout = regular_quadrants(graph, &ids).filter(|_| shader.scope_bytes == 0);
+    let mut quadrants = if layout.is_some() { Some(QuadrantProgram::new(&mut shader, graph.nodes.len())?) } else { None };
     let mut bodies = String::new();
     let mut state = EvaluationState::default();
     for node in graph.nodes.iter().filter(|node| reachable.contains_key(&node.id)) {
         let id = ids[&node.id];
         let child = |index: usize| node.children.get(index).copied().flatten().and_then(|id| ids.get(&id)).copied().unwrap_or_default();
-        writeln!(bodies, "        case {id}u: {{").ok()?;
+        if let Some(table) = &mut quadrants {
+            table.begin(&mut shader, [child(0), child(1), child(2), child(3)]);
+        } else {
+            writeln!(bodies, "        case {id}u: {{").ok()?;
+        }
+
         if node.kind == PatternNodeKind::Dot {
             writeln!(bodies, "            visit.node = {}u;\n            push(visit);\n        }}", child(0)).ok()?;
             continue;
@@ -339,15 +350,13 @@ fn build(
                     }
                 }
                 writeln!(bodies, "                stamp(branch_center + stored_position(frameoffset), patternsize * visit.extent, patternrotation, draw_color, shape, patternsuppl, blendingmode, filtering, premul, {literal_geometry});\n            }}\n            }}").ok()?;
-                writeln!(
-                    bodies,
-                    "            visit.center = branch_center;\n            quadrants(vec4u({}u, {}u, {}u, {}u));",
-                    child(0),
-                    child(1),
-                    child(2),
-                    child(3)
-                )
-                .ok()?;
+                writeln!(bodies, "            visit.center = branch_center;").ok()?;
+                if let Some(table) = &mut quadrants {
+                    table.finish(&mut shader, id, std::mem::take(&mut bodies))?;
+                    continue;
+                }
+
+                writeln!(bodies, "            quadrants(vec4u({}u, {}u, {}u, {}u));", child(0), child(1), child(2), child(3)).ok()?;
             }
         }
         writeln!(bodies, "        }}").ok()?;
@@ -356,16 +365,6 @@ fn build(
     // A branch queues at most three siblings, or one continuation for an iteration
     let capacity = u32::try_from(graph.nodes.len()).ok()?.checked_mul(3)?.checked_add(1)?;
     let state_bytes = u64::from(capacity) * 32 + 16 + u64::try_from(shader.scope_bytes).ok()?;
-    let traversal = include_str!("gpu_traversal.wgsl").replace("// SCOPE_FIELDS", &shader.scope_fields);
-    let layout = regular_quadrants(graph, &ids).filter(|_| shader.scope_bytes == 0);
-    let (tree_depth, leaf_mask) = layout.unwrap_or((0, 0));
-    let mut root_children = [0; 4];
-    if layout.is_some() {
-        let first = graph.nodes.get((root - 1) as usize)?;
-        for (slot, child) in root_children.iter_mut().zip(&first.children) {
-            *slot = *ids.get(&(*child)?)?;
-        }
-    }
     let (entry, records, quadrant_groups) = if let Some((depth, mask)) = layout {
         // Each group owns three full levels, their connected leaves and its share of the prefix.
         // Every block except the first shares some ancestors with earlier blocks
@@ -388,16 +387,17 @@ fn build(
     } else {
         (include_str!("serial_traversal.wgsl"), records, 0)
     };
-    let source = format!(
-        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\nconst ROOT_CHILDREN = vec4u({}u, {}u, {}u, {}u);\nconst TREE_DEPTH = {tree_depth}u;\nconst LEAF_MASK = {leaf_mask}u;\nconst QUADRANT_GROUPS = {quadrant_groups}u;\n{}\n{}\n{}\n{entry}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
-        root_children[0],
-        root_children[1],
-        root_children[2],
-        root_children[3],
-        traversal,
-        include_str!("../function/value_sampler.wgsl"),
-        shader.source
-    );
+    let traversal = include_str!("gpu_traversal.wgsl");
+    let sampler = include_str!("../function/value_sampler.wgsl");
+    let code = if let (Some(table), Some((depth, mask))) = (quadrants, layout) {
+        table.emit(&mut shader, [root, depth, mask, quadrant_groups])?
+    } else {
+        let stack = include_str!("traversal_stack.wgsl").replace("// SCOPE_FIELDS", &shader.scope_fields);
+        format!(
+            "const RECORDS: u32 = {records}u;\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\n{stack}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}"
+        )
+    };
+    let source = format!("const SEPARATE_CHILD_VARIABLES: bool = {separate_children};\n{traversal}\n{sampler}\n{}\n{code}\n{entry}", shader.source);
     Some(TraversalProgram {
         source: source.into(),
         constants: shader.constants,

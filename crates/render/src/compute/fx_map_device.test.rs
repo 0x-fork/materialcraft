@@ -112,6 +112,74 @@ fn tiled_opacity_rounds_the_quotient_before_wrapping() {
     assert_gray_stamps(&NativeFilters::new(true, None), stamps, "wrapped opacity");
 }
 
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn conditional_stamps_share_division_code_without_sharing_operands_or_draws() {
+    let mut stamps = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    let leaf = stamps.add(PatternNodeKind::Quadrant).unwrap();
+    stamps.nodes[0].children.fill(Some(leaf));
+    let mut opacity = FunctionGraph::input("$pos", ValueType::Float2);
+    let position = opacity.output.unwrap();
+    let x = opacity.add("swizzle1", &[position], Some(Value::Int(0)));
+    let y = opacity.add("swizzle1", &[position], Some(Value::Int(1)));
+    let half = opacity.add_constant(Value::Float(0.5));
+    let left = opacity.add("lr", &[x, half], None);
+    let upper = opacity.add("lr", &[y, half], None);
+    let random = opacity.add("rand", &[half], None);
+    let a = opacity.add("div", &[random, x], None);
+    let b = opacity.add("div", &[random, y], None);
+    let c = opacity.add("ifelse", &[upper, a, b], None);
+    let d = opacity.add("ifelse", &[left, c, random], None);
+    opacity.output = Some(opacity.add("mul", &[d, half], None));
+    stamps.nodes[1].parameters = BTreeMap::from([("patterntype".into(), Value::Int(2)), ("opacity".into(), Value::Function(Box::new(opacity)))]);
+
+    assert_gray_stamps(&NativeFilters::new(true, None), stamps, "nested conditional opacity");
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn repeated_quadrant_calls_bind_their_own_arguments_and_literal_rows() {
+    use materialcraft_core::{GraphInstance, GraphPort};
+
+    let mut stamps = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    for parent in 0..3 {
+        let child = stamps.add(PatternNodeKind::Quadrant).unwrap();
+        stamps.nodes[parent].children.fill(Some(child));
+    }
+
+    for (level, node) in stamps.nodes.iter_mut().enumerate().skip(2) {
+        let mut opacity = FunctionGraph::input("$pos", ValueType::Float2);
+        let position = opacity.output.unwrap();
+        let x = opacity.add("swizzle1", &[position], Some(Value::Int(0)));
+        let y = opacity.add("swizzle1", &[position], Some(Value::Int(1)));
+        let mut scale = |input, factor| {
+            let mut body = FunctionGraph::input("value", ValueType::Float);
+            let coefficient = body.add_constant(Value::Float(factor));
+            body.output = Some(body.add("mul", &[body.output.unwrap(), coefficient], None));
+            let result = opacity.add("instance", &[input], None);
+            let call = opacity.nodes.last_mut().unwrap();
+            call.instance = Some(GraphInstance {
+                graph: "Scale".into(),
+                package: String::new(),
+                label: String::new(),
+                inputs: vec![GraphPort { identifier: "value".into(), type_code: ValueType::Float as u32 }],
+                outputs: Vec::new(),
+                defaults: BTreeMap::from([("value".into(), Value::Float(0.0))]),
+            });
+            call.source = Some(Ok(Arc::new(body)));
+            result
+        };
+        let first = scale(x, 0.1 * level as f32);
+        let second = scale(y, 0.2 * level as f32);
+        let half = opacity.add_constant(Value::Float(0.5));
+        let choose = opacity.add("lr", &[x, half], None);
+        opacity.output = Some(opacity.add("ifelse", &[choose, first, second], None));
+        node.parameters = BTreeMap::from([("patterntype".into(), Value::Int(2)), ("opacity".into(), Value::Function(Box::new(opacity)))]);
+    }
+
+    assert_gray_stamps(&NativeFilters::new(true, None), stamps, "repeated calls across tree levels");
+}
+
 fn assert_gray_stamps(executor: &NativeFilters, stamps: PatternGraph, label: &str) {
     let definition = find("fx_map").unwrap();
     let format = OutputFormat::U16;

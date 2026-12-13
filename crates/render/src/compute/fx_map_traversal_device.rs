@@ -7,7 +7,7 @@ use materialcraft_core::OutputFormat;
 use materialcraft_nodes::{
     MAX_IMAGE_INPUTS,
     atomic::{BlurExecution, MaterialInput},
-    pattern::{GpuTraversal, TILE_SIDE, TRAVERSAL_WORDS},
+    pattern::{BLOCK_STATUS_BYTES, GpuTraversal, TILE_SIDE, TRAVERSAL_WORDS},
 };
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -178,7 +178,7 @@ impl BlurDevice {
 
             if job.quadrant_groups != 0 {
                 // Reset the per-block status, retaining the device-side subtree counter
-                encoder.clear_buffer(&output, 0, Some(size_of::<DrawRecord>() as u64));
+                encoder.clear_buffer(&output, 0, Some(BLOCK_STATUS_BYTES));
             }
             dispatch(device, &mut encoder, &pipeline, [&settings, &output, &atlas, &images], [job.quadrant_groups.max(1), 1]);
             encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, readback.size());

@@ -1,8 +1,11 @@
 #[path = "pattern_bindings.rs"]
 mod pattern_bindings;
+#[path = "pattern_schedule.rs"]
+mod pattern_schedule;
 use super::{EvaluationContext, ProgramCode, function_call::PatternTarget, operation, value_type, vector::PatternComponent};
 use materialcraft_core::{Value, ValueType};
 use pattern_bindings::PatternBindings;
+use pattern_schedule::PatternSchedule;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -20,6 +23,9 @@ pub(crate) struct PatternShader {
     strings: BTreeMap<String, u32>,
     registers: usize,
     programs: usize,
+    quadrant_base: Option<usize>,
+    leaf: Option<(usize, String)>,
+    leaf_functions: BTreeMap<String, String>,
 }
 
 fn lanes(kind: ValueType) -> usize {
@@ -141,7 +147,36 @@ impl PatternShader {
 }
 
 impl PatternShader {
+    // Relative loads let a compiled quadrant use different constants at each tree level
+    pub fn begin_quadrant(&mut self) {
+        self.quadrant_base = Some(self.constants.len());
+        self.programs = 0;
+        self.leaf_functions.clear();
+    }
+
+    fn program_prefix(&self) -> String {
+        let namespace = if self.quadrant_base.is_some() { "quadrant_program" } else { "p" };
+        format!("{namespace}{}", self.programs)
+    }
+
+    fn constant_index(&self, index: usize) -> String {
+        if let Some((base, _)) = &self.leaf {
+            return format!("call_base + {}u", index - base);
+        }
+
+        match self.quadrant_base {
+            Some(base) => format!("quadrant_base + {}u", index - base),
+            None => index.to_string(),
+        }
+    }
+
     pub fn constant(&mut self, value: &Value) -> Option<String> {
+        let index = self.constant_index(self.constants.len());
+        self.push_constant(value)?;
+        Some(pattern_bindings::unpack(ValueType::of(value)?, &format!("constants[{index}]")))
+    }
+
+    fn push_constant(&mut self, value: &Value) -> Option<()> {
         let kind = ValueType::of(value)?;
         let canonical = value_type::canonical(value.clone()).ok()?;
         let value = &canonical;
@@ -157,11 +192,8 @@ impl PatternShader {
         } else {
             value_type::floats(value).ok()?.map(f32::to_bits)
         };
-        let index = self.constants.len();
         self.constants.push(words);
-        let lanes = ["", ".x", ".xy", ".xyz", ""][lanes(kind)];
-        let words = format!("constants[{index}]{lanes}");
-        Some(if kind == ValueType::Boolean { format!("({words} != 0u)") } else { format!("bitcast<{}>({words})", shader_type(kind)) })
+        Some(())
     }
 
     pub fn program(&mut self, program: &ProgramCode, frame: &EvaluationContext<'_>, modes: bool) -> Option<String> {
@@ -181,8 +213,13 @@ impl PatternShader {
             return None;
         }
 
-        let prefix = format!("p{}", self.programs);
-        self.programs += 1;
+        let prefix = if self.leaf.is_some() {
+            "pattern_helper".to_owned()
+        } else {
+            let name = self.program_prefix();
+            self.programs += 1;
+            name
+        };
         let mut output = String::new();
         bindings.declare(program, &prefix, &mut output)?;
         let mut emitted = vec![false; program.instructions.len()];
@@ -194,7 +231,7 @@ impl PatternShader {
 
         // A bounded GPU stack avoids inlining a shared subtree once per conditional path
         let scheduled = !straight && program.sequence_prefixes.is_empty() && !program.instructions.iter().any(|op| op.definition.id == "while");
-        let mut cases = String::new();
+        let mut schedule = scheduled.then(|| PatternSchedule::new(program.instructions.len()));
         let mut statements = BTreeMap::new();
         let mut loops = Vec::new();
         while let Some(index) = pending.pop() {
@@ -207,17 +244,13 @@ impl PatternShader {
             let ty = shader_type(kind);
             let dependencies = pending.len();
             let start = output.len();
-            if scheduled {
-                writeln!(cases, "        case {index}u: {{").ok()?;
-            } else if straight {
+            if straight {
                 writeln!(output, "    var {prefix}_value{index}: {ty};\n    {{").ok()?;
-            } else {
-                writeln!(
-                output,
-                "var<private> {prefix}_done{index}: bool;\nvar<private> {prefix}_value{index}: {ty};\nfn {prefix}_r{index}() -> {ty} {{\n    if {prefix}_done{index} {{ return {prefix}_value{index}; }}"
-            )
-            .ok()?;
+            } else if !scheduled {
+                writeln!(output, "var<private> {prefix}_done{index}: bool;\nvar<private> {prefix}_value{index}: {ty};").ok()?;
+                writeln!(output, "fn {prefix}_r{index}() -> {ty} {{\n    if {prefix}_done{index} {{ return {prefix}_value{index}; }}").ok()?;
             }
+
             let reference = |index: usize| {
                 if scheduled {
                     let t = program.instructions.get(index).and_then(|op| ValueType::from_code(op.type_code)).unwrap_or(kind);
@@ -233,6 +266,8 @@ impl PatternShader {
                 Some(Value::Text(name)) => name.as_str(),
                 _ => "",
             };
+            let mut literal = None;
+            let mut call_base = None;
             let expression = if let Some(component) = program.pattern_components.get(&index) {
                 match *component {
                     PatternComponent::Zero => "0.0".into(),
@@ -277,29 +312,11 @@ impl PatternShader {
                 )
                 .ok()?;
                 "last".into()
-            } else if id == "ifelse" && scheduled {
-                let &[condition, yes, no] = op.inputs.as_slice() else { return None };
-                pending.extend([condition, yes, no]);
-                require_operand(&mut cases, condition)?;
-                writeln!(cases, "            if {} {{", reference(condition)).ok()?;
-                for (take_true, selected) in [(true, yes), (false, no)] {
-                    if !take_true {
-                        writeln!(cases, "            }} else {{").ok()?;
-                    }
-                    let inputs = program.pattern_branches.get(&index).map_or(&[][..], |branches| branches.skipped(take_true));
-                    pending.extend_from_slice(inputs);
-                    if take_true {
-                        require_operand(&mut cases, selected)?;
-                    }
-                    for &input in inputs {
-                        require_operand(&mut cases, input)?;
-                    }
-                    if !take_true {
-                        require_operand(&mut cases, selected)?;
-                    }
-                }
-                writeln!(cases, "            }}").ok()?;
-                format!("select({}, {}, {})", reference(no), reference(yes), reference(condition))
+            } else if id == "ifelse"
+                && let Some(schedule) = &mut schedule
+            {
+                schedule.branch(&mut self.constants, program, index, &mut pending)?;
+                continue;
             } else if id == "ifelse" {
                 let &[condition, yes, no] = op.inputs.as_slice() else { return None };
                 pending.extend([condition, yes, no]);
@@ -321,6 +338,16 @@ impl PatternShader {
                 writeln!(output, "    var branch: {ty};\n    if {} {{ {} }} else {{ {} }}", reference(condition), arms[0], arms[1]).ok()?;
                 "branch".into()
             } else if id.starts_with("get_") || id.starts_with("const_") || id == "isdefined" {
+                // A nullary instruction can load its value in place of the first four operands
+                let mut constant = |shader: &mut Self, value: &Value| {
+                    if schedule.is_none() {
+                        return shader.constant(value);
+                    }
+
+                    literal = Some(u32::try_from(shader.constants.len()).ok()?);
+                    shader.push_constant(value)?;
+                    Some(pattern_bindings::unpack(ValueType::of(value)?, "args"))
+                };
                 let system = super::SystemVariable::named(name).is_some();
                 if id == "isdefined" && !system {
                     let fallback = if depth > 0 {
@@ -335,7 +362,7 @@ impl PatternShader {
                     bindings.defined(name, fallback)
                 } else if id.starts_with("get_") && !system {
                     let fallback = match operation::evaluate(op, &[], &mut BTreeMap::new(), &mut crate::random::FunctionRandom::default(), frame, None, None) {
-                        Ok(value) => self.constant(&value)?,
+                        Ok(value) => constant(self, &value)?,
                         Err(_) => self.missing_value(name, kind),
                     };
                     let inherited = self.scoped_value(name, kind, modes, frame.scope.uses_seed_words(), fallback);
@@ -353,7 +380,7 @@ impl PatternShader {
                     value.into()
                 } else {
                     let value = operation::evaluate(op, &[], &mut BTreeMap::new(), &mut crate::random::FunctionRandom::default(), frame, None, None).ok()?;
-                    self.constant(&value)?
+                    constant(self, &value)?
                 }
             } else {
                 let call = op.call.as_ref();
@@ -361,7 +388,9 @@ impl PatternShader {
                 let inputs = plan.map_or(op.inputs.as_slice(), |plan| &plan.registers);
                 pending.extend_from_slice(inputs);
                 for (slot, &input) in inputs.iter().enumerate() {
-                    writeln!(output, "    let a{slot} = {};", reference(input)).ok()?;
+                    let kind = ValueType::from_code(program.instructions.get(input)?.type_code)?;
+                    let operand = schedule.as_ref().and_then(|_| PatternSchedule::operand(kind, slot)).unwrap_or_else(|| reference(input));
+                    writeln!(output, "    let a{slot} = {operand};").ok()?;
                 }
                 let kinds = inputs.iter().map(|&input| ValueType::from_code(program.instructions.get(input)?.type_code)).collect::<Option<Vec<_>>>()?;
                 if id == "set" {
@@ -374,12 +403,24 @@ impl PatternShader {
                         format!("{ty}({operands})")
                     } else {
                         let mut child = bindings.child();
-                        let child_prefix = format!("p{}", self.programs);
+                        // A pure leaf needs only its arguments and constant row. Intern its typed body
+                        let share = !call.exports
+                            && call.pattern_access == super::function_call::PatternAccess::Arguments
+                            && call.program.sequence_prefixes.is_empty()
+                            && call.program.instructions.iter().all(|op| op.call.is_none() && !matches!(op.definition.id, "set" | "while" | "ifelse"));
+                        let child_prefix = self.program_prefix();
+                        let mut parameters = String::new();
                         let mut call_args = Vec::new();
                         for (slot, (name, default)) in call.defaults.iter().enumerate() {
-                            let parameter = format!("{child_prefix}_arg{slot}");
                             let ty = shader_type(ValueType::of(default)?);
-                            writeln!(self.source, "var<private> {parameter}: {ty};").ok()?;
+                            let parameter = if share {
+                                write!(parameters, ", arg{slot}: {ty}").ok()?;
+                                format!("arg{slot}")
+                            } else {
+                                let parameter = format!("{child_prefix}_arg{slot}");
+                                writeln!(self.source, "var<private> {parameter}: {ty};").ok()?;
+                                parameter
+                            };
                             if let Some(PatternTarget::PackedArgument { width, lanes }) = target {
                                 let [formal] = call.inputs.as_slice() else { return None };
                                 if formal == name {
@@ -405,11 +446,30 @@ impl PatternShader {
                             call_args.push((parameter.clone(), value));
                             child.arguments.insert(name.clone(), (parameter, ValueType::of(default)?, call.inputs.contains(name)));
                         }
-                        let function = super::with_call_stack(|| self.emit_program(&call.program, frame, modes, &mut child, depth + 1))?;
-                        for (parameter, value) in call_args {
-                            writeln!(output, "    {parameter} = {value};").ok()?;
+                        let mut arguments = String::new();
+                        if share {
+                            let offset = self.constants.len();
+
+                            // A short call has room for the constant offset after the register indices
+                            if schedule.is_some() && PatternSchedule::fits_call_base(inputs) {
+                                call_base = Some(u32::try_from(offset).ok()?);
+                                arguments = "args.w".into();
+                            } else {
+                                arguments = self.constant_index(offset);
+                            }
+
+                            for (_, value) in call_args {
+                                write!(arguments, ", {value}").ok()?;
+                            }
+                            self.leaf = Some((offset, format!("call_base: u32{parameters}")));
+                        } else {
+                            for (parameter, value) in call_args {
+                                writeln!(output, "    {parameter} = {value};").ok()?;
+                            }
                         }
-                        writeln!(output, "    let returned = {function}();").ok()?;
+
+                        let function = super::with_call_stack(|| self.emit_program(&call.program, frame, modes, &mut child, depth + 1))?;
+                        writeln!(output, "    let returned = {function}({arguments});").ok()?;
                         if call.exports {
                             for (name, (source, _)) in &child.writes {
                                 let (target, _) = bindings.writes.get(name)?;
@@ -439,14 +499,11 @@ impl PatternShader {
                     arithmetic(op, kind, &kinds, frame.scope.uses_seed_words())?
                 }
             };
-            if scheduled {
-                if id != "ifelse" {
-                    for &input in &pending[dependencies..] {
-                        require_operand(&mut cases, input)?;
-                    }
-                }
-                cases.push_str(&output.split_off(start));
-                writeln!(cases, "    let computed: {ty} = {expression};\n    values[pc] = {};\n    }}", pattern_bindings::pack(kind, "computed")).ok()?;
+            if let Some(schedule) = &mut schedule {
+                let mut body = output.split_off(start);
+                let packed = pattern_bindings::pack(kind, "computed");
+                writeln!(body, "    let computed: {ty} = {expression};\n    values[pc] = {packed};").ok()?;
+                schedule.operation(&mut self.constants, index, &pending[dependencies..], literal, call_base, body)?;
             } else if straight {
                 writeln!(output, "    {prefix}_value{index} = {expression};\n    }}").ok()?;
                 statements.insert(index, (pending[dependencies..].to_vec(), output.split_off(start)));
@@ -468,7 +525,8 @@ impl PatternShader {
             writeln!(output, "}}").ok()?;
         }
         let ty = shader_type(ValueType::from_code(program.output_type())?);
-        writeln!(output, "fn {prefix}() -> {ty} {{").ok()?;
+        let signature = self.leaf.as_ref().map_or("", |(_, signature)| signature.as_str());
+        writeln!(output, "fn {prefix}({signature}) -> {ty} {{").ok()?;
         for (index, _) in emitted.iter().enumerate().filter(|(_, seen)| !straight && !scheduled && **seen) {
             writeln!(output, "    {prefix}_done{index} = false;").ok()?;
         }
@@ -484,30 +542,9 @@ impl PatternShader {
                 self.begin_property(bindings, &mut output)?;
             }
         }
-        if scheduled {
-            let count = program.instructions.len();
-            let root = program.output;
-            let result = pattern_bindings::unpack(ValueType::from_code(program.output_type())?, &format!("values[{root}]"));
-            writeln!(
-                output,
-                "    var todo: array<u32, {count}>;
-    var ready: array<bool, {count}>;
-    var values: array<vec4u, {count}>;
-    var top = 0u;
-    todo[0] = {root}u;
-    loop {{
-        let pc = todo[top];
-        switch pc {{
-{cases}
-        default: {{ invalid = true; }}
-        }}
-        ready[pc] = true;
-        if top == 0u || invalid {{ break; }}
-        top -= 1u;
-    }}
-    let result = {result};"
-            )
-            .ok()?;
+        if let Some(schedule) = schedule {
+            let offset = self.constant_index(self.constants.len());
+            schedule.emit(&mut self.constants, program, &mut output, &offset)?;
         } else if straight {
             let mut work = vec![(program.output, false)];
             while let Some((index, ready)) = work.pop() {
@@ -526,13 +563,21 @@ impl PatternShader {
             self.finish_property(bindings, &mut output)?;
         }
         writeln!(output, "    return result;\n}}").ok()?;
+        if self.leaf.take().is_some() {
+            if let Some(name) = self.leaf_functions.get(&output) {
+                return Some(name.clone());
+            }
+
+            let name = self.program_prefix();
+            self.programs += 1;
+            self.source.push_str(&output.replace("pattern_helper", &name));
+            self.leaf_functions.insert(output, name.clone());
+            return Some(name);
+        }
+
         self.source.push_str(&output);
         Some(prefix)
     }
-}
-
-fn require_operand(cases: &mut String, input: usize) -> Option<()> {
-    writeln!(cases, "    if !ready[{input}] {{ top += 1u; todo[top] = {input}u; continue; }}").ok()
 }
 
 fn arithmetic(op: &super::instruction::Instruction, kind: ValueType, args: &[ValueType], seed: bool) -> Option<String> {

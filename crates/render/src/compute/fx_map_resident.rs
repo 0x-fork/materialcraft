@@ -2,7 +2,7 @@ use super::{blur_device::BlurDevice, function_device::scoped, fx_map_float_plane
 use craft_texture::Kind;
 use materialcraft_nodes::{
     atomic::{BlurExecution, MaterialPlane},
-    pattern::{GpuTraversal, ResidentQuadrants, TILE_SIDE, TRAVERSAL_WORDS},
+    pattern::{BLOCK_STATUS_BYTES, GpuTraversal, ResidentQuadrants, TILE_SIDE, TRAVERSAL_WORDS},
 };
 use std::{sync::Arc, time::Instant};
 use wgpu::BufferUsages as Usage;
@@ -399,7 +399,7 @@ impl BlurDevice {
                 // subtree cursor and the status words and draw mode across all blocks.
                 encoder.clear_buffer(&state, 20, None);
                 if !ordered && (!counted || block > 0) {
-                    encoder.clear_buffer(&records, 0, Some(64));
+                    encoder.clear_buffer(&records, 0, Some(BLOCK_STATUS_BYTES));
                     dispatch(&mut encoder, &traversal, &traverse, [lanes, 1]);
                 }
                 dispatch(&mut encoder, &pipelines.prepare, &prepare, [count.div_ceil(64), 1]);

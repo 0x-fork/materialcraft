@@ -1,4 +1,3 @@
-const PARALLEL_QUADRANTS = false;
 // A root Iterate with one independent leaf can fill a block in draw order
 // Only lane zero runs the root and advances the continuation between blocks
 const LANES = 128u;

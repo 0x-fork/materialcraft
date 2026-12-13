@@ -139,7 +139,14 @@ fn compare_quadrants(gpu: &NativeFilters, job: &GpuTraversal<'_>, records: &[Rec
     const PARALLEL: &str = include_str!("../../../nodes/src/pattern/parallel_quadrants.wgsl");
     const SERIAL: &str = include_str!("../../../nodes/src/pattern/serial_traversal.wgsl");
     assert!(job.quadrant_groups > 0, "expected a regular tree to select parallel traversal");
-    let source = job.source.replacen(PARALLEL, SERIAL, 1);
+    const STACK: &str = include_str!("../../../nodes/src/pattern/traversal_stack.wgsl");
+
+    // The serial reference uses the same program and node table with its own continuation stack
+    let count = job.max_records;
+    let capacity = (job.state_bytes - 16) / 32;
+    let serial = SERIAL.replace(", ROOT,", ", constants[TREE_ROW].x,");
+    let entry = format!("const RECORDS = {count}u;\nconst STACK_SIZE = {capacity}u;\n{STACK}\n{serial}");
+    let source = job.source.replacen(PARALLEL, &entry, 1);
     assert_ne!(source.as_str(), job.source.as_ref(), "failed to select the serial reference");
     let reference = GpuTraversal {
         source: source.into(),

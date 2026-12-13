@@ -13,17 +13,6 @@ struct DrawRecord {
 }
 
 @group(0) @binding(0) var<storage, read> constants: array<vec4u>;
-// Only the prefix of this buffer is read back. Stack and local variables stay on device.
-struct TraversalState {
-    header: array<atomic<u32>, 16>,
-    records: array<DrawRecord, RECORDS - 1u>,
-    pending: array<Visit, STACK_SIZE>,
-    remaining: u32,
-    started: u32,
-    next_subtree: atomic<u32>,
-    // SCOPE_FIELDS
-}
-
 @group(0) @binding(1) var<storage, read_write> state: TraversalState;
 @group(0) @binding(2) var<storage, read> atlas: array<u32>;
 @group(0) @binding(3) var<storage, read> descriptors: array<vec4u>;
@@ -169,13 +158,6 @@ fn iteration_seed(seed: u32) -> u32 {
     return (seed * ITERATION_FACTOR + ITERATION_INCREMENT) & 0xffffffu;
 }
 
-fn push(next: Visit) {
-    if next.node == 0u { return; }
-    if pending_count >= STACK_SIZE { invalid = true; return; }
-    state.pending[pending_count] = next;
-    pending_count += 1u;
-}
-
 // Observe the rounded bits before a driver can fuse or cancel successive operations
 // The runtime zero mask preserves signed zeros
 fn stored_scalar(value: f32) -> f32 {
@@ -193,29 +175,6 @@ fn quadrant_centers(parent: Visit) -> array<vec2f, 4> {
     let lower_left = stored_scalar(right - child_extent);
     let bottom = origin.y + child_extent;
     return array(vec2f(origin.x, origin.y), vec2f(right, origin.y), vec2f(lower_left, bottom), vec2f(lower_left + child_extent, bottom));
-}
-
-fn quadrants(children: vec4u) {
-    if all(children == vec4u(0u)) { return; }
-    if PARALLEL_QUADRANTS {
-        // Connected slots share one definition, but slot zero can be empty.
-        visit.node = children.x | children.y | children.z | children.w;
-        return;
-    }
-    let centers = quadrant_centers(visit);
-    let child_extent = visit.extent * 0.5;
-    let depth = visit.depth + 1u;
-    let factors = constants[1u + (depth & 15u)];
-    var seeds: array<u32, 4>;
-    var seed = visit.seed;
-    for (var i = 0u; i < 4u; i += 1u) {
-        seed = (seed * factors.x + factors.y) & 0xffffffu;
-        seeds[i] = seed;
-    }
-    for (var i = 4u; i > 0u; i -= 1u) {
-        let slot = i - 1u;
-        push(Visit(centers[slot], child_extent, depth, visit.number, seeds[slot], children[slot], 0u));
-    }
 }
 
 fn stamp(center: vec2f, size: vec2f, angle: f32, tint: vec4f, shape: i32, variation: f32, blend: i32, filtering: i32, premul: bool, literal: bool) {

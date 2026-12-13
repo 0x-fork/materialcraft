@@ -80,3 +80,37 @@ fn traversal_matches_renumbered_nodes_and_distinguishes_child_order() {
     graph.nodes[0].children.swap(0, 1);
     assert_ne!(original, source(&graph));
 }
+
+#[test]
+fn regular_trees_reuse_the_pipeline_across_depth_and_per_level_edits() {
+    let context = CookContext {
+        w: 64,
+        h: 64,
+        seed: 1,
+        format: OutputFormat::U16,
+        input_formats: &[],
+        tile: true,
+        inputs: &[],
+        params: &BTreeMap::new(),
+        resource: &|_| None,
+        vars: &BTreeMap::new(),
+    };
+    let compile = |graph: &PatternGraph| build(&context, graph, &Default::default(), &Default::default(), 0, false, false, &[]).unwrap();
+    let mut graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    for parent in 0..3 {
+        let child = graph.add(PatternNodeKind::Quadrant).unwrap();
+        graph.nodes[parent].children.fill(Some(child));
+    }
+
+    let original = compile(&graph);
+    graph.nodes[1].parameters.insert("branchoffset".into(), Value::Float2([0.25, -0.25]));
+    let edited = compile(&graph);
+    let child = graph.add(PatternNodeKind::Quadrant).unwrap();
+    graph.nodes[3].children.fill(Some(child));
+    let deeper = compile(&graph);
+
+    assert_eq!(original.source, edited.source);
+    assert_ne!(original.constants, edited.constants);
+    assert!(deeper.max_records > edited.max_records);
+    assert_eq!(edited.source, deeper.source);
+}

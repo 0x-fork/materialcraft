@@ -32,9 +32,6 @@ fn pattern_divide(a: f32, b: f32) -> f32 {
     const EXPONENT_MASK = 255u;
     const IMPLICIT_BIT = 1u << FRACTION_BITS;
     const SIGN_BIT = 0x80000000u;
-    // A 24-bit remainder leaves room for one more byte in a u32
-    const DIGIT_BITS = 8u;
-    const DIGITS = (FRACTION_BITS + 1u) / DIGIT_BITS;
 
     let bits = bitcast<vec2u>(vec2f(a, b));
     let powers = (bits >> vec2u(FRACTION_BITS)) & vec2u(EXPONENT_MASK);
@@ -45,18 +42,21 @@ fn pattern_divide(a: f32, b: f32) -> f32 {
         return a / b;
     }
 
-    // The leading digit includes the implicit bit of the quotient
-    var remainder = mantissa.x << (DIGIT_BITS - 1u + normalize);
-    var quotient = 0u;
-    for (var i = 0u; i < DIGITS; i++) {
-        let digit = remainder / mantissa.y;
-        quotient = (quotient << DIGIT_BITS) | digit;
-        remainder = (remainder - digit * mantissa.y) << DIGIT_BITS;
-    }
+    // Estimate a 24-bit quotient with a normalized divisor, then correct in integer space
+    let numerator = mantissa.x << normalize;
+    let denominator = mantissa.y;
+    let estimate = u32(round((f32(numerator) / f32(denominator)) * f32(IMPLICIT_BIT)));
 
-    // The last remainder is already shifted by one digit
-    let midpoint = mantissa.y << (DIGIT_BITS - 1u);
-    quotient += u32(remainder > midpoint || (remainder == midpoint && (quotient & 1u) != 0u));
+    // Both products wrap modulo 2^32. Their difference is only a few 24-bit divisors
+    let remainder = i32((numerator << FRACTION_BITS) - estimate * denominator);
+    let correction = i32(round(f32(remainder) / f32(denominator)));
+    let candidate = estimate + u32(correction);
+
+    // Resolve a possible rounding boundary from the exact residual, ties to even
+    let residual = remainder - correction * i32(denominator);
+    let twice = u32(abs(residual)) * 2u;
+    let adjust = twice > denominator || (twice == denominator && (candidate & 1u) != 0u);
+    let quotient = select(candidate, candidate + select(1u, 0xffffffffu, residual < 0), adjust);
     let sign = (bits.x ^ bits.y) & SIGN_BIT;
     return bitcast<f32>(sign | ((u32(exponent - 1) << FRACTION_BITS) + quotient));
 }

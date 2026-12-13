@@ -1,4 +1,3 @@
-const PARALLEL_QUADRANTS = false;
 @compute @workgroup_size(1)
 fn traverse() {
     if state.started == 0u {

@@ -11,6 +11,7 @@ mod mixed_depth_runs;
 mod pattern_stamp;
 mod pattern_visit;
 mod quadrant_fork;
+mod quadrant_program;
 mod raster;
 mod raster_bounds;
 mod raster_plan;
@@ -35,7 +36,7 @@ pub use catalog::{definition, definitions};
 pub(crate) use evaluation::{accumulate_execution, cook};
 pub use evaluation::{cook_with_base_level_inputs, cook_with_bound_properties, cook_with_executor, cook_with_image_dependencies, cook_with_material_inputs};
 pub use gpu_raster::{GpuRaster, TILE_SIDE};
-pub use gpu_traversal::{GpuTraversal, TRAVERSAL_WORDS};
+pub use gpu_traversal::{BLOCK_STATUS_BYTES, GpuTraversal, TRAVERSAL_WORDS};
 
 #[cfg(test)]
 mod tests;
