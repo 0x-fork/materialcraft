@@ -90,10 +90,10 @@ fn sphere_into(b: &mut Builder, center: Vec3, radius: f32, segs: usize, rings: u
     });
 }
 
-/// A box with rounded edges (`bevel` = edge radius; 0 gives a plain cube). Each face is split
-/// along its diagonals into four triangles, and each triangle takes its UVs from the edge it
-/// touches: the texture runs over every edge and its rounding without a seam, and the seams lie
-/// on the face diagonals. Texels are square and the same size on every face.
+/// A box with rounded edges (`bevel` = edge radius; 0 gives a plain cube). Each face is one
+/// unbroken square of the texture that runs on over half of each rounding, measured along the
+/// arc; the seams lie along the middle of the roundings. Texels are square and the same size on
+/// every face.
 pub fn rounded_box(half: Vec3, bevel: f32) -> Mesh {
     let mut b = Builder::default();
     rounded_box_into(&mut b, Vec3::ZERO, half, bevel, box_uv_unit(half, bevel));
@@ -169,64 +169,19 @@ fn rounded_box_into(b: &mut Builder, center: Vec3, half: Vec3, bevel: f32, unit:
         x.signum() * (inner + bevel * ((x.abs() - inner) / bevel).atan())
     };
 
-    // A distinct number for each face direction
-    let order = |direction: Vec3| direction.dot(Vec3::new(1.0, 3.0, 9.0));
-
     let inner = half - Vec3::splat(bevel);
     for (n, u, v) in faces {
         let (hu, hv, hn) = ((u * half).abs().max_element(), (v * half).abs().max_element(), (n * half).abs().max_element());
         let (cu, cv) = (coords(hu), coords(hv));
         let (cols, rows) = (cu.len() - 1, cv.len() - 1);
-
-        // The UV of grid point (i, j) in the quarter of the face that borders the neighbor `toward`
-        let quarter = |toward: Vec3, i: usize, j: usize| -> Vec2 {
+        b.grid(rows, cols, |i, j| {
             let (a, c) = (cu[j], cv[i]);
-            let (across, h_across, along, h_along, axis) =
-                if toward.dot(u).abs() > 0.5 { (a * toward.dot(u), hu, c, hv, v) } else { (c * toward.dot(v), hv, a, hu, u) };
-            // Measured into this face from the middle of the edge's rounding
-            let into = surface_half(h_across, bevel) - surface(across, h_across);
-            // Along the edge in world terms, so both faces of the edge agree
-            let world_axis = axis.abs();
-            let along = surface(along, h_along) * axis.dot(world_axis);
-            // One face of the edge counts V up from the edge, the other down, so V runs on across it
-            let side = if order(n) > order(toward) { 1.0 } else { -1.0 };
-            // Keep the mapping unmirrored, as on the other meshes: U × V points into the surface
-            let sign = if world_axis.cross(-toward * side).dot(n) < 0.0 { 1.0 } else { -1.0 };
-            Vec2::new(0.5 + sign * along / unit, 0.5 + side * into / unit)
-        };
-
-        // One vertex per grid point and quarter that uses it
-        let mut made = std::collections::HashMap::new();
-        let mut vertex = |b: &mut Builder, toward: Vec3, quarter_index: usize, i: usize, j: usize| -> u32 {
-            *made.entry((quarter_index, i, j)).or_insert_with(|| {
-                let q = n * hn + u * cu[j] + v * cv[i];
-                let clamped = q.clamp(-inner, inner);
-                let dir = (q - clamped).try_normalize().unwrap_or(n);
-                let (p, normal) = if bevel > 0.0 { (clamped + dir * bevel, dir) } else { (q, n) };
-                b.vert(center + p, normal, quarter(toward, i, j))
-            })
-        };
-
-        // Split each cell along the face diagonal it lies on, so that no triangle crosses one
-        let middle = |k: f32, count: usize| 2.0 * k / count as f32 - 1.0;
-        for i in 0..rows {
-            for j in 0..cols {
-                let (x, y) = (middle(j as f32 + 0.5, cols), middle(i as f32 + 0.5, rows));
-                let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
-                let triangles = if x * y > 0.0 { [[0, 1, 2], [0, 2, 3]] } else { [[0, 1, 3], [3, 1, 2]] };
-                for triangle in triangles {
-                    let (ti, tj) = triangle.iter().fold((0.0, 0.0), |(ti, tj), &k| (ti + corners[k].0 as f32 / 3.0, tj + corners[k].1 as f32 / 3.0));
-                    let (x, y) = (middle(tj, cols), middle(ti, rows));
-                    let (toward, quarter_index) =
-                        if x.abs() >= y.abs() { (u * x.signum(), usize::from(x > 0.0)) } else { (v * y.signum(), 2 + usize::from(y > 0.0)) };
-                    for k in triangle {
-                        let (ci, cj) = corners[k];
-                        let index = vertex(b, toward, quarter_index, ci, cj);
-                        b.idx.push(index);
-                    }
-                }
-            }
-        }
+            let q = n * hn + u * a + v * c;
+            let clamped = q.clamp(-inner, inner);
+            let dir = (q - clamped).try_normalize().unwrap_or(n);
+            let (p, normal) = if bevel > 0.0 { (clamped + dir * bevel, dir) } else { (q, n) };
+            (center + p, normal, Vec2::new(0.5 + surface(a, hu) / unit, 0.5 + surface(c, hv) / unit))
+        });
     }
 }
 
@@ -712,29 +667,6 @@ mod tests {
         let torus = texels(&torus(1.0, 0.35, 128, 48), 0);
         let stretch = by_area(torus.iter().map(|(area, stretch, _)| (*area, *stretch)).collect(), 0.5);
         assert!(stretch < 1.3, "torus texels stretched {stretch}");
-    }
-
-    #[test]
-    fn the_texture_runs_over_the_rounded_cube_edges_without_a_seam() {
-        let mesh = builtin("rounded_cube").unwrap();
-        let (half, bevel) = (1.0, 0.15);
-        let middle = half - bevel + bevel * std::f32::consts::FRAC_1_SQRT_2;
-
-        // The middle of each of the twelve edges is shared by the two faces that meet there
-        let mut edges = 0;
-        for axis in 0..3 {
-            for (s, t) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
-                let mut point = Vec3::splat(0.0);
-                point[(axis + 1) % 3] = s * middle;
-                point[(axis + 2) % 3] = t * middle;
-                let uvs = mesh.positions.iter().zip(&mesh.uvs).filter(|(p, _)| (**p - point).length() < 1e-4).map(|(_, uv)| *uv).collect::<Vec<_>>();
-
-                assert!(uvs.len() >= 2, "both faces reach {point:?}");
-                assert!(uvs.iter().all(|uv| (*uv - uvs[0]).length() < 1e-4), "one UV at {point:?}: {uvs:?}");
-                edges += 1;
-            }
-        }
-        assert_eq!(edges, 12);
     }
 
     #[test]
