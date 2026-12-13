@@ -577,7 +577,7 @@ impl TileCopies {
             Cow::Borrowed(paired_batches::ALL_FULL_PAIRS),
         ];
         let mut rows = vec![[0; 4]; layouts.len() * 97];
-        for (plan, layout) in rows.chunks_exact_mut(97).zip(&layouts) {
+        for (plan, layout) in rows.as_chunks_mut::<97>().0.iter_mut().zip(&layouts) {
             plan[0] = [layout.len() as u32, COPIES_PER_BATCH, layouts.len() as u32, 0];
             let mut start = 0;
             for (run, &(end, rank)) in layout.iter().enumerate() {
