@@ -39,6 +39,9 @@ impl Settings {
             color_space: view.color_space,
             look: Look::of(view),
             relief: Relief { depth: view.height_scale, level: view.height_level },
+            ground: view
+                .ground_plane
+                .then_some(crate::preview::Ground { height: view.ground_height / UNITS_PER_MESH_UNIT, shadow_intensity: view.ground_shadow_intensity }),
         }
     }
 }

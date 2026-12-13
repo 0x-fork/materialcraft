@@ -43,7 +43,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
         unavailable(ui, "sphere", "Enable path tracer");
         setting(app, ui, "sun-horizon", "Enable shadows", "shadows", view.shadows);
-        unavailable(ui, "rows", "Enable ground plane");
+        setting(app, ui, "rows", "Enable ground plane", "groundPlane", view.ground_plane);
         displacement(app, ui, body, &view);
         Divider::vertical().show(ui);
 

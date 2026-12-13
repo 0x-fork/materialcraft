@@ -68,6 +68,8 @@ pub struct Scene {
     pub radius: f32,
     /// Center of the mesh bounds (the camera orbits it).
     pub center: Vec3,
+    /// Height of the mesh's lowest point, where a ground plane goes.
+    pub floor: f32,
 }
 
 impl Scene {
@@ -82,7 +84,7 @@ impl Scene {
         let (lo, hi) = mesh.bounds();
         let center = (lo + hi) * 0.5;
         let radius = ((hi - lo).length() * 0.5).max(1e-3);
-        Scene { mesh: Arc::new(mesh), bvh: Arc::new(bvh), radius, center }
+        Scene { mesh: Arc::new(mesh), bvh: Arc::new(bvh), radius, center, floor: lo.y }
     }
 
     /// A built-in scene (`rounded_cube`, `sphere`, …); unknown ids give the rounded cube.
@@ -280,7 +282,27 @@ pub struct Settings {
     pub look: Look,
     /// Depth of the parallax relief in scene radii and the height that stays on the surface
     pub relief: Relief,
+    /// A ground plane under the mesh, if the view shows one
+    pub ground: Option<Ground>,
 }
+
+/// A matte floor under the mesh that catches its shadow and fades into the background
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ground {
+    /// How far above the mesh's lowest point the floor lies, in mesh units
+    pub height: f32,
+    /// How dark the mesh's shadow on the floor is, 0 (none) to 1
+    pub shadow_intensity: f32,
+}
+
+/// Share of the light the floor sends back
+pub(crate) const GROUND_ALBEDO: f32 = 0.5;
+/// Occlusion rays per floor sample
+pub(crate) const GROUND_RAYS: u32 = 8;
+/// Where the floor starts to fade into the background and where it is gone, in scene radii from the mesh's center
+pub(crate) const GROUND_FADE: [f32; 2] = [1.5, 4.0];
+/// How far an occlusion ray from the floor looks for the mesh, in scene radii
+pub(crate) const GROUND_REACH: f32 = 1.5;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -771,6 +793,10 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
 /// front to back (`miss` is what shows behind the mesh). Shaded colors are scaled by the exposure `k`.
 #[allow(clippy::too_many_arguments)]
 fn trace(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec3, dir: Vec3, reach: f32, px: &Px, k: f32, miss: Vec3) -> Vec3 {
+    // The floor in front of the ray, if any: what lies beyond it is hidden and it shows where the mesh does not
+    let ground = ground_hit(scene, s, origin, dir, reach);
+    let reach = ground.map_or(reach, |(t, _)| t);
+    let miss = || ground.map_or(miss, |(_, point)| ground_color(scene, light, s, point, px, k, miss));
     let mut acc = Vec3::ZERO;
     let mut through = Vec3::ONE;
     let mut o = origin;
@@ -779,7 +805,7 @@ fn trace(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
     let step = scene.radius * 1e-4;
 
     for _ in 0..MAX_PASSES {
-        let Some(h) = shade(scene, maps, light, s, o, dir, reach, px) else { return acc + miss * through };
+        let Some(h) = shade(scene, maps, light, s, o, dir, reach, px) else { return acc + miss() * through };
 
         acc += h.color * k * h.opacity * through;
         through *= h.pass;
@@ -797,7 +823,65 @@ fn trace(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         reach -= h.t + step;
     }
 
-    acc + miss * through
+    acc + miss() * through
+}
+
+/// Where the ray meets the ground plane within `reach`: its distance and the point
+fn ground_hit(scene: &Scene, s: &Settings, origin: Vec3, dir: Vec3, reach: f32) -> Option<(f32, Vec3)> {
+    let ground = s.ground?;
+    if Output::of(s) != Output::Lit || dir.y >= -1e-6 {
+        return None;
+    }
+
+    let height = scene.floor + ground.height;
+    let t = (height - origin.y) / dir.y;
+    (t > 0.0 && t < reach).then(|| (t, origin + dir * t))
+}
+
+/// The ground plane at `point` as it shows over `miss`: matte, lit by the environment and the
+/// ambient light, darkened where the mesh blocks the sky above it or a point light (with shadows
+/// on), and fading into `miss` away from the mesh
+fn ground_color(scene: &Scene, light: &Lighting, s: &Settings, point: Vec3, px: &Px, k: f32, miss: Vec3) -> Vec3 {
+    let Some(ground) = s.ground else { return miss };
+    let distance = Vec2::new(point.x - scene.center.x, point.z - scene.center.z).length() / scene.radius;
+    let shown = 1.0 - smooth(GROUND_FADE[0], GROUND_FADE[1], distance);
+    if shown <= 0.0 {
+        return miss;
+    }
+
+    let start = point + Vec3::Y * scene.radius * 1e-4;
+    let (t, b) = Vec3::Y.any_orthonormal_pair();
+    let reach = scene.radius * GROUND_REACH;
+    let open = (0..GROUND_RAYS)
+        .filter(|&i| {
+            let u = (ibl::hammersley(i, GROUND_RAYS) + px.jitter).fract();
+            let (r, phi) = (u.x.sqrt(), u.y * std::f32::consts::TAU);
+            let d = t * (r * phi.cos()) + b * (r * phi.sin()) + Vec3::Y * (1.0 - u.x).max(0.0).sqrt();
+            !scene.bvh.occluded(start, d, reach)
+        })
+        .count() as f32
+        / GROUND_RAYS as f32;
+    let sky = if s.env_light { light.diffuse(rotate_y(Vec3::Y, -s.env_rotation)) } else { Vec3::ZERO } + Vec3::from(s.ambient);
+    let mut lit = sky * (1.0 - ground.shadow_intensity * (1.0 - open));
+
+    for point_light in s.lights.into_iter().flatten() {
+        let position = scene.center + Vec3::from(point_light.position) * scene.radius;
+        let to_light = position - start;
+        let Some(direction) = to_light.try_normalize() else { continue };
+        if direction.y <= 0.0 {
+            continue;
+        }
+        let blocked = s.shadows && scene.bvh.occluded(start, direction, to_light.length());
+        let reaching = if blocked { 1.0 - ground.shadow_intensity } else { 1.0 };
+        lit += Vec3::from(point_light.color) * direction.y * reaching;
+    }
+
+    miss.lerp(lit * GROUND_ALBEDO * k, shown)
+}
+
+fn smooth(from: f32, to: f32, value: f32) -> f32 {
+    let t = ((value - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// A cheap integer hash to 0..1 pairs (the per-sample AO pattern rotation).

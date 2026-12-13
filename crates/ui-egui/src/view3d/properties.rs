@@ -265,6 +265,15 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "shadows", &checkbox(ui, "Shadows", view.shadows, true));
         set(app, "transparency", &checkbox(ui, "Transparency (alpha)", view.transparency, true));
     });
+
+    section(ui, "view3d-ground", tr("Ground plane"), |ui| {
+        let on = view.ground_plane;
+        set(app, "groundPlane", &checkbox(ui, "Enabled", on, true));
+        let height = slider(ui, "Height", view.ground_height, -100.0..=100.0, Some(View3d::GROUND_HEIGHT), 2, on);
+        set(app, "groundHeight", &height);
+        let shadow = slider(ui, "Shadow intensity", view.ground_shadow_intensity, 0.0..=1.0, None, 2, on);
+        set(app, "groundShadowIntensity", &shadow);
+    });
 }
 
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {

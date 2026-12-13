@@ -97,6 +97,12 @@ pub struct View3d {
     pub ambient_occlusion_opacity: f32,
     /// The point lights cast shadows
     pub shadows: bool,
+    /// A floor under the mesh that catches its shadow
+    pub ground_plane: bool,
+    /// How far above the mesh's lowest point the floor lies, in scene units
+    pub ground_height: f32,
+    /// How dark the mesh's shadow on the floor is, 0 to 1
+    pub ground_shadow_intensity: f32,
     /// Raise the mesh by the height output
     pub displacement: bool,
 
@@ -118,6 +124,8 @@ impl View3d {
     pub const MIN_RENDER_SIDE: u32 = 16;
     pub const TESSELLATION: std::ops::RangeInclusive<f32> = 1.0..=8.0;
     pub const MAX_SAMPLES: u32 = 16;
+    /// Scene units the ground plane may move from the mesh's lowest point
+    pub const GROUND_HEIGHT: std::ops::RangeInclusive<f32> = -1000.0..=1000.0;
     pub const MAX_AMBIENT_OCCLUSION: u32 = 32;
     pub const MAX_RENDER_SIDE: u32 = 4096;
     pub const RENDER_SCALES: [u32; 4] = [25, 50, 100, 200];
@@ -205,6 +213,8 @@ impl View3d {
         self.tessellation = held(self.tessellation, fresh.tessellation, View3d::TESSELLATION);
         self.samples = self.samples.clamp(1, View3d::MAX_SAMPLES);
         self.ambient_occlusion = self.ambient_occlusion.min(View3d::MAX_AMBIENT_OCCLUSION);
+        self.ground_height = held(self.ground_height, 0.0, View3d::GROUND_HEIGHT);
+        self.ground_shadow_intensity = held(self.ground_shadow_intensity, fresh.ground_shadow_intensity, 0.0..=1.0);
         self.ambient_occlusion_opacity = held(self.ambient_occlusion_opacity, fresh.ambient_occlusion_opacity, 0.0..=1.0);
 
         // A stored value stays only if its parameter exists, takes it and it is not the default
@@ -336,6 +346,9 @@ impl Default for View3d {
             ambient_occlusion: 0,
             ambient_occlusion_opacity: 0.8,
             shadows: false,
+            ground_plane: false,
+            ground_height: 0.0,
+            ground_shadow_intensity: 1.0,
             displacement: true,
             view_channels: ViewChannels::Rgb,
             color_space: ColorSpace::Srgb,

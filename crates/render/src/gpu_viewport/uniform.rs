@@ -3,7 +3,7 @@ use materialcraft_geom::view::{Background, ColorSpace, Shader, ViewChannels};
 use crate::{Lighting, Scene, Settings, camera};
 
 // Parameter rows shared with the viewport ray and shading shaders
-const SETTINGS_ROWS: usize = 39;
+const SETTINGS_ROWS: usize = 41;
 
 pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 2], maps: u32, nodes: u32) -> [[f32; 4]; SETTINGS_ROWS] {
     let mut p = [[0.0; 4]; SETTINGS_ROWS];
@@ -80,6 +80,10 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     p[35] = look.coat_color.extend(look.coat_weight).to_array();
     p[36] = [look.coat_ior, look.coat_roughness, look.coat_darkening, look.fuzz_roughness];
     p[37] = look.transmission_color.extend(look.transmission_weight).to_array();
+    if let Some(ground) = s.ground.filter(|_| lit) {
+        p[39] = [1.0, scene.floor + ground.height, ground.shadow_intensity.clamp(0.0, 1.0), scene.center.x];
+        p[40] = [scene.center.z, crate::preview::GROUND_ALBEDO, 0.0, 0.0];
+    }
     p[38] = [look.thin_film_weight, look.thin_film_thickness, look.thin_film_ior, s.ao_opacity.clamp(0.0, 1.0)];
     p
 }

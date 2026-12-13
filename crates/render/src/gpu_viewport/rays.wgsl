@@ -3,7 +3,7 @@ struct Vertex { position: vec4<f32>, normal: vec4<f32>, tangent: vec4<f32>, uv: 
 struct Ray { origin: vec3<f32>, direction: vec3<f32> }
 struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
 
-@group(0) @binding(0) var<uniform> p: array<vec4<f32>, 39>;
+@group(0) @binding(0) var<uniform> p: array<vec4<f32>, 41>;
 @group(0) @binding(1) var<storage, read> boxes: array<BoxNode>;
 @group(0) @binding(2) var<storage, read> vertices: array<Vertex>;
 @group(0) @binding(3) var<storage, read> triangles: array<vec4<u32>>;
@@ -21,6 +21,10 @@ struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
 @group(0) @binding(15) var height_map: texture_2d<f32>;
 
 const PI = 3.141592653589793;
+// Must match GROUND_RAYS, GROUND_FADE and GROUND_REACH in preview.rs
+const GROUND_RAYS = 8u;
+const GROUND_FADE = vec2(1.5, 4.0);
+const GROUND_REACH = 1.5;
 const MISSED = 0xffffffffu;
 
 fn flag(bit: u32) -> bool { return (u32(p[7].w) & (1u << bit)) != 0u; }
@@ -175,6 +179,49 @@ fn background(ndc: vec2<f32>, ray: Ray) -> vec3<f32> {
     return color;
 }
 
+/// Where the ray meets the ground plane within `reach`, or -1
+fn ground_distance(ray: Ray, reach: f32) -> f32 {
+    if (p[39].x < 0.5 || ray.direction.y > -1e-6) { return -1.0; }
+    let t = (p[39].y - ray.origin.y) / ray.direction.y;
+    return select(-1.0, t, t > 0.0 && t < reach);
+}
+
+fn ease(low: f32, high: f32, value: f32) -> f32 {
+    let t = clamp((value - low) / (high - low), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+/// The ground plane at `point` over `miss`: matte, lit by the environment and the ambient light,
+/// darkened where the mesh blocks the sky above it, fading into `miss` away from the mesh
+fn ground(point: vec3<f32>, miss: vec3<f32>, seed: vec2<f32>) -> vec3<f32> {
+    let radius = p[5].w;
+    let distance = length(vec2(point.x - p[39].w, point.z - p[40].x)) / radius;
+    let shown = 1.0 - ease(GROUND_FADE.x, GROUND_FADE.y, distance);
+    if (shown <= 0.0) { return miss; }
+
+    let start = point + vec3(0.0, radius * 1e-4, 0.0);
+    var open = 0.0;
+    for (var i = 0u; i < GROUND_RAYS; i++) {
+        let u = fract(vec2((f32(i) + 0.5) / f32(GROUND_RAYS), f32(reverseBits(i)) * 2.3283064e-10) + seed);
+        let r = sqrt(u.x);
+        let phi = u.y * 2.0 * PI;
+        let direction = vec3(r * cos(phi), sqrt(max(1.0 - u.x, 0.0)), r * sin(phi));
+        if (closest(Ray(start, direction), radius * GROUND_REACH).triangle == MISSED) { open += 1.0; }
+    }
+    open /= f32(GROUND_RAYS);
+    var sky = p[14].rgb;
+    if (flag(6u)) { sky += irradiance(vec3(0.0, 1.0, 0.0)); }
+    var light = sky * (1.0 - p[39].z * (1.0 - open));
+    // The point lights reach the floor unshadowed here: a view with shadows renders on the CPU
+    for (var index = 0u; index < 2u; index++) {
+        let lamp = p[26u + index * 2u];
+        let direction = norm(lamp.xyz - start);
+        if (lamp.w != 0.0 && direction.y > 0.0) { light += p[27u + index * 2u].rgb * direction.y; }
+    }
+    let lit = light * p[40].y * p[4].w;
+    return mix(miss, lit, shown);
+}
+
 fn trace(ndc: vec2<f32>) -> vec3<f32> {
     var ray = camera_ray(ndc);
     let miss = background(ndc, ray);
@@ -193,6 +240,10 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
             reach = (far - near) / along;
         }
     }
+    // The floor in front of the ray hides what lies beyond it and shows where the mesh does not
+    let floor_t = ground_distance(ray, reach);
+    let floor_point = ray.origin + ray.direction * floor_t;
+    if (floor_t > 0.0) { reach = floor_t; }
     let step = p[5].w * 1e-4;
     var accumulated = vec3(0.0);
     var through = vec3(1.0);
@@ -211,7 +262,9 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
         ray.origin += ray.direction * (hit.distance + step);
         reach -= hit.distance + step;
     }
-    return accumulated + miss * through;
+    var behind = miss;
+    if (floor_t > 0.0) { behind = ground(floor_point, miss, fract(ndc * vec2(12.9898, 78.233) * 43.758)); }
+    return accumulated + behind * through;
 }
 
 @compute @workgroup_size(8, 8)
