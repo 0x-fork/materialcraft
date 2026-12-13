@@ -41,6 +41,8 @@ mod port;
 mod ports;
 mod prepared_graph;
 mod preview_delta;
+mod preview_plan;
+pub use preview_plan::PreviewPlan;
 mod preview_sampling;
 mod readers;
 pub use editor_preview::{NODE_FACE_SIDE, PreviewSource};

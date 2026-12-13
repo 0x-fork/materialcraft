@@ -580,7 +580,9 @@ fn arithmetic(op: &super::instruction::Instruction, kind: ValueType, args: &[Val
         ("log2", [a]) if floating && *a == kind => components(&|a, _| format!("pattern_log({a}) / 0.69314718056")),
         ("pow", [a, b]) if floating && *a == kind && *b == kind => components(&|a, b| format!("pattern_pow({a}, {b})")),
         ("lerp", [a, b, t]) if *a == kind && *b == kind && (*t == kind || *t == Float) && floating => {
-            format!("a0 + fma(a1 - a0, {ty}(a2), {ty}(0.0))")
+            // Pattern interpolation rounds its product before adding the first endpoint
+            let terms = (0..n).map(|lane| format!("stored_scalar(({} - {}) * {})", scalar(1, lane), scalar(0, lane), scalar(2, lane))).collect::<Vec<_>>();
+            format!("a0 + {ty}({})", terms.join(", "))
         }
         ("neg", [a]) if *a == kind && floating => "-a0".into(),
         ("abs" | "floor" | "ceil", [a]) if *a == kind && floating => format!("{id}(a0)"),

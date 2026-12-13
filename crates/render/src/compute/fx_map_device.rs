@@ -1,4 +1,5 @@
 use super::fx_map_bitmap::{InputLevels, direct_input};
+use super::mip_chain::MipChain;
 use super::{blur_device::BlurDevice, buffer_plane::BufferPlane, fx_map_float_plane::FxMapFloatPlane, fx_map_pipelines::FxMapPipelines};
 use craft_texture::Kind;
 use materialcraft_core::OutputFormat;
@@ -148,6 +149,7 @@ impl BlurDevice {
         let mut descriptors = vec![[0_u32; 4]; inputs.len()];
         let mut base_offsets = vec![0_u32; inputs.len()];
         let mut levels = InputLevels::default();
+        let mut bitmap = None;
         for (index, input) in inputs.iter().enumerate() {
             let Some(input) = input.filter(|input| input.kind() == batch.kind) else { continue };
             if index != 0 && !batch.stamps.iter().any(|stamp| stamp[20] == index as u32) {
@@ -163,6 +165,9 @@ impl BlurDevice {
             let resize = (index == 0).then_some((batch.size, batch.resize_format));
             let mipmaps = index != 0 && batch.stamps.iter().any(|stamp| stamp[20] == index as u32 && stamp[21] == 0);
             descriptors[index] = levels.add(input, format, resize, mipmaps, limits.max_compute_workgroups_per_dimension)?;
+            if index != 0 {
+                bitmap = Some((input, (input.kind(), format, mipmaps)));
+            }
         }
         let atlas_words = levels.words.max(4);
         let levels = levels.reductions;
@@ -207,7 +212,18 @@ impl BlurDevice {
         let metadata = populate("FX-Map stamps and tiles", bytemuck::cast_slice(&words), Usage::STORAGE | Usage::COPY_SRC);
 
         // A single already sampled float plane can be bound directly, including streamed accumulators
-        let direct = if (levels.is_empty() || separate_mips) && used.len() == 1 { direct_input(device, inputs[used[0]]?) } else { None };
+        let single = (levels.is_empty() || separate_mips) && used.len() == 1;
+
+        // A single bitmap (without a background) uses the same layout as the resident rasterizer
+        let bitmap = bitmap.filter(|_| single);
+        let cached = bitmap.and_then(|(input, key)| self.mipmaps.get(input, &key));
+        let direct = if let Some(chain) = &cached {
+            Some((chain.original.clone(), 0, chain.bytes()))
+        } else if single {
+            direct_input(device, inputs[used[0]]?)
+        } else {
+            None
+        };
         if direct.is_some()
             && let Some(offset) = first_mip
         {
@@ -223,7 +239,7 @@ impl BlurDevice {
             })
         };
         let atlas = direct.as_ref().map(|(buffer, _, _)| buffer.clone()).unwrap_or_else(|| allocate(split));
-        let second = (atlas_words > split).then(|| allocate(atlas_words - split));
+        let second = (atlas_words > split).then(|| cached.as_ref().map_or_else(|| allocate(atlas_words - split), |chain| chain.mips.clone()));
         let binding = |offset: u32| match &second {
             Some(other) if offset >= split => (other, split),
             _ => (&atlas, 0),
@@ -284,20 +300,21 @@ impl BlurDevice {
 
                 let params = [[size[0], size[1], base, 3], [0; 4], [0; 4]];
                 let settings = populate("FX-Map input conversion", bytemuck::bytes_of(&params), Usage::UNIFORM);
+                let upload = pipelines.upload(device);
                 let buffers = [&settings, &buffer, atlas, &self.normalized];
                 let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("FX-Map input conversion"),
-                    layout: &pipelines.upload.get_bind_group_layout(0),
+                    layout: &upload.get_bind_group_layout(0),
                     entries: &std::array::from_fn::<_, 4, _>(|slot| wgpu::BindGroupEntry { binding: slot as u32, resource: buffers[slot].as_entire_binding() }),
                 });
                 let mut pass = encoder.begin_compute_pass(&Default::default());
-                pass.set_pipeline(&pipelines.upload);
+                pass.set_pipeline(upload);
                 pass.set_bind_group(0, &bindings, &[]);
                 pass.dispatch_workgroups(size[0].div_ceil(TILE_SIDE), size[1].div_ceil(TILE_SIDE), 1);
                 dispatches += 1;
             }
         }
-        for level in levels {
+        for level in levels.into_iter().filter(|_| cached.is_none()) {
             if cancelled() {
                 return None;
             }
@@ -341,6 +358,15 @@ impl BlurDevice {
             self.submit_checked_plane(encoder, output.size() + atlas_bytes + metadata.size(), &readback, cancelled)?;
         } else {
             self.submit_plane(encoder, output.size() + atlas_bytes, cancelled)?;
+        }
+        if let Some((input, key)) = bitmap
+            && cached.is_none()
+            && direct.is_some()
+            && (second.is_some() || matches!(input, MaterialInput::Host(_)))
+        {
+            let chain = MipChain { mips: second.unwrap_or_else(|| atlas.clone()), original: atlas, descriptor: descriptors[used[0]] };
+            let bytes = chain.bytes();
+            self.mipmaps.insert(input, key, chain, bytes);
         }
         let stats = BlurExecution {
             adapter: self.name.clone(),

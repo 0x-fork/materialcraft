@@ -14,6 +14,7 @@ pub struct Options<'a> {
     /// The desktop viewport can sample a material output on the cook device
     pub keep_device_outputs: bool,
     pub(crate) editor: Option<std::sync::Arc<crate::editor_preview::EditorPreview>>,
+    pub(crate) session: Option<crate::preview_plan::SessionPreview<'a>>,
     pub(crate) replay: bool,
     /// One-texel stand-in for a generator already evaluated by the enclosing instance.
     pub(crate) probe_source: Option<(NodeId, std::sync::Arc<crate::NodeResult>)>,
@@ -75,6 +76,7 @@ impl<'a> Options<'a> {
             blur_executor: None,
             keep_device_outputs: false,
             editor: None,
+            session: None,
             replay: false,
             probe_source: None,
             device_work: None,

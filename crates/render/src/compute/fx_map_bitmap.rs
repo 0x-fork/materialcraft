@@ -1,4 +1,5 @@
 //! FX-Map inputs share a logical atlas even when the original plane is bound separately.
+use super::mip_chain::MipChain;
 use super::{buffer_plane::BufferPlane, fx_map_device::precision, fx_map_float_plane::FxMapFloatPlane, fx_map_pipelines::FxMapPipelines, maximum_level};
 use craft_texture::Kind;
 use materialcraft_core::OutputFormat;
@@ -7,6 +8,8 @@ use materialcraft_nodes::{
     pattern::{TILE_SIDE, next_filter_size},
 };
 use wgpu::{BufferUsages as Usage, util::DeviceExt};
+
+pub(super) type MipCache = super::input_cache::InputCache<(Kind, OutputFormat, bool), MipChain>;
 
 fn flags(kind: Kind, integer: bool, format: OutputFormat) -> u32 {
     let format = match format {
@@ -115,14 +118,15 @@ impl Reduction {
         });
         // In-place reductions cannot also bind their writable atlas for read-only access.
         let base = if external { atlas } else { normalized };
+        let reduce = pipelines.reduce(device);
         let buffers = [&settings, base, target, normalized];
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("FX-Map input filtering"),
-            layout: &pipelines.reduce.get_bind_group_layout(0),
+            layout: &reduce.get_bind_group_layout(0),
             entries: &std::array::from_fn::<_, 4, _>(|slot| wgpu::BindGroupEntry { binding: slot as u32, resource: buffers[slot].as_entire_binding() }),
         });
         let mut pass = encoder.begin_compute_pass(&Default::default());
-        pass.set_pipeline(&pipelines.reduce);
+        pass.set_pipeline(reduce);
         pass.set_bind_group(0, &bindings, &[]);
         pass.dispatch_workgroups(destination[1].div_ceil(TILE_SIDE), destination[2].div_ceil(TILE_SIDE), 1);
         settings.size()
@@ -138,7 +142,7 @@ pub(super) fn bitmap_levels(
     format: OutputFormat,
     mipmaps: bool,
     stats: &mut BlurExecution,
-) -> Option<(wgpu::Buffer, wgpu::Buffer, [u32; 4])> {
+) -> Option<MipChain> {
     if input.kind() != Kind::Gray {
         return None;
     }
@@ -158,7 +162,7 @@ pub(super) fn bitmap_levels(
     stats.input_upload_bytes += uploaded;
     stats.reused_input_bytes += reused;
     if mip_bytes == 0 {
-        return Some((base.clone(), base, descriptor));
+        return Some(MipChain { original: base.clone(), mips: base, descriptor });
     }
     let mips = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("FX-Map bitmap mipmaps"),
@@ -170,5 +174,5 @@ pub(super) fn bitmap_levels(
         stats.input_upload_bytes += level.encode(device, encoder, pipelines, normalized, &base, (&mips, split), [false; 2]);
         stats.dispatches += 1;
     }
-    Some((base, mips, descriptor))
+    Some(MipChain { original: base, mips, descriptor })
 }

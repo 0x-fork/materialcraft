@@ -1,5 +1,14 @@
 fn levels_lookup(i: u32) -> vec4<f32> {
-    let code = vec4<u32>(first(i) * 65535.0 + 0.5);
+    var code: vec4u;
+    let dims = settings.operation.zw;
+    if all(dims == settings.size.xy) {
+        code = warp_levels(i);
+    } else {
+        // Aligned half-resolution samples never cross an edge. Keep the exact U16 tap rounding
+        let pixel = vec2u(i % settings.size.x, i / settings.size.x);
+        let uv = (vec2f(pixel) + 0.5) / vec2f(settings.size.xy);
+        code = filtered_levels(uv, dims, vec2<bool>(false));
+    }
     if settings.size.w == 1u {
         return vec4<f32>(bitcast<f32>(b[code.x]));
     }
@@ -309,14 +318,18 @@ fn sample_material(warped: vec2<f32>, size: vec2<u32>, repeat: vec2<bool>, neare
         return first(y * size.x + x);
     }
 
+    let code = filtered_levels(warped, size, repeat);
+    return vec4<f32>(unorm16[code.x], unorm16[code.y], unorm16[code.z], unorm16[code.w]);
+}
+
+fn filtered_levels(warped: vec2f, size: vec2u, repeat: vec2<bool>) -> vec4u {
     let x = axis(warped.x, size.x, repeat.x);
     let y = axis(warped.y, size.y, repeat.y);
     let diagonal = (x.z * y.z + 128u) / 256u;
     let bottom = y.z - diagonal;
     let sum = warp_levels(y.x * size.x + x.x) * (256u - x.z - bottom) + warp_levels(y.x * size.x + x.y) * (x.z - diagonal)
         + warp_levels(y.y * size.x + x.x) * bottom + warp_levels(y.y * size.x + x.y) * diagonal;
-    let code = (sum + 128u) / 256u;
-    return vec4<f32>(unorm16[code.x], unorm16[code.y], unorm16[code.z], unorm16[code.w]);
+    return (sum + 128u) / 256u;
 }
 
 // A transformed untiled axis has a matte outside the source. Keep signed

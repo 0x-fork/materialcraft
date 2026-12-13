@@ -330,6 +330,30 @@ fn editor_replays_caller_images_and_invalidates_changed_arguments() {
 }
 
 #[test]
+fn small_intermediates_do_not_escape_a_zero_preview_budget() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [5; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    let consumer = graph.add_node("transformation", [0.0; 2]);
+    graph.connect(source, "output", consumer, "input").unwrap();
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let executor = Arc::new(TestExecutor { pressure: AtomicBool::new(true), ..Default::default() });
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let mut options = Options::new(&|_| None);
+    options.blur_executor = Some(executor.as_ref());
+    options.keep_device_outputs = true;
+    options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, None, [consumer].into());
+
+    let result = cook(&package, 0, &options, &cache);
+
+    assert!(result.preview_cache.is_empty());
+    assert!(result.nodes[&source].outputs[0].is_thumbnail());
+    assert!(!result.nodes[&consumer].outputs[0].is_thumbnail());
+    assert_eq!(result.image(source, 0), result.image(consumer, 0));
+}
+
+#[test]
 fn failed_compaction_stays_charged_and_other_images_can_still_retire() {
     let mut graph = Graph::new("Preview");
     graph.size = [7; 2];
@@ -679,6 +703,42 @@ fn desktop_material_output_keeps_the_device_plane_when_headless_uses_the_same_ca
 }
 
 #[test]
+fn undo_reuses_a_downloaded_source_after_the_device_plane_is_released() {
+    let mut graph = Graph::new("Preview");
+    graph.size = [6; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    let output = graph.add_node("output", [0.0; 2]);
+    graph.connect(source, "output", output, "input").unwrap();
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let executor = TestExecutor::default();
+    let mut options = Options::new(&|_| None);
+    options.blur_executor = Some(&executor);
+    let cache = Mutex::new(Cache::default());
+
+    let first = cook(&package, 0, &options, &cache);
+    let NodeOutput::Device(source_image) = &first.nodes[&source].outputs[0] else { panic!("expected a device producer") };
+    let plane = Arc::downgrade(&source_image.plane);
+    let expected = first.image(output, 0).unwrap().clone();
+    let warm = cook(&package, 0, &options, &cache);
+
+    assert!(matches!(&warm.nodes[&source].outputs[0], NodeOutput::Device(image) if Arc::ptr_eq(image, source_image)));
+
+    drop((warm, first));
+
+    assert!(plane.upgrade().is_none());
+
+    let restored = cook(&package, 0, &options, &cache);
+
+    assert!(restored.nodes[&source].cached);
+    assert_eq!(restored.image(source, 0), Some(&expected));
+
+    cache.lock().unwrap().set_limit(0);
+
+    assert!(!cook(&package, 0, &options, &cache).nodes[&source].cached);
+}
+
+#[test]
 fn compact_instance_replays_with_and_without_editor_sampling() {
     let mut parent = Graph::new("Material");
     parent.size = [7; 2];
@@ -1009,4 +1069,47 @@ fn automatic_preview_recomputes_signed_zero_divisors_in_pixel_functions() {
     assert!(edited[0] < positive[0]);
     assert_eq!(edited[1], positive[1]);
     assert!(overridden[1] < edited[1]);
+}
+
+#[test]
+fn first_edit_of_a_single_output_reuses_a_multi_pass_input_until_pressure() {
+    let mut graph = Graph::new("Single output");
+    graph.size = [8; 2];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    let small = graph.add_node("transformation", [0.0; 2]);
+    let base = &mut graph.node_mut(small).unwrap().base;
+    base.size_mode = materialcraft_core::SizeMode::Absolute;
+    base.size = [5; 2];
+    let filter = graph.add_node("transformation", [0.0; 2]);
+    let output = graph.add_node("output", [0.0; 2]);
+    for (from, to) in [(source, small), (small, filter), (filter, output)] {
+        graph.connect(from, "output", to, "input").unwrap();
+    }
+    let mut package = Package::new("Preview");
+    package.graphs.push(graph);
+    let executor = Arc::new(TestExecutor::default());
+    let cache = Arc::new(Mutex::new(Cache::default()));
+    let preview = |package: &Package, previous| {
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(executor.as_ref());
+        options.keep_device_outputs = true;
+        options.enable_editor_preview(package, 0, Arc::new(|_| None), executor.clone(), &cache, previous, Default::default());
+        cook(package, 0, &options, &cache)
+    };
+    let first = preview(&package, None);
+
+    assert!(first.nodes[&small].gpu.as_ref().unwrap().dispatches > 1);
+    assert!(!first.nodes[&small].outputs[0].is_thumbnail());
+
+    package.graphs[0].node_mut(filter).unwrap().params.insert("filtering".into(), Value::Enum(1));
+    let mut edited = preview(&package, Some(first));
+
+    assert!(edited.nodes[&small].cached && !edited.nodes[&filter].cached);
+    assert!(edited.preview_cache.bytes() <= edited.preview_cache.budget());
+
+    executor.pressure.store(true, std::sync::atomic::Ordering::Relaxed);
+    edited.trim_preview_cache();
+
+    assert!(edited.nodes[&small].outputs[0].is_thumbnail());
+    assert!(!edited.nodes[&output].outputs[0].is_thumbnail());
 }

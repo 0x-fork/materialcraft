@@ -14,6 +14,7 @@ pub(super) struct HostView {
     pub pixels: OnceLock<Option<Image>>,
     pub unstored: AtomicBool,
     pub download_unreported: AtomicBool,
+    pub downloaded: AtomicBool,
 }
 
 impl HostView {
@@ -24,6 +25,7 @@ impl HostView {
             pixels: OnceLock::new(),
             unstored: AtomicBool::new(false),
             download_unreported: AtomicBool::new(false),
+            downloaded: AtomicBool::new(false),
         }
     }
 
@@ -32,6 +34,7 @@ impl HostView {
             .get_or_init(|| {
                 let fallback = self.fallback.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
                 if let Some(image) = self.plane.upgrade().and_then(|plane| plane.download()) {
+                    self.downloaded.store(true, Ordering::Release);
                     self.download_unreported.store(true, Ordering::Release);
                     Some(if self.unstored.load(Ordering::Relaxed) { image.with_integer_sampling(false) } else { image })
                 } else {

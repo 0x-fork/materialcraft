@@ -1,8 +1,8 @@
 pub(super) struct FxMapPipelines {
     pub(super) exponentials: wgpu::Buffer,
     draw: [[Option<wgpu::ComputePipeline>; 2]; 2],
-    pub upload: wgpu::ComputePipeline,
-    pub reduce: wgpu::ComputePipeline,
+    upload: std::sync::OnceLock<wgpu::ComputePipeline>,
+    reduce: std::sync::OnceLock<wgpu::ComputePipeline>,
 }
 
 fn pipeline(device: &wgpu::Device, code: &str, entry: &str) -> wgpu::ComputePipeline {
@@ -28,6 +28,18 @@ const DRAW: &str = concat!(
 );
 
 impl FxMapPipelines {
+    const PREPARE: &str =
+        concat!(include_str!("fx_map_prepare.wgsl"), include_str!("fx_map_store.wgsl"), include_str!("fx_map_texture.wgsl"), include_str!("normalized.wgsl"));
+
+    // Analytic patterns need neither bitmap conversion nor mip generation
+    pub fn upload(&self, device: &wgpu::Device) -> &wgpu::ComputePipeline {
+        self.upload.get_or_init(|| pipeline(device, Self::PREPARE, "unpack_input"))
+    }
+
+    pub fn reduce(&self, device: &wgpu::Device) -> &wgpu::ComputePipeline {
+        self.reduce.get_or_init(|| pipeline(device, Self::PREPARE, "reduce_input"))
+    }
+
     pub fn raster(&mut self, device: &wgpu::Device, checked: bool, split: bool) -> (&wgpu::ComputePipeline, &wgpu::Buffer) {
         let draw = self.draw[usize::from(checked)][usize::from(split)].get_or_insert_with(|| {
             let check = if checked {
@@ -66,12 +78,6 @@ impl FxMapPipelines {
             contents: bytemuck::cast_slice(&coefficients),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let prepare = concat!(
-            include_str!("fx_map_prepare.wgsl"),
-            include_str!("fx_map_store.wgsl"),
-            include_str!("fx_map_texture.wgsl"),
-            include_str!("normalized.wgsl")
-        );
-        Self { exponentials, draw: Default::default(), upload: pipeline(device, prepare, "unpack_input"), reduce: pipeline(device, prepare, "reduce_input") }
+        Self { exponentials, draw: Default::default(), upload: Default::default(), reduce: Default::default() }
     }
 }

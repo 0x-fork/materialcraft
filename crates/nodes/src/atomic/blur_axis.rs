@@ -59,6 +59,11 @@ impl BlurAxis {
 
 /// A device may decline a job. A successful image must already carry the destination precision and sampler flag.
 pub trait BlurExecutor: Send + Sync {
+    /// Decide once for a host-delivered graph, before starting its individual producers.
+    fn accepts_graph(&self, _pixel_passes: u64) -> bool {
+        true
+    }
+
     /// Latest total and free bytes for the active adapter, when available.
     fn preview_memory(&self) -> Option<(u64, u64)> {
         None

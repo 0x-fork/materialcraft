@@ -299,11 +299,17 @@ pub(crate) async fn cook_node<'a>(
     };
 
     let registry = options.registry.unwrap_or(package);
+    let (variables_key, uses_random) = variable_key(node, &parameters, &bindings);
+    let mut independent = crate::cache_key::seed_independent(&node.def) || matches!(node.def.as_str(), "pixel_processor" | "value_processor") && !uses_random;
+    let mut static_instance = false;
     let subgraph_hash = if node.def == "graph_instance" {
         crate::graph_instance::resolve(registry, package, node).map_or(0, |(source, index, _)| {
             // SBS call sites can expose different names, types and orders for the same source.
             let interface = node.instance.as_ref().map(|instance| (&instance.inputs, &instance.outputs));
-            let digest = calls.digests.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(registry, source, index);
+            let mut digests = calls.digests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let digest = digests.get_cached(registry, source, index, Some(cache));
+            static_instance = digests.independent_of_context(registry, source, index);
+            independent = static_instance || source.graphs[index].seed_mode == materialcraft_core::ParameterInheritance::Absolute;
             hash_of(&(digest, interface))
         })
     } else {
@@ -318,7 +324,7 @@ pub(crate) async fn cook_node<'a>(
         (
             w,
             h,
-            seed,
+            (!independent).then_some(seed),
             tile,
             node.disabled,
             base.size,
@@ -338,11 +344,14 @@ pub(crate) async fn cook_node<'a>(
         resource_hash,
         subgraph_hash,
         // Child outputs can exceed the instance size, so their cap is independent of w/h.
-        (node.def == "graph_instance").then(|| (options.max_size, serde_json::to_string(&options.environment).unwrap_or_default())),
+        (node.def == "graph_instance").then(|| {
+            let env = options.environment;
+            (options.max_size, (!static_instance).then_some((env.time_seconds.to_bits(), env.uv_tile, env.normal_format)))
+        }),
         (node.def == "output").then_some(keep_device_output),
         device_input.map(|(image, key, format)| (key, format, image.size, image.kind, image.format, wired)),
         input_image.as_ref().map(|(image, upstream, bitmap, base_level)| (image_key(image, cache), upstream, bitmap, wired, base_level)),
-        (variable_key(node, &parameters, &bindings), &instance_literals),
+        (variables_key, &instance_literals),
     ));
     for (name, (shader, _)) in &gpu_functions {
         let inputs = shader.uniforms.iter().map(|value| value.map(f32::to_bits)).collect::<Vec<_>>();
@@ -368,7 +377,16 @@ pub(crate) async fn cook_node<'a>(
         }
     }
     let (hit, _pending) = reuse.lookup(key, cache);
-    if let Some(outputs) = hit {
+    if let Some(mut outputs) = hit {
+        // The caller owns the seed on every port even when a child's pixels are invariant
+        if independent
+            && let Some(bases) = &mut outputs.bases
+            && bases.iter().any(|port| port.seed != seed)
+        {
+            for port in Arc::make_mut(bases) {
+                port.seed = seed;
+            }
+        }
         inspection_parameters(node, &mut parameters);
         let base = outputs.bases.as_deref().and_then(|ports| ports.first()).copied().unwrap_or(base);
         return NodeResult {

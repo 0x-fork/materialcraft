@@ -52,11 +52,12 @@ impl PreviewCache {
         self.planes.is_empty()
     }
 
-    fn admit(&mut self, plane: usize, bytes: u64, benefit: f64, owner: (NodeId, usize)) {
+    fn admit(&mut self, plane: usize, bytes: u64, benefit: f64, owner: (NodeId, usize), regular: bool) {
         let entry = self.planes.entry(plane).or_insert_with(|| {
             self.bytes = self.bytes.saturating_add(bytes);
-            Entry { owners: Vec::new(), bytes, score: 0.0, compaction_failed: false }
+            Entry { owners: Vec::new(), bytes, score: 0.0, regular, compaction_failed: false }
         });
+        entry.regular |= regular;
         entry.owners.push(owner);
         entry.score = entry.score.max(benefit / bytes.max(1) as f64);
     }
@@ -71,7 +72,7 @@ impl PreviewCache {
         self.planes
             .iter()
             .filter(|(_, entry)| !entry.compaction_failed)
-            .min_by(|(_, a), (_, b)| a.score.total_cmp(&b.score).then_with(|| a.owners.cmp(&b.owners)))
+            .min_by(|(_, a), (_, b)| a.regular.cmp(&b.regular).then_with(|| a.score.total_cmp(&b.score)).then_with(|| a.owners.cmp(&b.owners)))
             .map(|(&key, _)| key)
     }
 
@@ -160,14 +161,19 @@ impl PreviewCache {
             if let Some(weight) = editor.candidates.get(&id)
                 && eligible
             {
-                cache.admit(plane, bytes, cost * weight, (id, port));
-            } else if editor.spare_inputs.contains(&id) && eligible && bytes <= cache.budget.saturating_sub(cache.bytes) {
-                // Every regular candidate has a positive score, so discard speculative inputs first
-                cache.admit(plane, bytes, 0.0, (id, port));
+                cache.admit(plane, bytes, cost * weight, (id, port), true);
+            } else if eligible
+                && let Some(&shared) = editor.spare_inputs.get(&id)
+                && (shared
+                    || result.gpu.as_ref().is_some_and(|work| work.dispatches > 1)
+                    || editor.reuses(id) && editor.previous_cache().is_some_and(|previous| previous.planes.contains_key(&plane)))
+            {
+                // Rank single-reader inputs by rebuild cost per byte after regular candidates
+                cache.admit(plane, bytes, cost, (id, port), false);
             } else if editor.source.compact(id, port, result) {
                 reuse.release(result.key);
             } else {
-                cache.admit(plane, bytes, 0.0, (id, port));
+                cache.admit(plane, bytes, 0.0, (id, port), false);
                 if let Some(entry) = cache.planes.get_mut(&plane) {
                     entry.compaction_failed = true;
                 }
@@ -221,11 +227,11 @@ mod tests {
     #[test]
     fn higher_rebuild_cost_per_byte_survives_and_aliases_count_once() {
         let mut cache = PreviewCache::default();
-        cache.admit(1, 64, 10.0, (NodeId(1), 0));
-        cache.admit(2, 256, 20.0, (NodeId(2), 0));
+        cache.admit(1, 64, 10.0, (NodeId(1), 0), true);
+        cache.admit(2, 256, 20.0, (NodeId(2), 0), true);
         assert_eq!(cache.victim(), Some(2));
         let before = cache.bytes();
-        cache.admit(2, 256, 80.0, (NodeId(3), 0));
+        cache.admit(2, 256, 80.0, (NodeId(3), 0), true);
         assert_eq!(cache.bytes(), before);
         assert_eq!(cache.victim(), Some(1));
     }

@@ -22,7 +22,8 @@ impl<T> ProgramCache<T> {
         self.entries.get(key).map(|(value, _)| value.clone())
     }
 
-    pub(crate) fn insert(&mut self, key: ProgramKey, value: Arc<T>, bytes: usize) {
+    pub(crate) fn insert(&mut self, mut key: ProgramKey, value: Arc<T>, bytes: usize) {
+        key.compact();
         // Allow for the two Arc headers, hash table bucket and FIFO entry
         const ENTRY_OVERHEAD: usize = 128;
         let charge = bytes.saturating_add(key.bytes()).saturating_add(ENTRY_OVERHEAD);

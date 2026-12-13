@@ -1,3 +1,4 @@
+mod mean;
 mod thumbnail_plane;
 mod value_buffer;
 
@@ -20,11 +21,13 @@ pub(super) struct BufferPlane {
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
     pub(super) health: DeviceHealth,
-    pub(super) normalized: wgpu::Buffer,
     pub(super) buffer: wgpu::Buffer,
     pub(super) size: [u32; 2],
     pub(super) kind: Kind,
     pub(super) thumbnail: Arc<OnceLock<wgpu::ComputePipeline>>,
+    pub(super) normalized: Option<wgpu::Buffer>,
+    pub(super) mean_pipeline: Arc<OnceLock<wgpu::ComputePipeline>>,
+    pub(super) mean: OnceLock<Option<[f32; 4]>>,
     pub(super) histogram: Arc<OnceLock<wgpu::ComputePipeline>>,
 }
 
@@ -59,6 +62,17 @@ impl MaterialPlane for BufferPlane {
 
     fn read_texels(&self, texels: &[[u32; 2]], pixels: &mut [[f32; 4]], cancel: Option<&AtomicBool>) -> Option<u64> {
         self.read_texels_with_layout(false, texels, pixels, cancel)
+    }
+
+    fn prepare_means(&self, planes: &[&dyn MaterialPlane]) {
+        self.reduce_means(planes);
+    }
+
+    fn mean(&self) -> Option<[f32; 4]> {
+        if self.mean.get().is_none() {
+            self.reduce_means(&[self]);
+        }
+        self.mean.get().copied().flatten()
     }
 
     fn histogram(&self) -> Option<Vec<[u32; 256]>> {
@@ -239,21 +253,6 @@ impl BufferPlane {
             compute.dispatch_workgroups(groups[0], groups[1], 1);
         }
         Some((encoder, output))
-    }
-
-    pub(super) fn function_output(&self, buffer: wgpu::Buffer, size: [u32; 2], kind: Option<Kind>) -> Arc<dyn MaterialPlane> {
-        let plane = BufferPlane {
-            buffer,
-            normalized: self.normalized.clone(),
-            size,
-            kind: kind.unwrap_or(Kind::Color),
-            device: self.device.clone(),
-            queue: self.queue.clone(),
-            health: self.health.clone(),
-            thumbnail: Arc::clone(&self.thumbnail),
-            histogram: Arc::clone(&self.histogram),
-        };
-        plane.into_function_output(kind)
     }
 
     pub(super) fn into_function_output(self, kind: Option<Kind>) -> Arc<dyn MaterialPlane> {

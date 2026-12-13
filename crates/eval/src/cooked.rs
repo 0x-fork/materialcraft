@@ -13,6 +13,7 @@ pub struct Cooked {
     pub gpu_work: crate::GpuWork,
     pub preview_cache: crate::PreviewCache,
     pub preview_source: Option<std::sync::Arc<crate::PreviewSource>>,
+    pub preview_plan: Option<std::sync::Arc<crate::PreviewPlan>>,
     pub preview_sampling: Option<std::sync::Arc<crate::PreviewSampling>>,
     /// Total wall time of the cook in milliseconds
     pub ms: f32,

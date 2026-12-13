@@ -22,11 +22,31 @@ pub(crate) struct EditorPreview {
     reuse: BTreeSet<NodeId>,
     pub pinned: BTreeSet<NodeId>,
     pub candidates: BTreeMap<NodeId, f64>,
-    pub spare_inputs: BTreeSet<NodeId>,
+
+    // Inputs to the last filter on each output path, and whether the result is shared
+    pub spare_inputs: BTreeMap<NodeId, bool>,
     pub budget: crate::preview_cache::Budget,
 }
 
 impl Options<'_> {
+    pub(crate) fn snapshot_inputs(&self) -> bool {
+        !(self.parent_base.is_some()
+            || self.parent_tiling.is_some()
+            || self.parent_pixel_ratio.is_some()
+            || !self.input_formats.is_empty()
+            || !self.input_bases.is_empty()
+            || !self.base_level_inputs.is_empty()
+            || !self.device_inputs.is_empty()
+            || !self.preview_input_keys.is_empty()
+            || !self.bitmap_formats.is_empty()
+            || !self.literal_inputs.is_empty()
+            || self.registry.is_some()
+            || self.resource_root.is_some()
+            || self.resource_package.is_some()
+            || !self.graph_stack.is_empty()
+            || self.depth != 0)
+    }
+
     pub fn disable_editor_preview(&mut self) {
         self.editor = None;
     }
@@ -45,22 +65,7 @@ impl Options<'_> {
         let Some(document) = package.graphs.get(graph) else { return };
 
         // Retain nested results when borrowed inputs prevent exact replay
-        if self.parent_base.is_some()
-            || self.parent_tiling.is_some()
-            || self.parent_pixel_ratio.is_some()
-            || !self.input_formats.is_empty()
-            || !self.input_bases.is_empty()
-            || !self.base_level_inputs.is_empty()
-            || !self.device_inputs.is_empty()
-            || !self.preview_input_keys.is_empty()
-            || !self.bitmap_formats.is_empty()
-            || !self.literal_inputs.is_empty()
-            || self.registry.is_some()
-            || self.resource_root.is_some()
-            || self.resource_package.is_some()
-            || !self.graph_stack.is_empty()
-            || self.depth != 0
-        {
+        if !self.snapshot_inputs() {
             return;
         }
         if !self.keep_device_outputs || self.max_size.is_some() || self.only.is_some() {
@@ -76,20 +81,30 @@ impl Options<'_> {
             && !old.cancelled
             && let Some(source) = &old.preview_source
             && source.graph == graph
-            && source.environment == self.environment
-            && source.environment.time_seconds.to_bits() == self.environment.time_seconds.to_bits()
-            && crate::preview_delta::same_values(&source.overrides, &self.overrides)
-            && source.inputs.len() == self.inputs.len()
-            && source
-                .inputs
-                .iter()
-                .all(|(name, old)| self.inputs.get(name).is_some_and(|new| old.backing().matches(new) && old.integer_sampling() == new.integer_sampling()))
             && source.generation == generation
             && source.cache.ptr_eq(&Arc::downgrade(cache))
             && Arc::ptr_eq(&source.executor, &executor)
             && old.nodes.values().all(|result| result.error.is_none() && !result.outputs.is_empty())
         {
-            clean = crate::preview_delta::unchanged(&source.package, package, graph);
+            let mut changed = crate::preview_delta::changed_values(&source.overrides, &self.overrides);
+            let old = source.environment;
+            if old.time_seconds.to_bits() != self.environment.time_seconds.to_bits() {
+                changed.insert("$time".into());
+            }
+            if old.uv_tile != self.environment.uv_tile {
+                changed.insert("$uvtile".into());
+            }
+            if old.normal_format != self.environment.normal_format {
+                changed.insert("$normalformat".into());
+            }
+            let images = crate::preview_delta::changed_names(&source.inputs, &self.inputs, |a, b| {
+                a.width() == b.width()
+                    && a.height() == b.height()
+                    && a.kind() == b.kind()
+                    && a.integer_sampling() == b.integer_sampling()
+                    && a.backing().matches(b)
+            });
+            clean = crate::preview_delta::unchanged_with_inputs(&source.package, package, graph, changed, images);
         }
         let index = materialcraft_core::GraphIndex::new(document);
         let mut readers = BTreeMap::<NodeId, BTreeSet<NodeId>>::new();
@@ -127,7 +142,7 @@ impl Options<'_> {
         // Outputs and reroutes share their producer's plane
         // Use spare space for the first edit without changing the rank of any existing candidate
         let order = index.topo_order();
-        let mut spare_inputs = BTreeSet::new();
+        let mut spare_inputs = BTreeMap::new();
         let mut shared_output_paths = BTreeMap::<NodeId, bool>::new();
         for &id in order.iter().rev() {
             let Some(node) = index.node(id) else { continue };
@@ -137,8 +152,12 @@ impl Options<'_> {
                 for edge in index.incoming(id) {
                     *shared_output_paths.entry(edge.from).or_default() |= shared;
                 }
-            } else if shared {
-                spare_inputs.extend(index.incoming(id).iter().map(|edge| edge.from).filter(|input| !candidates.contains_key(input) && !pinned.contains(input)));
+            } else {
+                for edge in index.incoming(id) {
+                    if !candidates.contains_key(&edge.from) && !pinned.contains(&edge.from) {
+                        *spare_inputs.entry(edge.from).or_default() |= shared;
+                    }
+                }
             }
         }
 
@@ -240,7 +259,16 @@ impl NodeOutput {
         self.picture().is_some()
     }
     pub fn preview_mean(&self) -> Option<[f32; 4]> {
-        self.picture()?.mean.get().copied()
+        if let Some(picture) = self.picture() {
+            return picture.mean.get().copied();
+        }
+
+        let Self::Device(image) = self else { return None };
+        if !image.can_reduce_on_device() {
+            return None;
+        }
+
+        image.plane.mean()
     }
 }
 
@@ -248,6 +276,19 @@ impl Cooked {
     /// Exact inspection is opt-in. Recover missing means together in one traversal,
     /// releasing each replayed plane as soon as its last consumer has run.
     pub fn prepare_preview_means(&self) {
+        let planes: Vec<_> = self
+            .nodes
+            .values()
+            .filter_map(|result| {
+                let output = result.outputs.first()?;
+                let NodeOutput::Device(image) = output else { return None };
+                (!output.is_thumbnail() && image.can_reduce_on_device()).then_some(image.plane.as_ref())
+            })
+            .collect();
+        if let Some(first) = planes.first() {
+            first.prepare_means(&planes);
+        }
+
         let Some(source) = &self.preview_source else { return };
         let missing: BTreeMap<_, _> = self
             .nodes
@@ -263,9 +304,10 @@ impl Cooked {
         let finished = |id: NodeId, result: &NodeResult| {
             if let Some(picture) = missing.get(&id)
                 && picture.key == result.key
-                && let Some(image) = result.outputs.first().and_then(NodeOutput::as_image)
+                && let Some(output) = result.outputs.first()
+                && let Some(mean) = output.preview_mean().or_else(|| output.as_image().map(Image::mean))
             {
-                let _ = picture.mean.set(image.mean());
+                let _ = picture.mean.set(mean);
             }
         };
         let observer = crate::CookObserver { focus: None, previous_ms: Default::default(), finished: &finished };

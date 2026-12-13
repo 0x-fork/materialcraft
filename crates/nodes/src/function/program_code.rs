@@ -45,6 +45,7 @@ impl ProgramCode {
             for op in &program.instructions {
                 bytes += (op.inputs.capacity() + op.control_registers.capacity()) * size_of::<usize>();
                 bytes += op.value.as_ref().map_or(0, text);
+                bytes += op.folded.as_deref().map_or(0, size_of_val);
                 if let Some(call) = &op.call {
                     pending.push(&call.program);
                     bytes += call.assigned_products.capacity() * size_of::<super::assigned_product::Binding>();
@@ -187,6 +188,11 @@ impl ProgramCode {
             match step {
                 Enter(index) => {
                     let instruction = self.instruction(index)?;
+                    if let Some(value) = instruction.folded.as_deref() {
+                        state.values.push(value.clone());
+                        continue;
+                    }
+
                     if let Some(Some(value)) = state.registers.get(index) {
                         state.values.push(value.clone());
                         continue;

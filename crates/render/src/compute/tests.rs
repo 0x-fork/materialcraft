@@ -1665,6 +1665,10 @@ fn resized_gray_blends_and_transforms_match_stored_levels() {
             };
             let reference = output_precision::apply((definition.cook)(&context).unwrap().remove(0), format);
             let sources = inputs.iter().map(|image| image.as_ref().map(MaterialInput::Host)).collect::<Vec<_>>();
+
+            // Exercise the full resize chain on every case, including repeated mip selections
+            executor.set_preview_storage_limit(0);
+            executor.set_preview_storage_limit(u64::MAX);
             let (_, plane, stats) =
                 MaterialPass::execute(def, &context, &sources, &executor, None).unwrap_or_else(|| panic!("device declined {def} {format:?} {params:?}"));
             assert!(stats.dispatches > 1 && stats.readback_bytes == 0);
@@ -1673,6 +1677,11 @@ fn resized_gray_blends_and_transforms_match_stored_levels() {
             for (i, (actual, expected)) in image.data().iter().zip(reference.data().iter()).enumerate() {
                 assert_eq!(actual, expected, "{def} {format:?} pixel {i}");
             }
+
+            let (_, repeated, warm) = MaterialPass::execute(def, &context, &sources, &executor, None).unwrap();
+
+            assert!(warm.dispatches <= stats.dispatches && warm.readback_bytes == 0);
+            assert_eq!(repeated.download().unwrap().data(), reference.data());
         }
     }
 }
@@ -1832,5 +1841,45 @@ fn normalized_blend_interpretations_match_the_cpu_with_a_mask() {
             let delta = result.data().iter().zip(reference.data()).map(|(&actual, &expected)| (actual - expected).abs()).fold(0.0, f32::max);
             assert!(delta <= 1.01 / 65535.0, "mode {mode}, interpretation {interpretation} exceeds one U16 level: {delta}");
         }
+    }
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_channel_means_match_stored_pixels_before_download() {
+    let gpu = NativeFilters::new(true, None);
+    for kind in [Kind::Gray, Kind::Color] {
+        let input = Image::generate(512, 128, kind, |x, y| {
+            let code = x + y * 512;
+            [code, (code * 73) % 65536, if code == 0 { 1 } else { 0 }, 65535 - code].map(|v| v as f32 / 65535.0)
+        })
+        .with_integer_sampling(true);
+        for format in [OutputFormat::U8, OutputFormat::U16] {
+            let (plane, _) = gpu.material_pass(&MaterialPass::Copy, &[Some(MaterialInput::Host(&input))], [512, 128], kind, format, None).unwrap();
+            let mean = plane.mean().unwrap();
+
+            assert_eq!(mean, plane.download().unwrap().mean());
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn batched_means_keep_mixed_plane_boundaries_and_aliases() {
+    let gpu = NativeFilters::new(true, None);
+    let mut planes = Vec::new();
+    for (width, kind) in [(73, Kind::Gray), (129, Kind::Color), (254, Kind::Gray)] {
+        let source = Image::generate(width, 65, kind, |x, y| {
+            let code = (x * 701 + y * 337) % 65536;
+            [code, code / 3, 65535 - code, (code * 7) % 65536].map(|v| v as f32 / 65535.0)
+        })
+        .with_integer_sampling(true);
+        let (plane, _) = gpu.material_pass(&MaterialPass::Copy, &[Some(MaterialInput::Host(&source))], [width, 65], kind, OutputFormat::U16, None).unwrap();
+        planes.push(plane);
+    }
+    let batch = [planes[1].as_ref(), planes[0].as_ref(), planes[1].as_ref(), planes[2].as_ref()];
+    batch[0].prepare_means(&batch);
+    for plane in batch {
+        assert_eq!(plane.mean(), Some(plane.download().unwrap().mean()));
     }
 }

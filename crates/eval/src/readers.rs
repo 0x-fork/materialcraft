@@ -55,7 +55,7 @@ impl Readers {
                 .dependencies(id)
                 .map(|edge| {
                     if self.counts.get(&edge.from) == Some(&0)
-                        && !editor.spare_inputs.contains(&edge.from)
+                        && !editor.spare_inputs.contains_key(&edge.from)
                         && cooked.nodes.get(&edge.from).is_some_and(|node| !node.outputs.iter().any(NodeOutput::is_thumbnail))
                     {
                         return 0.0;

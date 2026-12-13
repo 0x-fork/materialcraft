@@ -36,6 +36,14 @@ pub trait MaterialPlane: Any + Send + Sync {
         None
     }
 
+    /// Backends can prepare several means in one submission before inspection.
+    fn prepare_means(&self, _planes: &[&dyn MaterialPlane]) {}
+
+    /// Exact mean for a resident image, or None to request host evaluation
+    fn mean(&self) -> Option<[f32; 4]> {
+        None
+    }
+
     fn histogram(&self) -> Option<Vec<[u32; 256]>> {
         None
     }

@@ -26,8 +26,8 @@ fn value_from_levels(value: vec4f, scale: vec2f) -> vec4f {
 
 fn value_lerp(a: vec4f, b: vec4f, t: f32) -> vec4f {
     // Match the individually rounded products in the host value sampler.
-    let left = fma(a, vec4f(1.0 - t), vec4f(0.0));
-    let right = fma(b, vec4f(t), vec4f(0.0));
+    let left = value_flush4(a * (1.0 - t));
+    let right = value_flush4(b * t);
     return left + right;
 }
 

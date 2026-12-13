@@ -33,7 +33,9 @@ fn bitmap_sample(stamp: Stamp, uv: vec2f, pixel: vec2u, filter_mode: u32) -> f32
 fn contribution(stamp: Stamp, uv: vec2f, pixel: vec2u, prior: f32) -> f32 {
     let mode = firstTrailingBit(atomicLoad(&state.draw_modes));
     let sampled = bitmap_sample(stamp, uv, pixel, mode >> 1u);
-    let value = ((sampled - 1.0) + 1.0) * stamp.tint;
+
+    // The single resident bitmap always starts at atlas offset zero
+    let value = bitmap_coverage(sampled, settings.bitmap.x) * stamp.tint;
     if (mode & 1u) != 0u { return max(prior, value); }
     return select(prior, prior + value, value != 0.0);
 }

@@ -413,11 +413,28 @@ fn compare_tiled(
         let ComputedImage::Device(plane) = output else { panic!("expected GPU raster") };
         let image = plane.download().unwrap();
         assert_eq!((image.width(), image.height(), image.kind()), (context.w, context.h, Kind::Gray));
-        (image, stats.unwrap().readback_bytes)
+
+        (image, stats.unwrap())
     };
 
-    let (reference, host_bytes) = render(&HostPlanned(gpu));
-    let (actual, resident_bytes) = render(gpu);
+    let (actual, resident) = render(gpu);
+    let (reference, host) = render(&HostPlanned(gpu));
+    let (host_bytes, resident_bytes) = (host.readback_bytes, resident.readback_bytes);
+
+    if !inputs.is_empty() {
+        let (again, warm) = render(gpu);
+
+        assert_eq!(again.data(), actual.data());
+        assert!(warm.input_upload_bytes < resident.input_upload_bytes);
+        assert!(warm.dispatches < resident.dispatches);
+        assert!(warm.reused_input_bytes > resident.reused_input_bytes);
+
+        gpu.set_preview_storage_limit(0);
+        let (rebuilt, cold) = render(gpu);
+
+        assert_eq!(rebuilt.data(), actual.data());
+        assert_eq!(cold.input_upload_bytes, resident.input_upload_bytes);
+    }
 
     let image_bytes = std::mem::size_of_val(reference.data()) as u64;
     assert!(reference.data().windows(2).any(|pair| pair[0] != pair[1]), "expected varying stamp contributions");

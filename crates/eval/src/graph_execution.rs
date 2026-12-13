@@ -42,10 +42,40 @@ pub(crate) async fn cook_graph<'a>(
         });
         (generation, history.enabled() && generation == history.generation)
     };
-    let variables = graph_variables(graph, options);
-
-    let mut prepared = PreparedGraph::new(package, graph, options, &variables);
     let mut sampling = crate::PreviewSampling::default();
+    let session = options.session.as_ref().filter(|preview| cache_enabled && !calls.sliced() && preview.matches(graph_index, cache, options));
+    let dirty = session.and_then(|preview| preview.resume(package, options, generation, &mut cooked, &mut sampling));
+    if dirty.as_ref().is_some_and(Vec::is_empty) {
+        cooked.parent_size = Some(graph.parent_size_px());
+        if let Some(observer) = options.observer {
+            cooked.scheduling_ms.clone_from(&observer.previous_ms);
+        }
+        cooked.ms = (now_ms() - started_ms) as f32;
+        return cooked;
+    }
+
+    let variables = graph_variables(graph, options);
+    let mut prepared = if let Some(order) = dirty {
+        PreparedGraph::changed(package, graph, options, &variables, order)
+    } else {
+        let prepared = PreparedGraph::new(package, graph, options, &variables);
+        cooked.preview_plan = session.and_then(|preview| preview.record(package, graph, &prepared, options.environment, generation));
+        prepared
+    };
+
+    // Decide at the root so smaller producers stay on the same device as their consumers
+    let host;
+    let options = if options.depth == 0
+        && !options.keep_device_outputs
+        && let Some(executor) = options.blur_executor
+        && !prepared.use_device(package, graph, options, executor)
+    {
+        host = Options { blur_executor: None, ..options.clone() };
+        &host
+    } else {
+        options
+    };
+
     sampling.context = (prepared.parent_base.size, prepared.parent_base.seed, options.max_size);
     sampling.caller_format = options.parent_base.map(|base| base.format);
     let previous = options.previous_sampling.filter(|p| p.context == sampling.context);
@@ -125,7 +155,7 @@ pub(crate) async fn cook_graph<'a>(
                 )?;
                 Some((result, partial_sampling))
             };
-            cooked = crate::branch_schedule::run(&prepared, options, workers, &reuse, execute, &mut sampling);
+            cooked = crate::branch_schedule::run(&prepared, options, workers, &reuse, execute, &mut sampling, cooked);
         }
     } else {
         if device_graph.is_some() {

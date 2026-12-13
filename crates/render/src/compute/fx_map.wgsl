@@ -201,9 +201,9 @@ fn cook_fx_map(@builtin(global_invocation_id) id: vec3<u32>, @builtin(workgroup_
         if pattern >= 256u {
             let sample = image_sample(stamp, uv, id.xy);
             if settings.size.w == 1u {
-                foreground = vec4<f32>(((sample.x - 1.0) + 1.0) * stamp.tint.a);
+                foreground = vec4<f32>(bitmap_coverage(sample.x, settings.reserved.x) * stamp.tint.a);
             } else {
-                let alpha = select(1.0 - (1.0 - sample.a), 1.0, stamp.image.z != 0u);
+                let alpha = select(bitmap_coverage(sample.a, settings.reserved.x), 1.0, stamp.image.z != 0u);
                 foreground = sample * alpha * stamp.tint;
                 foreground.a = sample.a * stamp.tint.a;
             }

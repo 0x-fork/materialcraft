@@ -146,7 +146,7 @@ impl BlurDevice {
                     return None;
                 }
 
-                let upload = &self.fx_map_pipeline.get_or_insert_with(|| FxMapPipelines::new(device)).upload;
+                let upload = self.fx_map_pipeline.get_or_insert_with(|| FxMapPipelines::new(device)).upload(device);
                 let params = [[width, height, offset, 0], [0; 4], [0; 4]];
                 let settings = initialized_buffer(device, "FX-Map sampler unpack", Usage::UNIFORM, bytemuck::bytes_of(&params))?;
                 stats.input_upload_bytes += settings.size();

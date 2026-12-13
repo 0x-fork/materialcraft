@@ -112,6 +112,11 @@ impl MaterialImage {
         if self.host.download_unreported.swap(false, Ordering::AcqRel) { self.plane.bytes() } else { 0 }
     }
 
+    /// A device reduction is also valid for a successful download. A CPU retry owns its own pixels.
+    pub fn can_reduce_on_device(&self) -> bool {
+        self.ready_host().is_none() || self.host.downloaded.load(Ordering::Acquire)
+    }
+
     /// Queue a wake while pixels are pending. True if this request started the download.
     pub fn request_host(self: &Arc<Self>, wake: impl FnOnce() + Send + 'static) -> bool {
         #[cfg(target_arch = "wasm32")]

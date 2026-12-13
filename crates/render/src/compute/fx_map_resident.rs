@@ -311,13 +311,24 @@ impl BlurDevice {
         if bitmap && pipelines.bitmap.is_none() {
             pipelines.bitmap = scoped(device, || Some(QuadrantPipelines::bitmap_pipeline(device)));
         }
+        let mut built_levels = None;
         let (encoder, readback, output) = scoped(device, || {
             let mut encoder = device.create_command_encoder(&Default::default());
             let images = if let Some((input, format, base)) = params.bitmap {
-                let (original, mips, desc) = super::fx_map_bitmap::bitmap_levels(device, &mut encoder, fx, &self.normalized, input, format, !base, &mut stats)?;
+                let key = (input.kind(), format, !base);
+                let levels = if let Some(levels) = self.mipmaps.get(input, &key) {
+                    stats.reused_input_bytes += levels.bytes();
+                    levels
+                } else {
+                    let levels = super::fx_map_bitmap::bitmap_levels(device, &mut encoder, fx, &self.normalized, input, format, !base, &mut stats)?;
+                    if levels.original != levels.mips || matches!(input, materialcraft_nodes::atomic::MaterialInput::Host(_)) {
+                        built_levels = Some((input, key, levels.clone()));
+                    }
+                    levels
+                };
                 settings[14][1] = u32::from(base);
-                settings[27] = desc;
-                Some((original, mips))
+                settings[27] = levels.descriptor;
+                Some((levels.original, levels.mips))
             } else {
                 None
             };
@@ -392,6 +403,13 @@ impl BlurDevice {
             let &[failed, copies, samples, completed] = bytemuck::try_from_bytes::<[u32; 4]>(bytes).ok()?;
             (failed == 0 && u64::from(copies) <= params.copy_limit && u64::from(samples) <= params.sample_limit && completed == blocks).then_some(())
         })?;
+
+        // A cancelled or rejected block must not leave an uninitialized pyramid in the cache
+        if let Some((input, key, levels)) = built_levels {
+            let bytes = levels.bytes();
+            self.mipmaps.insert(input, key, levels, bytes);
+        }
+
         stats.encode_ms = encoded.as_secs_f64() * 1000.0;
         stats.submit_to_host_ms = (start.elapsed() - encoded).as_secs_f64() * 1000.0;
         let plane = self.device_plane(output, params.size, Kind::Gray);

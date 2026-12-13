@@ -124,8 +124,9 @@ pub(crate) fn run(
     reuse: &crate::cook_reuse::CookReuse,
     execute: impl Fn(NodeId, &Cooked) -> Option<(NodeResult, PreviewSampling)> + Sync,
     sampling: &mut PreviewSampling,
+    cooked: Cooked,
 ) -> Cooked {
-    let schedule = Mutex::new(Schedule::new(graph, options));
+    let schedule = Mutex::new(Schedule { cooked, ..Schedule::new(graph, options) });
     let available = Condvar::new();
     let worker = || {
         loop {
@@ -256,6 +257,7 @@ mod tests {
                 ))
             },
             &mut samples,
+            Cooked::default(),
         );
 
         assert!(!result.cancelled && result.nodes.contains_key(&last));

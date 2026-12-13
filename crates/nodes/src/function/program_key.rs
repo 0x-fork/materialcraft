@@ -15,8 +15,12 @@ impl ProgramKey {
         self.0.capacity()
     }
 
+    pub(super) fn compact(&mut self) {
+        self.0.shrink_to_fit();
+    }
+
     pub(crate) fn word(&mut self, value: u32) -> Option<()> {
-        if self.0.len() >= Self::LIMIT {
+        if self.0.len() > Self::LIMIT - size_of::<u32>() {
             return None;
         }
 
@@ -24,8 +28,28 @@ impl ProgramKey {
         Some(())
     }
 
+    // Use unsigned LEB128 for indices and keep numeric operands bit-exact
+    fn index(&mut self, mut value: u32) -> Option<()> {
+        const DATA_BITS: u32 = 7;
+        const CONTINUATION: u8 = 1 << DATA_BITS;
+
+        loop {
+            if self.0.len() >= Self::LIMIT {
+                return None;
+            }
+
+            if value < u32::from(CONTINUATION) {
+                self.0.push(value as u8);
+                return Some(());
+            }
+
+            self.0.push(value as u8 | CONTINUATION);
+            value >>= DATA_BITS;
+        }
+    }
+
     pub(crate) fn length(&mut self, len: usize) -> Option<()> {
-        self.word(u32::try_from(len).ok()?)
+        self.index(u32::try_from(len).ok()?)
     }
 
     pub(crate) fn text(&mut self, text: &str) -> Option<()> {
@@ -48,7 +72,7 @@ impl ProgramKey {
         for link in links {
             self.0.push(u8::from(link.is_some()));
             if let Some(id) = link {
-                self.word(*id)?;
+                self.index(*id)?;
             } else if self.0.len() > Self::LIMIT {
                 return None;
             }
@@ -87,14 +111,14 @@ impl ProgramKey {
             }
 
             key.text(op.definition.id)?;
-            key.word(op.type_code)?;
-            key.word(u32::from(op.literal))?;
+            key.index(op.type_code)?;
+            key.index(u32::from(op.literal))?;
             key.length(op.inputs.len())?;
             for &input in &op.inputs {
                 key.length(input)?;
             }
             if !op.definition.id.starts_with("const_") {
-                key.word(u32::from(op.value.is_some()))?;
+                key.index(u32::from(op.value.is_some()))?;
                 if let Some(value) = &op.value {
                     key.value(value)?;
                 }
@@ -105,7 +129,21 @@ impl ProgramKey {
 
     pub(super) fn function(graph: &FunctionGraph, literal_inputs: &[String], pixel: Option<&EvaluationContext<'_>>) -> Option<Self> {
         let mut key = Self::default();
-        key.strings(literal_inputs)?;
+
+        // Literal names form a set, while port order matters elsewhere
+        if literal_inputs.windows(2).all(|pair| pair[0] < pair[1]) {
+            key.strings(literal_inputs)?;
+        } else {
+            if literal_inputs.len() > Self::LIMIT {
+                return None;
+            }
+
+            let names: std::collections::BTreeSet<_> = literal_inputs.iter().collect();
+            key.length(names.len())?;
+            for name in names {
+                key.text(name)?;
+            }
+        }
 
         // pixel_condition::live_readers folds only the current tiling setting
         key.word(u32::from(pixel.is_some()))?;
@@ -118,10 +156,10 @@ impl ProgramKey {
     }
 
     pub(super) fn expression(&mut self, node: &materialcraft_core::FunctionNode) -> Option<()> {
-        self.word(node.type_code)?;
+        self.index(node.type_code)?;
         self.text(&node.op)?;
         self.links(&node.inputs)?;
-        self.0.push(u8::from(node.value.is_some()));
+        self.index(u32::from(node.value.is_some()))?;
         if let Some(value) = &node.value {
             self.value(value)?;
         }
@@ -136,16 +174,16 @@ impl ProgramKey {
         let mut next = 0;
         while let Some(&graph) = bodies.get(next) {
             next += 1;
-            self.word(graph.output?)?;
+            self.index(graph.output?)?;
             self.length(graph.nodes.len())?;
             for node in &graph.nodes {
                 if node.missing.is_some() {
                     return None;
                 }
 
-                self.word(node.id)?;
+                self.index(node.id)?;
                 self.expression(node)?;
-                self.0.push(u8::from(node.instance.is_some()));
+                self.index(u32::from(node.instance.is_some()))?;
                 if let Some(call) = &node.instance {
                     let source = node.source.as_ref()?.as_ref().ok()?;
                     let id = ids.entry(std::sync::Arc::as_ptr(source)).or_insert_with(|| {
@@ -156,7 +194,7 @@ impl ProgramKey {
                     self.length(call.inputs.len())?;
                     for port in &call.inputs {
                         self.text(&port.identifier)?;
-                        self.word(port.type_code)?;
+                        self.index(port.type_code)?;
                     }
                     self.length(call.defaults.len())?;
                     for (name, value) in &call.defaults {

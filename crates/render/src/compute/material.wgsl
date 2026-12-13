@@ -118,7 +118,15 @@ fn blend_pixel(i: u32) -> vec4<f32> {
     let mode = settings.operation.y;
     let use_alpha = settings.operation.z != 0u;
     let interpretation = settings.operation.w;
-    let fg = select(first(i), vec4f(0.0, 0.0, 0.0, 1.0), settings.inputs.x == 0u && settings.size.w == 1u);
+    var fg: vec4f;
+    if all(settings.source_sizes.xy == settings.size.xy) {
+        fg = select(first(i), vec4f(0.0, 0.0, 0.0, 1.0), settings.inputs.x == 0u && settings.size.w == 1u);
+    } else {
+        // An aligned reduction in U16 has exactly the same tap rounding as a separate resize
+        let pixel = vec2u(i % settings.size.x, i / settings.size.x);
+        let uv = (vec2f(pixel) + 0.5) / vec2f(settings.size.xy);
+        fg = sample_material(uv, settings.source_sizes.xy, vec2<bool>(false), false);
+    }
     let bg = select(second(i), vec4f(0.0, 0.0, 0.0, 1.0), settings.inputs.y == 0u);
     var coverage = blend_mask(i);
     // Round the transparency before converting it back to coverage. A driver

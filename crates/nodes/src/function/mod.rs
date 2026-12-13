@@ -19,6 +19,7 @@ mod branch_inputs;
 mod canonical_graph;
 mod catalog;
 mod compile;
+mod constant_arithmetic;
 mod evaluation_context;
 mod evaluation_state;
 mod evaluation_step;

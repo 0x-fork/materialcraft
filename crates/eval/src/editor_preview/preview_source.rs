@@ -30,10 +30,11 @@ impl std::fmt::Debug for PreviewSource {
 impl PreviewSource {
     pub(crate) fn compact(self: &Arc<Self>, id: NodeId, port: usize, result: &mut NodeResult) -> bool {
         let Some(output @ NodeOutput::Device(image)) = result.outputs.get(port) else { return false };
-        if output.is_thumbnail() || image.plane.bytes() <= u64::from(NODE_FACE_SIDE).pow(2) * 4 {
+        if output.is_thumbnail() {
             return false;
         }
 
+        // Small images also need a card so they cannot be reused outside the full-image budget
         let Some(icon) = image.plane.compact_thumbnail(NODE_FACE_SIDE) else { return false };
         let picture = NodePicture { icon, source: self.clone(), id, port, key: result.key, mean: Arc::default() };
         let replacement = NodeOutput::Device(picture.image(image));

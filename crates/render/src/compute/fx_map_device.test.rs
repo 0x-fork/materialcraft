@@ -402,6 +402,7 @@ fn fx_map_image_coordinates_and_split_mips_match_cpu() {
     let image = output_precision::apply(image, format);
     let background = output_precision::apply(Image::filled(128, 64, Kind::Color, [0.2; 4]), format);
     let vars = BTreeMap::new();
+    let mut first_mip = None;
     for (label, rotation, size, filtering, split) in [
         ("split atlas", 0.125, [0.31, -0.33], 0, true),
         ("near-axis nearest", 0.000002, [0.63, -0.71], 2, false),
@@ -431,7 +432,17 @@ fn fx_map_image_coordinates_and_split_mips_match_cpu() {
 
         assert!(stats.is_some(), "{label} must use the GPU");
         if !split && filtering == 0 {
-            assert_eq!(stats.unwrap().device_copy_bytes, 0, "the first mip should sample the uploaded image directly");
+            let stats = stats.unwrap();
+
+            assert_eq!(stats.device_copy_bytes, 0, "the first mip should sample the uploaded image directly");
+
+            if let Some((dispatches, uploaded)) = first_mip {
+                assert!(stats.dispatches < dispatches);
+                assert!(stats.input_upload_bytes < uploaded);
+                assert!(stats.reused_input_bytes > 0);
+            } else {
+                first_mip = Some((stats.dispatches, stats.input_upload_bytes));
+            }
         }
         assert!(reference.data().iter().any(|&v| v > 0.3), "{label} must cover pixels");
         compare(&actual.into_host().unwrap(), &reference, format, label);
@@ -811,4 +822,43 @@ fn fx_map_bounded_bells_stay_asynchronous_across_float_batches() {
 
     let result = previous.unwrap();
     assert!(result.host().unwrap().data().iter().any(|&v| v > 1.0));
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn gray_bitmap_tints_preserve_rounded_coverage_at_every_stored_level() {
+    let gpu = NativeFilters::new(true, None);
+    let definition = find("fx_map").unwrap();
+    let mut pattern = graph(256, 1, 2, false);
+    let fields = &mut pattern.nodes[0].parameters;
+    fields.insert("patternsize".into(), Value::Float2([1.0; 2]));
+    fields.insert("frameoffset".into(), Value::Float2([0.0; 2]));
+    fields.insert("patternrotation".into(), Value::Float(0.0));
+    fields.insert("opacity".into(), Value::Float(0.62345));
+    let params =
+        resolve_params(definition, &BTreeMap::from([("pattern".into(), Value::PatternGraph(Box::new(pattern))), ("color_mode".into(), Value::Bool(false))]));
+    let source = Image::gray(256, 256, |x, y| (y * 256 + x) as f32 / 65535.0).with_integer_sampling(true);
+    let format = OutputFormat::U16;
+    let context = CookContext {
+        w: 256,
+        h: 256,
+        seed: 0,
+        format,
+        tile: true,
+        inputs: &[None, Some(source)],
+        input_formats: &[format; 2],
+        params: &params,
+        vars: &BTreeMap::new(),
+        resource: &|_| None,
+    };
+    let expected = output_precision::apply((definition.cook)(&context).unwrap().remove(0), format);
+    let (output, _, _) = materialcraft_nodes::pattern::cook_with_executor(&context, &[], false, format, None, Some(&gpu), None).unwrap();
+    let ComputedImage::Device(plane) = output else { panic!("expected device stamps") };
+    let image = plane.download().unwrap();
+
+    assert!(expected.data().windows(2).any(|pair| pair[0] != pair[1]));
+
+    let mismatches = image.data().iter().zip(expected.data()).filter(|(a, b)| a != b).count();
+
+    assert_eq!(mismatches, 0);
 }

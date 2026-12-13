@@ -14,7 +14,10 @@ mod fx_map_float_plane;
 mod fx_map_pipelines;
 mod fx_map_resident;
 mod fx_map_traversal_device;
+mod input_cache;
+mod input_identity;
 pub(crate) mod material_device;
+mod mip_chain;
 mod pixel_device;
 mod preview_memory;
 mod scratch_planes;
@@ -26,7 +29,6 @@ use blur_device::BlurDevice;
 use craft_texture::Image;
 use filter_device_state::FilterDeviceState;
 use filter_gpu::FilterGpu;
-use function_device::FunctionDevice;
 use materialcraft_core::OutputFormat;
 use materialcraft_nodes::{
     atomic::{BlurAxis, BlurExecution, BlurExecutor, GrayFilter, MaterialInput, MaterialPass, MaterialPlane, WarpSampling},
@@ -102,12 +104,21 @@ struct NativeFilters {
     force: bool,
     device: Arc<slot::Slot>,
     pool: Option<&'static filter_device_state::DevicePool>,
-    functions: Mutex<FunctionDevice>,
     memory: Arc<Mutex<preview_memory::PreviewMemory>>,
     gpu: Option<FilterGpu>,
 }
 
 impl BlurExecutor for NativeFilters {
+    fn accepts_graph(&self, pixel_passes: u64) -> bool {
+        // A warm headless device can amortize submission over one preview-sized pass
+        const WARM_PIXEL_PASSES: u64 = 512 * 512;
+
+        self.force
+            || self.gpu.is_some()
+            || pixel_passes >= COLD_PIXEL_PASSES
+            || (pixel_passes >= WARM_PIXEL_PASSES && !self.device.state.try_lock().is_ok_and(|slot| slot.cold()))
+    }
+
     fn preview_memory(&self) -> Option<(u64, u64)> {
         let gpu = self.gpu.as_ref()?;
         preview_memory::PreviewMemory::sample(&self.memory, &gpu.info)
@@ -231,18 +242,7 @@ impl BlurExecutor for NativeFilters {
         output: GpuFunctionOutput,
         cancel: Option<&AtomicBool>,
     ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
-        let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
-        if cancelled() {
-            return None;
-        }
-
-        if inputs.is_empty() {
-            return self
-                .run(None, false, cancel, |device, cancelled| self.functions.lock().ok()?.gpu_function(shader, inputs, output, Some(device), cancelled));
-        }
-
-        // Resident functions can use the input queue while legacy filters wait for readback
-        self.functions.lock().ok()?.gpu_function(shader, inputs, output, None, &cancelled)
+        self.run(None, false, cancel, |device, cancelled| device.gpu_function(shader, inputs, output, cancelled))
     }
 
     fn gray_filters(&self, inputs: &[&Image], filters: &[GrayFilter], cancel: Option<&AtomicBool>) -> Option<(Image, BlurExecution)> {

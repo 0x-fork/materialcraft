@@ -16,7 +16,7 @@ use wgpu::{BufferUsages as Usage, ErrorFilter};
 #[derive(Default)]
 pub(super) struct FunctionDevice {
     device: Option<wgpu::Device>,
-    pipelines: VecDeque<(String, usize, wgpu::ComputePipeline)>,
+    pipelines: VecDeque<(String, usize, &'static str, wgpu::ComputePipeline)>,
 }
 
 impl FunctionDevice {
@@ -100,9 +100,9 @@ impl FunctionDevice {
             self.pipelines.clear();
             self.device = Some(device.clone());
         }
-        if let Some(position) = self.pipelines.iter().position(|(cached, count, _)| *count == binding_count && cached == source) {
+        if let Some(position) = self.pipelines.iter().position(|(cached, count, name, _)| *count == binding_count && *name == entry && cached == source) {
             let pipeline = self.pipelines.remove(position)?;
-            let handle = pipeline.2.clone();
+            let handle = pipeline.3.clone();
             self.pipelines.push_back(pipeline);
             return Some(handle);
         }
@@ -145,26 +145,22 @@ impl FunctionDevice {
         if self.pipelines.len() == CACHED_FUNCTIONS {
             self.pipelines.pop_front();
         }
-        self.pipelines.push_back((source.to_owned(), binding_count, pipeline.clone()));
+        self.pipelines.push_back((source.to_owned(), binding_count, entry, pipeline.clone()));
         Some(pipeline)
     }
+}
 
+impl super::blur_device::BlurDevice {
     pub(super) fn gpu_function(
         &mut self,
         shader: &GpuFunction,
         inputs: &[&dyn MaterialPlane],
         output: GpuFunctionOutput,
-        owner: Option<&super::BlurDevice>,
         cancelled: &dyn Fn() -> bool,
     ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
         let start = Instant::now();
-        let resident = inputs.first().zip(shader.bindings.first()).and_then(|(input, binding)| function_plane(*input, binding));
-        let (device, queue, normalized, health) = if let Some(plane) = resident {
-            (&plane.device, &plane.queue, &plane.normalized, &plane.health)
-        } else {
-            let owner = owner?;
-            (&owner.opened.device, &owner.opened.queue, &owner.normalized, &owner.opened.health)
-        };
+        let device = &self.opened.device;
+        let health = &self.opened.health;
         let limits = device.limits();
         let binding_count = 3 + inputs.len();
         if cancelled()
@@ -204,7 +200,7 @@ impl FunctionDevice {
                 (&input.device == device && input.health.fault().is_none() && input.buffer.size() <= limit).then_some(&input.buffer)
             })
             .collect::<Option<Vec<_>>>()?;
-        let pipeline = self.pipeline(device, &shader.source, binding_count, "cook_function", || {
+        let pipeline = self.pixel_pipelines.pipeline(device, &shader.source, binding_count, "cook_function", || {
             [
                 include_str!("function.wgsl"),
                 include_str!("normalized.wgsl"),
@@ -214,7 +210,7 @@ impl FunctionDevice {
             ]
             .join("\n")
         })?;
-        let output = scoped(device, || {
+        let (encoder, output) = scoped(device, || {
             let mut parameters = Vec::with_capacity(shader.uniforms.len() + 1);
             parameters.push([width as f32, height as f32, maximum as f32, kind.map_or(0, Kind::channels) as f32]);
             parameters.extend_from_slice(&shader.uniforms);
@@ -233,7 +229,7 @@ impl FunctionDevice {
                 usage: Usage::STORAGE | Usage::COPY_SRC,
                 mapped_at_creation: false,
             });
-            let entries: Vec<_> = [&settings, &output, normalized]
+            let entries: Vec<_> = [&settings, &output, &self.normalized]
                 .into_iter()
                 .chain(input_buffers.iter().copied())
                 .enumerate()
@@ -255,13 +251,13 @@ impl FunctionDevice {
                 return None;
             }
 
-            queue.submit([encoder.finish()]);
-            Some(output)
+            Some((encoder, output))
         })?;
 
-        let adapter = device.adapter_info();
+        // Input and output buffers remain live until the submission retires
+        self.submit_plane(encoder, bytes + parameter_bytes, cancelled)?;
         let stats = BlurExecution {
-            adapter: format!("{:?} / {}", adapter.backend, adapter.name),
+            adapter: self.name.clone(),
             dispatches: 1,
             input_upload_bytes: 0,
             reused_input_bytes: input_buffers
@@ -278,11 +274,7 @@ impl FunctionDevice {
             submit_to_host_ms: 0.0,
             device_pass_ms: None,
         };
-        let result = if let Some(plane) = resident {
-            plane.function_output(output, size, kind)
-        } else {
-            owner?.buffer_plane(output, size, kind.unwrap_or(Kind::Color)).into_function_output(kind)
-        };
+        let result = self.buffer_plane(output, size, kind.unwrap_or(Kind::Color)).into_function_output(kind);
         Some((result, stats))
     }
 }

@@ -24,13 +24,14 @@ pub(crate) fn preview_device_images(session: &Session) -> (usize, u64) {
 pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
     let mut means = session.inspection_means.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let previous = std::mem::take(&mut *means);
-    let mut mean = |image: &Image| means.mean(&previous, image);
     let graph_index = requested_graph.unwrap_or(session.graph);
     let graph = session.pkg.graphs.get(graph_index);
     let cooked = (graph_index == session.graph).then_some(&session.cooked);
     if let Some(cooked) = cooked {
         cooked.prepare_preview_means();
+        means.prepare(cooked);
     }
+    let mut mean = |image: &Image| means.mean(&previous, image);
     let graph_json = graph.map(|graph| {
         let mut result = json!({
             "index": graph_index,

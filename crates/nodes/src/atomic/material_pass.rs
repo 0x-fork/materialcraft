@@ -52,6 +52,23 @@ fn warp_addresses_fit(scale: [f32; 2], size: [u32; 2]) -> bool {
     scale.into_iter().zip(size).all(|(step, side)| step.abs() * (side as f32) < i32::MAX as f32 * 0.5)
 }
 
+// One aligned reduction can feed a filter without storing an intermediate plane
+fn aligned_reduction(source: [u32; 2], target: [u32; 2]) -> bool {
+    direct_sample(source, target) && source.into_iter().chain(target).all(u32::is_power_of_two)
+}
+
+fn normalized(format: OutputFormat) -> bool {
+    matches!(format, OutputFormat::U8 | OutputFormat::U16 | OutputFormat::Inherit)
+}
+
+fn stored_input(input: MaterialInput<'_>, format: Option<&OutputFormat>) -> bool {
+    format.copied().is_some_and(normalized)
+        && match input {
+            MaterialInput::Host(image) => image.integer_sampling() && image.is_portable_unorm(),
+            MaterialInput::Device(plane) => normalized(plane.format),
+        }
+}
+
 fn direct_sample(source: [u32; 2], target: [u32; 2]) -> bool {
     source.into_iter().zip(target).all(|(from, to)| (to..=to.saturating_mul(2)).contains(&from))
 }
@@ -111,7 +128,6 @@ impl MaterialPass {
         cancel: Option<&AtomicBool>,
     ) -> Option<(Kind, Arc<dyn MaterialPlane>, BlurExecution)> {
         let size = [context.w, context.h];
-        let normalized = |format| matches!(format, OutputFormat::U8 | OutputFormat::U16 | OutputFormat::Inherit);
         let source = |i: usize| inputs.get(i).copied().flatten();
         if !normalized(context.format) {
             return None;
@@ -121,12 +137,7 @@ impl MaterialPass {
             return super::bitmap::gpu_bitmap(context, source(0), executor, cancel);
         }
 
-        let stored = |i| {
-            source(i).is_some_and(|input| match input {
-                MaterialInput::Host(image) => image.integer_sampling() && image.is_portable_unorm(),
-                MaterialInput::Device(plane) => normalized(plane.format),
-            }) && context.input_formats.get(i).copied().is_some_and(normalized)
-        };
+        let stored = |i| source(i).is_some_and(|input| stored_input(input, context.input_formats.get(i)));
         let resize = |i: usize, target, format, reduce| {
             let input = source(i)?;
             let plan = ResizePlan { target, format, tile: context.tiling_axes(), reduce, levels: definition == "levels" };
@@ -236,6 +247,10 @@ impl MaterialPass {
 
                 if !stored(i) {
                     return None;
+                }
+
+                if (definition == "levels" || definition == "blend" && i == 0 && context.format == OutputFormat::U16) && aligned_reduction(original, size) {
+                    continue;
                 }
 
                 let format = if copy == Some(i) { context.format } else { super::input_resize::working_format(context.input_formats[i], context.format) };
@@ -373,6 +388,10 @@ impl MaterialPass {
 
                 match definition {
                     "warp" | "directional_warp" => !direct_sample(source, size),
+                    "levels" => !aligned_reduction(source, size),
+                    "blend" if index == 0 && context.format == OutputFormat::U16 => {
+                        !aligned_reduction(source, size) || !stored_input(*input, context.input_formats.first())
+                    }
                     "gradient_dynamic" if index == 1 => false,
                     "curve" | "gradient_dynamic" | "gradient_map" | "channels_shuffle" | "text" | "svg" | "emboss" => oversized_box(source, size),
                     _ => true,

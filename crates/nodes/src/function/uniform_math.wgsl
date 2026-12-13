@@ -1,19 +1,27 @@
 // Uniform function arithmetic rounds products before additions
 fn pattern_product(a: f32, b: f32) -> f32 {
-    return fma(a, b, 0.0);
+    // Observing the exponent prevents contraction into the following sum on Vulkan
+    return value_flush1(a * b);
 }
 
 fn pattern_trig(angle: f32, cosine: bool) -> f32 {
-    let turns = fma(angle, 0.15915494, 0.0) + select(0.25, 0.5, cosine);
+    // Match the CPU sine polynomial on the folded quarter turn
+    const INV_TAU = 0.15915494;
+    const LINEAR = 1.5707964;
+    const CUBIC = -0.6459641;
+    const QUINTIC = 0.079692625;
+    const SEPTIC = -0.0045249746;
+
+    let turns = pattern_product(angle, INV_TAU) + select(0.25, 0.5, cosine);
     let x = fma(4.0, abs(turns - round(turns)), -1.0);
     let square = x * x;
     let cube = x * square;
     let fifth = cube * square;
     let seventh = fifth * square;
-    let first = fma(x, 1.5707964, 0.0);
-    let third = fma(cube, -0.6459641, 0.0);
-    let fifth_term = fma(fifth, 0.079692625, 0.0);
-    let seventh_term = fma(seventh, -0.0045249746, 0.0);
+    let first = pattern_product(x, LINEAR);
+    let third = pattern_product(cube, CUBIC);
+    let fifth_term = pattern_product(fifth, QUINTIC);
+    let seventh_term = pattern_product(seventh, SEPTIC);
     return ((first + third) + fifth_term) + seventh_term;
 }
 

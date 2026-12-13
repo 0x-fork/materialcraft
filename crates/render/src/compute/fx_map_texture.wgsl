@@ -1,3 +1,9 @@
+// Observe the rounded distance to white before the driver can cancel the offsets
+fn bitmap_coverage(sampled: f32, zero: u32) -> f32 {
+    let distance = bitcast<f32>(bitcast<u32>(sampled - 1.0) ^ zero);
+    return distance + 1.0;
+}
+
 fn input_texel(image: vec4<u32>, point: vec2<i32>, tiling: u32, border: bool) -> vec4<f32> {
     let size = vec2<i32>(image.yz);
     if border && (any(point < vec2<i32>(0)) || any(point >= size)) { return vec4<f32>(0.0); }

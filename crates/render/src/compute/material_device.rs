@@ -13,6 +13,8 @@ use std::{
 };
 use wgpu::{BufferUsages as Usage, util::DeviceExt};
 
+pub(super) type ResizeCache = super::input_cache::InputCache<([u32; 2], Kind, u32, [bool; 2]), Arc<dyn MaterialPlane>>;
+
 const GRAY_FLOAT: u32 = 1;
 const RGBA_FLOAT: u32 = 2;
 const RGBA_WORDS: u32 = 3;
@@ -87,7 +89,6 @@ fn test_plane_bytes(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHe
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("Test plane"), contents: bytes, usage: Usage::STORAGE | Usage::COPY_SRC });
     Arc::new(BufferPlane {
         buffer: stored,
-        normalized: buffer(device, "Test normalized", 4, Usage::STORAGE),
         size,
         kind,
         device: device.clone(),
@@ -95,6 +96,9 @@ fn test_plane_bytes(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHe
         health,
         thumbnail: Arc::default(),
         histogram: Arc::default(),
+        normalized: None,
+        mean_pipeline: Arc::default(),
+        mean: OnceLock::new(),
     })
 }
 
@@ -243,7 +247,6 @@ impl BlurDevice {
     pub(super) fn buffer_plane(&self, buffer: wgpu::Buffer, size: [u32; 2], kind: Kind) -> BufferPlane {
         BufferPlane {
             buffer,
-            normalized: self.normalized.clone(),
             size,
             kind,
             device: self.opened.device.clone(),
@@ -251,6 +254,9 @@ impl BlurDevice {
             health: self.opened.health.clone(),
             thumbnail: Arc::clone(&self.material_thumbnail),
             histogram: Arc::clone(&self.material_histogram),
+            normalized: Some(self.normalized.clone()),
+            mean_pipeline: Arc::clone(&self.material_mean),
+            mean: OnceLock::new(),
         }
     }
 
@@ -339,6 +345,41 @@ impl BlurDevice {
         }
 
         let input = |index: usize| inputs.get(index).copied().flatten();
+
+        // A shared downsample is reusable only at the same precision and boundary conditions
+        let reduction = match (pass, properties, input(0)) {
+            (MaterialPass::Transform { nearest: false, transpose: false, source, scale, translation, tile }, None, Some(image))
+                if *source == image.size()
+                    && *source != size
+                    && size[0] <= source[0]
+                    && size[1] <= source[1]
+                    && *scale == [1.0; 2]
+                    && *translation == [0.0; 2]
+                    && image.kind() == kind =>
+            {
+                Some((image, (size, kind, maximum, *tile)))
+            }
+            _ => None,
+        };
+        if let Some((image, key)) = reduction
+            && let Some(plane) = self.resizes.get(image, &key)
+        {
+            let stats = BlurExecution {
+                adapter: self.name.clone(),
+                dispatches: 0,
+                input_upload_bytes: 0,
+                reused_input_bytes: plane.bytes(),
+                device_copy_bytes: 0,
+                readback_bytes: 0,
+                window_uploads: 0,
+                setup_ms: 0.0,
+                encode_ms: start.elapsed().as_secs_f64() * 1000.0,
+                submit_to_host_ms: 0.0,
+                device_pass_ms: None,
+            };
+            return Some((plane, stats));
+        }
+
         if let MaterialPass::Levels { curve } = pass {
             if curve.table_bytes() > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
                 return None;
@@ -426,13 +467,14 @@ impl BlurDevice {
             MaterialPass::Levels { curve } if properties.is_some() => {
                 let (input_curve, low, high) = curve.split_output()?;
                 let b = material.levels.bind(device, &input_curve, &mut uploaded, &mut reused)?;
-                // Levels reads an already resized plane, so the final row can hold the upper endpoint
+
+                // The input extent lives in the operation row, leaving room for the upper endpoint
                 source_sizes = high.map(f32::to_bits);
-                ([3, 1, 0, 0], low.map(f32::to_bits), (GRAY_FLOAT, b), (0, empty.clone()))
+                ([3, 1, aw, ah], low.map(f32::to_bits), (GRAY_FLOAT, b), (0, empty.clone()))
             }
             MaterialPass::Levels { curve } => {
                 let b = material.levels.bind(device, curve, &mut uploaded, &mut reused)?;
-                ([3, 0, 0, 0], [0; 4], (GRAY_FLOAT, b), (0, empty.clone()))
+                ([3, 0, aw, ah], [0; 4], (GRAY_FLOAT, b), (0, empty.clone()))
             }
             MaterialPass::Grayscale { weights, flatten, matte } => {
                 ([5, u32::from(*flatten), matte.to_bits(), 0], weights.map(f32::to_bits), (0, empty.clone()), (0, empty.clone()))
@@ -584,6 +626,10 @@ impl BlurDevice {
             submit_to_host_ms: 0.0,
             device_pass_ms: None,
         };
-        Some((self.device_plane(output, size, kind), execution))
+        let plane = self.device_plane(output, size, kind);
+        if let Some((image, key)) = reduction {
+            self.resizes.insert(image, key, plane.clone(), plane.bytes());
+        }
+        Some((plane, execution))
     }
 }

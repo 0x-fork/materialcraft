@@ -19,18 +19,74 @@ impl<'a> PreparedGraph<'a> {
         let index = GraphIndex::new(graph);
         let needed = options.only.as_deref().map(|roots| index.required_nodes(roots));
         let order: Vec<_> = index.topo_order().into_iter().filter(|id| needed.as_ref().is_none_or(|needed| needed.contains(id))).collect();
-        let ports = order
-            .iter()
-            .filter_map(|id| {
-                let node = index.node(*id)?;
-                Some((*id, ports_with_connections(package, node, index.incoming(*id).iter().copied())))
-            })
-            .collect();
+        Self::prepare(package, graph, options, variables, index, order, false)
+    }
+
+    pub fn changed(
+        package: &Package,
+        graph: &'a Graph,
+        options: &crate::Options<'_>,
+        variables: &BTreeMap<String, materialcraft_core::Value>,
+        order: Vec<NodeId>,
+    ) -> Self {
+        Self::prepare(package, graph, options, variables, GraphIndex::new(graph), order, true)
+    }
+
+    fn prepare(
+        package: &Package,
+        graph: &'a Graph,
+        options: &crate::Options<'_>,
+        variables: &BTreeMap<String, materialcraft_core::Value>,
+        index: GraphIndex<'a>,
+        order: Vec<NodeId>,
+        incremental: bool,
+    ) -> Self {
+        let mut ports = BTreeMap::new();
+        let mut resolve = |id| {
+            if let Some(node) = index.node(id) {
+                ports.entry(id).or_insert_with(|| ports_with_connections(package, node, index.incoming(id).iter().copied()));
+            }
+        };
+        for &id in &order {
+            resolve(id);
+
+            // A changed consumer needs its clean producer's output layout
+            if incremental {
+                for edge in index.incoming(id) {
+                    resolve(edge.from);
+                }
+            }
+        }
 
         let mut parent_base = crate::resolved_base_parameters::ResolvedBaseParameters::graph(graph, options);
         let base_error =
             parent_base.evaluate_graph_size(graph, options, variables).and_then(|()| parent_base.evaluate_graph_seed(graph, options, variables)).err();
         Self { index, order, ports, parent_base, base_error, probed_switches: false, inactive: BTreeMap::new() }
+    }
+
+    pub fn use_device(&self, package: &Package, graph: &Graph, options: &crate::Options<'_>, executor: &dyn materialcraft_nodes::atomic::BlurExecutor) -> bool {
+        let (w, h) = crate::node_size::limit(self.parent_base.size, options.max_size);
+        let pixels = u64::from(w) * u64::from(h);
+
+        // An incremental edit must keep the original device decision for the whole graph
+        let entire = options.session.is_some();
+        let mut passes = if entire { graph.nodes.len() } else { self.order.len() } as u64;
+        if executor.accepts_graph(pixels.saturating_mul(passes)) {
+            return true;
+        }
+
+        for node in &graph.nodes {
+            if node.def == "graph_instance" && (entire || self.ports.contains_key(&node.id)) {
+                if node.instance.as_ref().is_some_and(|instance| !instance.package.is_empty()) {
+                    return true;
+                }
+
+                if let Some((_, _, child)) = crate::graph_instance::resolve(package, package, node) {
+                    passes = passes.saturating_add(child.nodes.len() as u64);
+                }
+            }
+        }
+        executor.accepts_graph(pixels.saturating_mul(passes))
     }
 
     pub fn image_edge(&self, id: NodeId, port: &str) -> Option<&'a Connection> {

@@ -36,7 +36,7 @@ pub(super) fn normalize(graph: &FunctionGraph) -> Option<(FunctionGraph, SourceI
             || node.instance.is_some()
             || !node.missing_data.is_empty()
             || node.inputs.len() != definition.inputs.len()
-            || matches!(definition.id, "rand" | "set" | "samplelum" | "samplecol" | "sequence" | "while" | "ifelse")
+            || matches!(definition.id, "set" | "sequence" | "while" | "ifelse")
         {
             return None;
         }
@@ -44,7 +44,7 @@ pub(super) fn normalize(graph: &FunctionGraph) -> Option<(FunctionGraph, SourceI
         // Pattern swizzles can also skip an earlier use of a failing operand.
         merge &= definition.id.starts_with("const_")
             || definition.id.starts_with("get_")
-            || matches!(definition.id, "add" | "sub" | "neg" | "abs" | "floor" | "ceil");
+            || matches!(definition.id, "add" | "sub" | "neg" | "abs" | "floor" | "ceil" | "sqrt" | "exp" | "log" | "log2" | "pow2" | "mod");
         pending.push((id, true));
         for input in node.inputs.iter().rev() {
             pending.push(((*input)?, false));

@@ -70,6 +70,7 @@ fn build(graph: &FunctionGraph, literal_inputs: &[String], pixel: Option<&super:
     super::reciprocal::identify_products(&mut program, BTreeMap::new());
     plan_pixel_operations(&mut program, pixel, true);
     super::assigned_product::identify(&mut program);
+    super::constant_arithmetic::fold(&mut program);
     Ok(program)
 }
 
@@ -168,6 +169,7 @@ fn compile_nested(graph: &FunctionGraph, seen: &mut BTreeSet<*const FunctionGrap
                             inputs: Vec::new(),
                             value: Some(value),
                             type_code,
+                            folded: None,
                             literal: true,
                             pattern_literal: true,
                             literal_divisor: false,

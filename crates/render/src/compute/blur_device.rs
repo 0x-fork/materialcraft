@@ -58,8 +58,11 @@ pub(super) struct BlurDevice {
     pub(super) quadrants: Option<super::fx_map_resident::QuadrantPipelines>,
     pub(super) traversal: super::function_device::FunctionDevice,
     pub(super) pixel_pipelines: super::function_device::FunctionDevice,
+    pub(super) mipmaps: super::fx_map_bitmap::MipCache,
+    pub(super) resizes: super::material_device::ResizeCache,
     pub(super) material_device: Option<super::material_device::MaterialDevice>,
     pub(super) material_thumbnail: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
+    pub(super) material_mean: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     pub(super) material_histogram: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     last: Option<(ImageBacking, wgpu::Buffer)>,
     warp_inputs: Vec<(ImageBacking, wgpu::Buffer)>,
@@ -168,8 +171,11 @@ impl BlurDevice {
             quadrants: None,
             traversal: Default::default(),
             pixel_pipelines: Default::default(),
+            mipmaps: Default::default(),
+            resizes: Default::default(),
             material_device: None,
             material_thumbnail: Default::default(),
+            material_mean: Default::default(),
             material_histogram: Default::default(),
             last: None,
             warp_inputs: Vec::new(),
@@ -290,6 +296,8 @@ impl BlurDevice {
         if let Some(material) = &mut self.material_device {
             available = material.trim_uploads(available);
         }
+        available = self.mipmaps.trim(available);
+        available = self.resizes.trim(available);
         self.scratch.trim(available);
     }
 
