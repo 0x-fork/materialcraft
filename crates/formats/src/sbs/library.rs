@@ -26,14 +26,26 @@ pub fn root() -> std::path::PathBuf {
         return root.into();
     }
 
-    if let Ok(executable) = std::env::current_exe()
-        && let Some(parent) = executable.parent()
-        && parent.join("assets/sbs").is_dir()
-    {
-        return parent.join("assets/sbs");
-    }
+    installed_assets().filter(|dir| dir.join("sbs").is_dir()).unwrap_or_else(source_assets).join("sbs")
+}
 
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sbs")
+#[cfg(not(target_arch = "wasm32"))]
+fn installed_assets() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok().map(|exe| exe.with_file_name("assets"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn source_assets() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
+}
+
+/// App-owned assets remain protected even when a separate user library is configured.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_app_asset(path: &std::path::Path) -> bool {
+    // A workspace save can create missing directories below an existing asset folder
+    let Some(existing) = path.ancestors().find_map(|ancestor| ancestor.canonicalize().ok()) else { return false };
+
+    installed_assets().into_iter().chain([source_assets()]).filter_map(|root| root.canonicalize().ok()).any(|root| existing.starts_with(root))
 }
 
 /// A canonical library location, including a new filename beneath an existing library folder.

@@ -43,7 +43,7 @@ impl PackageSave {
 
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn save(app: &mut MaterialCraftApp) {
-        if let Some(path) = app.session.path.clone() {
+        if let Some(path) = crate::windows::writable_package_path(app).map(str::to_owned) {
             Self::download(app, &path, false, false);
         } else {
             Self::request(app, false);
@@ -52,7 +52,7 @@ impl PackageSave {
 
     /// The unsaved-changes prompt's Save for the active package: the held action waits until the download answers
     pub(crate) fn save_then(app: &mut MaterialCraftApp) {
-        if let Some(path) = app.session.path.clone() {
+        if let Some(path) = crate::windows::writable_package_path(app).map(str::to_owned) {
             crate::unsaved::wait_for_save(app);
             Self::download(app, &path, false, true);
         } else {

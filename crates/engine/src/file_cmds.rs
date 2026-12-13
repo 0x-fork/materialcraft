@@ -372,8 +372,23 @@ pub fn save_files_at(session: &Session, path: &str) -> Result<materialcraft_form
     Ok(materialcraft_formats::project::ProjectFiles::build(&package, filename, false)?)
 }
 
+/// Check the resolved package destination before writing the document or its sidecars.
+pub fn check_save_path(path: &str) -> Result<()> {
+    if path.contains("://") {
+        return Err(bad("file.save", "Library aliases are read-only. Save to a local .sbs or .mcraft file."));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if materialcraft_formats::sbs::library::is_app_asset(std::path::Path::new(path)) {
+        return Err(bad("file.save", "Bundled packages are read-only. Use Save as to save outside the app’s assets folder."));
+    }
+
+    Ok(())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_package_at(session: &Session, path: &str) -> Result<usize> {
+    check_save_path(path)?;
     let files = save_files_at(session, path)?;
     if is_mcraft(path) {
         Ok(files.write_archive(std::path::Path::new(path))?)
@@ -429,10 +444,6 @@ fn save(s: &mut Session, p: &J) -> Result<J> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
     let path = crate::document_path::normalize(path);
-    if path.contains("://") {
-        return Err(bad("file.save", "library aliases cannot be overwritten; save to a local .sbs path"));
-    }
-
     if s.open_packages().into_iter().any(|entry| entry.0 != s.document_id && entry.2 == Some(path.as_str())) {
         return Err(bad("file.save", "another open package already uses this file"));
     }

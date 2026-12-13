@@ -221,7 +221,7 @@ pub fn file_action(app: &mut MaterialCraftApp, id: &str) -> bool {
         "file.importVector" => import_resource(app, true),
         "file.exportMaterial" => crate::export::open(app, crate::export::ExportTab::Mcmat),
         #[cfg(not(target_arch = "wasm32"))]
-        "file.save" if has_local_path(app) => {
+        "file.save" if writable_package_path(app).is_some() => {
             if let Some(r) = app.run("file.save", json!({})) {
                 let path = r["path"].as_str().unwrap_or_default().to_string();
                 app.ui.add_recent(&path);
@@ -279,9 +279,9 @@ fn save_all(app: &mut MaterialCraftApp) {
     app.toast_only(message, !failures.is_empty());
 }
 
-/// Whether File ▸ Save writes straight to the package's path (a package opened from a URL has none to write to)
-pub(crate) fn has_local_path(app: &MaterialCraftApp) -> bool {
-    app.session.path.as_ref().is_some_and(|path| !path.contains("://"))
+/// Save asks for a destination when the package is new or belongs to the app
+pub(crate) fn writable_package_path(app: &MaterialCraftApp) -> Option<&str> {
+    app.session.path.as_deref().filter(|path| materialcraft_engine::file_cmds::check_save_path(path).is_ok())
 }
 
 /// Open a package from a path (recent list, command line)

@@ -167,7 +167,10 @@ name conflicts in the destination folder. Rename remains an explicit context-men
 executable or set `MATERIALCRAFT_SBS_DIR`; packaged and browser builds also embed the standard
 library. Alias paths cannot escape that root; saves outside the library retain the alias. The Function
 Library lists these source graphs and inserts references into Function and processor canvases.
-Library aliases are read-only save destinations; an edited library can be saved to a local path.
+Library aliases and packages under the app's `assets/` directory (in the source tree or beside
+the executable) are read-only on disk. You can edit a graph in memory. Save asks for a new
+destination and Save all lists the package as needing Save as. A separate user library configured
+with `MATERIALCRAFT_SBS_DIR` remains writable by its filesystem path.
 Resource paths resolve beside their owning package: `resources/tile.png` in
 `sbs://functions.sbs` reads `assets/sbs/resources/tile.png`, also addressable as
 `sbs://resources/tile.png`. Nested library packages can use `../resources/` paths within

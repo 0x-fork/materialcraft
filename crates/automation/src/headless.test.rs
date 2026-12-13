@@ -105,3 +105,22 @@ mod end_merge_tests {
         assert!(previous_mesh.upgrade().is_none(), "the previous headless scene must be released");
     }
 }
+
+#[test]
+fn workspace_saves_check_the_resolved_destination_before_creating_files() {
+    use crate::{AuthorizedWorkspace, Headless};
+
+    let assets = std::env::current_exe().unwrap().with_file_name("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let bundled = tempfile::tempdir_in(assets).unwrap();
+    let workspace = AuthorizedWorkspace::new(None, Some(bundled.path())).unwrap();
+    let mut app = Headless::confined(materialcraft_engine::new_session(), workspace);
+    app.command_run("graph.rename", serde_json::json!({"name": "Edited"})).unwrap();
+
+    let error = app.save(Some("nested/copy.sbs")).unwrap_err();
+
+    assert!(error.to_string().contains("read-only"), "{error}");
+    assert!(!bundled.path().join("nested").exists());
+    assert!(app.session.modified);
+    assert!(app.session.path.is_none());
+}

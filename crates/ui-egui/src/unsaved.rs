@@ -164,7 +164,7 @@ fn save(app: &mut MaterialCraftApp, mut pending: Pending, document: u64) -> Opti
         return None;
     }
 
-    if crate::windows::has_local_path(app) {
+    if crate::windows::writable_package_path(app).is_some() {
         crate::windows::file_action(app, "file.save");
         // A save that leaves the package modified did not save it
         pending.step = if modified(app, document) { pending.guard.save_failed() } else { pending.guard.saved() };
