@@ -361,7 +361,7 @@ fn build(
             visits += ancestors;
         }
         (include_str!("parallel_quadrants.wgsl"), visits + 1, groups)
-    } else if shader.scope_bytes == 0 && independent_iterations(graph) {
+    } else if shader.scope_bytes == 0 && matches!(repeated_leaf(graph), Some((_, false))) {
         (include_str!("parallel_iterations.wgsl"), records, 0)
     } else {
         (include_str!("serial_traversal.wgsl"), records, 0)
@@ -404,15 +404,25 @@ fn regular_quadrants(graph: &PatternGraph, ids: &BTreeMap<u32, u32>) -> Option<u
     None
 }
 
-// Only the repeated leaf may draw, and no visit may pass variables to another
-pub(super) fn independent_iterations(graph: &PatternGraph) -> bool {
-    let Some(root) = graph.nodes.iter().find(|node| Some(node.id) == graph.root) else { return false };
-    if root.kind != PatternNodeKind::Iterate || root.children.first().copied().flatten().is_some() {
-        return false;
+// Only one repeated leaf may draw. A switch adds routing visits and can carry
+// assignments between iterations, so it always uses the serial traversal
+pub(super) fn repeated_leaf(graph: &PatternGraph) -> Option<(&materialcraft_core::PatternNode, bool)> {
+    let node = |id| graph.nodes.iter().find(|node| node.id == id);
+    let root = node(graph.root?)?;
+    if root.kind != PatternNodeKind::Iterate {
+        return None;
     }
 
-    let Some(leaf) = root.children.get(1).copied().flatten() else { return false };
-    graph.nodes.iter().any(|node| node.id == leaf && node.kind == PatternNodeKind::Quadrant && node.children.iter().all(Option::is_none))
+    let [None, Some(child)] = root.children.as_slice() else { return None };
+    let repeated = node(*child)?;
+    let switched = repeated.kind == PatternNodeKind::Switch;
+    let leaf = if switched {
+        let ([Some(id), None] | [None, Some(id)]) = repeated.children.as_slice() else { return None };
+        node(*id)?
+    } else {
+        repeated
+    };
+    (leaf.kind == PatternNodeKind::Quadrant && leaf.children.iter().all(Option::is_none)).then_some((leaf, switched))
 }
 
 fn visit_bounds(graph: &PatternGraph) -> BTreeMap<u32, u32> {

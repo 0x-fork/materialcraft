@@ -135,9 +135,12 @@ impl BlurDevice {
             return None;
         }
         let repeated = depth == 0 && job.quadrant_groups == 0;
-        let (subtrees, visits) = if repeated {
+        // A switch can skip individual draws, so the root iteration count
+        // does not predict the length of its serial record stream.
+        let counted = repeated && !params.switched_iterations;
+        let (subtrees, visits) = if counted {
             (1, 1)
-        } else if job.quadrant_groups == 0 && !bitmap && (1..=10).contains(&depth) {
+        } else if job.quadrant_groups == 0 && !bitmap && depth <= 10 {
             // The serial traversal must finish in a single block. prepare checks
             // the completion word before publishing any partial tree.
             (1, job.max_records.checked_sub(1)?)
@@ -213,7 +216,7 @@ impl BlurDevice {
         // The root computes the iteration count. Only the dispatch length crosses the bus.
         // Keep the first block and the continuation on device for the prepare pass.
         let mut length_wait = std::time::Duration::ZERO;
-        if repeated {
+        if counted {
             let (encoder, length) = scoped(device, || {
                 let mut encoder = device.create_command_encoder(&Default::default());
                 let length = buffer("FX-Map iteration count", 4, Usage::COPY_DST | Usage::MAP_READ);
@@ -238,7 +241,7 @@ impl BlurDevice {
             input_upload_bytes: (constants.len() + size_of_val(&settings)) as u64,
             reused_input_bytes: 0,
             device_copy_bytes: 0,
-            readback_bytes: if repeated { 20 } else { 16 },
+            readback_bytes: if counted { 20 } else { 16 },
             window_uploads: 0,
             setup_ms: 0.0,
             encode_ms: 0.0,
@@ -304,7 +307,7 @@ impl BlurDevice {
                 // Reset the traversal header, link allocator and heads. Keep the
                 // subtree cursor and the status words and draw mode across all blocks.
                 encoder.clear_buffer(&state, 20, None);
-                if !ordered && (!repeated || block > 0) {
+                if !ordered && (!counted || block > 0) {
                     encoder.clear_buffer(&records, 0, Some(64));
                     dispatch(&mut encoder, &traversal, &traverse, [lanes, 1]);
                 }

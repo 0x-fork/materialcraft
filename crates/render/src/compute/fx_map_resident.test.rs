@@ -167,6 +167,41 @@ fn check(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w, h
 
 #[test]
 #[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_switched_iterations_keep_skipped_visits_in_order() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Iterate);
+    let switch = pattern.add(PatternNodeKind::Switch).unwrap();
+    let leaf = pattern.add(PatternNodeKind::Quadrant).unwrap();
+    pattern.nodes[0].children[1] = Some(switch);
+    let mut initialize = FunctionGraph::default();
+    let zero = initialize.add_constant(Value::Float(0.0));
+    let count = initialize.add_constant(Value::Int(768));
+    let reset = initialize.add("set", &[zero], Some(Value::Text("counter".into())));
+    initialize.output = Some(initialize.add("sequence", &[reset, count], None));
+    pattern.nodes[0].parameters.insert("numberadded".into(), Value::Function(Box::new(initialize)));
+    pattern.nodes[1].children[1] = Some(leaf);
+    let mut branch = FunctionGraph::default();
+    let unit = branch.add_constant(Value::Float(1.0));
+    let threshold = branch.add_constant(Value::Float(0.375));
+    let roll = branch.add("rand", &[unit], None);
+    branch.output = Some(branch.add("gt", &[roll, threshold], None));
+    pattern.nodes[1].parameters.insert("switch".into(), Value::Function(Box::new(branch)));
+    let mut increment = FunctionGraph::default();
+    let current = increment.add("get_float1", &[], Some(Value::Text("counter".into())));
+    let delta = increment.add_constant(Value::Float(0.001));
+    let next = increment.add("add", &[current, delta], None);
+    increment.output = Some(increment.add("set", &[next], Some(Value::Text("counter".into()))));
+    let mut draw = overlapping_quadrants(0).nodes.remove(0).parameters;
+    draw.insert("opacity".into(), Value::Function(Box::new(increment)));
+    draw.insert("patterntype".into(), Value::Int(6));
+    draw.insert("patternsize".into(), Value::Float2([0.09, 0.08]));
+    pattern.nodes[2].parameters = draw;
+    check(&gpu, pattern, OutputFormat::F32, [64, 64]);
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
 fn resident_bitmap_iterations_keep_rotated_draws_on_device_across_blocks() {
     super::logs();
     let gpu = NativeFilters::new(true, None);

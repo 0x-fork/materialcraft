@@ -536,6 +536,7 @@ fn evaluate(
             super::resident_iterations::parameters(context, graph, device_inputs, &image_slots, base_level_only)
         };
         if let Some(params) = resident
+            && (!params.switched_iterations || job.max_records.saturating_sub(1) as usize <= visit_limit)
             && let Some((image, mut execution)) = executor.fx_map_resident(&job, &params, format, cancel)
         {
             execution.readback_bytes = execution.readback_bytes.saturating_add(probe_bytes.get());

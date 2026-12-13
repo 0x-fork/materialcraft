@@ -11,6 +11,8 @@ use crate::{
 
 /// Raster constants for a quadrant tree or repeated leaf composited in traversal order.
 pub struct ResidentQuadrants<'a> {
+    /// A switch adds routing visits and can suppress draws, so the root count cannot size the dispatch.
+    pub switched_iterations: bool,
     /// One repeated bitmap leaf, its source precision and whether sampling is restricted to the base level.
     pub bitmap: Option<(crate::atomic::MaterialInput<'a>, materialcraft_core::OutputFormat, bool)>,
     pub size: [u32; 2],
@@ -200,6 +202,7 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
 
     let (sample_limit, copy_limit) = raster::limits(size[0], size[1]);
     Some(ResidentQuadrants {
+        switched_iterations: false,
         bitmap: None,
         size,
         background,

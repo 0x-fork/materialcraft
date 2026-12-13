@@ -1,14 +1,14 @@
 use craft_texture::Kind;
 use materialcraft_core::{OutputFormat, PatternGraph, Value};
 
-use super::{ResidentQuadrants, gpu_traversal::independent_iterations, raster, tile_runs::UNIT_WINDOW};
+use super::{ResidentQuadrants, gpu_traversal::repeated_leaf, raster, tile_runs::UNIT_WINDOW};
 use crate::{
     CookContext,
     atomic::{MaterialImage, MaterialInput},
     function::flush_subnormal,
 };
 
-/// The traversal emits a root count followed by independent, depth-zero draws.
+/// A repeated depth-zero leaf has one draw rank, even when a switch skips some visits.
 /// Dynamic slot, blend and filtering choices are validated by the device before publication.
 pub(super) fn parameters<'a>(
     context: &'a CookContext<'_>,
@@ -17,8 +17,7 @@ pub(super) fn parameters<'a>(
     slots: &[i32],
     base_level_only: &[bool],
 ) -> Option<ResidentQuadrants<'a>> {
-    if !independent_iterations(graph)
-        || context.b("color_mode")
+    if context.b("color_mode")
         || context.b("cull_outside")
         || context.input(0).is_some()
         || inputs.first().is_some_and(Option::is_some)
@@ -27,8 +26,12 @@ pub(super) fn parameters<'a>(
     {
         return None;
     }
-    let root = graph.nodes.iter().find(|node| Some(node.id) == graph.root)?;
-    let leaf = graph.nodes.iter().find(|node| Some(node.id) == root.children[1])?;
+
+    let (leaf, switched_iterations) = repeated_leaf(graph)?;
+    if switched_iterations && !slots.is_empty() {
+        return None;
+    }
+
     let (bitmap, pattern, blend, variation, extra) = if let &[slot] = slots {
         let index = slot as usize + 1;
         let input = context.input(index).map(MaterialInput::Host).or_else(|| inputs.get(index)?.map(MaterialInput::Device))?;
@@ -69,6 +72,7 @@ pub(super) fn parameters<'a>(
     level[2] = opacity;
     axes[0] = frame;
     Some(ResidentQuadrants {
+        switched_iterations,
         bitmap,
         size: [context.w, context.h],
         background,
