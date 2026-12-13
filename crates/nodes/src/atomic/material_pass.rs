@@ -484,7 +484,8 @@ impl MaterialPass {
             }
             "text" => {
                 let (kind, background) = Self::raster_background(context, input(0));
-                if background.is_some_and(|color| !color.into_iter().all(f32::is_finite)) {
+                // The device pass draws white text; another font colour cooks on the host
+                if background.is_some_and(|color| !color.into_iter().all(f32::is_finite)) || context.v4("font_color") != super::text::WHITE {
                     return None;
                 }
 

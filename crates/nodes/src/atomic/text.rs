@@ -107,6 +107,9 @@ fn strokes(s: &str) -> impl Iterator<Item = Vec<[f32; 2]>> + '_ {
         .map(|t| t.as_bytes().as_chunks::<2>().0.iter().map(|p| [p[0].saturating_sub(b'0') as f32, p[1].saturating_sub(b'0') as f32]).collect())
 }
 
+/// Default font colour; the device text pass draws only this colour.
+pub(super) const WHITE: [f32; 4] = [1.0; 4];
+
 /// Longest text drawn (an allocation cap)
 pub(super) const MAX_CHARS: usize = 10_000;
 
@@ -118,6 +121,7 @@ pub(super) fn definition() -> NodeDefinition {
         .any_in("background", "Background")
         .boolean("color_mode", "Color output", false)
         .color("background", "Background color", [0.0, 0.0, 0.0, 1.0])
+        .color("font_color", "Font color", WHITE)
         .text("text", "Text", "")
         .text("fontdata", "Font reference", "")
         .float("fontsize", "Font size", 0.25, 0.0, 1.0)
@@ -268,5 +272,53 @@ mod tests {
 
         // Centered: nothing in the top and bottom quarters
         assert!((0..256).all(|x| img.get(x, 20, false)[0] == 0.0 && img.get(x, 236, false)[0] == 0.0));
+    }
+
+    #[test]
+    fn text_takes_the_font_color_over_the_background() {
+        use materialcraft_core::Value;
+        let definition = find("text").unwrap();
+        let vars = BTreeMap::new();
+        let cook = |color_mode: bool, font: Option<[f32; 4]>| {
+            let mut controls = BTreeMap::from([
+                ("text".into(), Value::Text("H".into())),
+                ("fontsize".into(), Value::Float(1.0)),
+                ("color_mode".into(), Value::Bool(color_mode)),
+            ]);
+            if let Some(font) = font {
+                controls.insert("font_color".into(), Value::Color(font));
+            }
+            let params = resolve_params(definition, &controls);
+            text(&CookContext {
+                w: 32,
+                h: 32,
+                seed: 0,
+                format: materialcraft_core::OutputFormat::F32,
+                tile: false,
+                inputs: &[],
+                input_formats: &[],
+                params: &params,
+                resource: &|_| None,
+                vars: &vars,
+            })
+            .unwrap()
+            .remove(0)
+        };
+        let brightest = |image: &craft_texture::Image, channel: usize| {
+            (0..32).flat_map(|y| (0..32).map(move |x| (x, y))).map(|(x, y)| image.get(x, y, false)[channel]).fold(0.0, f32::max)
+        };
+
+        // The default font colour draws white ink
+        let white = cook(true, None);
+        assert!(brightest(&white, 0) > 0.9 && brightest(&white, 2) > 0.9);
+
+        // Red ink keeps blue at the black background's level
+        let red = cook(true, Some([1.0, 0.0, 0.0, 1.0]));
+        assert!(brightest(&red, 0) > 0.9);
+        assert_eq!(brightest(&red, 2), 0.0);
+
+        // Grayscale output uses the colour's mean: darker than white ink
+        let gray = cook(false, Some([1.0, 0.0, 0.0, 1.0]));
+        assert!(brightest(&gray, 0) < brightest(&cook(false, None), 0));
     }
 }

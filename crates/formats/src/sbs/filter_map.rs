@@ -114,6 +114,7 @@ pub(super) const FILTERS: &[FilterMap] = &[
         params: &[
             ("colorswitch", "color_mode"),
             ("background", "background"),
+            ("frontcolor", "font_color"),
             ("text", "text"),
             ("fontdata", "fontdata"),
             ("fontsize", "fontsize"),
