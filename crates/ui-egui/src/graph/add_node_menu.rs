@@ -21,7 +21,13 @@ pub(crate) fn rows(
 pub(crate) fn node_icon(item: &craft_menu::Item) -> Option<craft_behavior::IconId> {
     let param = |name: &str| item.command.params.get(name).and_then(serde_json::Value::as_str);
     if let Some(def) = param("def") {
-        return super::toolbar::ATOMIC_QUICK.iter().copied().flatten().find(|(id, _)| *id == def).map(|(_, icon)| craft_behavior::IconId::new(icon));
+        return super::toolbar::ATOMIC_QUICK
+            .iter()
+            .copied()
+            .flatten()
+            .chain(std::iter::once(&super::toolbar::DOT))
+            .find(|(id, _)| *id == def)
+            .map(|(_, icon)| craft_behavior::IconId::new(icon));
     }
     if let Some(operation) = param("operation") {
         return Some(craft_behavior::IconId::new(crate::function::library::operation_icon(operation)));

@@ -39,6 +39,10 @@ pub struct Prefs {
     pub view_outputs_on_open: bool,
     /// Windows ▸ Main toolbar
     pub show_toolbar: bool,
+    /// The graph toolbar's second row: quick nodes, annotations, parent size and alignment tools (Node toolbar)
+    pub show_node_toolbar: bool,
+    /// The alignment tools at the end of the graph toolbar's second row (Node alignment tools)
+    pub show_align_tools: bool,
     /// The app's own theme, mode and size choice over the app's defaults (`appearance::root_env`). A file without it
     /// loads the fresh-install choice, which follows the defaults; the old `brightness` value is the migration's.
     pub appearance: craft_theme::AppChoice,
@@ -81,6 +85,8 @@ impl Default for Prefs {
             wire_drop_opens_node_search: true,
             view_outputs_on_open: true,
             show_toolbar: true,
+            show_node_toolbar: true,
+            show_align_tools: true,
             appearance: craft_theme::AppChoice::new(None, None, None),
             accent: crate::theme::Accent::default(),
         }

@@ -840,15 +840,17 @@ fn a_function_links_menu_stays_open() {
     }
 }
 
-/// Guards the toolbar's Add navigation pin (review on #347): the pin lands at the view's centre, not at the origin.
+/// Guards the toolbar's Pin button (review on #347): the pin lands at the view's centre, not at the origin.
 #[test]
 fn the_toolbar_pin_lands_at_the_centre_of_the_view() {
     let mut frames = Frames::new(new_session());
+    // Wide enough that the second toolbar row shows its Pin button rather than moving it into its overflow menu
+    frames.size = egui::vec2(2600.0, 960.0);
     frames.app.ui.graph_camera = crate::state::GraphCamera { pan: [1000.0, 700.0], zoom: 1.0, ..Default::default() };
     frames.run(Vec::new(), Modifiers::NONE);
     let center = crate::annotation::camera(&frames.app).center;
     assert!(center.x > 500.0 && center.y > 500.0, "the view is away from the origin: {center:?}");
-    let button = frames.rect_of(egui::accesskit::Role::Button, "Add navigation pin");
+    let button = frames.rect_of(egui::accesskit::Role::Button, "Pin");
     frames.click(button.center(), Modifiers::NONE);
     let pins = &frames.app.session.graph().unwrap().pins;
     assert_eq!(pins.len(), 1, "the button adds a pin");

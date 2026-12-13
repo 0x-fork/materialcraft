@@ -4,67 +4,149 @@ use craft_theme::ControlSize;
 use craft_ui::{
     bars::{Bar, BarItem, BarItems, BarKind, BreadcrumbBar, ItemDisplay},
     buttons::{IconButton, ToggleButton},
-    contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _},
-    display::{Shade, Text},
+    canvas::{ViewCommands, ViewRequest},
+    choice::Checkbox,
+    contract::{Bind, Entry, PopupKind, Props as _, Show as _, ShowContainer as _, TooltipSpec, Trigger},
+    display::{Divider, Shade, Text},
     layout_components::Row,
+    menu::{Menu, MenuItem},
     pickers::Select,
     runtime::commands::CommandRef,
 };
 use materialcraft_engine::core::{DEFAULT_PARENT_SIZE, MAX_SIZE_LOG2, MIN_SIZE_LOG2};
 use serde_json::json;
 
-const ALIGN_MODES: [&str; 6] = ["left", "top", "hcenter", "vcenter", "hdistribute", "vdistribute"];
+/// The align and distribute modes of the alignment tools, in the toolbar's order.
+const ALIGN_MODES: [&str; 8] = ["left", "hcenter", "right", "top", "vcenter", "bottom", "hdistribute", "vdistribute"];
+
+/// Row 1 tools MaterialCraft has no feature for yet, by place: (tooltip, icon). Each shows disabled, its tooltip saying
+/// so.
+const UNAVAILABLE_FIRST: &[(&str, &str)] =
+    &[("Export the full graph view at 1:1 resolution", "camera"), ("Information", "info"), ("Highlight flow", "route_straight")];
+const UNAVAILABLE_MIDDLE: &[(&str, &str)] =
+    &[("Parent toolbar", "layers"), ("Link creation mode", "link"), ("Rectangle links", "route_elbow"), ("Reset", "stopwatch")];
+const UNAVAILABLE_LAST: &[(&str, &str)] = &[("Thumbs toolbar", "image"), ("Remove unused nodes", "brush_cleaning")];
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let function = app.function_editor.is_some();
     let pattern = !function && crate::pattern::active(app);
     let selection = selection(app, function, pattern);
     let center = crate::annotation::camera(app).center;
-    let actions = [
-        ("graph.frame.add", annotation_frame(app, &selection)),
-        ("graph.comment.add", json!({})),
-        ("graph.pin.add", json!({"at": [center.x as f32, center.y as f32]})),
-    ];
 
-    let mut frame_all = false;
     // Small controls: production's graph toolbars set their many icon buttons at a 24 px pitch
-    Bar::new(crate::i18n::tr("Graph tools"), BarKind::Tool).control_size(ControlSize::Sm).trailing(|ui, _| trailing(app, ui, pattern)).show(ui, |ui, _| {
-        let frame = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("corners-out"))).label(crate::i18n::tr("Frame all (F)"));
-        frame_all = frame.show(ui).clicked();
-
-        let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
-        let snap = std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).section(1));
-        let annotations = actions.iter().map(|(id, params)| BarItem::new(CommandRef::with_params(*id, params.clone())).section(2));
-        BarItems::new(align.chain(snap).chain(annotations).collect()).show(ui);
-    });
-    if frame_all {
-        app.ui.frame_all = true;
-    }
-
     {
-        let groups = if function {
-            function_items(app)
-        } else if pattern {
-            vec![materialcraft_engine::core::PatternNodeKind::ALL.iter().map(|kind| (kind.native_id(), None)).collect()]
-        } else {
-            atomic_items()
-        };
-        let bar = Bar::new(tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Sm);
-        let bar = if function || pattern { bar } else { bar.trailing(|ui, _| parent_size(app, ui)) };
-        bar.show(ui, |ui, _| {
-            let items = groups.iter().enumerate().flat_map(|(section, group)| {
-                group.iter().map(move |(def, text)| {
-                    let item = BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16);
-                    match text {
-                        Some(text) => item.display(ItemDisplay::Text).painted(*text),
-                        None => item,
-                    }
-                })
+        // The tools and the trailing breadcrumb are both held by the bar for the pass, and each runs on its own.
+        let shared = std::cell::RefCell::new(&mut *app);
+        let _ = Bar::new(tr("Graph tools"), BarKind::Tool)
+            .control_size(ControlSize::Sm)
+            .trailing(|ui, _| trailing(&mut shared.borrow_mut(), ui, pattern))
+            .show(ui, |ui, _| {
+                Row::new().show(ui, |ui, _| graph_tools(&mut shared.borrow_mut(), ui));
             });
-            // Tool-sized icons, as large as the Add node menu rows' (review on #347).
-            BarItems::new(items.collect()).glyphs(craft_ui::style::GlyphRole::Tool).show(ui);
-        });
     }
+    if !app.ui.prefs.show_node_toolbar {
+        return;
+    }
+
+    let groups = if function {
+        function_items(app)
+    } else if pattern {
+        vec![materialcraft_engine::core::PatternNodeKind::ALL.iter().map(|kind| (kind.native_id(), None)).collect()]
+    } else {
+        atomic_items()
+    };
+    let annotations = [
+        ("graph.pin.add", json!({"at": [center.x as f32, center.y as f32]}), "Pin"),
+        ("graph.comment.add", json!({}), "Comment"),
+        ("graph.frame.add", annotation_frame(app, &selection), "Frame"),
+    ];
+    let bar = Bar::new(tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Sm);
+    bar.trailing(|ui, _| node_tools(app, ui, function || pattern)).show(ui, |ui, _| {
+        let items = groups.iter().enumerate().flat_map(|(section, group)| {
+            group.iter().map(move |(def, text)| {
+                let item = BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16);
+                match text {
+                    Some(text) => item.display(ItemDisplay::Text).painted(*text),
+                    None => item,
+                }
+            })
+        });
+        let section = groups.len() as u16;
+        let annotations =
+            annotations.iter().map(|(id, params, label)| BarItem::new(CommandRef::with_params(*id, params.clone())).label(tr(label)).section(section));
+        let dot = (!function && !pattern)
+            .then(|| BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": DOT.0}))).label(tr("Dot Node")).section(section));
+        // Tool-sized icons, as large as the Add node menu rows' (review on #347).
+        BarItems::new(items.chain(annotations).chain(dot).collect()).glyphs(craft_ui::style::GlyphRole::Tool).show(ui);
+    });
+}
+
+/// A disabled tool: its tooltip names it and says it is not available yet.
+fn unavailable(ui: &mut egui::Ui, (tooltip, icon): (&'static str, &'static str)) {
+    let name = tr(tooltip);
+    IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new(icon)))
+        .label(name)
+        .tooltip(TooltipSpec::new(name).disabled_text(tr("Not available yet")))
+        .enabled(false)
+        .show(ui);
+}
+
+/// Row 1, in the reference order: frame, zoom, the view and display tools, the toolbar toggles and the graph tools.
+fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+    let icon = |name: &'static str| craft_ui::primitives::IconSpec::svg(IconId::new(name));
+    let frame = tr("Focus the view on the selection or on the whole scene if the selection is empty");
+    if IconButton::new(icon("corners-out")).label(frame).tooltip(frame).show(ui).clicked() {
+        super::actions::request_view(app, ViewRequest::Command(ViewCommands::FitLayers));
+    }
+    let zoom = tr("Reset zoom to 1");
+    if IconButton::new(icon("scaling")).label(zoom).tooltip(zoom).show(ui).clicked() {
+        super::actions::request_view(app, ViewRequest::Command(ViewCommands::ActualPixels));
+    }
+    UNAVAILABLE_FIRST.iter().for_each(|tool| unavailable(ui, *tool));
+    let node_toolbar = tr("Node toolbar");
+    ToggleButton::new(node_toolbar, Bind::bound(&mut app.ui.prefs.show_node_toolbar)).icon(icon("panels_top_left")).icon_only().tooltip(node_toolbar).show(ui);
+    UNAVAILABLE_MIDDLE.iter().for_each(|tool| unavailable(ui, *tool));
+    tools_menu(app, ui);
+    UNAVAILABLE_LAST.iter().for_each(|tool| unavailable(ui, *tool));
+    let align = tr("Node alignment tools");
+    ToggleButton::new(align, Bind::bound(&mut app.ui.prefs.show_align_tools)).icon(icon("frame_placeholder")).icon_only().tooltip(align).show(ui);
+}
+
+/// Tools: the graph's export and clean-up entries; those MaterialCraft has no feature for yet show disabled.
+fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+    let label = tr("Tools");
+    let button = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("wrench"))).label(label).tooltip(label).popup(PopupKind::Menu).show(ui);
+    let soon = |text: &str| format!("{} ({})", tr(text), tr("Not available yet"));
+    Menu::new(label).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
+        let _ = MenuItem::new(soon("Clean")).enabled(false).show(ui);
+        Divider::horizontal().show(ui);
+        if MenuItem::new(tr("Export outputs...")).show(ui).ran {
+            crate::menus::invoke(app, &ui.ctx().clone(), "ui.export");
+        }
+        let _ = MenuItem::new(soon("Reexport outputs")).shortcut("Ctrl+B").enabled(false).show(ui);
+        Divider::horizontal().show(ui);
+        let _ = MenuItem::new(soon("PSD exporter")).enabled(false).show(ui);
+    });
+}
+
+/// The end of row 2: the parent size of a material graph, then the alignment tools when they are shown.
+fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui, editor: bool) {
+    Row::new().show(ui, |ui, _| {
+        if !editor {
+            parent_size(app, ui);
+        }
+        if !app.ui.prefs.show_align_tools {
+            return;
+        }
+        let _ = Checkbox::new(Bind::given(false))
+            .label(tr("Stack"))
+            .tooltip(TooltipSpec::new(tr("Stack")).disabled_text(tr("Not available yet")))
+            .enabled(false)
+            .show(ui);
+        let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
+        let snap = std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).label(tr("Snap to the grid")).section(1));
+        BarItems::new(align.chain(snap).collect()).show(ui);
+    });
 }
 
 fn selection(app: &MaterialCraftApp, function: bool, pattern: bool) -> Vec<u64> {
@@ -101,7 +183,7 @@ fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let [width, height] = graph.size.map(|level| level.min(MAX_SIZE_LOG2));
     let entries: Vec<_> = (MIN_SIZE_LOG2..=MAX_SIZE_LOG2).map(|level| Entry::new(level, (1u32 << level).to_string())).collect();
     Row::new().show(ui, |ui, _| {
-        Text::new(tr("Parent size")).shade(Shade::Muted).show(ui);
+        Text::new(tr("Parent size:")).shade(Shade::Muted).show(ui);
         let linked = app.ui.parent_size_linked;
         let picked = Select::new(tr("Parent width"), Bind::given(width), &entries).show(ui).events;
         let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [*value, if linked { *value } else { height }]}));
@@ -117,7 +199,7 @@ fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         }
         let picked = Select::new(tr("Parent height"), Bind::given(height), &entries).show(ui).events;
         let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [if linked { *value } else { width }, *value]}));
-        let reset = tr("Reset parent size to 256 × 256");
+        let reset = tr("Reset to default value");
         if IconButton::new(icon("undo")).label(reset).tooltip(reset).show(ui).clicked() && [width, height] != [DEFAULT_PARENT_SIZE.ilog2(); 2] {
             crate::edit_commit::run_alone(app, "graph.size", json!({"width": DEFAULT_PARENT_SIZE, "height": DEFAULT_PARENT_SIZE}));
         }
@@ -155,33 +237,42 @@ fn annotation_frame(app: &MaterialCraftApp, selection: &[u64]) -> serde_json::Va
     json!({"rect": [start.x as f32 - 24.0, start.y as f32 - 44.0, size.x + 48.0, size.y + 68.0]})
 }
 
-/// The quick atomic nodes and their icons, by toolbar section; the command catalog reads it too.
+/// The quick atomic nodes and their icons, by toolbar section, in the reference toolbar's order; the command catalog
+/// reads it too.
 pub(crate) const ATOMIC_QUICK: &[&[(&str, &str)]] = &[
     &[
-        ("bitmap", "image"),
-        ("blend", "layers"),
-        ("blur", "droplet"),
-        ("channels_shuffle", "shuffle"),
-        ("curve", "chart_line"),
-        ("directional_blur", "wind"),
-        ("directional_warp", "arrows-out-line-horizontal"),
-        ("distance", "ruler"),
-        ("emboss", "mountains"),
-        ("fx_map", "layout_grid"),
-        ("gradient_dynamic", "swap_vertical"),
-        ("gradient_map", "adjustment_gradient_map"),
-        ("grayscale_conversion", "contrast"),
-        ("hsl", "swatch_book"),
-        ("levels", "adjustments"),
-        ("normal", "web_colors"),
         ("pixel_processor", "code"),
-        ("svg", "spline"),
-        ("sharpen", "diamond"),
-        ("text", "text"),
-        ("transformation", "refresh"),
-        ("uniform", "palette"),
         ("value_processor", "function"),
+        ("fx_map", "layout_grid"),
+        ("channels_shuffle", "shuffle"),
+        ("grayscale_conversion", "contrast"),
+        ("blend", "layers"),
+        ("curve", "chart_line"),
+        ("levels", "adjustments"),
+        ("hsl", "swatch_book"),
+        ("gradient_map", "adjustment_gradient_map"),
+        ("gradient_dynamic", "swap_vertical"),
         ("warp", "waves"),
+        ("directional_warp", "arrows-out-line-horizontal"),
+        ("transformation", "refresh"),
+        ("normal", "web_colors"),
+        ("bitmap", "image"),
+        ("text", "text"),
+        ("svg", "spline"),
+        ("uniform", "palette"),
+        ("emboss", "mountains"),
+        ("blur", "droplet"),
+        ("directional_blur", "wind"),
+        ("sharpen", "diamond"),
+        ("distance", "ruler"),
     ],
-    &[("input_color", "paint_bucket"), ("input_grayscale", "sign-in"), ("input_value", "hash"), ("output", "sign-out"), ("dot", "dot-outline")],
+    &[("input_color", "paint_bucket"), ("input_grayscale", "sign-in"), ("input_value", "hash"), ("output", "sign-out")],
 ];
+
+/// The dot node of the Dot Node button, after the annotation buttons, with its icon.
+pub(crate) const DOT: (&str, &str) = ("dot", "dot-outline");
+
+/// Whether `def` is a quick node of the material graph toolbar: one of [`ATOMIC_QUICK`] or the [`DOT`].
+pub(crate) fn is_quick(def: &str) -> bool {
+    def == DOT.0 || ATOMIC_QUICK.iter().any(|group| group.iter().any(|(id, _)| *id == def))
+}

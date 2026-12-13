@@ -33,7 +33,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// A tab per graph the session holds open: the graph's name, with the modified mark while its package has unsaved
+/// A tab per graph the session holds open: the graph's identifier, as the panel title shows it, with the modified mark while its package has unsaved
 /// changes, and the package in its hover text, since graphs of two packages can share a name.
 fn tabs(app: &MaterialCraftApp) -> Vec<DocumentTab<GraphTarget>> {
     let session = &app.session;
@@ -47,7 +47,7 @@ fn tabs(app: &MaterialCraftApp) -> Vec<DocumentTab<GraphTarget>> {
             let graph = package.graphs.get(target.graph)?;
             let tooltip = format!("{} ({})", graph.sbs_path(), package.name);
             Some(
-                DocumentTab::new(target, graph.display_name().to_string())
+                DocumentTab::new(target, graph.name.clone())
                     .modified(*modified)
                     .closable(closable)
                     .tooltip(tooltip)

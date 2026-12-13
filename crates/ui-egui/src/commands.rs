@@ -63,11 +63,13 @@ pub(crate) const GRAPH_DEFAULTS: &[GraphKey] = &[
 /// The modes of `graph.align`, as the graph toolbar offers them, with their icons.
 const ALIGN: &[(&str, &str, &str)] = &[
     ("left", "Align left", "align_edge_left"),
+    ("hcenter", "Align center", "align_edge_hcenter"),
+    ("right", "Align right", "align_edge_right"),
     ("top", "Align top", "align_edge_top"),
-    ("hcenter", "Align centers horizontally", "align_edge_hcenter"),
-    ("vcenter", "Align centers vertically", "align_edge_vcenter"),
-    ("hdistribute", "Distribute horizontally", "columns"),
-    ("vdistribute", "Distribute vertically", "rows"),
+    ("vcenter", "Align middle", "align_edge_vcenter"),
+    ("bottom", "Align bottom", "align_edge_bottom"),
+    ("hdistribute", "Distribute horizontally", "distribute_horizontal"),
+    ("vdistribute", "Distribute vertically", "distribute_vertical"),
 ];
 
 /// UI actions only menus show; graph-w8 routes them.
@@ -159,7 +161,8 @@ fn kind(id: &str) -> CommandKind {
 /// The graph toolbar's quick nodes: atomic node definitions with their icons and Function operations, each once.
 fn quick_nodes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
     // The catalog and the graph toolbar read one list.
-    let atomic = crate::graph::toolbar::ATOMIC_QUICK.iter().flat_map(|group| group.iter().copied()).map(|(def, icon): (&'static str, &'static str)| {
+    let quick = crate::graph::toolbar::ATOMIC_QUICK.iter().flat_map(|group| group.iter().copied());
+    let atomic = quick.chain(std::iter::once(crate::graph::toolbar::DOT)).map(|(def, icon): (&'static str, &'static str)| {
         let label: &'static str = materialcraft_engine::nodes::find(def).map_or(def, |definition| definition.label);
         (def, label, Some(icon))
     });
@@ -332,7 +335,7 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
             let Some(node) = param("def") else { return false };
             match now.editor {
                 EditorTarget::Function => now.available.contains(&node),
-                EditorTarget::Material => now.graph && crate::graph::toolbar::ATOMIC_QUICK.iter().any(|group| group.iter().any(|(def, _)| *def == node)),
+                EditorTarget::Material => now.graph && crate::graph::toolbar::is_quick(node),
                 EditorTarget::Pattern => materialcraft_engine::core::PatternNodeKind::ALL.iter().any(|kind| kind.native_id() == node),
             }
         }

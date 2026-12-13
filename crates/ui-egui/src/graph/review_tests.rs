@@ -175,7 +175,7 @@ fn parent_dimensions_share_the_quick_node_row_and_reset_with_one_undo() {
     };
     let size = |frames: &Frames| frames.app.session.graph().unwrap().size_px();
     let lock = frames.rect_of(Role::Button, "Lock parent width and height");
-    let reset = frames.rect_of(Role::Button, "Reset parent size to 256 × 256");
+    let reset = frames.rect_of(Role::Button, "Reset to default value");
     let width = frames.rect_of(Role::ComboBox, "Parent width");
     let height = frames.rect_of(Role::ComboBox, "Parent height");
     let blur = frames.rect_of(Role::Button, "Blur");

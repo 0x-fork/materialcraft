@@ -35,7 +35,7 @@ fn the_graph_toolbar_aligns_the_selection_and_adds_quick_nodes() {
     harness.run_steps(3);
     assert!(harness.state().session.selection.len() > 1, "the sample graph has nodes to align");
 
-    click(&mut harness, "Graph tools", CommandRef::with_params("graph.align", json!({"mode": "left"})));
+    click(&mut harness, "Quick nodes", CommandRef::with_params("graph.align", json!({"mode": "left"})));
     let graph = harness.state().session.graph().expect("graph");
     let lefts: Vec<f32> = harness.state().session.selection.iter().filter_map(|id| graph.node(*id).ok()).map(|node| node.pos[0]).collect();
     assert!(lefts.windows(2).all(|pair| pair[0] == pair[1]), "Align left lines the selection up: {lefts:?}");

@@ -39,6 +39,23 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
     }
 }
 
+/// Queues a view change on the canvas of the open editor: the material graph, or the Function or FX-Map editor.
+pub(crate) fn request_view(app: &mut MaterialCraftApp, request: ViewRequest) {
+    match super::editor_target::EditorTarget::resolve(app) {
+        super::editor_target::EditorTarget::Material => app.graph.request_view(request),
+        super::editor_target::EditorTarget::Function => {
+            if let Some(editor) = &mut app.function_editor {
+                editor.queued.push(request);
+            }
+        }
+        super::editor_target::EditorTarget::Pattern => {
+            if let Some(editor) = &mut app.pattern_editor {
+                editor.queued.push(request);
+            }
+        }
+    }
+}
+
 /// Returns a canvas view centred on the next or previous pin.
 pub(crate) fn pin_target(app: &MaterialCraftApp, forward: bool) -> Option<CanvasView> {
     let graph = app.graph.annotation_target.items(&app.session).ok()?;
@@ -135,20 +152,7 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             return true;
         }
         "ui.graph.frame" => {
-            let request = ViewRequest::Command(ViewCommands::FitLayers);
-            match target {
-                EditorTarget::Material => app.graph.request_view(request),
-                EditorTarget::Function => {
-                    if let Some(editor) = &mut app.function_editor {
-                        editor.queued.push(request);
-                    }
-                }
-                EditorTarget::Pattern => {
-                    if let Some(editor) = &mut app.pattern_editor {
-                        editor.queued.push(request);
-                    }
-                }
-            }
+            request_view(app, ViewRequest::Command(ViewCommands::FitLayers));
             return true;
         }
         "ui.graph.copyInfo" => {

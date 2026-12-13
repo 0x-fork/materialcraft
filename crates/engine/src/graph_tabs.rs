@@ -203,7 +203,7 @@ impl Session {
                     let graph = package.graphs.get(tab.target.graph)?;
                     let modified = self.open_packages().into_iter().find(|entry| entry.0 == tab.target.document).is_some_and(|entry| entry.3);
                     Some(json!({
-                        "document": tab.target.document, "graph": tab.target.graph, "name": graph.display_name(), "path": graph.sbs_path(),
+                        "document": tab.target.document, "graph": tab.target.graph, "name": graph.name, "path": graph.sbs_path(),
                         "active": active == Some(tab.target), "modified": modified,
                     }))
                 })

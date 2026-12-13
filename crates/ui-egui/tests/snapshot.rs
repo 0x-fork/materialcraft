@@ -1408,7 +1408,9 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
         let mut harness = harness(app, 1600.0, 960.0);
         settle(&mut harness, 4);
         let query = |label| By::new().role(egui::accesskit::Role::Button).label(label);
-        let controls = ["Frame all (F)", "Align left", "Distribute horizontally", "Snap to grid"].map(|label| harness.get(query(label)).rect());
+        let controls =
+            ["Focus the view on the selection or on the whole scene if the selection is empty", "Align left", "Distribute horizontally", "Snap to the grid"]
+                .map(|label| harness.get(query(label)).rect());
         if let Some(expected) = common_controls {
             assert_eq!(controls, expected, "{kind} toolbar drift");
         }
@@ -1433,11 +1435,11 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
         harness.state_mut().session.undo().unwrap();
         assert_eq!(harness.state().session.pkg, original);
         let snap = harness.state().ui.prefs.snap_to_grid;
-        harness.get(query("Snap to grid")).click();
+        harness.get(query("Snap to the grid")).click();
         settle(&mut harness, 2);
         assert_eq!(harness.state().ui.prefs.snap_to_grid, !snap);
         assert_eq!(harness.state().session.pkg, original);
-        harness.get(query("Frame all (F)")).click();
+        harness.get(query("Focus the view on the selection or on the whole scene if the selection is empty")).click();
         settle(&mut harness, 2);
         save(&mut harness, &directory, &format!("shared-toolbar-{kind}"));
         if kind == "pattern" {
@@ -1453,7 +1455,7 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
             assert!(harness.state().pattern_editor.is_none());
             assert_eq!(harness.state().session.pkg, original);
         } else if kind == "function" {
-            harness.get(query("Add frame around the selection")).click();
+            harness.get(query("Frame")).click();
             settle(&mut harness, 2);
             assert_eq!(harness.state().session.graph().unwrap().frames.len(), 1);
             assert_eq!(harness.state().session.graph().unwrap().function, original.graphs[harness.state().session.graph].function);
@@ -1488,7 +1490,9 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         assert!(harness.query_all(By::new().role(egui::accesskit::Role::Window)).next().is_none());
         assert_eq!(harness.query_all(By::new().role(egui::accesskit::Role::Canvas).label("Function Graph")).count(), 1);
         let query = |label| By::new().role(egui::accesskit::Role::Button).label(label);
-        for label in ["Frame all (F)", "Align left", "Distribute horizontally", "Snap to grid"] {
+        for label in
+            ["Focus the view on the selection or on the whole scene if the selection is empty", "Align left", "Distribute horizontally", "Snap to the grid"]
+        {
             assert_eq!(harness.query_all(query(label)).count(), 1, "shared control {label}");
         }
         let original = harness.state().session.pkg.clone();
@@ -1501,7 +1505,7 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         settle(&mut harness, 2);
         assert_eq!(harness.state().session.pkg, original);
         let snap = harness.state().ui.prefs.snap_to_grid;
-        harness.get(query("Snap to grid")).click();
+        harness.get(query("Snap to the grid")).click();
         settle(&mut harness, 2);
         assert_eq!(harness.state().ui.prefs.snap_to_grid, !snap);
         assert!(harness.query_all(By::new().label("Get Float")).next().is_some());
