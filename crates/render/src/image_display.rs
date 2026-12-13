@@ -180,12 +180,13 @@ impl ImageDisplay {
     fn background_buffer(&mut self, background: &Image) -> Option<([u32; 2], &wgpu::Buffer)> {
         if !self.background.as_ref().is_some_and(|(held, ..)| held.matches(background)) {
             self.background = None;
-            let pixels = background.to_rgba8_display();
             let limits = self.device.limits();
-            if pixels.is_empty() || pixels.len() as u64 > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
+            let bytes = u64::from(background.width()) * u64::from(background.height()) * size_of::<[u8; 4]>() as u64;
+            if bytes == 0 || bytes > crate::compute::ordinary_limit(&limits) {
                 return None;
             }
 
+            let pixels = background.to_rgba8_display();
             let buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("2D view background"),
                 contents: &pixels,

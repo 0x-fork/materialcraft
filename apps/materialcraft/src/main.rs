@@ -310,7 +310,17 @@ fn main() {
     // A Nightly profile is not the app the launcher's switch names, and a scripted run keeps no
     // settings: neither takes agents.
     let agents_dir = (!nightly && !throwaway_prefs).then(materialcraft_automation::agents::settings_dir);
-    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, persistence_path, ..Default::default() };
+    let mut options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, persistence_path, ..Default::default() };
+
+    // The material worker shares the presentation device and its buffer limits
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        let original = setup.device_descriptor.clone();
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = original(adapter);
+            materialcraft_ui_egui::request_material_limits(&mut descriptor.required_limits, adapter);
+            descriptor
+        });
+    }
 
     // After the primary claim, before entering the window loop. No document names, paths or
     // diagnostic payload is collected.

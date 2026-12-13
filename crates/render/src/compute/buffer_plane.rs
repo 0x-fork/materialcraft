@@ -211,7 +211,7 @@ impl BufferPlane {
         let device = &self.device;
         let limits = device.limits();
         if side == 0
-            || bytes > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size)
+            || bytes > super::ordinary_limit(&limits)
             || groups[0].max(groups[1]) > limits.max_compute_workgroups_per_dimension
             || self.health.fault().is_some()
         {

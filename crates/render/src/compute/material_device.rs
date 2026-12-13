@@ -380,8 +380,30 @@ impl BlurDevice {
             return Some((plane, stats));
         }
 
+        // Include upload and staging for each host input, even when wider than its destination
+        // Only buffers on this device are already accounted for by its allocator
+        let mut largest = bytes;
+        let mut working = bytes;
+        for input in inputs.iter().flatten() {
+            let upload = match input {
+                MaterialInput::Host(image) => (material_samples(image).1.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT),
+                MaterialInput::Device(image) if image.plane.as_any().downcast_ref::<BufferPlane>().is_some_and(|plane| &plane.device == device) => continue,
+                MaterialInput::Device(image) => u64::from(image.size[0]) * u64::from(image.size[1]) * image.kind.channels() as u64 * size_of::<f32>() as u64,
+            };
+            largest = largest.max(upload);
+            working = working.saturating_add(upload.saturating_mul(2));
+        }
+        if matches!(pass, MaterialPass::Distance { .. }) {
+            let sites = (u64::from(size[0]) * u64::from(size[1]) + 1) * size_of::<u32>() as u64;
+            largest = largest.max(sites);
+            working = working.saturating_add(sites.saturating_mul(2));
+        }
+        if !self.admits_planes(largest, working) {
+            return None;
+        }
+
         if let MaterialPass::Levels { curve } = pass {
-            if curve.table_bytes() > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
+            if curve.table_bytes() > super::ordinary_limit(&limits) {
                 return None;
             }
 
@@ -490,7 +512,7 @@ impl BlurDevice {
             }
             MaterialPass::Text { geometry, background, tile } => {
                 let contents = bytemuck::cast_slice(geometry);
-                if contents.is_empty() || contents.len() as u64 > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
+                if contents.is_empty() || contents.len() as u64 > super::ordinary_limit(&limits) {
                     return None;
                 }
 

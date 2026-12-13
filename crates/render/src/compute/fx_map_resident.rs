@@ -190,7 +190,6 @@ impl BlurDevice {
         }
         let device = &self.opened.device.clone();
         let limits = device.limits();
-        let limit = limits.max_storage_buffer_binding_size.min(limits.max_buffer_size);
         let pixels = u64::from(w) * u64::from(h);
         let records_bytes = u64::from(job.max_records) * size_of::<[u32; TRAVERSAL_WORDS]>() as u64 + job.state_bytes;
         // Reuse a single block of records and up to four periodic copies per stamp.
@@ -232,11 +231,23 @@ impl BlurDevice {
         let link_limit = if deep { MAX_LINKS } else { (pixels * 2).clamp(512 * 1024, MAX_LINKS) };
         let link_bytes = if ordered { link_limit } else { link_limit.min(bins * u64::from(count) * 4) } * 8;
         let constants = bytemuck::cast_slice(&job.constants);
+
+        // A resident bitmap needs room for its base image and all lower levels
+        let auxiliary = [records_bytes, stamp_bytes, state_bytes, link_bytes, constants.len() as u64];
+        let output = pixels * size_of::<f32>() as u64;
+        let background = if params.background_image.is_some() { output } else { 0 };
+        let bitmap_bytes = params.bitmap.map_or(0, |(input, _, _)| {
+            let [width, height] = input.size();
+            u64::from(width) * u64::from(height) * size_of::<f32>() as u64
+        });
+        let working = auxiliary.into_iter().fold(output + background, u64::saturating_add).saturating_add(bitmap_bytes.saturating_mul(2));
         if limits.max_storage_buffers_per_shader_stage < (if bitmap { 7 } else { 4 })
-            || [records_bytes, stamp_bytes, state_bytes, link_bytes, pixels * 4, constants.len() as u64].into_iter().any(|n| n > limit)
+            || auxiliary.into_iter().any(|n| n > super::ordinary_limit(&limits))
+            || !self.admits_planes(output.max(bitmap_bytes), working)
         {
             return None;
         }
+
         let mut settings = [[0u32; 4]; 30];
         let [left, right, top, bottom] = params.window;
         settings[29] = [left, top, right - left, bottom - top].map(f32::to_bits);

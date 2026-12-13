@@ -43,6 +43,7 @@ pub(super) fn filter_instance() -> Option<wgpu::Instance> {
 
 pub(super) struct BlurDevice {
     pub opened: FilterGpu,
+    pub(super) preview_memory: Option<std::sync::Arc<std::sync::Mutex<super::preview_memory::PreviewMemory>>>,
     windows: BlurWindows,
     layout: wgpu::BindGroupLayout,
     pub(super) name: String,
@@ -157,6 +158,7 @@ impl BlurDevice {
         let name = format!("{:?} / {}", opened.info.backend, opened.info.name);
         Ok(Self {
             opened,
+            preview_memory: None,
             name,
             pipeline,
             bound_base,
@@ -405,8 +407,10 @@ impl BlurDevice {
         // A bound base keeps every buffer and binding at one plane, since the reduced levels are smaller than level zero
         // The copying variant binds the whole pyramid
         let largest = if self.bound_base { bytes } else { pyramid_bytes };
-        (largest <= limits.max_storage_buffer_binding_size.min(limits.max_buffer_size)
-            && width.max(height).div_ceil(WORKGROUP_SIDE) <= limits.max_compute_workgroups_per_dimension)
+
+        // Include input conversion, scratch, result and color packing alongside the pyramid
+        let working = bytes.saturating_mul(4).saturating_add(pyramid_bytes);
+        (self.admits_planes(largest, working) && width.max(height).div_ceil(WORKGROUP_SIDE) <= limits.max_compute_workgroups_per_dimension)
             .then_some((bytes, pyramid_bytes))
     }
 

@@ -34,7 +34,7 @@ impl BlurWindows {
         table[length as usize] = table.len() as u32;
         let limits = device.limits();
         let bytes = bytemuck::cast_slice(&table);
-        if bytes.len() as u64 > limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) {
+        if bytes.len() as u64 > super::ordinary_limit(&limits) {
             return None;
         }
         let buffer = super::initialized_buffer(device, "Blur windows", wgpu::BufferUsages::STORAGE, bytes)?;

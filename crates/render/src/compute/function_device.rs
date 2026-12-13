@@ -33,7 +33,7 @@ impl FunctionDevice {
 
         let limits = device.limits();
         let bytes = (shader.uniforms.len() + 1) * size_of::<[f32; 4]>();
-        if !shader.bindings.is_empty() || bytes as u64 > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
+        if !shader.bindings.is_empty() || bytes as u64 > super::ordinary_limit(&limits) {
             return None;
         }
 
@@ -186,7 +186,8 @@ impl super::blur_device::BlurDevice {
         let parameter_bytes = ((shader.uniforms.len() + 1) * size_of::<[f32; 4]>()) as u64;
         let limit = limits.max_buffer_size.min(limits.max_storage_buffer_binding_size);
         if !size.into_iter().all(u32::is_power_of_two)
-            || bytes.max(parameter_bytes) > limit
+            || parameter_bytes > super::ordinary_limit(&limits)
+            || !self.admits_planes(bytes, bytes.saturating_add(parameter_bytes))
             || groups.into_iter().any(|count| count > limits.max_compute_workgroups_per_dimension)
         {
             return None;

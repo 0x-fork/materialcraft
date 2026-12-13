@@ -56,7 +56,7 @@ impl Geometry {
         let triangles = triangles?;
         let storage = |label, contents: &[u8]| {
             let limits = device.limits();
-            if contents.len() as u64 > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
+            if contents.len() as u64 > crate::compute::ordinary_limit(&limits) {
                 return None;
             }
 

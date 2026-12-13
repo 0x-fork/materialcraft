@@ -20,7 +20,7 @@ impl BlurDevice {
         let limits = device.limits();
         let plane_bytes = u64::from(width) * u64::from(height) * size_of::<f32>() as u64;
         let groups = [width.div_ceil(WORKGROUP_SIDE), height.div_ceil(WORKGROUP_SIDE)];
-        let binding_limit = limits.max_buffer_size.min(limits.max_storage_buffer_binding_size);
+        let binding_limit = super::ordinary_limit(&limits);
         let parameter_bytes = (shader.uniforms.len() + 1) as u64 * size_of::<[f32; 4]>() as u64;
         if plane_bytes.max(parameter_bytes) > binding_limit || groups.into_iter().any(|count| count > limits.max_compute_workgroups_per_dimension) {
             return None;

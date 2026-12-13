@@ -16,6 +16,7 @@ mod fx_map_resident;
 mod fx_map_traversal_device;
 mod input_cache;
 mod input_identity;
+mod large_plane;
 pub(crate) mod material_device;
 mod mip_chain;
 mod pixel_device;
@@ -29,6 +30,8 @@ use blur_device::BlurDevice;
 use craft_texture::Image;
 use filter_device_state::FilterDeviceState;
 use filter_gpu::FilterGpu;
+pub(crate) use large_plane::ordinary_limit;
+pub use large_plane::request_material_limits;
 use materialcraft_core::OutputFormat;
 use materialcraft_nodes::{
     atomic::{BlurAxis, BlurExecution, BlurExecutor, GrayFilter, MaterialInput, MaterialPass, MaterialPlane, WarpSampling},
@@ -337,6 +340,10 @@ impl NativeFilters {
             }
 
             let (device, setup_ms) = slot.acquire(self.force, warp, self.gpu.as_ref())?;
+            if self.gpu.is_some() && device.preview_memory.is_none() {
+                device.preview_memory = Some(self.memory.clone());
+            }
+
             let mut result = device.drain_pending(&cancelled).and_then(|()| submit(device, &cancelled));
             if let Some(fault) = device.opened.health.fault() {
                 log::warn!("Material filter compute failed: {fault}");

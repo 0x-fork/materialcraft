@@ -192,7 +192,11 @@ impl BlurDevice {
         let descriptors_start = bins_start.checked_add(tiles)?;
         let descriptions = bytemuck::cast_slice::<_, u32>(&descriptors);
         let length = descriptors_start as usize + descriptions.len() + usize::from(checked);
-        if length as u64 * 4 > limit {
+
+        // The atlas may need a separate upload before reduction
+        let metadata = length as u64 * size_of::<u32>() as u64;
+        let working = output_bytes.saturating_add(atlas_bytes.saturating_mul(2)).saturating_add(metadata);
+        if metadata > super::ordinary_limit(&limits) || !self.admits_planes(output_bytes.max(atlas_bytes.min(limit)), working) {
             return None;
         }
 

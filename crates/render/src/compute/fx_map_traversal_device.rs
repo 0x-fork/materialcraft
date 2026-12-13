@@ -23,7 +23,7 @@ impl BlurDevice {
         let start = Instant::now();
         let device = &self.opened.device.clone();
         let limits = device.limits();
-        let limit = limits.max_buffer_size.min(limits.max_storage_buffer_binding_size);
+        let limit = super::ordinary_limit(&limits);
         let output_bytes = u64::from(job.max_records) * size_of::<DrawRecord>() as u64;
         let storage_bytes = output_bytes.checked_add(job.state_bytes)?;
         let parameters = bytemuck::cast_slice(&job.constants);

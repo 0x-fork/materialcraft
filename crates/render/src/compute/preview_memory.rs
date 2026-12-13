@@ -22,12 +22,14 @@ pub(super) struct PreviewMemory {
 }
 
 impl PreviewMemory {
+    pub(super) fn supported(vendor: u32) -> bool {
+        (vendor == NVIDIA && cfg!(any(windows, target_os = "linux"))) || (vendor == AMD && cfg!(target_os = "linux"))
+    }
+
     pub(super) fn sample(shared: &Arc<Mutex<Self>>, info: &wgpu::AdapterInfo) -> Option<Memory> {
         let (vendor, device) = (info.vendor, info.device);
-        match vendor {
-            NVIDIA if cfg!(any(windows, target_os = "linux")) => {}
-            AMD if cfg!(target_os = "linux") => {}
-            _ => return None,
+        if !Self::supported(vendor) {
+            return None;
         }
 
         let mut state = shared.try_lock().ok()?;
