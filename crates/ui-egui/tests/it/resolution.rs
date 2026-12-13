@@ -45,12 +45,18 @@ fn assert_shown(app: &MaterialCraftApp, size: (u32, u32)) {
 fn selecting_4k_cooks_and_displays_4k_material_maps() {
     let mut h = harness();
     h.input_mut().max_texture_side = Some(4096);
+
+    // Open the popup and lay out its options before targeting the row
     h.get(By::new().role(Role::ComboBox).label("Parent width")).click();
-    h.run();
+    h.run_steps(2);
     h.get(By::new().role(Role::ListBoxOption).label("4096")).click();
-    h.run();
+    h.step();
+
+    // The selection commits on release, even while the views are still repainting
+    assert_eq!(h.state().session.graph().unwrap().parent_size_px(), [4096, 4096]);
     h.state_mut().session.cook();
     h.step();
+
     assert_shown(h.state(), (4096, 4096));
     let maps = h.state().session.material_maps();
     assert!(!maps.is_empty());
