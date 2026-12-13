@@ -151,10 +151,18 @@ fn axis_origin(vertex: f32, offset: i32, gradient: f32) -> f32 {
     return select(value, -value, sum < 0);
 }
 
+// Round the stamp edge before translating the window. Reassociating
+// center - radius - origin shifts projected vertices in scaled windows.
+fn window_offset(edge: vec2f) -> vec2f {
+    return vec2f(flush(edge.x), flush(edge.y)) - settings.origin;
+}
+
 fn project_stamp(center: vec2f, radius: vec2f, dims: vec2u, scale: vec2f, axes: vec2f) -> Projection {
-    let pixels = vec2f(dims);
-    let projected_low = (center - radius) * pixels - 0.5;
-    let projected_high = (center + 3.0 * radius) * pixels - 0.5;
+    let pixels = vec2f(dims) / settings.period;
+    // The reference stores the far radius before shifting the projected vertex
+    let far_radius = max(3.0 * radius, vec2f(0.0));
+    let projected_low = fma(window_offset(center - radius), pixels, vec2f(-0.5));
+    let projected_high = fma(window_offset(center + far_radius), pixels, vec2f(-0.5));
     let near = floor(projected_low) + 1.0;
     let far = floor(projected_high) + 2.0;
     let first = vec2u(max(near, vec2f(0.0)));
@@ -168,7 +176,7 @@ fn project_stamp(center: vec2f, radius: vec2f, dims: vec2u, scale: vec2f, axes: 
     let padded = (far - near) * 0.5;
     let reciprocal = area_reciprocal(padded.x * padded.y);
     let low = ((near + 0.5 - projected_low) - 1.0) / pixels - radius;
-    let high = (far - 0.5 - projected_high) / pixels + 3.0 * radius;
+    let high = (far - 0.5 - projected_high) / pixels + far_radius;
     var basis: vec2f;
     for (var i = 0u; i < 2u; i++) {
         let product = axis_product(u32(far[1u - i] - near[1u - i]), axis_mantissa(reciprocal));

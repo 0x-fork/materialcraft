@@ -65,8 +65,8 @@ fn traverse(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) g
     for (var depth = 0u; depth <= TREE_DEPTH; depth++) {
         let level = max(depth, PREFIX_DEPTH) - PREFIX_DEPTH;
         let width = 1u << (2u * level);
-        let paired_leaf = LEAVES == 2u && depth == TREE_DEPTH;
-        if lane < select(width, width / 2u, paired_leaf) {
+        let partial_leaf = LEAVES < 4u && depth == TREE_DEPTH;
+        if lane < select(width, 16u * LEAVES, partial_leaf) {
             let shift = 2u * (max(depth, PREFIX_DEPTH) - depth);
             let path = (subtree >> shift) * width + lane;
             var ordinal = record_index(path, depth);
@@ -75,13 +75,15 @@ fn traverse(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) g
                 visit = Visit(vec2f(0.5), 1.0, 0u, 0u, constants[0].x, ROOT, 0u);
             } else if depth <= PREFIX_DEPTH {
                 visit = descend(visit, path & 3u);
-            } else if paired_leaf {
-                let parent = subtree * 16u + lane / 2u;
-                let child = lane % 2u;
-                let slot = select(firstTrailingBit(LEAF_MASK), firstLeadingBit(LEAF_MASK), child != 0u);
-                visit = descend(parents[5u + lane / 2u], slot);
+            } else if partial_leaf {
+                let parent = subtree * 16u + lane / LEAVES;
+                let child = lane % LEAVES;
+                // Skip disconnected slots for record order, but preserve their seed steps.
+                var slots = LEAF_MASK;
+                for (var i = 0u; i < child; i++) { slots &= slots - 1u; }
+                visit = descend(parents[5u + lane / LEAVES], firstTrailingBit(slots));
                 ordinal = record_index(parent, depth - 1u) + 1u + child;
-                pending = (depth - 1u) * 3u - digit_sum(parent) + 1u - child;
+                pending = (depth - 1u) * 3u - digit_sum(parent) + LEAVES - 1u - child;
             } else {
                 let prior = (width / 4u - 1u) / 3u;
                 visit = descend(parents[prior + lane / 4u], path & 3u);

@@ -36,6 +36,13 @@ pub struct GpuTraversal<'a> {
     pub visit_limit: usize,
 }
 
+impl GpuTraversal<'_> {
+    /// A smaller record limit already covers the entire bounded tree.
+    pub fn may_continue(&self) -> bool {
+        self.quadrant_groups == 0 && self.max_records == VISITS_PER_DISPATCH + 1
+    }
+}
+
 pub(super) fn plan<'a>(
     context: &'a CookContext<'a>,
     graph: &PatternGraph,
@@ -436,12 +443,14 @@ fn regular_quadrants(graph: &PatternGraph, ids: &BTreeMap<u32, u32>) -> Option<(
                 continue;
             }
 
-            if depth != 7 || node.children.iter().flatten().any(|&child| child != id) {
+            if node.children.iter().flatten().any(|&child| child != id) {
                 return None;
             }
             mask = node.children.iter().enumerate().fold(0, |bits, (slot, child)| bits | (u32::from(child.is_some()) << slot));
-            if mask.count_ones() != 2 || super::resident_quadrants::copy_order(graph, 8) != super::CopyOrder::Paired {
-                return None;
+            match (depth, mask.count_ones()) {
+                (6, 3) => {}
+                (7, 2) if super::resident_quadrants::copy_order(graph, 8) == super::CopyOrder::Paired => {}
+                _ => return None,
             }
         }
     }

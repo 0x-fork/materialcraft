@@ -108,6 +108,22 @@ fn oblique_projection(first: vec2u, offset: vec2i, anchor: u32, square: bool,
     return projection;
 }
 
+// Reject a whole bin only if one signed coordinate stays outside [-1, 1].
+// The margin covers F32 evaluation, paired lanes and fixed-point truncation.
+// Use absolute terms before cancellation, especially for thin rotated marks.
+fn outside_oblique_bin(proj: Projection, bin: vec2u) -> bool {
+    let origin = proj.first & vec2u(FIRST_PIXEL & 0xfffffffcu);
+    let extent = vec2f(vec2u(1u) << settings.bin_shift);
+    let midpoint = (vec2f(bin) + 0.5) * extent - vec2f(origin);
+    let direct = midpoint * proj.gradient;
+    let cross = midpoint.yx * proj.cross_gradient;
+    let center = proj.origin_value + direct + cross;
+    let spread = 0.5 * (extent * abs(proj.gradient) + extent.yx * abs(proj.cross_gradient));
+    let magnitude = abs(proj.origin_value) + abs(direct) + abs(cross) + spread;
+    let margin = (1.0 + magnitude) * 0.000002;
+    return any(abs(center) > vec2f(1.0) + spread + margin);
+}
+
 // Adjacent samples share a midpoint. Half of the low gradient bits below
 // one quarter of the dominant slope's ulp shift the two lanes oppositely
 fn plane_step(slope: f32, distance: u32, exponent: i32) -> vec2u {

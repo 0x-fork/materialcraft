@@ -17,10 +17,11 @@ pub(super) fn parameters<'a>(
     slots: &[i32],
     base_level_only: &[bool],
 ) -> Option<ResidentQuadrants<'a>> {
+    let source = |index: usize| context.input(index).map(MaterialInput::Host).or_else(|| inputs.get(index)?.map(MaterialInput::Device));
+    let background_image = source(0);
     if context.b("color_mode")
         || context.b("cull_outside")
-        || context.input(0).is_some()
-        || inputs.first().is_some_and(Option::is_some)
+        || background_image.is_some_and(|image| image.kind() != Kind::Gray || image.size() != [context.w, context.h])
         || context.v4("render_region") != UNIT_WINDOW
         || context.v4("tiling_region") != UNIT_WINDOW
     {
@@ -34,7 +35,7 @@ pub(super) fn parameters<'a>(
 
     let (bitmap, pattern, blend, variation, extra) = if let &[slot] = slots {
         let index = slot as usize + 1;
-        let input = context.input(index).map(MaterialInput::Host).or_else(|| inputs.get(index)?.map(MaterialInput::Device))?;
+        let input = source(index)?;
         if input.kind() != Kind::Gray {
             return None;
         }
@@ -76,7 +77,9 @@ pub(super) fn parameters<'a>(
         bitmap,
         size: [context.w, context.h],
         background,
+        background_image,
         tiling: context.tiling_axes(),
+        window: UNIT_WINDOW,
         blend,
         pattern,
         variation,

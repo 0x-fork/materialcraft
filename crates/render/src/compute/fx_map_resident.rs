@@ -151,16 +151,18 @@ impl BlurDevice {
         // A switch can skip individual draws, so the root iteration count
         // does not predict the length of its serial record stream.
         let counted = repeated && !params.switched_iterations;
+        let routed_tree = params.switched_iterations && depth > 0;
         let (subtrees, visits) = if counted {
             (1, 1)
         } else if job.quadrant_groups == 0 && !bitmap && depth <= 10 {
-            // The serial traversal must finish in a single block. prepare checks
-            // the completion word before publishing any partial tree.
+            // The prepare pass checks completion before publishing a serial tree
             (1, job.max_records.checked_sub(1)?)
         } else if !bitmap && (3..=10).contains(&depth) && job.quadrant_groups != 0 {
             let leaves = 1u32 << (2 * depth);
             let ancestors = (leaves - 1) / 3;
-            (leaves / 64, ancestors + if paired { leaves / 2 } else { leaves })
+            // Depth seven fits one block. Its final level can omit a slot per parent.
+            let visits = if depth == 7 { job.max_records.checked_sub(1)? } else { ancestors + if paired { leaves / 2 } else { leaves } };
+            (leaves / 64, visits)
         } else {
             return None;
         };
@@ -169,6 +171,14 @@ impl BlurDevice {
         let [w, h] = params.size;
         let groups = [w / TILE_SIDE, h / TILE_SIDE];
         let count = job.max_records.checked_sub(1)?;
+        // The switch can suppress whole subtrees. Submit a bounded number
+        // of continuation blocks without waiting for intermediate records
+        if routed_tree && job.may_continue() {
+            const MAX_SERIAL_BLOCKS: usize = 4;
+            let block_limit = (job.visit_limit / 2 / count as usize).min(MAX_SERIAL_BLOCKS);
+            blocks = u32::try_from(block_limit).ok()?;
+        }
+
         let ordered_depth = if deep { 9 } else { 8 };
         if visits as usize > job.visit_limit
             || blocks == 0
@@ -198,7 +208,7 @@ impl BlurDevice {
         let stamp_bytes = u64::from(stamp_slots) * 56;
         // Repeated analytic stamps can cover many workgroups even at 2K. Share
         // their candidate lists while retaining exact per-pixel coverage and order.
-        let max_bins = if repeated && !bitmap {
+        let max_bins = if (repeated && !bitmap) || routed_tree {
             128
         } else if deep {
             // The final three levels can otherwise exhaust the bin links at 2K
@@ -227,8 +237,10 @@ impl BlurDevice {
         {
             return None;
         }
-        let mut settings = [[0u32; 4]; 29];
-        settings[28] = [shift[0], shift[1], columns, 0];
+        let mut settings = [[0u32; 4]; 30];
+        let [left, right, top, bottom] = params.window;
+        settings[29] = [left, top, right - left, bottom - top].map(f32::to_bits);
+        settings[28] = [shift[0], shift[1], columns, u32::from(params.background_image.is_some())];
         settings[0] = [w, h, u32::from(params.tiling[0]) + 2 * u32::from(params.tiling[1]), params.blend];
         settings[1] = [params.background.to_bits(), params.extra.to_bits(), maximum, blocks];
         settings[2] = [params.pattern, params.variation.to_bits(), u32::try_from(params.sample_limit).ok()?, u32::try_from(params.copy_limit).ok()?];
@@ -236,7 +248,7 @@ impl BlurDevice {
             *row = level.map(f32::to_bits);
         }
         settings[14][0] = params.copy_order as u32;
-        settings[14][2] = u32::from(repeated);
+        settings[14][2] = if routed_tree { 2 } else { u32::from(repeated) };
         settings[14][3] = count * 4;
         for (row, axis) in settings[15..26].iter_mut().zip(params.axes) {
             *row = axis.map(f32::to_bits);
@@ -247,7 +259,7 @@ impl BlurDevice {
             self.quadrants = scoped(device, || Some(QuadrantPipelines::new(device)));
         }
         let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
-        let upload_settings = |settings: &[[u32; 4]; 29]| initialized_buffer(device, "FX-Map raster parameters", Usage::UNIFORM, bytemuck::bytes_of(settings));
+        let upload_settings = |settings: &[[u32; 4]; 30]| initialized_buffer(device, "FX-Map raster parameters", Usage::UNIFORM, bytemuck::bytes_of(settings));
         let (records, state, traverse, links) = scoped(device, || {
             let input = initialized_buffer(device, "FX-Map constants", Usage::STORAGE, constants)?;
             let records = buffer("FX-Map visits", records_bytes, Usage::STORAGE | Usage::COPY_DST | Usage::COPY_SRC);
@@ -313,6 +325,19 @@ impl BlurDevice {
             let order = buffer("FX-Map copy ranks", (ORDER_WORDS * size_of::<[u32; 4]>()) as u64, Usage::STORAGE | Usage::UNIFORM);
             let stamps = buffer("FX-Map aligned stamps", stamp_bytes, Usage::STORAGE);
             let output = buffer("FX-Map accumulator", pixels * 4, Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST);
+            if let Some(background) = params.background_image {
+                if !repeated || background.kind() != Kind::Gray || background.size() != params.size {
+                    return None;
+                }
+                let (source, uploaded, reused) = super::fx_map_bitmap::direct_input(device, background)?;
+                if source.size() != output.size() || !source.usage().contains(Usage::COPY_SRC) {
+                    return None;
+                }
+                encoder.copy_buffer_to_buffer(&source, 0, &output, 0, output.size());
+                stats.input_upload_bytes += uploaded;
+                stats.reused_input_bytes += reused;
+                stats.device_copy_bytes += output.size();
+            }
             let readback = buffer("FX-Map budgets", 16, Usage::COPY_DST | Usage::MAP_READ);
             let prepare = bind(
                 device,

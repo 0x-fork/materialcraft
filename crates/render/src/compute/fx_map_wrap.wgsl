@@ -21,11 +21,25 @@ fn wrapped_span(center: vec2f, radius: vec2f, enabled: vec2<bool>) -> WrappedSpa
     return result;
 }
 
+// Compare against the original boundaries before translating a scaled window.
+// Rounding the center to the unit interval first can lose an edge copy
+fn window_span(center: vec2f, radius: vec2f, enabled: vec2<bool>) -> WrappedSpan {
+    let periods = floor((center - settings.origin) / settings.period);
+    var edge = settings.origin + periods * settings.period;
+    edge -= select(vec2f(0.0), settings.period, center < edge);
+    let lower = center - edge;
+    let upper = edge + settings.period - center;
+    let left = lower < radius;
+    let right = upper < radius;
+    let outer = center + (settings.origin - edge + vec2f(left) * settings.period);
+    return WrappedSpan(select(center, outer, enabled), vec2u(1u) + vec2u(enabled & (left | right)));
+}
+
 // Match the repeated subtraction used by Region::repeats.
 fn wrapped_center(outer: vec2f, offset: vec2u) -> vec2f {
     var point = outer;
     for (var i = 0u; i < max(offset.x, offset.y); i++) {
-        point -= vec2f(vec2u(i) < offset);
+        point -= vec2f(vec2u(i) < offset) * settings.period;
     }
     return point;
 }

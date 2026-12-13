@@ -22,6 +22,9 @@ struct Settings {
     bitmap: vec4u,
     bin_shift: vec2u,
     bin_columns: u32,
+    has_background_image: u32,
+    origin: vec2f,
+    period: vec2f,
 }
 struct Status {
     failed: atomic<u32>,
@@ -92,7 +95,11 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     let index = id.x;
     if index == 0u {
         let block = atomicAdd(&state.block, 1u) + 1u;
-        if records.status != select(2u, 1u, block == settings.blocks) || records.count == 0u || records.count > arrayLength(&records.entries) {
+        // Serial routing can finish early. Later dispatches then report
+        // an empty completed stack and preserve the previous accumulator
+        let complete = settings.repeated == 2u && records.status == 1u;
+        let expected = select(2u, 1u, block == settings.blocks);
+        if (!complete && records.status != expected) || (records.count == 0u && (!complete || block == 1u)) || records.count > arrayLength(&records.entries) {
             atomicStore(&state.failed, 1u);
         }
     }
@@ -121,7 +128,7 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     let terminal = settings.runs == 1u || settings.runs == 3u;
     let incompatible = draw.flags.x != settings.mode || !variation_ok || (terminal && !all(size >= vec2f(0.25 * extent)));
     if draw.depth > 10u || draw.shape != settings.pattern || (!bitmap && incompatible)
-        || (terminal && !all(radius < vec2f(0.25))) || !all(size > vec2f(0.0)) || !all(size <= vec2f(10.0 * extent)) || !all(abs(draw.center) <= vec2f(4096.0)) {
+        || (terminal && !all(radius < vec2f(0.25))) || !all(size > vec2f(0.0)) || !all(size <= (10.0 * extent) * settings.period) || !all(abs(draw.center) <= vec2f(4096.0)) {
         atomicStore(&state.failed, 1u);
         return;
     }
@@ -142,8 +149,16 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     var outer = draw.center + select(vec2f(0.0), vec2f(next) - anchor, enabled);
     var count = copy_count(draw, radius);
     var first = 4u * stream_index;
-    let wide = settings.runs == 0u && any(radius >= vec2f(0.25));
-    if wide || settings.runs == 2u {
+    let wide = settings.runs == 0u && any(radius >= settings.period * 0.25);
+    if any(settings.period != vec2f(1.0)) {
+        if any(radius >= settings.period * 0.5) {
+            atomicStore(&state.failed, 1u);
+            return;
+        }
+        let span = window_span(draw.center, radius, enabled);
+        outer = span.outer;
+        count = span.count;
+    } else if wide || settings.runs == 2u {
         let span = wrapped_span(draw.center, radius, enabled);
         outer = span.outer;
         count = span.count;
@@ -168,8 +183,9 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     for (var y = 0u; y < count.y; y++) {
         for (var x = 0u; x < count.x; x++) {
             let center = wrapped_center(outer, vec2u(x, y));
-            var lower = vec2u(clamp(floor((center - radius) * vec2f(dims)),vec2f(0.0),vec2f(dims)));
-            var upper = vec2u(clamp(ceil((center + radius) * vec2f(dims)),vec2f(0.0),vec2f(dims)));
+            let pixels = vec2f(dims) / settings.period;
+            var lower = vec2u(clamp(floor(window_offset(center - radius) * pixels), vec2f(0.0), vec2f(dims)));
+            var upper = vec2u(clamp(ceil(window_offset(center + radius) * pixels), vec2f(0.0), vec2f(dims)));
             if any(lower >= upper) { continue; }
             let extent = upper - lower;
             let projection = project_stamp(center, radius, dims, scale, frame.xy);
@@ -206,6 +222,7 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
             let end = (upper - vec2u(1u)) >> settings.bin_shift;
             for (var row = begin.y; row <= end.y; row++) {
                 for (var column = begin.x; column <= end.x; column++) {
+                    if (projection.first.x & ROTATED_PLANE) != 0u && outside_oblique_bin(projection, vec2u(column, row)) { continue; }
                     enqueue(row * settings.bin_columns + column, rank);
                 }
             }

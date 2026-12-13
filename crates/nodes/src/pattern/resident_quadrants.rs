@@ -17,7 +17,11 @@ pub struct ResidentQuadrants<'a> {
     pub bitmap: Option<(crate::atomic::MaterialInput<'a>, materialcraft_core::OutputFormat, bool)>,
     pub size: [u32; 2],
     pub background: f32,
+    /// Full-size grayscale input already in the accumulator's sampling grid.
+    pub background_image: Option<crate::atomic::MaterialInput<'a>>,
     pub tiling: [bool; 2],
+    /// Common render and tiling region in pattern coordinates
+    pub window: [f32; 4],
     pub blend: u32,
     pub pattern: u32,
     pub variation: f32,
@@ -105,6 +109,13 @@ fn drawing_levels(graph: &PatternGraph, depth: u32) -> Option<Vec<(u32, &materia
             continue;
         }
         let node = *by_id.get(&id)?;
+        // An iteration or switch before the first quadrant keeps the same
+        // spatial depth. The serial traversal retains its local variables
+        if level == 0 && matches!(node.kind, PatternNodeKind::Iterate | PatternNodeKind::Switch) {
+            pending.extend(node.children.iter().flatten().map(|&child| (level, child)));
+            continue;
+        }
+
         if level > depth || node.kind != PatternNodeKind::Quadrant {
             return None;
         }
@@ -123,8 +134,7 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
         || context.b("color_mode")
         || context.b("cull_outside")
         || context.inputs.iter().any(Option::is_some)
-        || context.v4("render_region") != UNIT_WINDOW
-        || context.v4("tiling_region") != UNIT_WINDOW
+        || context.v4("render_region") != context.v4("tiling_region")
     {
         return None;
     }
@@ -138,9 +148,13 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
 
     let mut drawing = None;
     let mut draws = 0u32;
+    let mut full_leaves = true;
     let mut levels = [[0.0; 4]; 11];
     let mut axes = [[0.0; 4]; 11];
     for (level, node) in drawing_levels(graph, depth)? {
+        if depth == 7 && level == 6 {
+            full_leaves &= node.children.iter().flatten().count() == 4;
+        }
         let literal = |name| node.parameters.get(name).map_or(Some(0), Value::as_i32);
         let pattern = literal("patterntype")?;
         if pattern == 0 {
@@ -176,6 +190,23 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
     // A four-way root rules out a fork and maximum blends never reorder.
     // For additive trees the first depth-nine visit rules out both mixed and underfilled runs at depth ten.
     let (pattern, mode, bits) = drawing?;
+    let routed = graph.nodes.iter().find(|node| Some(node.id) == graph.root)?.kind != PatternNodeKind::Quadrant;
+    // A repeated additive tree may need a different submission order
+    if routed && (mode == 0 || depth >= 6) {
+        return None;
+    }
+
+    // A power-of-two window keeps pixel projection and period shifts exact.
+    // Other layouts use unit-window permutations for their copy ranks
+    let window = context.v4("render_region");
+    if window != UNIT_WINDOW {
+        let span = window[1] - window[0];
+        let start = (1.0 - span) * 0.5;
+        if !routed || !matches!(span, 2.0 | 4.0 | 8.0 | 16.0) || window != [start, start + span, start, start + span] {
+            return None;
+        }
+    }
+
     // A nonuniform child layout cannot use the complete tree's permutations.
     if !parallel && depth >= 6 && mode == 0 {
         return None;
@@ -207,7 +238,8 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
     if parallel && depth == 6 {
         // The root's four children are submitted in reverse order.
         shallow_order[0] = u32::from_le_bytes([3, 2, 1, 0]);
-    } else if depth == 7 && mode == 0 && matches!(draws, 0b1000_0000 | 0b1100_0000) {
+    } else if depth == 7 && mode == 0 && (draws == 0b1000_0000 || (full_leaves && draws == 0b1100_0000)) {
+        // SevenLevelRuns reorders a partial last level only when the parents do not draw.
         for (rank, child) in super::evaluation::SEVEN_LEVEL_RUN_ORDER.into_iter().enumerate() {
             shallow_order[child / 4] |= (rank as u32) << (8 * (child % 4));
         }
@@ -224,11 +256,13 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
 
     let (sample_limit, copy_limit) = raster::limits(size[0], size[1]);
     Some(ResidentQuadrants {
-        switched_iterations: false,
+        switched_iterations: routed,
         bitmap: None,
+        background_image: None,
         size,
         background,
         tiling: context.tiling_axes(),
+        window,
         blend: mode as u32,
         pattern: pattern as u32,
         variation,

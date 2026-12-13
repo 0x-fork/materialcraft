@@ -103,7 +103,7 @@ fn composite(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation
     if atomicLoad(&state.failed) != 0u { return; }
     let pixel = id.y * settings.dimensions.x + id.x;
     let block = atomicLoad(&state.block);
-    var result = select(pixels[pixel], settings.background, block == 1u);
+    var result = select(pixels[pixel], settings.background, block == 1u && settings.has_background_image == 0u);
     result = paint_visits(id.xy, 0u, result);
     if (bitcast<u32>(result) & 0x7f800000u) == 0x7f800000u { atomicStore(&state.failed, 1u); }
     pixels[pixel] = result;

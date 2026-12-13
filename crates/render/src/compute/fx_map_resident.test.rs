@@ -191,13 +191,55 @@ fn resident_deep_branches_keep_wrapped_additive_order() {
             node.parameters.insert("patternsize".into(), Value::Float2([width, 5.0]));
         }
 
-        let (host_bytes, resident_bytes, _) = compare_tiled(&gpu, pattern.clone(), OutputFormat::F32, [256, 256], &[], 0.265924, 1);
+        let (host_bytes, resident_bytes, _) = compare_tiled(&gpu, pattern.clone(), OutputFormat::F32, [256, 256], &[], 0.265924, (1, 1.0));
         assert!(resident_bytes < host_bytes / 100, "resident {resident_bytes}, host {host_bytes}");
     }
 }
 
 fn check(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w, h]: [u32; 2]) {
     compare(gpu, pattern, format, [w, h], &[]);
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_repeated_subtrees_keep_the_accumulator_after_early_completion() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Iterate);
+    let switch = pattern.add(PatternNodeKind::Switch).unwrap();
+    pattern.nodes[0].children[1] = Some(switch);
+    pattern.nodes[0].parameters.insert("numberadded".into(), Value::Int(16));
+    let mut branch = FunctionGraph::default();
+    let unit = branch.add_constant(Value::Float(1.0));
+    let threshold = branch.add_constant(Value::Float(0.125));
+    let roll = branch.add("rand", &[unit], None);
+    branch.output = Some(branch.add("gt", &[roll, threshold], None));
+    pattern.nodes[1].parameters.insert("switch".into(), Value::Function(Box::new(branch)));
+
+    let child = pattern.add(PatternNodeKind::Quadrant).unwrap();
+    pattern.nodes[1].children[1] = Some(child);
+    for parent in 2..7 {
+        let next = pattern.add(PatternNodeKind::Quadrant).unwrap();
+        pattern.nodes[parent].children.fill(Some(next));
+        pattern.nodes[parent].parameters.insert("patterntype".into(), Value::Int(0));
+    }
+    let mut leaf = overlapping_quadrants(0).nodes.remove(0).parameters;
+    leaf.insert("patterntype".into(), Value::Int(16));
+    leaf.insert("patternsize".into(), Value::Float2([1.5, 0.5]));
+    leaf.insert("blendingmode".into(), Value::Int(1));
+    pattern.nodes[7].parameters = leaf;
+
+    for span in [1.0, 4.0] {
+        if span > 1.0 {
+            let mut size = FunctionGraph::default();
+            size.output = Some(size.add_constant(Value::Float2([0.5, 20.0])));
+            pattern.nodes[7].parameters.insert("patternsize".into(), Value::Function(Box::new(size)));
+            pattern.nodes[7].parameters.insert("patternrotation".into(), Value::Float(0.125));
+            pattern.nodes[7].parameters.insert("branchoffset".into(), Value::Float2([-1.9, 1.85]));
+        }
+        let (host_bytes, resident_bytes, _) = compare_tiled(&gpu, pattern.clone(), OutputFormat::F32, [128, 128], &[], 0.3, (3, span));
+        assert!(host_bytes > 8192 * 64 && resident_bytes < host_bytes / 100);
+    }
 }
 
 #[test]
@@ -233,6 +275,34 @@ fn resident_switched_iterations_keep_skipped_visits_in_order() {
     draw.insert("patternsize".into(), Value::Float2([0.09, 0.08]));
     pattern.nodes[2].parameters = draw;
     check(&gpu, pattern, OutputFormat::F32, [64, 64]);
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_bitmap_iterations_keep_a_nonuniform_background_under_dynamic_draws() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Iterate);
+    let leaf = pattern.add(PatternNodeKind::Quadrant).unwrap();
+    pattern.nodes[0].children[1] = Some(leaf);
+    let integer = |n| {
+        let mut graph = FunctionGraph::default();
+        graph.output = Some(graph.add_constant(Value::Int(n)));
+        Value::Function(Box::new(graph))
+    };
+    pattern.nodes[0].parameters.insert("numberadded".into(), integer(30));
+    pattern.nodes[1].parameters = BTreeMap::from([
+        ("patterntype".into(), integer(1)),
+        ("blendingmode".into(), integer(0)),
+        ("imagefiltering".into(), integer(1)),
+        ("patternsize".into(), Value::Float2([0.25, 0.5])),
+    ]);
+    let background = Image::gray(64, 64, |x, y| (x + 2 * y) as f32 / 256.0);
+    let source = Image::filled(16, 16, Kind::Gray, [0.01; 4]);
+    let inputs = [Some(background), Some(source)];
+    let (host_bytes, resident_bytes, _) = compare_pixels(&gpu, pattern, OutputFormat::F32, [64, 64], &inputs, 0.5);
+    let record_bytes = std::mem::size_of::<[u32; TRAVERSAL_WORDS]>() as u64;
+    assert!(resident_bytes < record_bytes && host_bytes > record_bytes, "resident {resident_bytes}, host {host_bytes}");
 }
 
 #[test]
@@ -312,7 +382,7 @@ fn compare_pixels(
     inputs: &[Option<Image>],
     opacity: f32,
 ) -> (u64, u64, u64) {
-    compare_tiled(gpu, pattern, format, [w, h], inputs, opacity, 3)
+    compare_tiled(gpu, pattern, format, [w, h], inputs, opacity, (3, 1.0))
 }
 
 fn compare_tiled(
@@ -322,14 +392,18 @@ fn compare_tiled(
     [w, h]: [u32; 2],
     inputs: &[Option<Image>],
     opacity: f32,
-    tiling: i32,
+    (tiling, span): (i32, f32),
 ) -> (u64, u64, u64) {
+    let low = (1.0 - span) * 0.5;
+    let window = Value::Float4([low, low + span, low, low + span]);
     let params = resolve_params(
         find("fx_map").unwrap(),
         &BTreeMap::from([
             ("pattern".into(), Value::PatternGraph(Box::new(pattern))),
             ("color_mode".into(), Value::Bool(false)),
             ("opacity".into(), Value::Float(opacity)),
+            ("render_region".into(), window.clone()),
+            ("tiling_region".into(), window),
         ]),
     );
     let vars = BTreeMap::from([("$tiling".into(), Value::Int(tiling))]);
@@ -353,6 +427,23 @@ fn compare_tiled(
         panic!("{} mismatches, first at ({}, {}), resident={a:?}, host-planned={b:?}", 1 + differences.count(), index % width, index / width);
     }
     (host_bytes, resident_bytes, image_bytes)
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_partial_quadrants_preserve_leaf_and_parent_draw_order() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    for (gap, draw_parent) in [(2, false), (0, true)] {
+        let mut pattern = overlapping_quadrants(7);
+        pattern.nodes[6].children[gap] = None;
+        pattern.nodes[7].parameters.insert("patterntype".into(), Value::Int(8));
+        if draw_parent {
+            pattern.nodes[6].parameters = pattern.nodes[7].parameters.clone();
+        }
+        let (host_bytes, resident_bytes, _) = compare_tiled(&gpu, pattern, OutputFormat::F32, [256, 256], &[], 0.25, (3, 1.0));
+        assert!(resident_bytes < host_bytes / 100);
+    }
 }
 
 #[path = "fx_map_resident_wave.test.rs"]

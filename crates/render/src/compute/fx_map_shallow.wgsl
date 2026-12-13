@@ -1,14 +1,15 @@
-// Each depth-five subtree occupies 1 + 4 + ... + 1024 records.
-// Preserve its internal traversal order while moving the whole child stream.
+// The header counts connected leaves only. Each shallow tree fits one block.
 fn shallow_rank(index: u32) -> u32 {
     if settings.shallow_order.x == 0u { return index; }
     var start = index - 1u;
+    var length = (records.count - 1u) / 4u;
     if settings.shallow_order.y != 0u {
         // Skip the root and the extra parent before each quartet of grandchildren.
-        start = index - 2u - (index - 2u) / (4u * 1365u + 1u);
+        length = (records.count - 5u) / 16u;
+        start = index - 2u - (index - 2u) / (4u * length + 1u);
     }
-    let stream = start / 1365u;
+    let stream = start / length;
     let packed = settings.shallow_order[stream / 4u];
     let rank = (packed >> (8u * (stream % 4u))) & 255u;
-    return rank * 1365u + start % 1365u;
+    return rank * length + start % length;
 }
