@@ -23,16 +23,18 @@ const LINKS: [(&str, &[(&str, &str)]); 2] = [
 /// Home as a tool window over the start screen: it leaves the app usable behind it, and closes on every action it runs
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let templates = app.thumbs.templates(ui.ctx());
-    let source = crate::thumbs::TemplateSource;
+    let source = app.thumbs.template_source();
     let cards: Vec<craft_ui::shell::Template> = crate::template_card::cards().iter().map(crate::template_card::template).collect();
-    // The links run the Help menu's commands, so Home and the menu open a page the one way automation also reaches.
-    // "Learn" leads the rail's links and "Community" its footer; the rail shows no group headings
+
+    // Home shares Help commands with the menu and automation
+    // The rail puts Learn first and Community in the footer without headings
     let [(_, learn), (_, community)] = LINKS;
     let link_rows = |rows: &[(&'static str, &'static str)]| -> Vec<StartLink> {
         rows.iter().map(|&(label, id)| StartLink::command(tr(label), None, CommandRef::new(id))).collect()
     };
     let (links, footer_links) = (link_rows(learn), link_rows(community));
-    // Production lists no recent packages in the browser, where a path cannot be opened again.
+
+    // The browser cannot reopen recent packages by path
     #[cfg(not(target_arch = "wasm32"))]
     let recent: Vec<RecentFile> = app.ui.recent.iter().map(|path| RecentFile::new(path, file_name(path))).collect();
     #[cfg(target_arch = "wasm32")]
@@ -41,7 +43,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let show_home = &mut app.ui.prefs.show_home;
 
     let mut open = app.ui.windows.home;
-    // Production's fixed Home size, kept inside the window; the rail and the page scroll on their own
+
+    // The rail and page scroll independently within the Home window
     let shown = Dialog::new(tr("Home"))
         .id_salt("home")
         .modeless()
@@ -49,7 +52,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         .overlay(|overlay| overlay.body_scroll(false).size(egui::vec2(1018.0, 670.0)))
         .opened(Bind::bound(&mut open))
         .show(ui, |ui, _| {
-            // Production shows the list newest first and saves neither choice.
+            // Home starts with the newest packages and does not save these choices
             let (mut view, mut sort) = (RecentView::List, RecentSort::Opened);
             StartScreen::new(Bind::bound(&mut view), Bind::bound(&mut sort), &recent)
                 .home_layout(tr("Welcome to MaterialCraft"), &footer_links)
@@ -58,7 +61,6 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 .open_label(tr("Open package..."))
                 .links(&links)
                 .templates(&cards)
-                // Production's template cards: square pictures at a fixed size, as many to a row as fit.
                 .picture_aspect(1, 1)
                 .card_zoom(1.0)
                 .templates_title(tr("Start from a template"))
@@ -79,9 +81,10 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 .show(ui)
                 .actions
         });
+
     app.ui.windows.home = open;
 
-    // The body may run twice in a pass; the last run's actions are the pass's.
+    // Use actions from the final run of the window body
     for action in shown.inner.unwrap_or_default() {
         run_action(app, ui.ctx(), action);
     }
