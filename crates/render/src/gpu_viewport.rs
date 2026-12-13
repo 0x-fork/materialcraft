@@ -272,4 +272,32 @@ mod tests {
         let cpu = crate::render(&scene, &crate::Maps { base_color: Some(red), ..Default::default() }, &light, &settings, 64, 64);
         assert!(first[center..center + 3].iter().zip(&cpu[center..center + 3]).all(|(gpu, cpu)| gpu.abs_diff(*cpu) <= 8));
     }
+
+    #[test]
+    fn viewport_finds_the_nearest_surface_where_parts_hide_each_other() {
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Ok(instance) = craft_gpu_device::native_instance() else { return };
+        let Ok(device) = craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()) else { return };
+        if !device.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
+            return;
+        }
+
+        // The crate's handle and lid stand in front of its body from above; each part faces its
+        // own way, so a ray that stops at a farther surface shows another shade
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("crate"));
+        let light = Arc::new(Lighting::new("studio"));
+        let view = materialcraft_geom::view::View3d { pitch: 35.0, shader: materialcraft_geom::view::Shader::Lambert, ..Default::default() };
+        let settings = Settings::for_view(&view);
+        if !GpuViewport::supports(&settings) {
+            return;
+        }
+        let side = 96;
+        let shown = gpu.render(&scene, [None; CHANNELS], &light, &settings, [side, side]).unwrap().read_rgba8().unwrap();
+        let cpu = crate::render(&scene, &crate::Maps::default(), &light, &settings, side, side);
+
+        let differing = shown.chunks(4).zip(cpu.chunks(4)).filter(|(gpu, cpu)| gpu[..3].iter().zip(&cpu[..3]).any(|(g, c)| g.abs_diff(*c) > 8)).count();
+        // Edge pixels may round either way
+        assert!(differing * 100 < 3 * (side * side) as usize, "{differing} pixels show another surface than on the CPU");
+    }
 }

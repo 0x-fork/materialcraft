@@ -40,56 +40,112 @@ fn camera_ray(ndc: vec2<f32>) -> Ray {
     return Ray(a.xyz / a.w, norm(b.xyz / b.w - a.xyz / a.w));
 }
 
-fn box_hit(node: BoxNode, ray: Ray, reach: f32) -> bool {
-    var near = 0.0;
-    var far = reach;
-    for (var axis = 0u; axis < 3u; axis++) {
-        let origin = ray.origin[axis];
-        let direction = ray.direction[axis];
-        if (abs(direction) < 1e-12) {
-            if (origin < node.lo[axis] || origin > node.hi[axis]) { return false; }
-        } else {
-            let a = (node.lo[axis] - origin) / direction;
-            let b = (node.hi[axis] - origin) / direction;
-            near = max(near, min(a, b));
-            far = min(far, max(a, b));
-        }
-        if (near > far) { return false; }
-    }
-    return true;
+/// The direction's reciprocal per axis; an axis the ray runs parallel to gets a huge value of its
+/// sign, so a slab the ray starts inside spans everything and any other spans nothing
+fn reciprocal(direction: vec3<f32>) -> vec3<f32> {
+    let parallel = select(vec3(1e30), vec3(-1e30), direction < vec3(0.0));
+    return select(1.0 / direction, parallel, abs(direction) < vec3(1e-12));
 }
+
+/// Where the ray enters the node's box within `reach`, or -1 where it misses it
+fn enter(node: BoxNode, origin: vec3<f32>, inverse: vec3<f32>, reach: f32) -> f32 {
+    let a = (node.lo.xyz - origin) * inverse;
+    let b = (node.hi.xyz - origin) * inverse;
+    let low = min(a, b);
+    let high = max(a, b);
+    let near = max(max(low.x, low.y), max(low.z, 0.0));
+    let far = min(min(high.x, high.y), min(high.z, reach));
+    return select(-1.0, near, near <= far);
+}
+
+/// The leaf's triangles tested against the ray, keeping the nearer of them and `hit`
+fn leaf(node: BoxNode, ray: Ray, closest_so_far: Hit) -> Hit {
+    var hit = closest_so_far;
+    for (var t = node.span.x; t < node.span.y; t++) {
+        let corner = triangles[t].xyz;
+        let a = vertices[corner.x].position.xyz;
+        let ab = vertices[corner.y].position.xyz - a;
+        let ac = vertices[corner.z].position.xyz - a;
+        let cross_dir = cross(ray.direction, ac);
+        let det = dot(ab, cross_dir);
+        if (abs(det) < 1e-12) { continue; }
+        let away = ray.origin - a;
+        let u = dot(away, cross_dir) / det;
+        // Match the CPU ray test so adjacent triangles meet at a shared edge.
+        let edge = 1e-5;
+        if (u < -edge || u > 1.0 + edge) { continue; }
+        let cross_away = cross(away, ab);
+        let v = dot(ray.direction, cross_away) / det;
+        if (v < -edge || u + v > 1.0 + edge) { continue; }
+        let distance = dot(ac, cross_away) / det;
+        if (distance > 0.0 && distance < hit.distance) {
+            hit = Hit(distance, t, vec3(1.0 - u - v, u, v));
+        }
+    }
+    return hit;
+}
+
+/// Boxes the nearer-first walk can hold back; a deeper tree takes the walk in stored order
+const HELD = 48u;
 
 fn closest(ray: Ray, reach: f32) -> Hit {
     var hit = Hit(reach, MISSED, vec3(0.0));
-    var i = 0u;
-    while (i < u32(p[31].z)) {
-        let node = boxes[i];
-        if (!box_hit(node, ray, hit.distance)) {
-            i = node.span.z;
-            continue;
+    let count = u32(p[31].z);
+    let inverse = reciprocal(ray.direction);
+    if (count == 0u || enter(boxes[0], ray.origin, inverse, reach) < 0.0) { return hit; }
+
+    // A tree too deep for the held boxes: every box in stored order, skipping missed subtrees
+    if (boxes[0].span.w == 0u) {
+        var i = 0u;
+        while (i < count) {
+            let node = boxes[i];
+            if (enter(node, ray.origin, inverse, hit.distance) < 0.0) {
+                i = node.span.z;
+                continue;
+            }
+            i += 1u;
+            hit = leaf(node, ray, hit);
         }
-        i += 1u;
-        for (var t = node.span.x; t < node.span.y; t++) {
-            let corner = triangles[t].xyz;
-            let a = vertices[corner.x].position.xyz;
-            let ab = vertices[corner.y].position.xyz - a;
-            let ac = vertices[corner.z].position.xyz - a;
-            let cross_dir = cross(ray.direction, ac);
-            let det = dot(ab, cross_dir);
-            if (abs(det) < 1e-12) { continue; }
-            let away = ray.origin - a;
-            let u = dot(away, cross_dir) / det;
-            // Match the CPU ray test so adjacent triangles meet at a shared edge.
-            let edge = 1e-5;
-            if (u < -edge || u > 1.0 + edge) { continue; }
-            let cross_away = cross(away, ab);
-            let v = dot(ray.direction, cross_away) / det;
-            if (v < -edge || u + v > 1.0 + edge) { continue; }
-            let distance = dot(ac, cross_away) / det;
-            if (distance > 0.0 && distance < hit.distance) {
-                hit = Hit(distance, t, vec3(1.0 - u - v, u, v));
+        return hit;
+    }
+
+    // Nearer child first: once a hit is found, farther boxes beyond it are skipped. An inner
+    // box's children are the next box and the box after that one's subtree
+    var held: array<u32, HELD>;
+    var depth = 0u;
+    var i = 0u;
+    loop {
+        let node = boxes[i];
+        if (node.span.x < node.span.y) {
+            hit = leaf(node, ray, hit);
+        } else {
+            let first = i + 1u;
+            let second = boxes[first].span.z;
+            let to_first = enter(boxes[first], ray.origin, inverse, hit.distance);
+            let to_second = enter(boxes[second], ray.origin, inverse, hit.distance);
+            if (to_first >= 0.0 && to_second >= 0.0) {
+                let first_nearer = to_first <= to_second;
+                held[depth] = select(first, second, first_nearer);
+                depth += 1u;
+                i = select(second, first, first_nearer);
+                continue;
+            }
+            if (to_first >= 0.0) { i = first; continue; }
+            if (to_second >= 0.0) { i = second; continue; }
+        }
+
+        // The nearest held box the ray still reaches before the hit so far
+        var next = MISSED;
+        while (depth > 0u) {
+            depth -= 1u;
+            let candidate = held[depth];
+            if (enter(boxes[candidate], ray.origin, inverse, hit.distance) >= 0.0) {
+                next = candidate;
+                break;
             }
         }
+        if (next == MISSED) { break; }
+        i = next;
     }
     return hit;
 }
