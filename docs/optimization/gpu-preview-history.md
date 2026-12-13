@@ -646,15 +646,20 @@ alone cannot establish coverage of the full asset.
   divisors whose magnitude cannot be established at binding time. Trace
   value and image transfers separately when extending these paths.
 
-## Open regressions and coverage
+## 2K normal-map parity and remaining coverage
 
-The opt-in test `worker_publishes_matching_mixed_previews_after_edit_and_undo` failed
-the exact 2K normal-map comparison on the GPU integration, selective-cache and
-budgeted builds. The earlier dependency-only build passed. All three GPU builds
-emitted identical arrays for each side of the comparison.
-4,276 of 4,194,304 pixels differed from the CPU reference by at most 0.00001526 in
-one RGB channel. Alpha matched. Preserve the exact comparison and investigate the
-first differing operation. Matching means or screenshots cannot close this issue.
+Earlier GPU builds differed from the CPU reference at 4,276 of 4,194,304 pixels.
+The maximum difference in one RGB channel was 0.00001526. Alpha matched. Commit
+`71e5d450` corrected rounding in GPU normal reconstruction, including the square
+root and division. On 2026-12-13, the original opt-in test
+`worker_publishes_matching_mixed_previews_after_edit_and_undo` passed on the
+RTX 5090 with Vulkan and the optimized verify profile. Both 2048 × 2048 output
+arrays matched the CPU reference exactly on cold, warm, edit and undo. The test
+still compares all stored samples. This result covers the mixed preview graph.
+
+To repeat the check, set `MC_EDITOR_REPLAY_2K=1`, `MATERIALCRAFT_COMPUTE=gpu`
+and `WGPU_BACKEND=vulkan`, then run
+`cargo test --profile verify -p materialcraft-ui-egui --lib worker_publishes_matching_mixed_previews_after_edit_and_undo -- --ignored --nocapture`.
 
 Track low-memory hardware, simultaneous editor and external GPU workloads, non-NVIDIA
 drivers, full exported maps, linked multi-graph projects, and device recovery separately.
