@@ -27,6 +27,7 @@ pub struct Cache {
     pub(crate) generation: u64,
     tick: u64,
     pub(crate) input_hashes: HashMap<usize, crate::input_fingerprint::InputFingerprint>,
+    pub(crate) graph_hashes: HashMap<usize, (std::sync::Weak<materialcraft_core::GraphData>, u64)>,
 }
 
 #[cfg(test)]
@@ -56,6 +57,7 @@ impl Cache {
             generation: 0,
             tick: 0,
             input_hashes: HashMap::new(),
+            graph_hashes: HashMap::new(),
         }
     }
 
@@ -82,6 +84,10 @@ impl Cache {
         self.entries.is_empty()
     }
 
+    pub(crate) fn limit(&self) -> usize {
+        self.cap
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         self.cap != 0
     }
@@ -95,6 +101,7 @@ impl Cache {
         self.live.clear();
         self.live_order.clear();
         self.input_hashes.clear();
+        self.graph_hashes.clear();
         self.bytes = 0;
     }
 
@@ -103,7 +110,14 @@ impl Cache {
         let tick = self.tick;
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.2 = tick;
-            let outputs = entry.0.clone();
+
+            // Prefer a live device plane to uploading its history copy
+            let outputs = self
+                .live
+                .get(&key)
+                .and_then(crate::weak_outputs::WeakOutputs::upgrade)
+                .filter(|live| matches!(live.values.as_slice(), [NodeOutput::Device(_)]))
+                .unwrap_or_else(|| entry.0.clone());
             self.touch(key);
             return Some(outputs);
         }
@@ -115,6 +129,24 @@ impl Cache {
         if !self.enabled() {
             return;
         }
+        let outputs = if outputs.iter().any(|output| matches!(output, NodeOutput::Device(_) | NodeOutput::DeviceValue(_))) {
+            self.remove(key);
+            let live = CachedOutputs { values: outputs, bases: bases.clone() };
+            self.remember_live(key, &live);
+
+            // Leave room for other history entries and never trigger a download for undo
+            const MIN_HISTORY_IMAGES: usize = 32;
+
+            let [NodeOutput::Device(image)] = live.values.as_slice() else { return };
+            let Some(host) = image.ready_host() else { return };
+            if allocation(host).1 > self.cap / MIN_HISTORY_IMAGES {
+                return;
+            }
+
+            Arc::new(vec![NodeOutput::Image(host.clone())])
+        } else {
+            outputs
+        };
         let local = outputs.iter().fold(bases.as_deref().map_or(0, std::mem::size_of_val), |size, output| size.saturating_add(output.value_bytes()));
         let mut standalone = local;
         let mut planes = Vec::new();

@@ -26,6 +26,33 @@ fn operation(name: &str, arguments: &[Value], setting: Option<Value>) -> Result<
 }
 
 #[test]
+fn pattern_shader_accepts_string_equality_but_not_numeric_operations() {
+    let variables = BTreeMap::from([("name".into(), Value::Text("first".into()))]);
+    let context = EvaluationContext {
+        scope: super::FunctionScope::FxMap,
+        position: [0.5; 2],
+        size: [1.0; 2],
+        images: &[],
+        image_formats: &[],
+        tile: false,
+        variables: &variables,
+    };
+    for op in ["eq", "noteq", "gt", "gteq", "lr", "lreq", "min", "max", "swizzle1"] {
+        let mut graph = FunctionGraph::default();
+        let name = graph.add("get_string", &[], Some(Value::Text("name".into())));
+        let other = graph.add_constant(Value::Text("second".into()));
+        let operands = [name, other];
+        let operands = if op == "swizzle1" { &operands[..1] } else { &operands[..] };
+        graph.output = Some(graph.add(op, operands, None));
+        let program = compile(&graph, 0).unwrap();
+        let accepted = program.evaluate(&context, &mut EvaluationState::default()).is_ok();
+
+        assert_eq!(accepted, matches!(op, "eq" | "noteq"), "{op}");
+        assert_eq!(super::PatternShader::default().program(&program, &context, false).is_some(), accepted, "{op}");
+    }
+}
+
+#[test]
 fn bound_pattern_arithmetic_preserves_nested_arguments_and_shared_random_draws() {
     use super::{FunctionScope, PatternExpression};
     use crate::random::FunctionRandom;

@@ -24,12 +24,16 @@ pub struct Thumbs {
     last_pending_face: std::cell::Cell<Option<u64>>,
 }
 
+#[path = "node_face.rs"]
+mod node_face;
+pub use node_face::NodeFace;
+
 #[path = "node_thumbnail.rs"]
 mod node_thumbnail;
 pub use node_thumbnail::color_image;
 
 /// The largest texture uploaded for a node card, shared across graph zoom and display scale.
-const NODE_FACE_SIDE: u32 = 96;
+use materialcraft_engine::eval::NODE_FACE_SIDE;
 const NODE_THUMB_STORE: &str = "materialcraft-node-thumbs";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -46,38 +50,6 @@ pub struct NodeThumb {
     pub cook: u64,
     /// The output port.
     pub port: usize,
-}
-
-/// A cooked node output. Large reductions use the thumbnail store’s existing job queue.
-pub struct NodeFace<'a> {
-    /// The cooked output.
-    pub image: &'a Image,
-}
-
-impl NodeFace<'_> {
-    pub(crate) fn state(&self, ctx: &egui::Context, store: &Thumbnails<NodeThumb>, key: &NodeThumb) -> TextureState {
-        store.state(ctx, self, key, &ThumbRequest::for_cell(NODE_FACE_SIDE as f32, 1.0), Priority::VISIBLE)
-    }
-}
-
-impl ThumbSource<NodeThumb> for NodeFace<'_> {
-    // The key is the cook hash of the pixels, so one key never changes picture
-    fn revision(&self, _key: &NodeThumb, _request: &ThumbRequest) -> Revision {
-        Revision::new(0)
-    }
-
-    fn render(&self, _key: &NodeThumb, request: &ThumbRequest) -> ThumbRender {
-        let side = request.side.clamp(1, NODE_FACE_SIDE);
-        if self.image.width().max(self.image.height()) <= side {
-            return ThumbRender::Ready(node_thumbnail::native_size(self.image));
-        }
-
-        let image = self.image.clone();
-        ThumbRender::Later(Box::new(move |cancel| {
-            let picture = node_thumbnail::render(&image, side, &|| cancel.is_cancelled());
-            Ok(picture.map_or(LoadedPicture::Blank, LoadedPicture::Image))
-        }))
-    }
 }
 
 /// The key of a library picture: a node's preview or a library graph's.
@@ -220,7 +192,10 @@ impl Thumbs {
         Thumbnails::in_context(ctx, NODE_THUMB_STORE, options)
     }
 
-    pub(crate) fn node_face(&self, ctx: &egui::Context, store: &Thumbnails<NodeThumb>, key: &NodeThumb, image: &Image) -> TextureState {
+    pub(crate) fn node_face<'a, T>(&self, ctx: &egui::Context, store: &Thumbnails<NodeThumb>, key: &NodeThumb, image: &'a T) -> TextureState
+    where
+        NodeFace<'a, T>: ThumbSource<NodeThumb>,
+    {
         let state = NodeFace { image }.state(ctx, store, key);
         if matches!(state, TextureState::Loading { .. }) {
             self.last_pending_face.set(Some(ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT)));
@@ -228,8 +203,7 @@ impl Thumbs {
         state
     }
 
-    /// The loader keeps requests from the preceding frame. Even a hidden graph needs one
-    /// more frame to prune abandoned reductions and release their source images.
+    /// Give a hidden graph one more frame to release abandoned thumbnail requests.
     pub(crate) fn finish_node_frame(&self, ctx: &egui::Context) {
         let Some(last) = self.last_pending_face.get() else { return };
         match ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT).saturating_sub(last) {

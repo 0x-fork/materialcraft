@@ -11,11 +11,13 @@ mod display_bar;
 mod frame;
 mod frame_job;
 mod frame_scene;
+#[cfg(not(target_arch = "wasm32"))]
+mod gpu_view;
 mod menus;
 mod navigation;
 mod output;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use output::displayed_mesh;
+pub(crate) use output::{RenderExport, displayed_mesh, poll_render};
 mod overlay;
 mod overlay_line;
 mod overlay_mark;
@@ -28,6 +30,8 @@ mod subject;
 mod tool;
 mod tool_strip;
 mod view3d_state;
+#[cfg(not(target_arch = "wasm32"))]
+mod viewport_job;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -177,9 +181,9 @@ fn picture(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
                 let area = frame::shown_rect(app, rect);
                 let prepared = overlays::prepare(app, area, rect, ctx.pixels_per_point());
-                let texture = app.view3d.tex.as_ref().map(|texture| texture.id());
+                let texture = app.view3d.texture();
                 let alpha = app.session.view3d.alpha_view;
-                let unassigned = app.session.material_maps().is_empty();
+                let unassigned = app.session.material_outputs().is_empty();
                 let aspect = ThumbAspect::new(area.width().round().clamp(1.0, 65535.0) as u16, area.height().round().clamp(1.0, 65535.0) as u16);
 
                 ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {

@@ -64,6 +64,8 @@ pub struct Cooker {
     /// Stops the running cook between nodes once its result is stale
     #[cfg(not(target_arch = "wasm32"))]
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_pressure_check: Option<std::time::Instant>,
     /// When the running cook started (app seconds)
     pub started: Option<f64>,
     /// `Session::cook_epoch` when the running cook started
@@ -266,6 +268,41 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         }
     }
 
+    // Other applications can change memory pressure between edits
+    #[cfg(not(target_arch = "wasm32"))]
+    const PRESSURE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+    // Check during existing frames so an idle editor stays asleep
+    #[cfg(not(target_arch = "wasm32"))]
+    if !app.cooker.running()
+        && !app.session.dirty
+        && !app.session.cooked.preview_cache.is_empty()
+        && app.cooker.last_pressure_check.is_none_or(|last| last.elapsed() >= PRESSURE_CHECK_INTERVAL)
+    {
+        app.cooker.last_pressure_check = Some(std::time::Instant::now());
+        app.session.cooked.trim_preview_cache();
+    }
+
+    // A retained thumbnail can outlive its full image
+    // Rebuild newly pinned ports on the worker that verifies revisions
+    if !app.session.dirty
+        && !app.cooker.suspended
+        && !app.cooker.stopped_by_user
+        && app.cooker.cancelled_preview_epoch != Some(app.session.cook_epoch)
+        && app.session.cooked.preview_source.is_some()
+    {
+        let session = &app.session;
+        let mut requested = session
+            .selection
+            .iter()
+            .copied()
+            .chain(session.view2d_target().map(|(id, _)| id))
+            .chain(session.material_preview.channels.values().filter(|s| s.graph == session.graph).map(|s| s.node));
+        if requested.any(|id| session.cooked.nodes.get(&id).is_some_and(|node| node.outputs.iter().any(materialcraft_engine::eval::NodeOutput::is_thumbnail))) {
+            app.session.dirty = true;
+        }
+    }
+
     if app.session.dirty && !app.cooker.suspended {
         start(app, ctx);
         ctx.request_repaint();
@@ -276,6 +313,7 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
 fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let screen = crate::screen_preview::Request::for_resize(app);
     let now = ctx.input(|i| i.time);
+    let keep_device_outputs = app.viewport_gpu_available();
     let s = &mut app.session;
     s.dirty = false;
     let pkg = s.pkg.clone();
@@ -286,7 +324,7 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let cache = s.cache.clone();
     let blur_executor = s.blur_executor.clone();
     let epoch = s.cook_epoch;
-    let dec = s.resource_decoder();
+    let dec = std::sync::Arc::new(s.resource_decoder());
     let focus = s.view2d_target().map(|(id, _)| id);
     let mut visible: std::collections::HashSet<_> = app.graph.rects.iter().filter(|(_, rect)| app.graph.view.intersects(*rect)).map(|(id, _)| *id).collect();
     visible.extend(focus);
@@ -294,6 +332,13 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         visible.insert(*selected);
     }
     let previous_ms = s.cooked.node_times();
+    let selective = keep_device_outputs || blur_executor.is_none();
+    if selective {
+        s.cooked.trim_preview_cache();
+    }
+    let previous = (selective && s.cooked.preview_source.is_some()).then(|| s.cooked.clone());
+    let mut pinned: std::collections::BTreeSet<_> = s.selection.iter().copied().chain(focus).collect();
+    pinned.extend(s.material_preview.channels.values().filter(|source| source.graph == gi).map(|source| source.node));
     let (total, size) = s.graph().map_or((0, [0; 2]), |graph| (graph.nodes.len(), graph.parent_size_px()));
     if let Some(held) = &mut app.cooker.held_pictures {
         if held.epoch == epoch && held.scope == (s.document_id, gi, size) {
@@ -316,13 +361,28 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let thread_flag = flag.clone();
     use materialcraft_engine::eval::Options;
     let spawned = std::thread::Builder::new().name("materialcraft-cook".into()).spawn(move || {
-        let mut opts = Options::new(&dec);
+        let mut opts = Options::new(dec.as_ref());
+
+        // Optional progress pictures share the space of one 2K float color image
+        const PROGRESS_BYTES: usize = 2048 * 2048 * 4 * size_of::<f32>();
+        let remaining = std::sync::atomic::AtomicUsize::new(PROGRESS_BYTES);
         let finished = |id, result: &NodeResult| {
             if thread_flag.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
             }
             done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if visible.contains(&id) {
+
+            // A queued progress message must not keep every retired image alive
+            let admit = || {
+                use std::sync::atomic::Ordering::Relaxed;
+                if result.outputs.iter().any(|o| matches!(o, materialcraft_engine::eval::NodeOutput::Device(_)) && !o.is_thumbnail()) {
+                    return false;
+                }
+
+                let bytes = result.host_image_bytes();
+                remaining.try_update(Relaxed, Relaxed, |available| available.checked_sub(bytes)).is_ok()
+            };
+            if visible.contains(&id) && (!selective || pinned.contains(&id) || admit()) {
                 let _ = pictures.send((id, result.clone()));
             }
             if !pending.swap(true, std::sync::atomic::Ordering::AcqRel) {
@@ -334,12 +394,16 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         opts.observer = Some(&observer);
         opts.gpu_progress = Some(&gpu_count);
         opts.blur_executor = blur_executor.as_deref();
+        opts.keep_device_outputs = keep_device_outputs;
         opts.environment = environment;
         opts.cancel = Some(&thread_flag);
         let cooked = guard("cook", || {
             if let Some(picture) = screen.and_then(|request| request.cook(&pkg, gi, &opts)) {
                 let _ = screen_pictures.send(picture);
                 wake.request_repaint();
+            }
+            if selective {
+                opts.enable_editor_preview(&pkg, gi, dec.clone(), blur_executor.clone(), &cache, previous, pinned.clone());
             }
             Ok(PreviewCook::with_previous(&pkg, gi, &materials, &opts, &cache, &sampling))
         });
