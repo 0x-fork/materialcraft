@@ -18,15 +18,26 @@ pub(super) fn definition() -> NodeDefinition {
         .choice("mode", "Blending mode", BLEND_MODES, 0)
         .boolean("alpha", "Alpha blending", true)
         .choice("color_blending", "Alpha interpretation", &["Source alpha", "Ignore alpha", "Straight", "Premultiplied"], 0)
+        .float4("crop", "Cropping area", FULL_AREA, 0.0, 1.0)
         .any_out()
         .cook(blend)
+}
+
+/// Left, right, top and bottom edges of the whole image in normalized coordinates.
+const FULL_AREA: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+
+/// The cropping rectangle when it restricts the blend to part of the image.
+/// Fast paths that forward or reduce an input apply only without one.
+pub fn blend_crop(params: &std::collections::BTreeMap<String, materialcraft_core::Value>) -> Option<[f32; 4]> {
+    let area = params.get("crop").and_then(materialcraft_core::Value::as_vec4)?;
+    (area != FULL_AREA).then_some(area)
 }
 
 /// The texture a fully weighted, unmasked Blend selects before size or depth conversion.
 pub fn blend_selected_input(context: &CookContext) -> Option<usize> {
     let mode = context.i("mode");
     let opacity = context.f("opacity");
-    if context.input(2).is_some() || !(0..=8).contains(&mode) {
+    if context.input(2).is_some() || !(0..=8).contains(&mode) || blend_crop(context.params).is_some() {
         return None;
     }
     if opacity <= 0.0 {
@@ -87,15 +98,26 @@ pub fn blend_with_opacity(context: &CookContext, dynamic_opacity: bool) -> CookR
     let background = resized_input(context, 1, if opacity == 0.0 { InputResize::Copy } else { InputResize::Filter });
     let kind = if [&foreground, &background].iter().any(|i| i.as_ref().is_some_and(|i| !i.is_gray())) { Kind::Color } else { Kind::Gray };
     let foreground = foreground.unwrap_or_else(|| Image::filled(context.w, context.h, kind, [0.0, 0.0, 0.0, 0.0]));
+    let connected_background = background.is_some();
     let background = background.unwrap_or_else(|| Image::filled(context.w, context.h, kind, [0.0, 0.0, 0.0, 1.0]));
     let mask = resized_input(context, 2, InputResize::Filter).map(|m| m.to_gray());
     let color_blending = context.i("color_blending");
     let blend_alpha = context.b("alpha") && !foreground.is_gray();
     let clamp =
         matches!(context.format, materialcraft_core::OutputFormat::U8 | materialcraft_core::OutputFormat::U16 | materialcraft_core::OutputFormat::Inherit);
+    let crop = blend_crop(context.params);
+    let (w, h) = (context.w as f32, context.h as f32);
     Ok(vec![Image::generate(context.w, context.h, kind, |x, y| {
+        // Outside the cropping area the background passes as if the foreground had no weight
+        let inside = crop.is_none_or(|[left, right, top, bottom]| {
+            let (u, v) = ((x as f32 + 0.5) / w, (y as f32 + 0.5) / h);
+            within(u, left, right) && within(v, top, bottom)
+        });
         let (x, y) = (x as i64, y as i64);
-        let m = mask.as_ref().map_or(1.0, |m| m.get_gray(x, y, false));
+        if !inside && !connected_background {
+            return [0.0; 4];
+        }
+        let m = if inside { mask.as_ref().map_or(1.0, |m| m.get_gray(x, y, false)) } else { 0.0 };
         // These modes read the mask through its transparency before applying global opacity.
         let m = if ((0..=2).contains(&mode) && color_blending == 0) || matches!(mode, 3 | 7 | 8) || (matches!(mode, 4..=6) && color_blending != 2) {
             1.0 - (1.0 - m)
@@ -104,6 +126,11 @@ pub fn blend_with_opacity(context: &CookContext, dynamic_opacity: bool) -> CookR
         };
         ops::blend_px(mode, background.get(x, y, false), foreground.get(x, y, false), opacity * m, color_blending, blend_alpha, clamp)
     })])
+}
+
+/// Whether a pixel centre lies in `[start, end)`. Reversed edges leave that axis unrestricted.
+fn within(position: f32, start: f32, end: f32) -> bool {
+    start > end || (start..end).contains(&position)
 }
 
 #[cfg(test)]
@@ -292,5 +319,48 @@ mod tests {
             let result = blend(&context).unwrap();
             assert_eq!(result[0].get(0, 0, false).map(f32::to_bits), expected, "mode {mode}, interpretation {interpretation}, opacity {opacity}");
         }
+    }
+
+    fn cropped(mode: u32, crop: [f32; 4], background: Option<Image>) -> Image {
+        let inputs = [Some(Image::filled(4, 4, Kind::Color, [0.5, 0.5, 0.5, 1.0])), background, None];
+        let params = resolve_params(&definition(), &BTreeMap::from([("mode".into(), Value::Enum(mode)), ("crop".into(), Value::Float4(crop))]));
+        let vars = BTreeMap::new();
+        let context = CookContext {
+            input_formats: &[],
+            format: OutputFormat::F32,
+            w: 4,
+            h: 4,
+            seed: 0,
+            tile: true,
+            inputs: &inputs,
+            params: &params,
+            resource: &|_| None,
+            vars: &vars,
+        };
+        blend(&context).unwrap().remove(0)
+    }
+
+    #[test]
+    fn a_cropping_area_blends_inside_and_keeps_the_background_outside() {
+        let background = || Some(Image::filled(4, 4, Kind::Color, [0.8, 0.8, 0.8, 1.0]));
+        // Multiply, and Switch at full weight, which otherwise forwards the foreground
+        for mode in [3, SWITCH_BLEND_MODE as u32] {
+            let image = cropped(mode, [0.0, 0.5, 0.0, 0.5], background());
+            let outside = background().unwrap().get(3, 3, false);
+            assert_ne!(image.get(0, 0, false), outside, "mode {mode}: the top-left quarter blends");
+            for (x, y) in [(2, 0), (0, 2), (3, 3)] {
+                assert_eq!(image.get(x, y, false), outside, "mode {mode}: ({x}, {y}) is outside");
+            }
+        }
+
+        // Reversed left and right leave the horizontal axis unrestricted
+        let image = cropped(3, [0.75, 0.25, 0.0, 0.5], background());
+        assert_eq!(image.get(0, 0, false), image.get(3, 0, false));
+        assert_ne!(image.get(3, 0, false), image.get(3, 3, false));
+
+        // Without a background the area outside is transparent
+        let image = cropped(0, [0.0, 0.5, 0.0, 1.0], None);
+        assert!(image.get(0, 0, false)[3] > 0.0);
+        assert_eq!(image.get(3, 0, false), [0.0; 4]);
     }
 }

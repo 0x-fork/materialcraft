@@ -129,7 +129,8 @@ impl MaterialPass {
     ) -> Option<(Kind, Arc<dyn MaterialPlane>, BlurExecution)> {
         let size = [context.w, context.h];
         let source = |i: usize| inputs.get(i).copied().flatten();
-        if !normalized(context.format) {
+        // The device blend covers the whole image; a cropped Blend cooks on the host
+        if !normalized(context.format) || definition == "blend" && super::blend_crop(context.params).is_some() {
             return None;
         }
 

@@ -461,6 +461,7 @@ pub(crate) async fn cook_node<'a>(
         // A selected host texture can carry a restricted mip chain through an unchanged Blend
         let preserve_levels = node.def == "blend"
             && !dynamic_blend_opacity
+            && materialcraft_nodes::atomic::blend_crop(&parameters).is_none()
             && sources.get(2).is_none_or(Option::is_none)
             && image_outputs.iter().take(2).any(|output| matches!(output, Some(NodeOutput::BaseLevel(_))))
             && (context.f("opacity") <= 0.0 || context.f("opacity") >= 1.0 && matches!(context.i("mode"), 0 | 7));
