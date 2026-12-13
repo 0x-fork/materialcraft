@@ -216,33 +216,34 @@ of decoded-image caching. Only output dependencies are evaluated. Editing takes 
 leaving a tile or invalidating its source cancels its cook between nodes. A document switch
 keeps the installed library's texture revisions. On an explicit library reload, requested
 graphs keep their revisions when their preview inputs match. The next job waits for
-that worker to finish; hidden tiles cannot accumulate queued work or workers. At most 256
-finished previews retain GPU textures (about 5 MiB of pixels).
+that worker to finish. The texture store limits retained previews by entry count and pixel bytes.
 
-Native Library previews also persist as PNGs in the platform cache folder selected by
-the existing `craft_update::Paths::per_user("materialcraft").cache`, under `previews/`: `%LOCALAPPDATA%` on
+Native Library previews and the studio spheres on Home and New Graph persist as PNGs under
+`previews/` in the platform cache selected by `craft_update::Paths::per_user("materialcraft").cache`: `%LOCALAPPDATA%` on
 Windows, `$XDG_CACHE_HOME` or `~/.cache` on Linux/BSD, and `~/Library/Caches` on macOS.
 This follows the [Craft storage policy](https://github.com/storytold/craft-libs/blob/main/docs/settings-storage.md).
-The cache covers native nodes and SBS graphs. Edit → Preferences → Library preview cache stores
+The stores share one disk budget. Edit → Preferences → Library → Library preview cache stores
 the disk limit (default 64 MiB, 0 disables persistence) and maximum stored previews (default 4096).
 The supported ranges are 0–65536 MiB and 1–65536 previews. Settings apply immediately to running
 workers, with background eviction when lowering either limit, including when all previews are warm.
 Older files are evicted first (access times refresh at most hourly). These disposable thumbnails are
 independent of projects, autosaves and temporary render storage.
 
-**Clear cache** removes stored previews and loaded library textures, cancels the active preview,
-and discards its result. Previews rebuild passively, one visible tile at a time; hidden native
-nodes and graphs do not cook. A job from before Clear cannot write its old result back. One
-maintenance worker handles trimming and clearing without blocking the UI. Cleanup failures
-report an error and bypass disk persistence for the session so stale previews cannot reappear.
-The same actions are available through `library.cache.configure` and `library.cache.clear`;
+**Rebuild thumbnails** removes stored previews and loaded Library and template textures, cancels pending
+previews and discards their results. Each store rebuilds visible tiles one at a time. A job from before
+the request cannot write its old result back. One maintenance worker handles trimming and clearing
+without blocking the UI. Cleanup failures report an error and disable disk persistence until the next
+limit change, rebuild request or restart.
+The app also accepts `library.cache.configure` and `library.cache.clear`.
 `session.inspect` exposes `libraryCachePreferences`. These commands never edit package contents.
 
 Background workers do all reads, encoding, atomic writes (`craft-atomic`) and eviction; none run
-on the UI thread. Keys include the preview size and an executable content digest (including local
-rebuilds with an unchanged release version). For a complete SBS material, the key follows
-connected outputs through graph and function references and includes the bytes of the referenced
-resources. Moving graph nodes or editing an independent sibling leaves the tile reusable.
+on the UI thread. Keys include the source content, preview size and an explicit renderer revision.
+Compatible builds reuse previews. Bump the revision when a cooking or display change can make old pixels stale.
+Template sphere keys use the built-in graph contents in a separate namespace from Library tiles.
+For a complete SBS material, the key follows connected outputs through graph and function references
+and includes the bytes of the referenced resources. Moving graph nodes or editing an independent
+sibling leaves the tile reusable.
 Dynamic resource bindings and incomplete materials use a conservative package key. Changes
 to installed files become visible after `library.reload` or
 the next launch, just like the in-memory library. Corrupt, oversized or unavailable cache files

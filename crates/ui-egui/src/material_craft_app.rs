@@ -676,6 +676,7 @@ impl MaterialCraftApp {
         if self.host.lang() != lang {
             self.host = Arc::new(self.host.with_lang(lang));
         }
+
         let now = ctx.input(|i| i.time);
         let dt = (now - self.last_time) as f32;
         if dt > 0.0 {
@@ -714,23 +715,26 @@ impl MaterialCraftApp {
             }
             crate::updates_ui::tick(self, ctx);
         }
+
         self.thumbs.configure_cache(ctx, self.ui.prefs.library_cache, self.session.library_cache_clear_epoch);
-        let busy = self.cooker.busy() || self.session.dirty;
+        let busy = self.cooker.busy() || (self.session.dirty && !self.cooker.suspended);
         if let Some(error) = self.thumbs.frame(ctx, busy) {
             self.toast(error, true);
         }
 
-        // The catalog's generation follows the library's (sh.A13), so a new node list rebuilds the node commands.
+        // Rebuild the command catalog when the installed library changes
         if self.catalog.generation() != self.session.library_generation() {
             self.catalog = commands::catalog(craft_keymap::Platform::current(), &self.session.library_entries(), self.session.library_generation());
         }
+
         let fired = std::mem::take(&mut self.fired);
         commands::run_fired(self, ctx, &fired);
-        // Input an agent queued stays its own until the commands its last step fired have run: they run here, a frame
-        // after the pass that took the step. The window host holds the queued steps, also once the agent link is gone.
+
+        // Keep injected input scoped until its deferred commands have run
         if self.agent_input && craft_ui::runtime::windows::WindowHost::of(ctx).injected_idle() {
             self.agent_input = false;
         }
+
         #[cfg(target_os = "macos")]
         if let Some(mut native) = self.native_menu.take() {
             native.poll(ctx);
@@ -749,7 +753,7 @@ impl MaterialCraftApp {
             self.notices.post(ctx, &craft_ui::notices::PostedNotice::new(toast.text).tone(tone), &[]);
         }
 
-        // The close goes through `embed::logic`, where `unsaved::close_requested` lets it pass once the quit is confirmed.
+        // The close guard in embed::logic allows the confirmed quit
         if self.quit_confirmed && !ctx.input(|input| input.viewport().close_requested()) {
             craft_ui::runtime::windows::WindowHost::of(ctx).act(egui::ViewportId::ROOT, craft_ui::runtime::windows::WindowAction::Close);
         }
