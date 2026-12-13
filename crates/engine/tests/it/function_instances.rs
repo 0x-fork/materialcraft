@@ -11,6 +11,7 @@ fn source() -> Package {
     let mut package = Package::new("Functions");
     let mut graph = Graph::new("Twice");
     graph.exposed.push(ExposedParameter {
+        visible_if: String::new(),
         connectable: false,
         description: String::new(),
         editor: None,

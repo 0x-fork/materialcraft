@@ -123,6 +123,7 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
 
                 let value = if descriptor.options.is_empty() { value } else { Value::Enum(value.as_i32().unwrap_or(0).max(0) as u32) };
                 let input = ExposedParameter {
+                    visible_if: String::new(),
                     connectable: false,
                     description: String::new(),
                     editor: None,
@@ -188,7 +189,15 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         return;
     };
 
-    let exposed = subgraph.exposed.clone();
+    let exposes_inputs = !subgraph.exposed.is_empty();
+    // An input whose visibility condition is false for the current values is not drawn
+    let value = |id: &str| {
+        let entry = subgraph.exposed.iter().find(|entry| entry.id == id)?;
+        let current = node.params.get(id).or_else(|| subgraph.input_value(id)).unwrap_or(&entry.default);
+        current.as_f32().map(f64::from)
+    };
+    let exposed: Vec<ExposedParameter> =
+        subgraph.exposed.iter().filter(|entry| materialcraft_engine::core::visibility::visible(&entry.visible_if, value)).cloned().collect();
     if Button::new(tr("Open graph")).icon(IconSpec::svg(IconId::new("open"))).show(ui).clicked() {
         app.run("graph.select", json!({"ids": [node.id.0]}));
         let ctx = ui.ctx().clone();
@@ -196,7 +205,7 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         return;
     }
 
-    if exposed.is_empty() {
+    if !exposes_inputs {
         let _ = Text::new(tr("This graph exposes no inputs")).shade(Shade::Muted).show(ui);
     }
 
@@ -393,6 +402,44 @@ mod tests {
         assert!(top("Mix") < diffuse, "the ungrouped input comes before the groups");
         assert!(fields.iter().any(|&y| y > diffuse && y < height), "one Contrast sits in Diffuse");
         assert!(fields.iter().any(|&y| y > height), "the other sits in Height");
+    }
+
+    /// Guards #453: an instance hides an input while its visibility condition is false and shows it once the
+    /// controlling input changes.
+    #[test]
+    fn instance_inputs_follow_their_visibility_conditions() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mode", "label": "Mode", "default": 0})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "amount", "label": "Amount", "default": 0.5})).unwrap();
+        let graph = app.session.graph_mut().unwrap();
+        if let Some(amount) = graph.exposed.iter_mut().find(|entry| entry.id == "amount") {
+            amount.visible_if = "input[\"mode\"] == 1".into();
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+        let shown = |harness: &Harness<'_, MaterialCraftApp>| harness.query_all(By::new().label("Amount")).count() > 0;
+
+        assert!(!shown(&harness), "hidden while mode is 0");
+
+        harness.state_mut().run("graph.node.param", json!({"id": instance, "param": "mode", "value": 1})).unwrap();
+        harness.run();
+
+        assert!(shown(&harness), "shown once mode is 1");
     }
 
     /// The node properties of a fresh Blur in a harness.

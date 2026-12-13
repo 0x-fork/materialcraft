@@ -32,3 +32,18 @@ fn native_graph_attributes_load_and_survive_sbs_save() {
         assert!(xml.contains("<hideInLibrary v=\"1\"/>"));
     }
 }
+
+#[test]
+fn an_input_visibility_condition_survives_a_save() {
+    let xml = br#"<package><content><graph><identifier v="Shown"/><paraminputs><paraminput><identifier v="amount"/><uid v="2"/>
+        <type v="256"/><defaultValue><constantValueFloat1 v="0.5"/></defaultValue>
+        <visibleIf v="input[&quot;mode&quot;] == 1 &amp;&amp; !input.invert"/></paraminput></paraminputs></graph></content></package>"#;
+    let imported = read_sbs(xml, "shown.sbs", &|_| None).unwrap().pkg;
+    let condition = imported.graphs[0].exposed[0].visible_if.clone();
+
+    assert_eq!(condition, "input[\"mode\"] == 1 && !input.invert");
+
+    let saved = read_sbs(&write_sbs(&imported).unwrap(), "saved.sbs", &|_| None).unwrap().pkg;
+
+    assert_eq!(saved.graphs[0].exposed[0].visible_if, condition);
+}

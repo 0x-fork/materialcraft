@@ -36,6 +36,7 @@ mod pattern_graph;
 mod pattern_node;
 mod pattern_node_kind;
 mod pin;
+pub mod visibility;
 pub use canvas_annotations::CanvasAnnotations;
 mod parent_extent;
 mod preset;
