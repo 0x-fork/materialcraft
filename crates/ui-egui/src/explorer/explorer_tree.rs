@@ -48,6 +48,8 @@ struct Row {
     warning: String,
     /// The package's saved path, shown as the row's hover text.
     path: Option<String>,
+    /// The package has unsaved changes.
+    modified: bool,
 }
 
 /// The rows of every open package, in display order; rebuilt each pass from the session.
@@ -96,7 +98,7 @@ impl ExplorerRows {
             let mut children = Vec::new();
             let open = !closed.contains(&target);
             let has_children = walk.children(&mut children, open);
-            rows.push(Row { target, name, icon: "package", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string) });
+            rows.push(Row { target, name, icon: "package", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string), modified });
             rows.append(&mut children);
         }
         let index = rows.iter().enumerate().map(|(at, row)| (row.target.clone(), at)).collect();
@@ -107,6 +109,8 @@ impl ExplorerRows {
         let Some(row) = self.index.get(key).and_then(|at| self.rows.get(*at)) else { return ListRow::spacer() };
 
         let line = ListRow::new(row.name.clone()).depth(row.depth).icon(IconSpec::svg(IconId::new(row.icon)));
+        // A package reads in bold, and in italics too while it has unsaved changes
+        let line = if matches!(row.target, ExplorerTarget::Package { .. }) { line.strong(true).italic(row.modified) } else { line };
         let line = if row.has_children { line.group(row.open) } else { line };
         let line = match &row.path {
             Some(path) if ReadOnlyPackage::for_path(ctx, path) => {
@@ -165,6 +169,7 @@ impl Walk<'_> {
                         open,
                         warning: String::new(),
                         path: None,
+                        modified: false,
                     });
                     if open {
                         pending.extend(contents.into_iter().rev().map(|item| (item, depth + 1)));
@@ -179,6 +184,7 @@ impl Walk<'_> {
                     open: false,
                     warning: if resource.bytes.is_empty() { tr("Missing resource").to_string() } else { String::new() },
                     path: None,
+                    modified: false,
                 }),
                 PackageItem::Graph(index, graph) => self.graph_rows(rows, depth, index, graph),
             }
@@ -200,6 +206,7 @@ impl Walk<'_> {
             open,
             warning: self.warnings.get(index).cloned().unwrap_or_default(),
             path: None,
+            modified: false,
             target,
         });
         if open && has_children {
@@ -212,6 +219,7 @@ impl Walk<'_> {
                 open: false,
                 warning: String::new(),
                 path: None,
+                modified: false,
             }));
         }
     }
@@ -391,7 +399,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                     let _ = Menu::context(tr("Port menu"), &list.response).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
                 }
             }
-            target => context_menu::show(ui, &list.response, target, super::graph_path(app, target).as_deref()),
+            target => context_menu::show(ui, &list.response, target, super::graph_path(app, target).as_deref(), super::bundled(app, target.document())),
         }
     }
 

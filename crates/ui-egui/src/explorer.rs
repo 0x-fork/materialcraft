@@ -2,9 +2,11 @@
 
 use craft_behavior::IconId;
 use craft_ui::{
-    buttons::IconButton,
-    contract::{Gap, Props as _, Show as _, ShowContainer as _},
-    layout_components::Row,
+    bars::{Bar, BarKind},
+    buttons::{IconButton, PopupMark},
+    contract::{PopupKind, Props as _, Show as _, ShowContainer as _, Trigger},
+    layout_components::Stack,
+    menu::{Menu, MenuItem},
     primitives::IconSpec,
 };
 use egui::Ui;
@@ -24,6 +26,14 @@ use serde_json::json;
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
+
+/// True when the package `document` is one of MaterialCraft's bundled library packages, which cannot be saved over.
+pub(crate) fn bundled(app: &MaterialCraftApp, document: u64) -> bool {
+    app.session
+        .open_packages()
+        .into_iter()
+        .any(|(id, _, path, _)| id == document && path.is_some_and(|path| materialcraft_engine::file_cmds::check_save_path(path).is_err()))
+}
 
 /// Inspects the graph in the Properties panel.
 fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::GraphTarget) {
@@ -105,26 +115,77 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, target: Exp
     }
 }
 
-/// The toolbar: each button fires the registered command the menus run.
+/// A button of a bar whose function MaterialCraft does not have yet: shown as the reference lays it out, never enabled,
+/// and its tooltip says so.
+fn unavailable(ui: &mut Ui, icon: &'static str, name: &'static str, chord: Option<&str>, menu: bool) {
+    let name = tr(name);
+    let tip = match chord {
+        Some(chord) => format!("{name}  {chord}\n{}", tr("Not available yet")),
+        None => format!("{name}\n{}", tr("Not available yet")),
+    };
+    let button = IconButton::new(IconSpec::svg(IconId::new(icon))).label(name).tooltip(tip).enabled(false);
+    if menu {
+        button.popup(PopupKind::Menu).popup_mark(PopupMark::Menu).show(ui)
+    } else {
+        button.show(ui)
+    };
+}
+
+/// The toolbar under the header, left to right: Save, the Export menu, Republish and Remove unused nodes. Save and the
+/// export rows fire the registered commands the menus run.
 fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
     let has_package = app.session.has_package();
-    Row::new().gap(Gap::Tight).show(ui, |ui, _| {
-        for (icon, command, tip, needs_package) in [
-            ("new_file", "ui.newGraph", "New graph...", false),
-            ("folder_open", "file.open", "Open package...", false),
-            ("save", "file.save", "Save package", true),
-            ("open", "ui.export", "Export outputs...", true),
-            ("image", "file.importBitmap", "Import bitmap...", true),
-        ] {
-            IconButton::command(IconSpec::svg(IconId::new(icon)), command).tooltip(tr(tip)).enabled(!needs_package || has_package).show(ui);
+    Bar::new(tr("Explorer tools"), BarKind::Tool).compact().show(ui, |ui, _| {
+        IconButton::command(IconSpec::svg(IconId::new("save")), "file.save").tooltip(tr("Save selected element")).enabled(has_package).show(ui);
+        export_menu(ui, has_package);
+        unavailable(ui, "refresh", "Republish .sbsar file", Some("Ctrl+Shift+P"), false);
+        unavailable(ui, "brush_cleaning", "Remove unused nodes", None, true);
+    });
+}
+
+/// The strip under the tree: Dependencies and Information.
+fn strip(ui: &mut Ui) {
+    Bar::new(tr("Explorer information"), BarKind::Options).compact().show(ui, |ui, _| {
+        unavailable(ui, "network", "Dependencies", None, false);
+        unavailable(ui, "info", "Information", None, false);
+    });
+}
+
+/// The Export button and its menu of the ways to export the open package's material.
+fn export_menu(ui: &mut Ui, has_package: bool) {
+    let name = tr("Export menu");
+    let opener = IconButton::new(IconSpec::svg(IconId::new("export")))
+        .label(name)
+        .tooltip(name)
+        .popup(PopupKind::Menu)
+        .popup_mark(PopupMark::Menu)
+        .enabled(has_package)
+        .show(ui);
+
+    // Measuring the button must not clear the open menu's keyboard shortcuts and trigger another repaint
+    if !craft_ui::runtime::measure::effect(ui.ctx(), "Explorer export menu") {
+        return;
+    }
+    Menu::new(name).opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
+        for command in EXPORT_COMMANDS {
+            MenuItem::command(command).show(ui);
         }
     });
 }
 
+/// What the Export menu lists: the commands of the File menu's export rows.
+const EXPORT_COMMANDS: [&str; 3] = ["ui.export", "file.exportMaterial", "file.sendToTextureCraft"];
+
 /// Draw open packages and dispatch selection, resource and context-menu actions.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    toolbar(app, ui);
-    let output = explorer_tree::show(app, ui);
+    // The bars take their height and the tree fills what they leave
+    let mut output = None;
+    Stack::new().fill().show(ui, |ui, _| {
+        toolbar(app, ui);
+        Stack::new().fill().show(ui, |ui, _| output = Some(explorer_tree::show(app, ui)));
+        strip(ui);
+    });
+    let Some(output) = output else { return };
     if let Some(target) = output.inspected_graph {
         inspect_graph(app, target);
     }
@@ -300,6 +361,37 @@ mod tests {
         harness.key_press(egui::Key::Delete);
         settle(&mut harness);
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "a closed Explorer deletes nothing");
+    }
+
+    /// The Explorer in a whole window over `app`, settled.
+    fn window(app: MaterialCraftApp) -> egui_kittest::Harness<'static, MaterialCraftApp> {
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+        idle(&mut harness);
+        harness
+    }
+
+    /// The toolbar and the strip carry the buttons in the reference's order; the ones MaterialCraft lacks stay
+    /// disabled, and Export lists the export commands the File menu has.
+    #[test]
+    fn the_toolbar_shows_the_reference_buttons_and_exports_from_its_menu() {
+        let disabled = |harness: &egui_kittest::Harness<'static, MaterialCraftApp>, name: &str| {
+            harness.get(By::new().role(Role::Button).label(name)).accesskit_node().is_disabled()
+        };
+        let mut harness = window(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()));
+        for name in ["Republish .sbsar file", "Remove unused nodes", "Dependencies", "Information"] {
+            assert!(disabled(&harness, name), "{name} waits until MaterialCraft has it");
+        }
+        assert!(!disabled(&harness, "Export menu"), "Export works with a package open");
+
+        harness.get(By::new().role(Role::Button).label("Export menu")).click();
+        harness.run_steps(3);
+        for row in ["Export outputs...", "Export material...", "Send to TextureCraft"] {
+            let listed = harness.query_all_by_label_contains(row).any(|node| node.accesskit_node().role() == Role::MenuItem);
+            assert!(listed, "the Export menu lists {row}");
+        }
     }
 
     /// Steps until the cook is idle; on a loaded machine a run can end before the cook does.

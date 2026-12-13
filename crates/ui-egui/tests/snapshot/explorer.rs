@@ -13,7 +13,7 @@ fn explorer_can_close_the_last_package_and_all_packages() {
     settle(&mut harness, 4);
     harness.get(By::new().role(Role::TreeItem).label("Untitled package")).click_secondary();
     settle(&mut harness, 3);
-    harness.get(By::new().role(Role::MenuItem).label("Close package")).click();
+    harness.get(By::new().role(Role::MenuItem).label("Close package(s)")).click();
     settle(&mut harness, 4);
 
     assert!(harness.state().session.open_packages().is_empty());

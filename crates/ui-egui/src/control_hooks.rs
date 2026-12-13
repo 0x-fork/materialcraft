@@ -866,7 +866,7 @@ mod tests {
         assert_eq!(h.state().session.graph().expect("graph").nodes.len(), nodes + 1);
         assert_eq!(call(&mut h, "ui.library.select", json!({"entry": "node:blur", "menu": true})), json!("afterInput"));
         h.run_steps(4);
-        h.get(By::new().role(egui::accesskit::Role::MenuItem).label("Add to Favorites")).click();
+        h.get(By::new().role(egui::accesskit::Role::MenuItem).label("Add To Favorites")).click();
         h.run_steps(3);
         assert!(h.state().ui.library_favorites.iter().any(|id| id == "node:blur"));
     }

@@ -1,6 +1,6 @@
 //! The library: a category tree on the left (Favorites, then the library's categories and
-//! sub-categories), the matching entries as preview tiles (or a list) on the right, with search and
-//! filters. Drag an entry into the graph, or double-click it to add it. Entries the open graph
+//! sub-categories), the matching entries as preview tiles (or a list) on the right, under a row with
+//! search and filters. Drag an entry into the graph, or double-click it to add it. Entries the open graph
 //! can't take, and library nodes MaterialCraft doesn't have yet, are dimmed.
 
 use std::collections::HashMap;
@@ -11,15 +11,15 @@ use craft_behavior::dock::SplitSize;
 use craft_behavior::{Axis, DisplayOrder, IconId, ItemSource, Selection, SelectionChange};
 use craft_theme::variant::Tone;
 use craft_theme::{Rgba, Tokens};
-use craft_ui::buttons::IconButton;
+use craft_ui::buttons::{IconButton, PopupMark};
 use craft_ui::contract::{
-    ActivateOn, Bind, CollectionEvent, LeadSource, ListDrag, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits, Sizing,
-    Trigger,
+    ActivateOn, Bind, CollectionEvent, LeadSource, ListDrag, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, SizeLimits,
+    Sizing, Trigger,
 };
 use craft_ui::docking::tree::FrameRules;
 use craft_ui::docking::{SplitArea, SplitFramesCx as _};
 use craft_ui::layout_components::{Row, Stack};
-use craft_ui::list::{List, ListRow, RowInk, ThumbAspect, ThumbSize};
+use craft_ui::list::{List, ListRow, RowInk, ThumbAspect, ThumbPoints, ThumbSize};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::{ContentPainterCx, IconSpec, Priority, TextureState, ThumbPaint, ThumbRequest};
 use craft_ui::runtime::env::Env;
@@ -35,6 +35,7 @@ use crate::function::library::FunctionLibraryDrag;
 mod library_target;
 use crate::graph::{LibraryDrag, node_colors::NodeColors};
 use crate::i18n::{tr, trf};
+use crate::state::LibraryIcons;
 use crate::thumbs::{LibraryThumb, Thumbs};
 pub(crate) use library_target::LibraryTarget;
 
@@ -112,7 +113,7 @@ fn category_icon(category: &str) -> IconId {
         FAVORITES => "star",
         "Graph items" => "flow-arrow",
         "Atomic nodes" => "web_colors",
-        "FxMap nodes" | "Material filters/Effects" => "sparkles",
+        "FX-Map nodes" | "Material filters/Effects" => "sparkles",
         "Function nodes" => "function",
         "Texture generators" => "dice-five",
         "Texture generators/Noises" => "cloud",
@@ -168,17 +169,30 @@ pub(crate) fn entries(app: &mut MaterialCraftApp) -> Arc<Vec<LibraryEntry>> {
     app.session.library_entries()
 }
 
-/// The grid of library tiles, before its entries and events: large thumbnails (the app's own `size.thumb.lg`), so a
-/// column of tiles stands beside the tree in a docked panel.
-fn tile_grid<'a>() -> TileGrid<'a, String> {
-    TileGrid::<String>::new(tr("Library entries")).thumb_size(ThumbSize::Large).name_lines(2)
+/// The thumbnail side the tiles take for `icons`.
+fn thumb_size(icons: LibraryIcons) -> ThumbSize {
+    match icons {
+        LibraryIcons::Large => ThumbSize::Large,
+        LibraryIcons::Medium => ThumbSize::Medium,
+        LibraryIcons::Small => ThumbSize::Small,
+        LibraryIcons::Tiny => ThumbSize::Custom(ThumbPoints::new(TINY)),
+    }
+}
+
+/// The side of the Tiny tiles' thumbnail, in points.
+const TINY: u16 = 24;
+
+/// The grid of library tiles, before its entries and events: by default large thumbnails (the app's own
+/// `size.thumb.lg`), so a column of tiles stands beside the tree in a docked panel.
+fn tile_grid<'a>(icons: LibraryIcons) -> TileGrid<'a, String> {
+    TileGrid::<String>::new(tr("Library entries")).thumb_size(thumb_size(icons)).name_lines(2)
 }
 
 /// The room the library's panes need: the tree one control wide, the tiles one tile column.
-fn pane_minimums(ui: &Ui) -> (f32, f32) {
+fn pane_minimums(ui: &Ui, icons: LibraryIcons) -> (f32, f32) {
     let env = Env::of(ui);
     let control = StyleCx::of_env(ui.ctx(), &env).control().height;
-    (control, tile_grid().column_width(ui))
+    (control, tile_grid(icons).column_width(ui))
 }
 
 /// Draw the shared library tree and search results for the active editor.
@@ -187,9 +201,8 @@ fn pane_minimums(ui: &Ui) -> (f32, f32) {
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let target = Arc::new(LibraryTarget::of(app));
     let all = entries(app);
-    search_row(app, ui, &target);
 
-    let (tree_min, tiles_min) = pane_minimums(ui);
+    let (tree_min, tiles_min) = pane_minimums(ui, app.ui.prefs.library_icons);
     let room = ui.available_width();
     // Unless dragged, the tree takes what the tiles leave: one column of tiles in a narrow panel
     let width = if app.ui.library_tree_width > 0.0 { app.ui.library_tree_width } else { (room * 0.6).clamp(120.0, 230.0) };
@@ -222,7 +235,11 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                         let tree = CategoryTree { version, app, entries: &all };
                         craft_ui::contract::MemoView::new("library-categories", tree, |tree, ui| category_tree(tree.app, ui, tree.entries)).show(ui);
                     }
-                    LibraryPane::Tiles => items(app, ui, &all, &target),
+                    // The search row heads the tiles, beside the tree, not across the whole panel
+                    LibraryPane::Tiles => {
+                        search_row(app, ui, &target);
+                        items(app, ui, &all, &target);
+                    }
                 });
             }
         });
@@ -236,10 +253,11 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
-/// The search field with the filter, favourite, reload and view buttons, across the panel: the field takes what the
-/// buttons leave.
+/// The search field with the filter, favourite, reload and view buttons, at the top of the tiles pane: the field takes
+/// what the buttons leave.
 fn search_row(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
-    Row::new().fill_width().show(ui, |ui, _| {
+    // A pane too narrow for the field beside the buttons wraps the buttons onto the next line
+    Row::new().wrap(true).fill_width().show(ui, |ui, _| {
         let hint = match target.canvas {
             LibraryCanvas::Function => tr("Search functions"),
             LibraryCanvas::Pattern => tr("Search FX-Map nodes"),
@@ -249,20 +267,48 @@ fn search_row(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
         filter_menu(app, ui);
         let selected = app.ui.library_selected.clone();
         let favorite = selected.as_ref().is_some_and(|id| app.ui.library_favorites.contains(id));
-        let tooltip = if favorite { tr("Remove from Favorites") } else { tr("Add to Favorites") };
+        let tooltip = if favorite { tr("Remove From Favorites") } else { tr("Add To Favorites") };
         let star = IconButton::new(IconId::new("star")).label(tooltip).tooltip(tooltip).enabled(selected.is_some()).selected(favorite).show(ui);
         if star.clicked()
             && let Some(id) = selected
         {
             toggle_favorite(app, &id);
         }
+        view_menu(app, ui);
         if IconButton::new(IconId::new("refresh")).label(tr("Reload library")).tooltip(tr("Reload library")).show(ui).clicked() {
             app.run("library.reload", serde_json::json!({}));
         }
-        for (as_list, icon, label) in [(false, "grid", tr("Icons")), (true, "list", tr("List"))] {
-            let on = app.ui.prefs.library_list == as_list;
-            if IconButton::new(IconId::new(icon)).label(label).tooltip(label).selected(on).show(ui).clicked() {
-                app.ui.prefs.library_list = as_list;
+    });
+}
+
+/// The views the view menu offers, in order: the label and what it sets (`None` for the list).
+const VIEWS: [(&str, Option<LibraryIcons>); 5] = [
+    ("Large Icons", Some(LibraryIcons::Large)),
+    ("Medium Icons", Some(LibraryIcons::Medium)),
+    ("Small Icons", Some(LibraryIcons::Small)),
+    ("Tiny Icons", Some(LibraryIcons::Tiny)),
+    ("List Icons", None),
+];
+
+/// The button that opens the menu of views: the four tile sizes and the list.
+fn view_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let name = tr("View modes");
+    let opener = IconButton::new(IconId::new("grid")).label(name).tooltip(name).popup(PopupKind::Menu).popup_mark(PopupMark::Menu).show(ui);
+    // Measuring the button must not clear the open menu's keyboard shortcuts and trigger another repaint
+    if !craft_ui::runtime::measure::effect(ui.ctx(), "Library view menu") {
+        return;
+    }
+    Menu::new(name).values().opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
+        for (label, icons) in VIEWS {
+            let current = match icons {
+                Some(icons) => !app.ui.prefs.library_list && app.ui.prefs.library_icons == icons,
+                None => app.ui.prefs.library_list,
+            };
+            if MenuItem::new(tr(label)).radio_mark(current).show(ui).ran {
+                app.ui.prefs.library_list = icons.is_none();
+                if let Some(icons) = icons {
+                    app.ui.prefs.library_icons = icons;
+                }
             }
         }
     });
@@ -273,6 +319,10 @@ fn search_row(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
 fn filter_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let filtered = !app.ui.library_show_missing || !app.ui.library_show_other;
     let funnel = IconButton::new(IconId::new("funnel")).label(tr("Filter")).tooltip(tr("Filter")).selected(filtered).show(ui).response;
+    // Measuring the button must not bind or clear the filter request
+    if !craft_ui::runtime::measure::effect(ui.ctx(), "Library filter menu") {
+        return;
+    }
     let request = app.hooks.library_filter;
     app.hooks.library_filter_shown = request.is_some();
     let mut want = request.unwrap_or(false);
@@ -631,7 +681,7 @@ fn entry_menu(
 ) -> (Option<LibraryEntry>, Option<String>) {
     let Some(entry) = key.and_then(|id| rows.get(id)) else { return (None, None) };
     let takes = target.takes(entry);
-    let label = if app.ui.library_favorites.contains(&entry.id) { tr("Remove from Favorites") } else { tr("Add to Favorites") };
+    let label = if app.ui.library_favorites.contains(&entry.id) { tr("Remove From Favorites") } else { tr("Add To Favorites") };
     let (mut add, mut favorite) = (None, None);
 
     let _ = Menu::context(tr("Library entry"), opener).show(ui, |ui, _| {
@@ -658,7 +708,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let env = Env::of(ui);
     let cx = StyleCx::of_env(&ctx, &env);
     let (nodes, categories) = (cx.token_group::<NodeColors>(), cx.token_group::<CategoryColors>());
-    let request = ThumbRequest::for_cell(tile_grid().cell_picture_side(ui), ctx.pixels_per_point());
+    let request = ThumbRequest::for_cell(tile_grid(app.ui.prefs.library_icons).cell_picture_side(ui), ctx.pixels_per_point());
     let pictures = Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library), request };
     let selection =
         app.ui.library_selected.as_ref().filter(|id| rows.index_of(id).is_some()).map_or_else(Selection::default, |id| Selection::single(id.clone()));
@@ -706,7 +756,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
         let (add, favorite) = entry_menu(app, ui, &out.response, menu_key.as_deref(), &rows, target);
         (picked.or(add), favorite)
     } else {
-        let out = tile_grid()
+        let out = tile_grid(app.ui.prefs.library_icons)
             .select(SelectMode::Single)
             .selection(Bind::given(selection))
             .empty(empty)

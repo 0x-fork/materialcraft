@@ -90,7 +90,7 @@ fn node(target: &ExplorerTarget, row: &Row, path: Option<&str>) -> Node {
 
 /// The menu of `target` as command rows; consecutive rows that share a submenu become that submenu, whose rows show no
 /// shortcut.
-fn nodes(target: &ExplorerTarget, path: Option<&str>) -> Vec<Node> {
+fn nodes(target: &ExplorerTarget, path: Option<&str>, bundled: bool) -> Vec<Node> {
     let rows = listed(target);
     let mut nodes = Vec::new();
     let mut at = 0;
@@ -103,7 +103,8 @@ fn nodes(target: &ExplorerTarget, path: Option<&str>) -> Vec<Node> {
         };
         let end = rows[at..].iter().position(|entry| entry.sub != Some(label)).map_or(rows.len(), |len| at + len);
         let children = rows[at..end].iter().map(|entry| node(target, &Row { shortcut: None, ..*entry }, path)).collect();
-        nodes.push(Node::submenu(tr(label), children).english(label));
+        // A bundled package takes no new resources, so its Import submenu is greyed as a whole
+        nodes.push(Node::submenu(tr(label), children).english(label).enabled(!(bundled && label == "Import")));
         at = end;
     }
     nodes
@@ -122,8 +123,9 @@ fn kind(target: &ExplorerTarget) -> &'static str {
 
 /// Shows the context menu of a package, folder, graph or resource, hung from the `List`'s response. Its rows fire their
 /// commands with the target; `menus::dispatch` runs them. A node has no menu.
-pub(super) fn show(ui: &mut egui::Ui, opener: &egui::Response, target: &ExplorerTarget, path: Option<&str>) {
-    let rows = nodes(target, path);
+/// `bundled` is set when the package is one of MaterialCraft's own library packages.
+pub(super) fn show(ui: &mut egui::Ui, opener: &egui::Response, target: &ExplorerTarget, path: Option<&str>, bundled: bool) {
+    let rows = nodes(target, path, bundled);
     if !rows.is_empty() {
         let _ = Menu::context(tr(kind(target)), opener).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
     }

@@ -1,4 +1,4 @@
-//! A package cube with the read-only lock in its lower right corner.
+//! A package cube with the read-only lock in its lower left corner, where the reference draws it.
 
 use craft_behavior::IconId;
 use craft_i18n::Direction;
@@ -36,18 +36,18 @@ impl Glyph for ReadOnlyPackage {
         // In a 16-point icon, the cube takes 14 points and the overlapping lock takes 10
         const CUBE_SHARE: f32 = 14.0 / 16.0;
         const LOCK_SHARE: f32 = 10.0 / 16.0;
-        let package = Rect::from_min_size(rect.min, rect.size() * CUBE_SHARE);
+        let package = Rect::from_min_size(pos2(rect.right() - rect.width() * CUBE_SHARE, rect.top()), rect.size() * CUBE_SHARE);
 
         // Leave the row's own background behind the lock, including on hover and selection
         let center = package.center();
         let top = Rect::from_min_max(rect.min, pos2(rect.right(), center.y));
-        let left = Rect::from_min_max(pos2(rect.left(), center.y), pos2(center.x, rect.bottom()));
-        for clip in [top, left] {
+        let right = Rect::from_min_max(pos2(center.x, center.y), pos2(rect.right(), rect.bottom()));
+        for clip in [top, right] {
             paint_icon(&painter.with_clip_rect(clip), tokens, Direction::Ltr, package, &cube);
         }
 
         // The filled lock's built-in padding leaves a small gap around its silhouette
-        let badge = Rect::from_center_size(rect.center().lerp(rect.max, 0.5), Vec2::splat(rect.width() * LOCK_SHARE));
+        let badge = Rect::from_center_size(rect.center().lerp(pos2(rect.left(), rect.bottom()), 0.5), Vec2::splat(rect.width() * LOCK_SHARE));
         paint_icon(painter, tokens, Direction::Ltr, badge, &lock);
     }
 }

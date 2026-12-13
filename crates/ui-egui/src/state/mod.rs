@@ -1,5 +1,5 @@
 mod prefs;
-pub use prefs::Prefs;
+pub use prefs::{LibraryIcons, Prefs};
 mod windows;
 pub use windows::Windows;
 mod graph_camera;

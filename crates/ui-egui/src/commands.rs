@@ -85,10 +85,10 @@ const MENU_ONLY: &[(&str, &str)] = &[
 
 /// The Explorer's own row commands, which run on the row their `explorer` parameter names.
 const EXPLORER_ONLY: &[(&str, &str)] = &[
-    (menus::EXPLORER_COMPUTE, "Compute outputs"),
+    (menus::EXPLORER_COMPUTE, "Compute Outputs"),
     (menus::EXPLORER_SHOW_IN_FOLDER, "Show in folder..."),
     (menus::EXPLORER_OPEN_DEPENDENCIES, "Open dependencies"),
-    (menus::EXPLORER_VIEW_OUTPUTS, "View outputs in 3D view"),
+    (menus::EXPLORER_VIEW_OUTPUTS, "View Outputs In 3D View"),
     (menus::EXPLORER_EXPORT_OUTPUTS, "Export outputs..."),
     (menus::EXPLORER_EXPORT_MATERIAL, "Export material..."),
     (menus::EXPLORER_UNAVAILABLE, "Not available yet"),
@@ -348,6 +348,8 @@ fn explorer_enabled(app: &MaterialCraftApp, target: &crate::explorer::ExplorerTa
     let package = session.package(target.document()).ok();
     match id {
         menus::EXPLORER_UNAVAILABLE => false,
+        // A bundled package takes no save and no new resources: its menu greys these rows
+        "file.save" | "file.importBitmap" | "file.importVector" if crate::explorer::bundled(app, target.document()) => false,
         "explorer.paste" => package.is_some() && session.explorer_clipboard.is_some(),
         "file.reload" | menus::EXPLORER_SHOW_IN_FOLDER => {
             session.open_packages().into_iter().any(|(document, _, path, _)| document == target.document() && path.is_some())

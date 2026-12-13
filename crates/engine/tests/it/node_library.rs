@@ -83,7 +83,7 @@ fn the_library_tree_lists_categories_and_filters_entries() {
     let mut session = fixture::session();
     let tree = execute(&mut session, "library.tree", &json!({})).unwrap();
     let names: Vec<_> = tree["categories"].as_array().unwrap().iter().map(|category| category["name"].as_str().unwrap()).collect();
-    assert_eq!(names[..4], ["Graph items", "Atomic nodes", "FxMap nodes", "Function nodes"]);
+    assert_eq!(names[..4], ["Graph items", "Atomic nodes", "FX-Map nodes", "Function nodes"]);
     assert!(names.contains(&"MCF functions") && !names.contains(&"SDF functions"));
     assert_eq!(tree["layouts"], json!([]));
 

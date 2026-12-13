@@ -104,7 +104,7 @@ fn library_previews_are_alphabetical_in_every_view() {
 #[test]
 fn fx_map_library_does_not_list_dot() {
     let mut app = app();
-    app.ui.library_category = "FxMap nodes".into();
+    app.ui.library_category = "FX-Map nodes".into();
     let mut found = labels(&mut app);
     found.sort();
     assert_eq!(found, ["Iterate", "Quadrant", "Switch"]);
@@ -294,11 +294,12 @@ mod panel {
     fn the_list_view_selects_stars_and_adds() {
         let mut h = harness();
         h.state_mut().ui.library_search = "blur".into();
-        click(&mut h, egui::accesskit::Role::Button, "List");
+        click(&mut h, egui::accesskit::Role::Button, "View modes");
+        click(&mut h, egui::accesskit::Role::MenuItemRadio, "List Icons");
         assert!(h.state().ui.prefs.library_list);
         click(&mut h, egui::accesskit::Role::ListItem, "Blur");
         assert_eq!(h.state().ui.library_selected.as_deref(), Some("node:blur"));
-        click(&mut h, egui::accesskit::Role::Button, "Add to Favorites");
+        click(&mut h, egui::accesskit::Role::Button, "Add To Favorites");
         assert!(h.state().ui.library_favorites.iter().any(|id| id == "node:blur"));
         assert!(h.query_all(By::new().label("Favorite")).next().is_some(), "the list view marks the favourite");
         let nodes = h.state().session.graph().expect("graph").nodes.len();
@@ -306,7 +307,8 @@ mod panel {
         h.run_steps(3);
         click(&mut h, egui::accesskit::Role::MenuItem, "Add to graph");
         assert_eq!(h.state().session.graph().expect("graph").nodes.len(), nodes + 1);
-        click(&mut h, egui::accesskit::Role::Button, "Icons");
+        click(&mut h, egui::accesskit::Role::Button, "View modes");
+        click(&mut h, egui::accesskit::Role::MenuItemRadio, "Large Icons");
         assert!(!h.state().ui.prefs.library_list);
         assert!(h.query_by_label("Blur, Favorite").is_some(), "the icon view badges the favourite");
     }

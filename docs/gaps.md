@@ -33,9 +33,17 @@ export material, send to TextureCraft, copy/paste, close, compute outputs, show 
 dependencies, view outputs in 3D view and export outputs. Enter, F2 and Delete act on the Explorer
 selection while the pointer is over it. Linking resources, exporting with dependencies and the
 dependency manager are listed but disabled until MaterialCraft has them; copy and paste have no
-Explorer shortcut yet.
+Explorer shortcut yet. The Explorer toolbar has Save, an Export menu, and Republish and Remove unused nodes, which are shown
+disabled (MaterialCraft has no published packages to republish and no unused-node cleanup yet); the strip
+under the tree has Dependencies and Information, also disabled. A bundled library package shows a lock on its
+icon, a bold name (italic too while it has unsaved changes), and its menu greys Save and Import. The
+dropdown of Remove unused nodes, the actions behind the two strip buttons and the information button on
+package rows wait for the reference's behaviour.
 
-The Library panel shows the reference category tree (Favorites, Graph items, Atomic nodes, FxMap
+The Library panel's search row (search, filter, favourites, the view menu with Large, Medium, Small and Tiny
+Icons and List Icons, and reload) sits over the entries, beside the category tree. The three buttons above the
+tree and the last toggle of the row wait for the reference's behaviour. It shows the
+reference category tree (Favorites, Graph items, Atomic nodes, FX-Map
 nodes, Function nodes, Texture generators, Filters, Material filters, Mesh-based generators, Spline &
 Path tools, MCF functions, Functions, 3D view, PBR materials, Values). It lists what MaterialCraft
 has: the atomic nodes, the function operations, the 171 bundled functions (sorted into the Functions
