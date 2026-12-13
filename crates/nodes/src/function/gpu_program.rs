@@ -206,17 +206,21 @@ impl GpuProgram {
 }
 
 impl GpuProgram {
-    // Consecutive parameters share a vec4 row. Image metadata and math tables keep their own rows
-    pub(super) fn parameter(&mut self, kind: ValueType) -> Option<(String, GpuBindingStep)> {
+    // Keep the partially filled row across arithmetic and samples. Image metadata and
+    // math tables have their own rows and never supply space for a later argument.
+    pub(super) fn parameter(&mut self, kind: ValueType, row: &mut Option<(usize, u8)>) -> Option<(String, GpuBindingStep)> {
         let width = match kind {
             ValueType::Boolean | ValueType::Integer => 1,
             _ => u8::try_from(super::lanes(kind)?).ok()?,
         };
-        let (slot, first) = match self.steps.last() {
-            Some(&GpuBindingStep::Uniform { slot, end, .. }) if end + width <= 4 => (slot, end),
+
+        // Keep vector pairs on xy or zw and larger vectors at the start of a row
+        let (slot, first) = match *row {
+            Some((slot, end)) if end + width <= 4 && end.is_multiple_of(width) => (slot, end),
             _ => (self.uniform(), 0),
         };
         let end = first + width;
+        *row = Some((slot, end));
         let mask = "xyzw".get(usize::from(first)..usize::from(end))?;
         let expression = match kind {
             ValueType::Boolean => format!("parameters[{slot}].{mask} != 0.0"),

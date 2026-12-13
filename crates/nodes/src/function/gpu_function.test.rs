@@ -128,6 +128,35 @@ fn sampled_rounding_expands_magnitude_and_rejects_folded_underflow() {
 }
 
 #[test]
+fn a_later_argument_fills_unused_lanes_without_overwriting_sampler_settings() {
+    let mut graph = FunctionGraph::constant(Value::Float2([0.25, 0.5]));
+    let sample = graph.add("samplelum", &[graph.output.unwrap()], None);
+    graph.output = Some(sample);
+    let lower = |graph: &FunctionGraph, divisor| {
+        let frame = EvaluationContext {
+            scope: FunctionScope::ValueProcessor,
+            position: [0.0; 2],
+            size: [8.0; 2],
+            images: &[],
+            image_formats: &[OutputFormat::U16],
+            tile: true,
+            variables: &BTreeMap::from([("scale".into(), Value::Float(divisor))]),
+        };
+        compile_gpu_function(graph, 0, &[], &frame, &[Some(([8, 8], Kind::Gray))], &BTreeMap::new(), None)
+    };
+
+    let original = lower(&graph, 1.0).unwrap();
+    let divisor = graph.add("get_float1", &[], Some(Value::Text("scale".into())));
+    graph.output = Some(graph.add("div", &[sample, divisor], None));
+    let scaled = lower(&graph, 0.5).unwrap();
+
+    assert_eq!(scaled.uniforms.len(), original.uniforms.len());
+    assert_eq!(scaled.uniforms[1..], original.uniforms[1..]);
+    assert!(scaled.magnitude > original.magnitude);
+    assert!(lower(&graph, 0.0).is_none());
+}
+
+#[test]
 fn cached_sampled_division_rechecks_every_denominator_component() {
     let mut graph = FunctionGraph::input("scale", ValueType::Float2);
     let scale = graph.output.unwrap();

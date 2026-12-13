@@ -168,6 +168,7 @@ fn build(
     let mut names = Vec::with_capacity(program.instructions.len());
     let mut source = String::new();
     let mut code = GpuRegisters::default();
+    let mut parameter_row = None;
     for op in &program.instructions {
         if !op.control_registers.is_empty() || !value_scope && (op.pixel_interval.is_some() || op.reciprocal_factor.is_some()) {
             return None;
@@ -226,7 +227,7 @@ fn build(
         } else if id == "get_float2" && name == "$pos" && !value_scope {
             ("pos".into(), GpuBindingStep::Position)
         } else if id.starts_with("const_") || id.starts_with("get_") {
-            shader.parameter(kind)?
+            shader.parameter(kind, &mut parameter_row)?
         } else if matches!(id, "samplelum" | "samplecol") && matches!(inputs.as_slice(), [ValueType::Float2]) {
             let settings = op.value.as_ref().map(value_type::integers).transpose().ok()?.unwrap_or([0; 4]);
             let image = usize::try_from(settings[0]).ok()?;
