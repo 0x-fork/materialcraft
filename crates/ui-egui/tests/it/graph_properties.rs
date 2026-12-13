@@ -294,3 +294,58 @@ fn explorer_marks_the_bundled_package_read_only_until_save_as() {
 
     assert!(!read_only(&harness));
 }
+
+#[test]
+fn activating_an_explorer_output_centers_it_without_changing_zoom() {
+    let mut package = Package::new("Source");
+    let mut graph = Graph::new("Outputs");
+    let mask = graph.add_node("output", [0.0, 0.0]);
+    graph.node_mut(mask).unwrap().label = "Mask".into();
+    let output = graph.add_node("output", [4000.0, 3000.0]);
+    graph.node_mut(output).unwrap().label = "Finish".into();
+    package.graphs = vec![Graph::new("Start"), graph];
+    let mut harness = app_harness(MaterialCraftApp::headless(Session::new(package), UiState::default()), false);
+    harness.state_mut().ui.graph_camera.zoom = 0.45;
+    harness.run_steps(3);
+    let camera = harness.state().ui.graph_camera;
+
+    select(&mut harness, "Finish");
+    assert_eq!(harness.state().ui.graph_camera, camera);
+    select(&mut harness, "Finish");
+
+    let centered = |app: &MaterialCraftApp, node| {
+        assert_eq!(app.session.selection, [node]);
+        assert_eq!(app.session.view2d.node, Some(node));
+        let card = app.graph.rects.iter().find(|(id, _)| *id == node).unwrap().1;
+        assert!(card.center().distance(app.graph.view.center()) < 1.0, "{card:?} in {:?}", app.graph.view);
+        assert_eq!(app.ui.graph_camera.zoom, camera.zoom);
+    };
+    centered(harness.state(), output);
+
+    // Keyboard activation pans within the open graph
+    select(&mut harness, "Mask");
+    harness.key_press(Key::Enter);
+    harness.run_steps(4);
+    centered(harness.state(), mask);
+}
+
+#[test]
+fn quitting_with_unsaved_edits_keeps_the_graph_camera() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap();
+    app.run("graph.node.add", json!({"def": "output", "at": [4000, 0]})).unwrap();
+    let mut harness = app_harness(app, false);
+    harness.state_mut().ui.graph_camera.zoom = 1.25;
+    harness.run_steps(3);
+    let camera = harness.state().ui.graph_camera;
+
+    harness.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
+    harness.run_steps(4);
+
+    assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_some());
+    assert_eq!(harness.state().ui.graph_camera, camera);
+    harness.get(By::new().role(egui::Role::Button).label("Cancel")).click();
+    harness.run_steps(4);
+    assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_none());
+    assert_eq!(harness.state().ui.graph_camera, camera);
+}

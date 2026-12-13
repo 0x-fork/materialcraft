@@ -159,7 +159,9 @@ Empty folders also persist as native SBS groups. Explorer renders these groups a
 tree, including resources in their original folders. Folder creation, rename, removal, copying
 and moving use engine commands with snapshot undo. Renames and moves update local instance paths;
 copies retarget references between copied graphs. The Explorer clipboard survives document changes.
-Single clicks select Explorer rows; double clicks open their graph or input/output preview.
+Single clicks select Explorer rows. Double clicks open their graph or input/output preview.
+Double-clicking an output or pressing Enter on it also selects its node and centers it at
+the current graph zoom. Asking whether to save the active package keeps its camera in place.
 The Explorer New submenu creates items immediately with numbered default names, advancing past
 name conflicts in the destination folder. Rename remains an explicit context-menu action.
 
@@ -172,7 +174,8 @@ Native installations can place the library beside the executable or set `MATERIA
 Installed and browser builds also embed the standard library. Alias paths cannot escape that root. The Function
 Library lists these source graphs and inserts references into Function and processor canvases.
 Library aliases and packages under the app's `assets/` directory (in the source tree or beside
-the executable) are read-only on disk. You can edit a graph in memory. Save asks for a new
+the executable) are read-only on disk. The Explorer marks them with a lock on the package icon.
+You can edit a graph in memory. Save asks for a new
 destination and Save all lists the package as needing Save as. A separate user library configured
 with `MATERIALCRAFT_SBS_DIR` remains writable by its filesystem path.
 Resource paths resolve beside their owning package: `resources/tile.png` in

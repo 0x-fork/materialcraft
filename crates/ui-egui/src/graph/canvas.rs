@@ -186,9 +186,19 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let viewport = ui.available_rect_before_wrap();
     let pixels_per_point = ctx.pixels_per_point();
     let layers = annotations::layers(app);
-    let given = app.ui.graph_camera.view(ui.available_rect_before_wrap());
+    let mut given = app.ui.graph_camera.view(viewport);
     let moving = app.graph.drag_offset(&ctx, &given);
     let Some(mut list) = node_list(app, &layers, moving) else { return };
+
+    // An Explorer jump takes precedence over fitting a newly opened graph. Pan at the existing zoom
+    if let Some((target, node)) = app.graph.center_output.take()
+        && target == materialcraft_engine::GraphTarget::active(&app.session)
+        && let Some(card) = list.topology.rows.get(&node).and_then(|row| list.positions.get(*row))
+    {
+        given.center = doc_rect(*card).center();
+        app.graph.pending_views.clear();
+    }
+
     let (backdrops, notes, markers) = (layers.backdrops(), layers.notes(), layers.markers());
     let kinds: Vec<&dyn NodeKind<()>> = list.kinds.iter().map(|kind| kind as &dyn NodeKind<()>).collect();
     let source = super::CanvasNodes(list.topology.ids.len());

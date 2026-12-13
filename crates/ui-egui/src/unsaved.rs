@@ -107,7 +107,8 @@ fn modified_documents(app: &MaterialCraftApp) -> Vec<u64> {
 }
 
 fn activate(app: &mut MaterialCraftApp, document: u64) -> bool {
-    app.run("package.activate", json!({"document": document})).is_some()
+    // Reactivating the current package would reset the graph camera and close its sub-editors
+    document == app.session.document_id || app.run("package.activate", json!({"document": document})).is_some()
 }
 
 /// Carry out the guard's steps until one needs the user (a question, a Save dialog, a download) or the guard ends
@@ -222,8 +223,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     // While a save runs, the question is not open
     let GuardStep::Ask(document) = pending.step else { return };
     let (scope, remaining) = (pending.guard.scope(), pending.guard.remaining());
-    // Activating closes the open sub-editors and the wire selection, so the active package is left as it is
-    if document != app.session.document_id && !activate(app, document) {
+    if !activate(app, document) {
         app.unsaved = None;
         app.pending_load = None;
         return;
