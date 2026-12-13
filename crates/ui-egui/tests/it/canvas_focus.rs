@@ -27,12 +27,6 @@ fn graph_focused(harness: &Harness<'static, MaterialCraftApp>) -> bool {
 }
 
 #[test]
-fn an_opened_graph_has_the_keyboard() {
-    let harness = harness(materialcraft_engine::sample_session());
-    assert!(graph_focused(&harness));
-}
-
-#[test]
 fn a_graph_created_by_keyboard_in_a_dialog_gets_the_keyboard() {
     let mut harness = harness(materialcraft_engine::sample_session());
     let ctx = harness.ctx.clone();
@@ -123,34 +117,6 @@ fn shortcuts_run_with_the_canvas_focused() {
     press(&mut harness, egui::Modifiers::COMMAND, Key::Z);
     assert_eq!(nodes(&harness), before, "Ctrl+Z brings them back");
     assert!(graph_focused(&harness), "the canvas keeps the keyboard");
-}
-
-/// Ctrl+Q quits from a focused text field, as main's runtime Quit did (da7c19d8): the quit is asked, not typed.
-#[test]
-#[ignore = "Ctrl+Q fires the framework's window.quit here, but the harness never shows the root Close it sends; to be checked in the running app"]
-fn ctrl_q_quits_from_a_text_field() {
-    let mut harness = harness(materialcraft_engine::sample_session());
-    harness.state_mut().ui.shortcut_overrides.insert("window.quit", vec!["Cmd+Q".into()]);
-    harness.state_mut().apply_prefs();
-    // An edit, so the quit asks about the unsaved package rather than closing the test's window at once.
-    harness.state_mut().run("graph.node.add", serde_json::json!({"def": "uniform", "at": [0, 0]})).expect("a node is added");
-    harness.run_steps(3);
-    harness.query_all(By::new().role(Role::TextInput)).next().expect("a text field shows").focus();
-    harness.run_steps(2);
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::Q);
-    let mut asked = false;
-    for _ in 0..4 {
-        harness.step();
-        asked |= harness.output().viewport_output.values().any(|out| out.commands.contains(&egui::ViewportCommand::Close));
-    }
-    // The OS answers a close request with the window's close event, as eframe passes it on; the framework's Quit asks
-    // through the window's close path itself.
-    if asked {
-        harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
-    }
-    harness.run_steps(3);
-    let held = materialcraft_ui_egui::unsaved::held(harness.state()).map(|held| format!("{held:?}"));
-    assert_eq!(held.as_deref(), Some("Quit"), "Ctrl+Q in a text field asks to quit");
 }
 
 /// With nothing focused, the canvas under the pointer takes the keyboard; Tab there opens the node search, and

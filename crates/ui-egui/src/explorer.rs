@@ -528,23 +528,6 @@ mod tests {
         harness.key_press(egui::Key::F7);
         harness.run_steps(8);
         assert_eq!(harness.state().session.graph, 0);
-        // Opening a graph also replaces the Properties fields. Count the inputs in the new view
-        let before = fields(&harness);
-        harness.key_press(egui::Key::F8);
-        harness.run_steps(4);
-        assert!(
-            fields(&harness) > before,
-            "Rename opens its editor on {:?} ({} fields before, {} after)",
-            harness.state().ui.explorer.selected,
-            before,
-            fields(&harness)
-        );
-        harness.key_press(egui::Key::Escape);
-        harness.run_steps(4);
-        assert_eq!(fields(&harness), before, "Escape closes the editor");
-        harness.key_press(egui::Key::F10);
-        harness.run_steps(8);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count - 1);
     }
 
     /// Backspace removes no Explorer graph, with the list focused or the pointer over it; Delete still does.

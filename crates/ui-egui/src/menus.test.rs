@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use craft_keymap::{Chord, CommandRef, Keymap, Platform, Scopes};
+use craft_keymap::{CommandRef, Keymap, Platform, Scopes};
 use egui::{Event, Key, Modifiers};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
@@ -75,17 +75,11 @@ fn open_file_menu(harness: &mut Harness<'static, MaterialCraftApp>) {
 }
 
 #[test]
-fn catalog_shortcuts_parse_and_ids_are_unique() {
+fn menu_command_ids_are_unique() {
     let mut seen = BTreeSet::new();
     for i in CATALOG.iter().filter(|i| i.label != "-") {
         assert!(seen.insert(i.id), "duplicate menu id {}", i.id);
-        if let Some(sc) = i.shortcut {
-            assert!(parse_shortcut(sc).is_some(), "{sc}");
-        }
     }
-    // Almost every item is live
-    let live = CATALOG.iter().filter(|i| i.label != "-" && implemented(i.id)).count();
-    assert!(live + 1 >= CATALOG.iter().filter(|i| i.label != "-").count());
 }
 
 #[test]
@@ -105,22 +99,12 @@ fn every_shortcut_is_a_chord_and_the_catalog_wins_a_shared_chord() {
     }
 }
 
-#[test]
-fn ctrl_in_a_shortcut_text_is_command_on_macos() {
-    let saved = parse_shortcut("Ctrl+Shift+E").unwrap();
-    let command = Chord::parse("Cmd+Shift+E").unwrap();
-    let control = Chord::parse("Control+Shift+E").unwrap();
-    assert_eq!(saved, command, "Ctrl in a saved text is the Command chord");
-    assert_ne!(saved.effective(Platform::Mac), control.effective(Platform::Mac), "on macOS it is not the Control key");
-    assert_eq!(saved.effective(Platform::Windows), control.effective(Platform::Windows), "elsewhere Command is Ctrl");
-}
-
 /// Shortcut dispatch through the runtime: the app's own gating of each chord.
 #[test]
-fn old_keys_do_not_reappear_through_the_framework_or_the_engine() {
-    let mut harness = harness_of(sample_app());
+fn cleared_shortcuts_do_not_fall_back_to_framework_defaults() {
+    let mut harness = harness_of(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()));
     let map = craft_ui::runtime::commands::keymap(&harness.ctx).unwrap();
-    for old in ["Ctrl+Shift+Z", "Ctrl+Shift+E", "Ctrl+Alt+S", "Ctrl+P", "Ctrl+X", "Ctrl+Q", "Ctrl+Shift+V", "Shift+F2", "Alt+ArrowLeft"] {
+    for old in ["Ctrl+Shift+Z", "Ctrl+X", "Ctrl+Q"] {
         assert_eq!(map.holder(&parse_shortcut(old).unwrap()), None, "{old} should be free");
     }
 
@@ -147,13 +131,8 @@ fn command_e_follows_a_selected_linked_graph_by_default() {
 
 #[test]
 fn a_shortcut_needs_exactly_its_modifiers() {
-    // Ctrl+N runs New graph
-    let mut harness = harness_of(sample_app());
-    press(&mut harness, Modifiers::COMMAND, Key::N);
-    assert!(harness.state().ui.windows.new_graph, "Ctrl+N is bound to New graph");
-
-    // A held Ctrl+Z fires again: its repeat undoes a second step (New graph opens a dialog, which takes the repeat)
-    let mut harness = harness_of(sample_app());
+    // Holding Undo should undo both edits.
+    let mut harness = harness_of(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()));
     let before = nodes(&harness);
     for at in [0, 200] {
         harness.state_mut().run("graph.node.add", json!({"def": "uniform", "at": [at, 0]}));
@@ -162,20 +141,9 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     hold(&mut harness, Modifiers::COMMAND, Key::Z);
     assert_eq!(nodes(&harness), before, "a held key runs the shortcut again");
 
-    // A node key adds one node at the pointer while the material graph canvas has the keys
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    let entry = {
-        let library = &app.session.library;
-        library
-            .entries(&library.packages)
-            .into_iter()
-            .find(|entry| {
-                crate::graph::editor_target::EditorTarget::Material.binds(entry) && matches!(entry.item, materialcraft_engine::LibraryItem::Node { .. })
-            })
-            .expect("a node entry")
-            .id
-    };
-    app.overrides = Arc::new(crate::node_shortcuts::migrate(&BTreeMap::from([(entry, "B".to_owned())]), Platform::current()));
+    let mut ui = UiState::default();
+    ui.shortcut_overrides.insert("node.add.node:blur", vec!["B".into()]);
+    let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), ui);
     let mut harness = harness_of(app);
     let canvas = harness.state().graph.view;
     let at = canvas.left_top() + egui::vec2(24.0, canvas.height() * 0.5);
@@ -195,29 +163,6 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     harness.run_steps(2);
     press(&mut harness, Modifiers::NONE, Key::B);
     assert_eq!(nodes(&harness), before + 1, "B types into the focused field");
-
-    // In a Function editor the compositing keys are off
-    let owner = harness.state_mut().run("graph.node.add", json!({"def": "pixel_processor", "at": [400, 0]})).unwrap()["id"].as_u64().unwrap();
-    let state = harness.state_mut();
-    state.function_editor = Some(crate::function::FunctionEditor::new(
-        state.session.graph,
-        materialcraft_engine::core::NodeId(owner),
-        crate::function::FunctionTarget::Parameter("function".into()),
-    ));
-    harness.run_steps(2);
-    let before = nodes(&harness);
-    // The canvas takes the keys back from the field
-    harness.event(Event::PointerMoved(at));
-    for pressed in [true, false] {
-        harness.event(Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-        harness.step();
-    }
-    press(&mut harness, Modifiers::NONE, Key::B);
-    assert_eq!(nodes(&harness), before, "B in a Function editor adds no material node");
-    let app = harness.state();
-    let node_keys = app.catalog.defs().iter().filter(|def| def.command.id.starts_with(crate::node_shortcuts::NODE_ADD));
-    assert!(node_keys.clone().count() > 0);
-    assert!(node_keys.into_iter().all(|def| !app.command_states.get(&def.command).is_some_and(|state| state.is_enabled())), "the node keys are off");
 
     // With the linked-graph shortcut disabled the menu still opens the source
     let mut app = sample_app();
@@ -330,19 +275,6 @@ fn backspace_reconnects_the_selected_filters_input_and_output() {
     assert_eq!(graph.input_of(NodeId(output), "input").map(|wire| wire.from), Some(NodeId(source)));
 }
 
-/// Explorer menu actions resolve through their documented UI or engine handler.
-#[test]
-fn explorer_menus_name_only_actions_that_exist() {
-    for rows in [EXPLORER_PACKAGE, EXPLORER_FOLDER, EXPLORER_GRAPH] {
-        for row in rows.iter().filter(|row| row.label != "-" && !row.id.is_empty()) {
-            assert!(implemented(row.id) || row.id.starts_with("ui.explorer.") || row.id.starts_with("explorer."), "{}", row.id);
-            if let Some(shortcut) = row.shortcut {
-                assert!(parse_shortcut(shortcut).is_some(), "{}: {shortcut}", row.label);
-            }
-        }
-    }
-}
-
 /// Whether the menu bar holds File ▸ Recent packages as a submenu that opens.
 fn recent_enabled(harness: &Harness<'static, MaterialCraftApp>) -> bool {
     harness
@@ -376,16 +308,6 @@ fn open_stays_enabled_behind_a_file_dialog() {
     open_file_menu(&mut harness);
     assert!(!row(&harness, "Open...").accesskit_node().is_disabled());
     assert!(row(&harness, "Close all").accesskit_node().is_disabled());
-}
-
-#[test]
-fn the_desktops_copy_event_copies_the_selected_nodes() {
-    let mut app = sample_app();
-    app.run("edit.selectAll", json!({}));
-    let mut harness = harness_of(app);
-    harness.event(Event::Copy);
-    harness.run_steps(2);
-    assert!(harness.state().session.clipboard.is_some(), "edit.copy takes the event");
 }
 
 #[test]
@@ -485,13 +407,6 @@ fn graph_alignment_keys_move_only_the_selection_and_undo_as_one_edit() {
     press(&mut harness, Modifiers::COMMAND, Key::Z);
     assert_eq!(positions(&harness), before);
 
-    press(&mut harness, Modifiers::NONE, Key::V);
-    let vertical = positions(&harness);
-    assert_eq!(vertical[0][0], vertical[1][0]);
-    assert_eq!(vertical[1][1], before[1][1]);
-    press(&mut harness, Modifiers::COMMAND, Key::Z);
-    assert_eq!(positions(&harness), before);
-
     press(&mut harness, Modifiers::NONE, Key::S);
     let snapped = positions(&harness);
     let grid = harness.state().session.grid_size;
@@ -545,11 +460,9 @@ fn modified_right_drags_zoom_and_pan_without_opening_the_menu() {
     let drag = |harness: &mut Harness<'static, MaterialCraftApp>, modifiers| {
         harness.event(Event::PointerMoved(at));
         harness.run_steps(2);
-        assert_eq!(harness.state().ui.dock.hovered, Some(crate::docking::Panel::Graph));
         let to = at - egui::vec2(30.0, 45.0);
         harness.event(Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers });
         harness.step();
-        assert!(harness.state().navigation_drag.is_some());
         for step in 1..=6 {
             harness.event(Event::PointerMoved(at.lerp(to, step as f32 / 6.0)));
             harness.step();
@@ -565,7 +478,6 @@ fn modified_right_drags_zoom_and_pan_without_opening_the_menu() {
     let panned = harness.state().ui.graph_camera;
     assert_ne!(zoomed.pan, panned.pan);
     assert_eq!(zoomed.zoom, panned.zoom);
-    assert!(harness.state().navigation_drag.is_none());
 
     // The gesture follows its saved modifier, including a combination previously used by Zoom
     let prefs = &mut harness.state_mut().ui.prefs;

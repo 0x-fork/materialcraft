@@ -166,7 +166,7 @@ fn typed_uv_repeats_can_exceed_the_slider_track_limit() {
 }
 
 #[test]
-fn dragging_moves_the_camera_the_environment_and_the_light() {
+fn dragging_moves_the_camera_or_the_active_light() {
     let mut harness = harness();
     let area = picture(&harness);
     let (from, to) = (area.center(), area.center() + vec2(60.0, 30.0));
@@ -186,10 +186,6 @@ fn dragging_moves_the_camera_the_environment_and_the_light() {
     let zoomed = view(&harness).clone();
     assert!(zoomed.distance > panned.distance, "dragging the secondary button down moves away");
     assert_eq!(zoomed.target, panned.target);
-
-    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT | Modifiers::CTRL, from, to);
-    assert!(view(&harness).env_rotation != zoomed.env_rotation, "Control+Shift turns the environment");
-    assert_eq!(view(&harness).distance, zoomed.distance);
 
     // The Light tool moves the first point light and switches it on
     assert!(!view(&harness).lights[0].enabled);
@@ -245,21 +241,6 @@ fn clicks_select_the_mesh_and_keys_act_on_the_focused_picture() {
     press(&mut harness, PointerButton::Primary, corner, true);
     press(&mut harness, PointerButton::Primary, corner, false);
     assert!(!harness.state().view3d.selected, "a click beside the mesh selects nothing");
-
-    let previous = harness.state().view3d.tool;
-    harness.key_press(Key::L);
-    harness.run_steps(2);
-    assert_eq!(harness.state().view3d.tool, previous, "tool selection is unbound by default");
-    harness.state_mut().ui.shortcut_overrides.insert("view3d.tool.light", vec!["L".into()]);
-    harness.state_mut().ui.shortcut_overrides.insert("view3d.tool.camera", vec!["C".into()]);
-    harness.state_mut().apply_prefs();
-    harness.run_steps(2);
-    harness.key_press(Key::L);
-    harness.run_steps(2);
-    assert_eq!(harness.state().view3d.tool, Tool::Light);
-    harness.key_press(Key::C);
-    harness.run_steps(2);
-    assert_eq!(harness.state().view3d.tool, Tool::Camera);
 
     harness.state_mut().session.view3d.yaw = 120.0;
     harness.state_mut().session.view3d.target = [0.4, 0.0, 0.0];

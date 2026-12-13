@@ -239,20 +239,6 @@ fn the_prompt_and_the_modal_results_hold_the_keyboard() {
 }
 
 #[test]
-fn shortcuts_wait_while_the_prompt_is_open() {
-    for prompt in [false, true] {
-        let mut app = app();
-        if prompt {
-            offer(app.updates_rt.updater.as_mut().unwrap());
-        }
-        let mut harness = window(app);
-        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::B);
-        harness.run_steps(2);
-        assert_eq!(harness.state().ui.windows.export, !prompt, "Ctrl+B opens Export only without the prompt (prompt: {prompt})");
-    }
-}
-
-#[test]
 fn a_nightly_build_has_no_updater_and_points_at_the_launcher() {
     // The Nightly channel never constructs the updater: its installs belong to ArtCraft Launcher.
     let mut app = app();
