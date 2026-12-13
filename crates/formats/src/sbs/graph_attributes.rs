@@ -15,6 +15,7 @@ pub(super) fn read(element: Node<'_, '_>) -> Attributes {
         hide_in_library: child_value(element, "hideInLibrary") == Some("1"),
         group: text("group"),
         user_data: text("userdata"),
+        graph_type: String::new(),
     }
 }
 

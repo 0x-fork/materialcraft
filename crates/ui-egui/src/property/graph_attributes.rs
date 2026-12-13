@@ -1,10 +1,12 @@
 use super::section;
 use crate::edit_commit::commit_only;
 use crate::{MaterialCraftApp, i18n::tr};
-use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::Field;
+use craft_ui::pickers::Select;
 use craft_ui::text::TextField;
 use materialcraft_engine::GraphTarget;
+use materialcraft_engine::core::GRAPH_TYPES;
 use serde_json::json;
 
 /// The attribute fields of a graph: a function graph shows all nine, a material graph its identifier and label.
@@ -27,7 +29,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
     .map(|(key, label, current)| (key, label, current.clone()))
     .collect();
 
+    let graph_type = (!function).then(|| graph.attributes.graph_type.clone());
+
     section(ui, "graph-attributes", tr("Attributes"), |ui| {
+        if let Some(current) = &graph_type {
+            show_type(app, ui, target, current.clone());
+        }
         for (key, label, current) in &rows {
             let key = *key;
             let _ = Field::new(tr(label)).layout(FieldLayout::Above).id_salt(key).show(ui, |ui, _| {
@@ -40,5 +47,17 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
                 let _ = commit_only(app, &events, command, |text| json!({"document": target.document, "graph": target.graph, key: text}));
             });
         }
+    });
+}
+
+/// The graph type picker. A type this version does not know stays selected under its id.
+fn show_type(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget, current: String) {
+    let mut entries: Vec<Entry<String>> = GRAPH_TYPES.iter().map(|(id, label)| Entry::new((*id).to_string(), tr(label).to_owned())).collect();
+    if !GRAPH_TYPES.iter().any(|(id, _)| *id == current) {
+        entries.push(Entry::new(current.clone(), current.clone()));
+    }
+    let _ = Field::new(tr("Type")).layout(FieldLayout::Above).id_salt("graphType").show(ui, |ui, _| {
+        let events = Select::new(tr("Type"), Bind::given(current.clone()), &entries).sizing(Sizing::FillWidth).show(ui).events;
+        let _ = crate::edit_commit::send(app, &events, "graph.attributes", |id| json!({"document": target.document, "graph": target.graph, "type": id}));
     });
 }

@@ -68,7 +68,11 @@ impl SbsWriter {
     }
 
     pub(super) fn write_graph(&mut self, out: &mut String, pkg: &Package, graph: &Graph, self_uid: u64) -> Result<()> {
-        let _ = write!(out, "<graph><identifier v=\"{}\"/><uid v=\"{}\"/><graphtype v=\"material\"/>", xml_escape(&graph.name), self.next_uid());
+        let _ = write!(out, "<graph><identifier v=\"{}\"/><uid v=\"{}\"/>", xml_escape(&graph.name), self.next_uid());
+        // A graph without a declared type writes no type line
+        if !graph.attributes.graph_type.is_empty() {
+            let _ = write!(out, "<graphtype v=\"{}\"/>", xml_escape(&format!("string(\"{}\")", graph.attributes.graph_type)));
+        }
         super::graph_attributes::write(out, graph);
 
         let mut node_uids: HashMap<NodeId, u64> = HashMap::new();

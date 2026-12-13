@@ -250,6 +250,8 @@ impl<'text> SbsReader<'text, '_> {
             }
         }
 
+        graph.attributes.graph_type = child_value(element, "graphtype").map(graph_type).unwrap_or_default().to_string();
+
         if element.has_tag_name("function") {
             graph.function_type = child_value(element, "type").and_then(|code| code.parse().ok()).unwrap_or(0);
             self.read_graph_inputs(element, &mut graph);
@@ -822,4 +824,9 @@ pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u
     }
 
     outputs
+}
+
+/// A graph type id. Newer files wrap it as `string("id")`, older ones write the bare id.
+fn graph_type(value: &str) -> &str {
+    value.strip_prefix("string(\"").and_then(|inner| inner.strip_suffix("\")")).unwrap_or(value)
 }
