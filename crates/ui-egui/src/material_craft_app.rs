@@ -79,7 +79,7 @@ pub struct MaterialCraftApp {
     pub(crate) menu: craft_tracked::Tracked<craft_menu::MenuBar>,
     pub(crate) menu_inputs: Option<commands::MenuInputs>,
     /// The native menu bar (macOS).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) native_menu: Option<craft_menu::NativeMenu>,
     /// The drop under way arrived while input was blocked: its files are refused when they are delivered, which on the
     /// web is after the browser has read them, by when the prompt may have closed.
@@ -250,11 +250,12 @@ impl MaterialCraftApp {
             app.material_export = crate::export::PublishJobs::new(app.host.jobs_shared().clone(), craft_host::Wake::new(move || ctx.request_repaint()));
         }
 
-        #[cfg(target_os = "macos")]
-        {
+        #[cfg(any(target_os = "macos", test))]
+        if cfg!(target_os = "macos") && cc.winit_window().is_some() {
+            let ctx = &cc.egui_ctx;
             let name = crate::os_window::name_for(crate::os_window::identity());
-            app.native_menu =
-                menu_or_quit_fallback(craft_menu::mac::install(&cc.egui_ctx, &app.menu), || craft_menu::mac::install_app_menu(&cc.egui_ctx, name));
+            let layout = crate::native_menu::layout(&app, ctx);
+            app.native_menu = menu_or_quit_fallback(craft_menu::mac::install(ctx, &layout.bar), || craft_menu::mac::install_app_menu(ctx, name));
         }
         app
     }
@@ -299,7 +300,7 @@ impl MaterialCraftApp {
             overrides: Default::default(),
             menu: Default::default(),
             menu_inputs: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", test))]
             native_menu: None,
             drop_refused: false,
             host: Arc::new(Self::host_builder().jobs(Arc::new(craft_host::InlineJobs)).build()),
@@ -646,6 +647,11 @@ impl eframe::App for MaterialCraftApp {
             input.host = Some(self.host.clone());
             input
         });
+        // Give the runtime AppKit's key equivalents before egui takes the frame's input.
+        #[cfg(any(target_os = "macos", test))]
+        if let Some(native) = &mut self.native_menu {
+            native.poll(ctx);
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -726,14 +732,8 @@ impl MaterialCraftApp {
         if self.agent_input && craft_ui::runtime::windows::WindowHost::of(ctx).injected_idle() {
             self.agent_input = false;
         }
-        #[cfg(target_os = "macos")]
-        if let Some(mut native) = self.native_menu.take() {
-            native.poll(ctx);
-            for command in native.take_clicks(ctx) {
-                commands::run(self, ctx, &command);
-            }
-            self.native_menu = Some(native);
-        }
+        #[cfg(any(target_os = "macos", test))]
+        crate::native_menu::clicks(self, ctx);
         let modality = crate::shell::modality::Modality::capture(self, ctx);
         commands::menu_bar(self, modality);
 
@@ -767,6 +767,11 @@ impl MaterialCraftApp {
         crate::annotation::activate(self, crate::annotation::target(self));
         let t0 = now_ms();
         let show_toolbar = self.ui.prefs.show_toolbar;
+        let system_frame = matches!(craft_ui::runtime::windows::WindowHost::of(ui.ctx()).frame(), craft_ui::shell::Frame::Native);
+        #[cfg(any(target_os = "macos", test))]
+        let in_window = self.native_menu.is_none();
+        #[cfg(not(any(target_os = "macos", test)))]
+        let in_window = true;
         // A drop is judged when it arrives: egui reports it in this pass only, its files can come passes later.
         if ui.ctx().input(|i| !i.raw.dropped_files.is_empty()) {
             self.drop_refused = crate::shell::modality::Modality::capture(self, ui.ctx()).is_blocked();
@@ -774,13 +779,21 @@ impl MaterialCraftApp {
         let veil = craft_ui::popover::DropVeil::new(i18n::tr("Drop files to open")).show_with_files(ui, |ui, _| {
             craft_ui::shell::AppShell::new(craft_ui::runtime::env::WindowKey::main())
                 // The bars read session state that has no version of its own, so they run every pass.
-                .title_bar(|app: &MaterialCraftApp| Some(app.menu.revision().count), |ui, _, app: &mut MaterialCraftApp| title_bar(app, ui))
+                .title_bar_if(
+                    !system_frame || in_window,
+                    |app: &MaterialCraftApp| Some(app.menu.revision().count),
+                    |ui, _, app| {
+                        title_bar(ui, system_frame, in_window.then_some(&app.menu));
+                    },
+                )
                 .options_bar(show_toolbar, |_: &MaterialCraftApp| Some(0), |ui, cx, app: &mut MaterialCraftApp| toolbar::main_toolbar(app, ui, cx))
                 .status(true, |_: &MaterialCraftApp| None, |ui, cx, app: &mut MaterialCraftApp| toolbar::status_bar(app, ui, cx))
                 .body(|ui, _, app: &mut MaterialCraftApp| docking::show(app, ui))
                 .show(ui, &mut *self);
             windows::show(self, ui);
         });
+        #[cfg(any(target_os = "macos", test))]
+        crate::native_menu::sync(self, ui.ctx());
         if let Some(files) = veil.output.dropped
             && !std::mem::take(&mut self.drop_refused)
             && !crate::shell::modality::Modality::capture(self, ui.ctx()).is_blocked()
@@ -814,19 +827,19 @@ fn icon_image() -> egui::ColorImage {
 /// middle, the window buttons at the end where the app draws the frame. Under the system's frame the OS shows the
 /// icon and the title, so the bar shows the menus alone. Its Close asks the root window to close, so the
 /// unsaved-changes check runs as for the OS close button.
-fn title_bar(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+fn title_bar(ui: &mut egui::Ui, system_frame: bool, menu: Option<&craft_tracked::Tracked<craft_menu::MenuBar>>) {
     use craft_ui::contract::Show as _;
-    let menu = &app.menu;
-    let native = matches!(craft_ui::runtime::windows::WindowHost::of(ui.ctx()).frame(), craft_ui::shell::Frame::Native);
     let name = crate::os_window::name_for(crate::os_window::identity());
     let output = craft_ui::shell::TitleBar::new().show_titled(
         ui,
         craft_ui::shell::Title::new(name),
         |ui, _| {
-            if !native {
+            if !system_frame {
                 let _ = craft_ui::display::Picture::new(name, 0, &icon_image).show(ui);
             }
-            craft_menu::MenuBarUi::new(menu).show(ui);
+            if let Some(menu) = menu {
+                craft_menu::MenuBarUi::new(menu).show(ui);
+            }
         },
         |_, _| {},
     );

@@ -24,6 +24,8 @@ use craft_ui::form::{SliderField, SliderFieldLayout};
 use craft_ui::patterns::preferences::{PageSpec, PrefValue, PreferencesDraft, PreferencesMode, PreferencesModel, PreferencesWindow};
 use egui::Ui;
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use general_page::{brightness, set_brightness};
 pub(crate) use gesture_rows::record;
 pub(crate) use preferences_page::PAGES;
 pub(crate) use preferences_state::{Draft, State, merge_shortcuts};
