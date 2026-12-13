@@ -117,13 +117,16 @@ impl Session {
         Ok(result)
     }
 
+    /// Makes package `id` the active one and gives its open graph a tab, for callers outside a command; a command
+    /// switches with [`Self::switch_document`] and leaves the tabs to the update after it.
     pub fn activate_document(&mut self, id: u64) -> Result<()> {
         self.switch_document(id)?;
         self.sync_graph_tabs();
         Ok(())
     }
 
-    /// Makes package `id` the active one, leaving the graph tabs as they are.
+    /// Makes package `id` the active one, leaving the graph tabs as they are: a command that passes through other
+    /// packages (Save all) must not give their graphs tabs.
     pub(crate) fn switch_document(&mut self, id: u64) -> Result<()> {
         if self.document_open && id == self.document_id {
             return Ok(());
@@ -159,7 +162,6 @@ impl Session {
             self.documents.insert(document.id, document);
         }
         self.refresh_links();
-        self.sync_graph_tabs();
         Ok(())
     }
 

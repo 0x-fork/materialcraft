@@ -46,9 +46,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
     }
 
-    if !super::tabs::show(app, ui) {
-        return;
-    }
+    super::tabs::show(app, ui);
     crate::annotation::activate(app, crate::annotation::target(app));
     super::toolbar::show(app, ui);
     if app.function_editor.is_some() {

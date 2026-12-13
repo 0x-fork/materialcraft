@@ -24,7 +24,7 @@ fn tab_names(session: &Session) -> Vec<String> {
 }
 
 #[test]
-fn closing_the_open_graphs_tab_opens_its_neighbour_and_the_last_close_leaves_the_package_open() {
+fn closing_the_open_graphs_tab_opens_its_neighbour_and_the_last_tab_stays_open() {
     let mut session = four_graphs();
     for graph in 1..3 {
         run(&mut session, "graph.open", json!({"graph": graph}));
@@ -37,13 +37,7 @@ fn closing_the_open_graphs_tab_opens_its_neighbour_and_the_last_close_leaves_the
     run(&mut session, "graph.tab.close", json!({}));
     assert_eq!(session.graph, 0, "without a tab after it, the one before opens");
 
-    run(&mut session, "graph.tab.close", json!({}));
-    assert!(session.graph_tabs().is_empty());
-    assert!(session.has_package(), "closing a tab never closes its package");
-    run(&mut session, "graph.select", json!({"ids": []}));
-    assert!(session.graph_tabs().is_empty(), "a command on the open graph does not bring a closed tab back");
-
-    run(&mut session, "graph.open", json!({"graph": 0}));
+    assert!(execute(&mut session, "graph.tab.close", &json!({})).is_err(), "the last tab does not close");
     assert_eq!(session.graph_tabs(), [GraphTarget { document: session.document_id, graph: 0 }]);
 }
 
@@ -92,4 +86,34 @@ fn tabs_span_packages_and_step_through_them() {
 
     run(&mut session, "package.close", json!({"document": second, "discard": true}));
     assert!(session.graph_tabs().iter().all(|tab| tab.document == first), "a closed package's tabs close");
+}
+
+#[test]
+fn a_command_that_passes_through_a_package_does_not_reopen_its_closed_tab() {
+    let mut session = four_graphs();
+    let first = session.document_id;
+    run(&mut session, "file.newPackage", json!({"name": "Second"}));
+    run(&mut session, "graph.tab.close", json!({"document": first, "graph": 0}));
+    assert!(session.graph_tabs().iter().all(|tab| tab.document != first));
+
+    run(&mut session, "file.new", json!({"template": "empty", "name": "Added", "document": first}));
+    let reopened: Vec<_> = session.graph_tabs().into_iter().filter(|tab| tab.document == first).collect();
+    assert_eq!(reopened, [GraphTarget { document: first, graph: session.graph }], "only the new graph gets a tab in that package");
+}
+
+#[test]
+fn removing_the_open_graph_keeps_its_package_active() {
+    let mut session = four_graphs();
+    let first = session.document_id;
+    run(&mut session, "graph.open", json!({"graph": 1}));
+    run(&mut session, "file.newPackage", json!({"name": "Second"}));
+    run(&mut session, "graph.open", json!({"document": first, "graph": 2}));
+    run(&mut session, "graph.tab.close", json!({"graph": 1}));
+    // Tabs: the first package's graph 0, the second package's graph, then the first package's graph 2 (open)
+    assert_eq!(session.graph_tabs().iter().map(|tab| tab.document == first).collect::<Vec<_>>(), [true, false, true]);
+    let neighbour = session.package(first).unwrap().graphs[0].sbs_path();
+
+    run(&mut session, "graph.delete", json!({}));
+    assert_eq!(session.document_id, first, "the removed graph's package stays active, so undo acts on it");
+    assert_eq!(session.graph().unwrap().sbs_path(), neighbour, "the nearest tab of the same package opens");
 }

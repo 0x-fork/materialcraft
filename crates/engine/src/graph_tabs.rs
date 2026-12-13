@@ -1,6 +1,7 @@
 //! The graph tabs: the graphs the graph editor holds open, across every open package, in the order their tabs show.
 //! The active tab is not stored: it is the session's open graph (`document_id`, `graph`). Opening a graph by any
-//! route gives it a tab; closing a tab leaves its package open.
+//! route gives it a tab; closing a tab leaves its package open, and the last tab
+//! stays open, so the editor never hides a graph that commands still act on.
 
 use serde_json::{Value, json};
 
@@ -40,12 +41,19 @@ impl Tab {
     }
 }
 
-/// The graph tabs and the graph the session showed when they were last brought up to date.
+/// The graph tabs and the graph the session showed when they were last brought up to date. While a package with a graph
+/// is open, the open graph always has a tab: the last tab does not close.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GraphTabs {
     tabs: Vec<Tab>,
-    /// The open graph at the last update and its path: a different graph since then was opened and gets a tab.
-    shown: Option<(GraphTarget, String)>,
+    /// The open graph at the last update: when its tab closes with its graph or package, the tab beside it opens.
+    shown: Option<GraphTarget>,
+}
+
+/// A tab shortcut, where the page receives it: a browser keeps Ctrl+W and Ctrl+PageUp/PageDown for its own tabs, so
+/// the web app leaves these commands to the tabs, the keyboard focus and automation.
+fn desktop(chord: &'static str) -> Option<&'static str> {
+    if cfg!(target_arch = "wasm32") { None } else { Some(chord) }
 }
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
@@ -54,26 +62,22 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "graph.tab.close",
             "Close graph tab",
             [],
-            Some("Ctrl+W"),
-            "{document?, graph?} closes a graph's tab (default: the open graph's) and leaves its package open; closing the open graph's tab opens the tab beside it",
-            has_tabs,
+            desktop("Ctrl+W"),
+            "{document?, graph?} closes a graph's tab (default: the open graph's) and leaves its package open; closing the open graph's tab opens the tab beside it; the last tab stays open",
+            has_other_tabs,
             close
         ),
-        cmd!("graph.tab.next", "Next graph tab", [], Some("Ctrl+PageDown"), "{} opens the graph of the next tab", has_other_tabs, |session, _| step(
-            session, 1
-        )),
-        cmd!("graph.tab.previous", "Previous graph tab", [], Some("Ctrl+PageUp"), "{} opens the graph of the previous tab", has_other_tabs, |session, _| {
-            step(session, -1)
+        cmd!("graph.tab.next", "Next graph tab", [], desktop("Ctrl+PageDown"), "{} opens the graph of the next tab", has_other_tabs, |session, _| {
+            step(session, 1, "graph.tab.next")
+        }),
+        cmd!("graph.tab.previous", "Previous graph tab", [], desktop("Ctrl+PageUp"), "{} opens the graph of the previous tab", has_other_tabs, |session, _| {
+            step(session, -1, "graph.tab.previous")
         }),
     ]
 }
 
-fn has_tabs(session: &Session) -> std::result::Result<(), String> {
-    if session.graph_tabs.tabs.is_empty() { Err("no graph tab is open".into()) } else { Ok(()) }
-}
-
 fn has_other_tabs(session: &Session) -> std::result::Result<(), String> {
-    if session.graph_tabs.tabs.len() < 2 { Err("no other graph tab is open".into()) } else { Ok(()) }
+    if session.graph_tabs.tabs.len() < 2 { Err("no other graph tab is open; the last tab stays open".into()) } else { Ok(()) }
 }
 
 fn close(session: &mut Session, parameters: &Value) -> Result<Value> {
@@ -86,11 +90,11 @@ fn close(session: &mut Session, parameters: &Value) -> Result<Value> {
     {
         session.show_graph(next)?;
     }
-    session.graph_tabs.shown = session.shown_graph();
+    session.graph_tabs.shown = session.active_graph();
     Ok(json!({"tabs": session.graph_tabs.tabs.len()}))
 }
 
-fn step(session: &mut Session, by: isize) -> Result<Value> {
+fn step(session: &mut Session, by: isize, command: &str) -> Result<Value> {
     session.sync_graph_tabs();
     let tabs = &session.graph_tabs.tabs;
     let count = tabs.len() as isize;
@@ -99,7 +103,7 @@ fn step(session: &mut Session, by: isize) -> Result<Value> {
         None if by < 0 => count - 1,
         None => 0,
     };
-    let target = tabs.get(next as usize).map(|tab| tab.target).ok_or_else(|| bad("graph.tab.next", "no graph tab is open"))?;
+    let target = tabs.get(next as usize).map(|tab| tab.target).ok_or_else(|| bad(command, "no graph tab is open"))?;
     session.show_graph(target)?;
     session.sync_graph_tabs();
     Ok(json!({"document": target.document, "graph": target.graph}))
@@ -111,13 +115,7 @@ impl Session {
         (self.document_open && self.graph().is_ok()).then(|| GraphTarget::active(self))
     }
 
-    fn shown_graph(&self) -> Option<(GraphTarget, String)> {
-        let target = self.active_graph()?;
-        Some((target, self.graph().ok()?.sbs_path()))
-    }
-
-    /// The graphs the tabs show, in their order. The open graph's tab is the active one; it has none after its tab was
-    /// closed.
+    /// The graphs the tabs show, in their order; the open graph's tab is the active one.
     pub fn graph_tabs(&self) -> Vec<GraphTarget> {
         self.graph_tabs.tabs.iter().map(|tab| tab.target).collect()
     }
@@ -150,42 +148,44 @@ impl Session {
         {
             self.graph_tabs.tabs.push(tab);
         }
-        self.graph_tabs.shown = self.shown_graph();
+        self.graph_tabs.shown = self.active_graph();
     }
 
-    /// Brings the tabs up to date after the packages changed: a tab follows its graph, closes with its graph or
-    /// package, and a graph opened since the last update gets a tab. When the open graph's tab closed with its graph or
-    /// package, the tab beside it opens instead of whatever graph the session fell back to.
+    /// Brings the tabs up to date after the packages changed: a tab follows its graph and closes with its graph or
+    /// package, and the open graph gets a tab when it has none. When the open graph's tab closed with its graph, the
+    /// nearest tab of the same package opens rather than a graph the editor did not show, and the package stays
+    /// active, so undo keeps acting on it; when it closed with its package, the tab in its place opens.
     pub(crate) fn sync_graph_tabs(&mut self) {
-        let shown = self.graph_tabs.shown.clone();
-        let shown_at = shown.as_ref().and_then(|(target, _)| self.graph_tabs.tabs.iter().position(|tab| tab.target == *target));
+        let shown = self.graph_tabs.shown;
         let mut kept: Vec<Tab> = Vec::with_capacity(self.graph_tabs.tabs.len());
-        let mut shown_closed = false;
-        for (at, tab) in std::mem::take(&mut self.graph_tabs.tabs).into_iter().enumerate() {
-            match self.package(tab.target.document).ok().and_then(|package| tab.follow(package)) {
+        // Where the shown graph's tab was among the kept tabs, when it closed
+        let mut reopen = None;
+        for tab in std::mem::take(&mut self.graph_tabs.tabs) {
+            let target = tab.target;
+            match self.package(target.document).ok().and_then(|package| tab.follow(package)) {
                 Some(tab) if !kept.iter().any(|other| other.target == tab.target) => kept.push(tab),
                 Some(_) => {}
-                None => shown_closed |= shown_at == Some(at),
+                None if shown == Some(target) => reopen = Some(kept.len()),
+                None => {}
             }
         }
         self.graph_tabs.tabs = kept;
 
-        let now = self.shown_graph();
-        let Some((active, _)) = now.clone() else {
+        let Some(active) = self.active_graph() else {
             self.graph_tabs.shown = None;
             return;
         };
-        if now == shown || self.graph_tabs.tabs.iter().any(|tab| tab.target == active) {
-            self.graph_tabs.shown = now;
-            return;
-        }
-        if shown_closed && let Some(at) = shown_at {
+        if let (Some(at), Some(gone)) = (reopen, shown)
+            && !self.graph_tabs.tabs.iter().any(|tab| tab.target == active)
+        {
             let tabs = &self.graph_tabs.tabs;
-            if let Some(next) = tabs.get(at).or_else(|| tabs.last()).map(|tab| tab.target)
-                && self.show_graph(next).is_ok()
-            {
-                self.graph_tabs.shown = self.shown_graph();
-                return;
+            let next = if self.package(gone.document).is_ok() {
+                tabs[at..].iter().chain(tabs[..at].iter().rev()).find(|tab| tab.target.document == gone.document)
+            } else {
+                tabs.get(at).or_else(|| tabs.last())
+            };
+            if let Some(next) = next.map(|tab| tab.target) {
+                let _ = self.show_graph(next);
             }
         }
         self.add_graph_tab();

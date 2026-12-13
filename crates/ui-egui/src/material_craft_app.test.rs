@@ -175,14 +175,15 @@ mod title_bar_tests {
         assert_eq!(native.frame, Frame::Native);
         let shown = labels(native);
         // A graph tab's close button is "Close <graph>"; the window's own buttons are the bare words
-        let window_button = |label: &String| label == "Close" || label.starts_with("Minimize") || label.starts_with("Maximize");
-        assert!(!shown.iter().any(window_button), "the system draws the window buttons: {shown:?}");
+        let is = |label: &str, button: &str| if button == "Close" { label == button } else { label.starts_with(button) };
+        let window_buttons = ["Minimize", "Maximize", "Close"];
+        assert!(!shown.iter().any(|label| window_buttons.iter().any(|button| is(label, button))), "the system draws the window buttons: {shown:?}");
 
         let integrated = decision(TitleBarPref::Integrated);
         assert!(matches!(integrated.frame, Frame::Integrated(_)));
         let shown = labels(integrated);
-        for button in ["Minimize", "Maximize", "Close"] {
-            assert!(shown.iter().any(|label| label.starts_with(button)), "the app's bar shows {button}: {shown:?}");
+        for button in window_buttons {
+            assert!(shown.iter().any(|label| is(label, button)), "the app's bar shows {button}: {shown:?}");
         }
     }
 

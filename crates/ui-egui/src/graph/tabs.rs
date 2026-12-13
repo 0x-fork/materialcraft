@@ -4,8 +4,6 @@
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
-use craft_ui::contract::Show as _;
-use craft_ui::display::{Shade, Text};
 use craft_ui::tabs::{DocumentTab, DocumentTabs, DocumentTabsEvent};
 use materialcraft_engine::GraphTarget;
 use serde_json::json;
@@ -13,8 +11,8 @@ use serde_json::json;
 /// The strip's automation key; a tab is `graph.tabs.<place>`.
 pub(crate) const KEY: &str = "graph.tabs";
 
-/// Shows the tabs; false when the open graph's tab was closed, and the editor shows no graph.
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) -> bool {
+/// Shows the tabs. The last tab has no close button: the open graph always has a tab.
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let tabs = tabs(app);
     let active = (app.session.has_package() && app.session.graph().is_ok()).then(|| GraphTarget::active(&app.session));
     let mut strip = DocumentTabs::new(tr("Graph tabs"), &tabs).automation_key(KEY);
@@ -33,12 +31,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) -> bool {
             _ => {}
         }
     }
-
-    if tabs.is_empty() && active.is_some() {
-        Text::new(tr("No graph is open. Open a graph from the Explorer.")).shade(Shade::Muted).show(ui);
-        return false;
-    }
-    true
 }
 
 /// A tab per graph the session holds open: the graph's name, with the modified mark while its package has unsaved
@@ -46,6 +38,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) -> bool {
 fn tabs(app: &MaterialCraftApp) -> Vec<DocumentTab<GraphTarget>> {
     let session = &app.session;
     let packages = session.open_packages();
+    let closable = session.graph_tabs().len() > 1;
     session
         .graph_tabs()
         .into_iter()
@@ -56,6 +49,7 @@ fn tabs(app: &MaterialCraftApp) -> Vec<DocumentTab<GraphTarget>> {
             Some(
                 DocumentTab::new(target, graph.display_name().to_string())
                     .modified(*modified)
+                    .closable(closable)
                     .tooltip(tooltip)
                     .list_key(format!("{}.{}", target.document, target.graph)),
             )
@@ -84,7 +78,7 @@ mod tests {
             })
             .build_ui_state(
                 |ui, app: &mut MaterialCraftApp| {
-                    let _ = super::show(app, ui);
+                    super::show(app, ui);
                 },
                 app,
             );
