@@ -129,3 +129,18 @@ fn every_slider_spans_the_panel_with_its_number_at_the_end() {
         assert!((track.width() - first_track.width()).abs() < 1.0, "{name}: every track is as long: {all:?}");
     }
 }
+
+/// The resource picker's import button names the kind of file its node takes (#447).
+#[test]
+fn a_resource_picker_offers_the_import_of_its_nodes_kind_of_file() {
+    let shows = |def: &str, label: &str| {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let id = app.run("graph.node.add", json!({"def": def})).unwrap()["id"].as_u64().unwrap();
+        app.run("graph.select", json!({"ids": [id]})).unwrap();
+        let harness = panel(app, def);
+        harness.query_by_label(label).is_some()
+    };
+    assert!(shows("svg", "Import SVG..."), "the SVG node imports SVG files");
+    assert!(!shows("svg", "Import bitmap..."), "the SVG node does not offer a bitmap import");
+    assert!(shows("bitmap", "Import bitmap..."), "the bitmap node imports bitmaps");
+}

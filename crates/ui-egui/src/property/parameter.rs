@@ -245,8 +245,11 @@ pub(crate) fn param_row_with(
                 app.session.pkg.resources.iter().map(|resource| Entry::new(resource.name.clone(), resource.name.clone())).collect();
             let events = Select::new(label, Bind::given(text.clone()), &entries).placeholder(tr("(checker)")).sizing(Sizing::FillWidth).show(ui).events;
             send(app, out, &events, |shown| json!(shown));
-            if Button::new(tr("Import bitmap...")).icon(IconId::new("image")).show(ui).clicked() {
-                crate::menus::invoke(app, ui.ctx(), "file.importBitmap");
+            // The SVG node picks vector resources, so its import takes an SVG file instead of a bitmap
+            let vector = app.session.graph().ok().and_then(|graph| graph.node(node).ok()).is_some_and(|node| node.def == "svg");
+            let (caption, command) = if vector { (tr("Import SVG..."), "file.importVector") } else { (tr("Import bitmap..."), "file.importBitmap") };
+            if Button::new(caption).icon(IconId::new("image")).show(ui).clicked() {
+                crate::menus::invoke(app, ui.ctx(), command);
             }
         }
         Value::Text(text) => {
