@@ -52,10 +52,13 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
         let Some(value) = &value else { return };
         let getter = (op.starts_with("get_") || op == "isdefined") && matches!(value, Value::Text(_));
         // Each value has its caption over its control, as the material panel's parameters do; a check box names itself.
-        if !matches!(value, Value::Bool(_)) {
+        let labelled = super::node_setting::handles(&op);
+        if !labelled && !matches!(value, Value::Bool(_)) {
             crate::properties::caption::caption(ui, if getter { tr("Variable name") } else { tr("Value") }, false);
         }
-        let events = if getter && let Value::Text(name) = value {
+        let events = if let Some(events) = super::node_setting::show(ui, &op, value) {
+            events
+        } else if getter && let Value::Text(name) = value {
             let entries: Vec<_> = target
                 .variables(&app.session, id)
                 .ok()
@@ -122,5 +125,41 @@ mod tests {
         assert!(components.iter().all(|rect| caption.bottom() <= rect.top() + 0.5), "the caption {caption:?} sits above {components:?}");
         assert!(components.iter().all(|rect| (rect.top() - components[0].top()).abs() < 2.0), "one line: {components:?}");
         assert!(components.iter().all(|rect| rect.right() <= 320.0), "inside the panel: {components:?}");
+    }
+
+    /// Guards the labelled controls of the encoded-setting nodes: the panel names a swizzle's components, a sampler's
+    /// filtering and addressing and a loop's limit instead of showing the raw numbers.
+    #[test]
+    fn encoded_settings_show_their_names() {
+        let cases: [(&str, Value, &[&str]); 3] = [
+            ("iswizzle2", Value::Int2([0, 1]), &["X", "Y"]),
+            ("samplecol", Value::Int2([0, 0]), &["Image input", "Filtering", "Addressing"]),
+            ("while", Value::Int(32), &["Maximum iterations"]),
+        ];
+        for (op, value, names) in cases {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+            app.run("file.new", json!({"kind": "function"})).unwrap();
+            let mut graph = FunctionGraph::default();
+            let id = graph.add(op, &[], Some(value));
+            app.run("graph.function.set", json!({"function": graph})).unwrap();
+            let mut editor = crate::function::FunctionEditor::standalone(app.session.graph);
+            editor.selection = vec![id];
+            app.function_editor = Some(editor);
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(320.0, 600.0))
+                .with_context_setup(|ctx| {
+                    MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+                })
+                .build_ui_state(
+                    |ui, app: &mut MaterialCraftApp| {
+                        super::show(app, ui);
+                    },
+                    app,
+                );
+            harness.run();
+            for name in names {
+                assert!(harness.get_all(By::new().label(name)).next().is_some(), "{op} shows {name}");
+            }
+        }
     }
 }
