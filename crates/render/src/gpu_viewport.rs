@@ -149,12 +149,10 @@ impl GpuViewport {
             let input = input?;
             old.is_none().then(|| (input.size(), matches!(input, MaterialInput::Host(_))))
         });
-        if !map_texture::fits(missing, || {
-            let reserved = self.device.generate_allocator_report().map(|report| report.total_reserved_bytes);
-            crate::compute::headroom(memory(), reserved)
-        }) {
+        let reserved = || self.device.generate_allocator_report().map(|report| report.total_reserved_bytes);
+        if let Err(error) = map_texture::admit(missing, memory, reserved) {
             self.maps.fill_with(|| None);
-            return Err(RenderError::Unsupported);
+            return Err(error);
         }
 
         let mut encoder = self.device.create_command_encoder(&Default::default());

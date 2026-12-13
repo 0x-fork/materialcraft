@@ -184,7 +184,15 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     #[cfg(target_arch = "wasm32")]
     let _ = content;
     #[cfg(not(target_arch = "wasm32"))]
-    let retry = app.viewport_gpu_available() && app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.retry_due(key, ctx, &app.session.view3d, moving));
+    let retry = app.viewport_gpu_available() && {
+        // A CPU frame of this view still running reports back first and repaints when it does
+        let cpu_busy = app.view3d.job.as_ref().is_some_and(|job| job.key == key);
+        let executor = &app.session.blur_executor;
+        let reading = || executor.as_ref().is_some_and(|executor| executor.preview_memory().is_some());
+        app.view3d.gpu.as_mut().is_some_and(|gpu| {
+            gpu.retry_due(key, ctx, &app.session.view3d, moving) || !cpu_busy && gpu.memory_retry_due(key, ctx, &app.session.view3d, moving, reading)
+        })
+    };
     #[cfg(target_arch = "wasm32")]
     let retry = false;
     if !retry && (app.view3d.key == Some((key, true)) || (moving && app.view3d.key == Some((key, false)))) {

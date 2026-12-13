@@ -4,7 +4,7 @@ use craft_texture::{Image, Kind};
 use materialcraft_nodes::atomic::MaterialInput;
 use wgpu::util::DeviceExt;
 
-use super::{WORKGROUP_SIDE, source::Source};
+use super::{RenderError, WORKGROUP_SIDE, source::Source};
 use crate::compute::material_device::resident_plane;
 
 pub(super) const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -28,6 +28,26 @@ pub(super) fn fits(missing: impl Iterator<Item = ([u32; 2], bool)>, available: i
     }
 
     largest <= STANDARD_MAP_BYTES || working <= available()
+}
+
+// The first reading is queried asynchronously. Its absence is not a refusal of the map set
+pub(super) fn admit(
+    missing: impl Iterator<Item = ([u32; 2], bool)>,
+    memory: impl FnOnce() -> Option<(u64, u64)>,
+    reserved: impl FnOnce() -> Option<u64>,
+) -> Result<(), RenderError> {
+    let mut pending = false;
+    let fits = fits(missing, || {
+        let reserved = reserved();
+        let memory = memory();
+        pending = memory.is_none();
+        crate::compute::headroom(memory, reserved)
+    });
+    match (fits, pending) {
+        (true, _) => Ok(()),
+        (false, true) => Err(RenderError::MemoryPending),
+        (false, false) => Err(RenderError::Unsupported),
+    }
 }
 
 pub(super) struct MapTexture {
@@ -167,4 +187,24 @@ fn large_maps_charge_every_new_texture_and_the_host_uploads_together() {
     assert!(!fits([device].into_iter(), || 0));
     assert!(fits([([2048; 2], true)].into_iter(), || 0));
     assert!(fits(std::iter::empty(), || 0));
+}
+
+#[test]
+fn a_large_set_waits_for_its_first_reading_and_is_refused_only_on_a_confirmed_shortfall() {
+    const GIB: u64 = 1 << 30;
+    let large = || [([8192; 2], true)].into_iter();
+    let reserved = || Some(0);
+
+    assert_eq!(admit(large(), || None, reserved), Err(RenderError::MemoryPending));
+    assert_eq!(admit(large(), || Some((32 * GIB, 16 * GIB)), reserved), Ok(()));
+    assert_eq!(admit(large(), || Some((32 * GIB, GIB)), reserved), Err(RenderError::Unsupported));
+
+    // A standard map set never needs a reading
+    let sampled = std::cell::Cell::new(false);
+    let memory = || {
+        sampled.set(true);
+        None
+    };
+    assert_eq!(admit([([2048; 2], true)].into_iter(), memory, reserved), Ok(()));
+    assert!(!sampled.get());
 }

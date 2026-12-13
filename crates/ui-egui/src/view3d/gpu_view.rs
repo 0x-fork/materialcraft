@@ -6,9 +6,13 @@ use materialcraft_engine::{eval::NodeOutput, nodes::atomic::MaterialInput};
 use materialcraft_render::gpu_viewport::{GpuViewport, RenderError, ViewportFrame};
 
 mod finished;
+mod memory_check;
+mod memory_wait;
 mod pending;
 
 use finished::Finished;
+use memory_check::MemoryCheck;
+use memory_wait::MemoryWait;
 use pending::Pending;
 
 use super::viewport_job::ViewportJob;
@@ -23,6 +27,7 @@ pub(super) struct GpuView {
     texture: Option<egui::TextureId>,
     declined: Option<u64>,
     retry: Option<(u64, Instant)>,
+    memory_wait: MemoryWait,
 }
 
 /// Only bypass a finished CPU frame if a retry can actually replace it.
@@ -56,7 +61,17 @@ impl GpuView {
             let health = materialcraft_render::DeviceHealth::new();
             let on_loss = health.clone();
             display.set_device_lost_callback(move |reason, message| on_loss.record_device_loss(format!("{reason:?}: {message}")));
-            Self { display: display.clone(), health, viewport: None, pending: None, shown: None, texture: None, declined: None, retry: None }
+            Self {
+                display: display.clone(),
+                health,
+                viewport: None,
+                pending: None,
+                shown: None,
+                texture: None,
+                declined: None,
+                retry: None,
+                memory_wait: MemoryWait::default(),
+            }
         })
     }
 
@@ -92,6 +107,7 @@ impl GpuView {
         self.viewport = None;
         self.declined = None;
         self.retry = None;
+        self.memory_wait.clear();
         if self.pending.as_ref().is_some_and(|job| !matches!(job.result.try_recv(), Err(TryRecvError::Empty))) {
             self.pending = None;
         }
@@ -99,6 +115,39 @@ impl GpuView {
 
     pub fn retry_due(&mut self, key: u64, ctx: &egui::Context, view: &materialcraft_engine::View3d, moving: bool) -> bool {
         retry_frame(&mut self.retry, key, ctx, view, moving)
+    }
+
+    /// Whether a view declined before the first VRAM reading arrived should draw on the device
+    /// again; `reading` reports whether a reading is available now.
+    pub fn memory_retry_due(
+        &mut self,
+        key: u64,
+        ctx: &egui::Context,
+        view: &materialcraft_engine::View3d,
+        moving: bool,
+        reading: impl FnOnce() -> bool,
+    ) -> bool {
+        // Another device frame reports back first and repaints when it does
+        if self.pending.is_some() {
+            return false;
+        }
+
+        if !GpuViewport::supports(&super::frame::frame_settings(view, 1, !moving)) {
+            self.memory_wait.clear();
+            return false;
+        }
+
+        match self.memory_wait.check(key, Instant::now(), reading) {
+            MemoryCheck::Retry => {
+                self.declined = None;
+                true
+            }
+            MemoryCheck::Wait(after) => {
+                ctx.request_repaint_after(after);
+                false
+            }
+            MemoryCheck::Idle => false,
+        }
     }
 
     pub fn can_draw(&self, key: u64, ctx: &egui::Context) -> bool {
@@ -117,6 +166,7 @@ impl GpuView {
                         Ok(frame) => frame,
                         Err(error) => {
                             gpu.declined = Some(pending.key);
+                            gpu.memory_wait.failed(pending.key, error, Instant::now());
                             gpu.retry = if matches!(error, RenderError::Timeout) && gpu.retry.is_none_or(|(key, _)| key != pending.key) {
                                 const TIMEOUT_RETRY_DELAY: Duration = Duration::from_millis(500);
                                 Some((pending.key, Instant::now() + TIMEOUT_RETRY_DELAY))
