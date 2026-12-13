@@ -138,6 +138,11 @@ fn output_menu(ui: &mut Ui, choices: &[OutputChoice]) -> Option<serde_json::Valu
     let name = tr("Select output");
     let opener = IconButton::new(icon("open")).label(name).tooltip(name).popup(PopupKind::Menu).popup_mark(PopupMark::Menu).enabled(choices.len() > 1).show(ui);
 
+    // Measuring the button must not clear the open menu's keyboard shortcuts and trigger another repaint
+    if !craft_ui::runtime::measure::effect(ui.ctx(), "2D output menu") {
+        return None;
+    }
+
     let mut chosen = None;
     Menu::new(name).values().opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
         for choice in choices {

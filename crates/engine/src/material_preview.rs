@@ -4,6 +4,7 @@ use std::sync::{Arc, PoisonError, Weak};
 
 use craft_texture::Image;
 use materialcraft_core::{GraphData, MaterialChannel, Package};
+use materialcraft_eval::NodeOutput;
 use serde::{Deserialize, Serialize};
 
 use crate::{MaterialSource, Session};
@@ -150,9 +151,13 @@ impl Session {
     }
 
     pub fn material_image(&self, source: &MaterialSource) -> Option<&Image> {
+        self.material_output(source)?.as_image()
+    }
+
+    fn material_output(&self, source: &MaterialSource) -> Option<&NodeOutput> {
         let port = source.port_index(&self.pkg)?;
         let cooked = self.preview_cooked(source.graph)?;
-        cooked.image(source.node, port)
+        cooked.nodes.get(&source.node)?.outputs.get(port)
     }
 
     fn preview_cooked(&self, graph: usize) -> Option<&materialcraft_eval::Cooked> {
@@ -166,6 +171,19 @@ impl Session {
             .filter_map(|binding| {
                 let cooked = self.preview_cooked(binding.source.graph)?;
                 Some((binding.channel.id(), cooked.image(binding.source.node, binding.port?)?))
+            })
+            .collect()
+    }
+
+    /// Assigned image channels without downloading any device-backed pixels
+    pub fn material_outputs(&self) -> Vec<(&'static str, &NodeOutput)> {
+        self.material_bindings()
+            .iter()
+            .filter_map(|binding| {
+                let cooked = self.preview_cooked(binding.source.graph)?;
+                let output = cooked.nodes.get(&binding.source.node)?.outputs.get(binding.port?)?;
+                output.image_info()?;
+                Some((binding.channel.id(), output))
             })
             .collect()
     }

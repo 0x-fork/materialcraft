@@ -347,6 +347,19 @@ fn select_output_switches_between_the_graph_outputs() {
 }
 
 #[test]
+fn the_channel_menu_settles_and_accepts_keyboard_selection() {
+    let mut harness = harness(app(true));
+
+    click(&mut harness, "RGB");
+    harness.key_press(egui::Key::End);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().session.view2d.channel, "a");
+}
+
+#[test]
 fn the_histogram_panel_selects_a_range_and_changes_how_it_counts() {
     let mut harness = harness(app(true));
     click(&mut harness, "Histogram");

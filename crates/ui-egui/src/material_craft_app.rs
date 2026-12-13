@@ -101,6 +101,9 @@ pub struct MaterialCraftApp {
     pub(crate) hooks: control_hooks::Hooks,
     /// The file picks in flight and what each does.
     pub(crate) picks: std::collections::HashMap<craft_host::PickId, crate::native_dialogs::Then>,
+    /// A snapshot of the displayed GPU frame being copied or saved.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) render_export: Option<view3d::RenderExport>,
     /// The export downloads waiting for the open pick to be answered, each with its bytes.
     pub(crate) downloads: std::collections::VecDeque<(craft_host::PickRequest, Vec<u8>)>,
     /// The unsaved-changes prompt, while it is open.
@@ -109,7 +112,7 @@ pub struct MaterialCraftApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) autosave: crate::autosave::State,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) display_loss: crate::display_loss::Recovery,
+    pub(crate) display_loss: crate::display_loss_recovery::DisplayLossRecovery,
     /// Background cooking of the open graph
     pub cooker: cook::Cooker,
     /// Node output thumbnails and library previews
@@ -217,7 +220,20 @@ impl MaterialCraftApp {
         let legacy = options.legacy_settings.into_iter().map(crate::settings::eframe_legacy).collect();
         let (settings, report) = craft_settings::SettingsStore::open_with(craft_settings::OpenOptions::new(options.settings).legacy(legacy));
         log::info!("settings loaded from {:?}", report.source);
+
         let mut app = MaterialCraftApp::headless(session, settings.get().clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(display) = &cc.wgpu_render_state {
+            let health = app.view3d.attach_gpu(display);
+            app.display_loss.watch(display, &cc.egui_ctx, health.clone());
+            if let Some(health) = health {
+                app.view2d.attach_gpu(display, health.clone());
+                let (device, queue, info) = (display.device.clone(), display.queue.clone(), display.adapter.get_info());
+                app.session
+                    .install_blur_factory(move || materialcraft_render::presentation_executor(device.clone(), queue.clone(), info.clone(), health.clone()));
+            }
+        }
+
         app.settings = settings;
         app.frame = options.frame;
         app.ui.windows.home = app.ui.prefs.show_home && app.session.path.is_none();
@@ -235,14 +251,15 @@ impl MaterialCraftApp {
             app.thumbs.enable_persistence(app.ui.prefs.library_cache);
             host.files(Arc::new(files))
         };
-        // Without a service the Host answers every pick Cancelled: the browser's picker and downloads answer File >
-        // Open, the imports and the package saves.
+
+        // The browser host uses the browser's own picker and downloads
         #[cfg(target_arch = "wasm32")]
         let host = {
             let ctx = cc.egui_ctx.clone();
             host.files(Arc::new(craft_platform::browser_files::BrowserFiles::new(move || ctx.request_repaint())))
         };
         app.host = Arc::new(host.build());
+
         #[cfg(not(target_arch = "wasm32"))]
         {
             let ctx = cc.egui_ctx.clone();
@@ -255,7 +272,12 @@ impl MaterialCraftApp {
             app.native_menu =
                 menu_or_quit_fallback(craft_menu::mac::install(&cc.egui_ctx, &app.menu), || craft_menu::mac::install_app_menu(&cc.egui_ctx, name));
         }
+
         app
+    }
+
+    pub(crate) fn viewport_gpu_available(&self) -> bool {
+        self.session.cook_resources.gpu_filters && self.view3d.gpu_available()
     }
 
     /// The Host's services every app shares: the app's identity and icon (the update dialogs show both) and the
@@ -275,6 +297,7 @@ impl MaterialCraftApp {
         ui.frame_all = true;
         i18n::set_language(&ui.prefs.language);
         let catalog = commands::catalog(craft_keymap::Platform::current(), &session.library_entries(), session.library_generation());
+
         let mut app = MaterialCraftApp {
             session,
             ui,
@@ -306,6 +329,8 @@ impl MaterialCraftApp {
             fired: Vec::new(),
             hooks: Default::default(),
             picks: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            render_export: None,
             downloads: Default::default(),
             unsaved: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -344,6 +369,7 @@ impl MaterialCraftApp {
             build_commit: String::new(),
             at_exit: None,
         };
+
         commands::menu_bar(&mut app, crate::shell::modality::Modality::Free);
         app.apply_prefs();
 
@@ -353,6 +379,7 @@ impl MaterialCraftApp {
         {
             app.session.view3d = view.clone();
         }
+
         app
     }
 
@@ -390,13 +417,10 @@ impl MaterialCraftApp {
         }
 
         // Bound saved camera values before applying them
-        let default_view = self.ui.prefs.default_view3d.clone().map(|view| {
-            let mut view = view.sanitized();
-            view.target = self.session.camera.clamp_target(view.target);
-            view
-        });
-        if self.session.default_view3d != default_view {
-            self.session.default_view3d = default_view;
+        let mut view = self.ui.prefs.initial_view3d().sanitized();
+        view.target = self.session.camera.clamp_target(view.target);
+        if self.session.default_view3d.as_ref() != Some(&view) {
+            self.session.default_view3d = Some(view);
         }
 
         // A new `Arc` rebuilds the runtime's keymap, so only a change replaces it.
@@ -619,6 +643,7 @@ impl eframe::App for MaterialCraftApp {
     fn on_exit(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.recover_display_loss();
+
         if let Some(at_exit) = self.at_exit.take() {
             at_exit();
         }
@@ -627,13 +652,13 @@ impl eframe::App for MaterialCraftApp {
     /// Once per frame, before its passes: hands the runtime the app's root env, command states, overrides, catalog
     /// and Host, and takes the commands fired since the last frame for `step` to run.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // eframe checks for a close event directly after this hook, even for an occluded
-        // window. Avoid waiting for a second successful paint on the lost device.
+        // eframe checks for a close event before painting and while the window is occluded
         #[cfg(not(target_arch = "wasm32"))]
         if self.recover_display_loss() {
             raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
             return;
         }
+
         crate::menus::release_submenu_hover(ctx, raw);
         craft_ui::shell::embed::before_input(ctx, |output| {
             self.fired.extend(output.fired);
@@ -653,6 +678,7 @@ impl eframe::App for MaterialCraftApp {
         if self.recover_display_loss() {
             return;
         }
+
         self.step(ctx);
         craft_ui::shell::embed::logic(ctx, || crate::unsaved::close_requested(self));
     }
@@ -662,6 +688,7 @@ impl eframe::App for MaterialCraftApp {
         if self.recover_display_loss() {
             return;
         }
+
         #[cfg(not(target_arch = "wasm32"))]
         craft_ui::shell::embed::before_ui(ui.ctx(), frame);
         self.draw(ui);
@@ -695,6 +722,7 @@ impl MaterialCraftApp {
         crate::native_dialogs::poll(self);
         #[cfg(not(target_arch = "wasm32"))]
         {
+            view3d::poll_render(self, ctx);
             crate::export::poll(self);
             if self.material_export.waiting() {
                 ctx.request_repaint_after(crate::export::RETRY_AFTER);
@@ -706,6 +734,10 @@ impl MaterialCraftApp {
         }
 
         crate::edit_commit::step_pending_text(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.viewport_gpu_available() {
+            self.view3d.release_gpu();
+        }
         cook::drive(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         {

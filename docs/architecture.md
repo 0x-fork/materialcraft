@@ -68,11 +68,12 @@ holds weak references from the previous inspection, so releasing a preview relea
 Native editor and headless sessions can dispatch wide normalized Blur, axial Directional Blur and
 normalized grayscale Directional Warp to Vulkan. In a single-output instance, the evaluator can
 also submit connected same-size directional warps and unmasked grayscale Switch blends together.
-It finishes the deeper input chain first so a blend can consume each directional sample while its
-accumulator is live. Each pass stores its declared precision. The executor recycles a plane after its
-last reader, and the final plane crosses back to the host for CPU consumers and export.
-The render crate owns the optional device, pipelines, sampling windows, reusable working planes
-and a bounded pair of warp inputs. The evaluator checks its output cache before submitting work.
+Craft-Libs' `FilterPlan` schedules the dependent passes and assigns scratch planes after the last
+reader. MaterialCraft submits that schedule on its cook device. Each pass stores its declared
+precision. GPU warp input caching uses the shared `ImageBacking` identity, and packed inputs can
+upload without creating a retained float view. The final plane is read back for delivery as a
+graph image. The render crate owns the optional device, pipelines, sampling windows, and retained
+warp inputs. The evaluator checks its output cache before submitting work.
 A declined group continues through ordinary node evaluation. The browser and standalone engine use the CPU oracle.
 For eligibility, controls and measurements, see the [optimization handoff](optimization/README.md).
 
@@ -314,8 +315,16 @@ through `ui.inspect` / `ui.set`). The dock (craft-ui) hosts eight panels around 
 panel. The graph editor lays nodes out in graph space, draws cards with thumbnails from the cook
 results (uploaded once per cache key), wires as cubic beziers between typed ports (hit-tested
 against the curve, so wires can be selected, deleted, swapped or split with a reroute dot), and turns
-gestures into commands only when they complete. See [wires-and-alpha.md](wires-and-alpha.md). The 3D view renders with `materialcraft-render`
-on the CPU: half resolution while the camera moves, 2×2 supersampled when it rests. Its state is
+gestures into commands only when they complete. See [wires-and-alpha.md](wires-and-alpha.md). In a
+compatible desktop window, `materialcraft-render` ray traces the 3D view on the same GPU device
+that cooks its material. It converts device planes to sampleable textures on the device and
+presents the frame through egui. Save Render, copy and screenshots read back the displayed frame.
+Tessellation uses the height map on the CPU worker to build the mesh used by the viewport,
+picking and geometry export. Wireframe, mesh diagnostics, ray-traced occlusion and shadows,
+and windows without a compatible GPU use the CPU renderer.
+
+The view adjusts render quality while the camera moves and uses the configured sample count at
+rest. Its state is
 `materialcraft_geom::view::View3d` (L0), so the engine edits it through `view.3d` and the renderer
 turns it into its settings (`Settings::for_view`) without either depending on the other. The
 grid, bounding box, light helpers and tangent space are lines the UI draws over the frame, cut

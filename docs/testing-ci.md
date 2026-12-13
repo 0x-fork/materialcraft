@@ -25,6 +25,18 @@ without repeating cross-crate LTO for every test executable. The existing test
 selection and ignore attributes still apply. Keep the target directory between
 runs so Cargo can reuse unchanged build artifacts.
 
+Use `cargo build --profile verify -p materialcraft -j 16` for an optimized
+desktop build and `cargo test --profile verify -p <crate> -j 16` for local tests.
+On Windows MSVC, a local configuration can select Rust's bundled `rust-lld.exe`
+with `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER`. The Visual C++ build tools
+and Windows SDK still supply the native libraries. Set `CARGO_TARGET_DIR` to
+keep artifacts outside the checkout and `CARGO_PROFILE_VERIFY_INCREMENTAL=true`
+to reuse unchanged workspace code between edits.
+
+The normal release profile still performs cross-crate ThinLTO for final release
+validation and matched performance measurements. Switching linker or profile can
+require a first rebuild; subsequent runs reuse that configuration's artifacts.
+
 To compile the normal application binaries alongside the test binaries before
 running them:
 
