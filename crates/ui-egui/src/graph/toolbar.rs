@@ -12,6 +12,7 @@ use craft_ui::{
     menu::{Menu, MenuItem},
     pickers::Select,
     runtime::commands::CommandRef,
+    text::TextField,
 };
 use materialcraft_engine::core::{DEFAULT_PARENT_SIZE, MAX_SIZE_LOG2, MIN_SIZE_LOG2};
 use serde_json::json;
@@ -81,6 +82,73 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         let strip = BarItems::new(items.collect()).glyphs(craft_ui::style::GlyphRole::Tool).show(ui);
         import_menu(&mut shared.borrow_mut(), ui, &strip.response);
     });
+}
+
+/// The graph search field at the end of row 1, with its Node type filter and search options: Enter selects the
+/// nodes whose name, a variable they read or UID matches (`graph.find`) and frames them.
+fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+    let hint = tr("Search in the graph a node name, a variable or a UID");
+    let picked = TextField::search(tr("Search"), Bind::given(app.graph.search_text.clone())).placeholder(tr("Search")).tooltip(hint).show(ui).events;
+    let mut search = None;
+    if let Some(text) = picked.committed() {
+        app.graph.search_text.clone_from(text);
+        search = Some(());
+    }
+
+    let types = node_types(app);
+    let filtered = app.graph.search_type.is_some();
+    let label = tr("Node type");
+    let button = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("funnel")))
+        .label(label)
+        .tooltip(label)
+        .selected(filtered)
+        .popup(PopupKind::Menu)
+        .show(ui);
+    Menu::new(label).values().opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
+        if MenuItem::new(tr("All node types")).radio_mark(!filtered).show(ui).ran {
+            app.graph.search_type = None;
+            search = Some(());
+        }
+        for (def, name) in &types {
+            if MenuItem::new(name.clone()).radio_mark(app.graph.search_type.as_deref() == Some(def)).show(ui).ran {
+                app.graph.search_type = Some(def.clone());
+                search = Some(());
+            }
+        }
+    });
+    let options = tr("Search options");
+    IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("list")))
+        .label(options)
+        .tooltip(TooltipSpec::new(options).disabled_text(tr("Not available yet")))
+        .enabled(false)
+        .show(ui);
+
+    if search.is_some() && (!app.graph.search_text.trim().is_empty() || app.graph.search_type.is_some()) {
+        let found = app.run("graph.find", json!({"query": app.graph.search_text, "type": app.graph.search_type}));
+        if found.is_some_and(|found| found["ids"].as_array().is_some_and(|ids| !ids.is_empty())) {
+            super::actions::request_view(app, ViewRequest::Command(ViewCommands::FitLayers));
+        }
+    }
+}
+
+/// The node types of the open graph, by their names, for the Node type filter.
+fn node_types(app: &MaterialCraftApp) -> Vec<(String, String)> {
+    let Ok(graph) = app.session.graph() else { return Vec::new() };
+    let mut types: Vec<(String, String)> = graph
+        .nodes
+        .iter()
+        .map(|node| {
+            let name = node
+                .instance
+                .as_ref()
+                .map(|instance| instance.graph.clone())
+                .or_else(|| materialcraft_engine::nodes::find(&node.def).map(|definition| tr(definition.label).to_string()));
+            (node.def.clone(), name.unwrap_or_else(|| node.def.clone()))
+        })
+        .collect();
+    types.sort_by(|a, b| a.1.cmp(&b.1));
+    types.dedup_by(|a, b| a.0 == b.0);
+    types
 }
 
 /// The Bitmap or SVG quick button's menu, at the pointer that pressed it: the node's image comes from a file, or from a
@@ -205,6 +273,9 @@ fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
         }
         if pattern && app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none()) {
             Text::new(crate::i18n::tr("Set a node as the root")).show(ui);
+        }
+        if !pattern && app.function_editor.is_none() {
+            graph_search(app, ui);
         }
     });
 }

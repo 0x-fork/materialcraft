@@ -54,6 +54,9 @@ pub struct GraphView {
     pub(super) pending_views: Vec<ViewRequest>,
     /// The Bitmap (false) or SVG (true) quick button's menu is open: a file or a new resource gives the node its image
     pub(crate) import_menu: Option<bool>,
+    /// The graph search field's last searched text and its Node type filter (a node definition id)
+    pub(crate) search_text: String,
+    pub(crate) search_type: Option<String>,
 }
 
 /// The frames', comments' and pins' ids and rects on screen, in that order.
@@ -267,6 +270,8 @@ impl Default for GraphView {
             resizing: None,
             pending_views: Vec::new(),
             import_menu: None,
+            search_text: String::new(),
+            search_type: None,
         }
     }
 }
