@@ -1,6 +1,6 @@
 //! Inline pure, straight-line calls in a node property. Each argument
 //! remains a register in the caller's shader. No intermediate value is read back.
-use super::{BTreeMap, EvaluationContext, GpuBindingStep, GpuFunction, Program, Value, ValueType, Write, expression};
+use super::{BTreeMap, EvaluationContext, GpuBindingStep, GpuFunction, GpuRegisters, Program, Value, ValueType, Write, expression};
 use crate::function::{ProgramCode, SystemVariable, operation};
 
 #[derive(Clone, Copy)]
@@ -21,8 +21,10 @@ pub(super) fn lower(program: &Program, frame: &EvaluationContext<'_>) -> Option<
         return None;
     }
 
+    let mut code = GpuRegisters::default();
+    code.body = [include_str!("value_sampler.wgsl"), include_str!("uniform_math.wgsl"), "fn evaluate_function(pos: vec2f) -> vec4f {\n"].concat();
     let mut shader = GpuFunction {
-        source: [include_str!("value_sampler.wgsl"), include_str!("uniform_math.wgsl"), "fn evaluate_function(pos: vec2f) -> vec4f {\n"].concat(),
+        source: Default::default(),
         uniforms: Vec::new(),
         bindings: Vec::new(),
         kind,
@@ -40,13 +42,14 @@ pub(super) fn lower(program: &Program, frame: &EvaluationContext<'_>) -> Option<
         let seed = frame.variables.get("$randomseed").and_then(Value::as_i32).map_or(program.seed, |value| value as u32);
         let [multiplier, increment, _] = crate::random::FunctionRandom::uniform(seed).parameters();
         shader.uniforms.push([(seed & 0x00ff_ffff) as f32, multiplier as f32, increment as f32, 0.0]);
-        shader.source.push_str("    let stream = vec3u(parameters[1].xyz);\n    let draw = f32((stream.x * stream.y + stream.z) & 0xffffffu) / 16777216.0;\n");
+        code.body.push_str("    let stream = vec3u(parameters[1].xyz);\n    let draw = f32((stream.x * stream.y + stream.z) & 0xffffffu) / 16777216.0;\n");
     }
 
-    let output = emit(program, frame, &BTreeMap::new(), &mut shader, &mut 0, 0)?;
+    let output = emit(program, frame, &BTreeMap::new(), &mut shader, &mut code, &mut 0, 0)?;
     shader.magnitude = output.magnitude;
     let padding = ", 0.0".repeat(4 - width);
-    writeln!(shader.source, "    return vec4f(r{}{padding});\n}}", output.index).ok()?;
+    writeln!(code.body, "    return vec4f(r{}{padding});\n}}", output.index).ok()?;
+    shader.source = code.body.into();
     Some(shader)
 }
 
@@ -55,6 +58,7 @@ fn emit(
     frame: &EvaluationContext<'_>,
     arguments: &BTreeMap<String, Register>,
     shader: &mut GpuFunction,
+    output: &mut GpuRegisters,
     count: &mut usize,
     depth: usize,
 ) -> Option<Register> {
@@ -72,7 +76,6 @@ fn emit(
 
         let kind = ValueType::from_code(op.type_code)?;
         let inputs = op.inputs.iter().map(|&i| registers.get(i).copied()).collect::<Option<Vec<_>>>()?;
-        let index = *count;
         *count += 1;
         if let Some(call) = &op.call {
             if call.exports || call.inputs.len() != inputs.len() {
@@ -82,7 +85,7 @@ fn emit(
             // Only wired arguments can shadow a getter. Decline unwired defaults
             // and free names, whose values depend on the caller's variable frame
             let locals = call.inputs.iter().cloned().zip(inputs).collect();
-            let result = emit(&call.program, frame, &locals, shader, count, depth + 1)?;
+            let result = emit(&call.program, frame, &locals, shader, output, count, depth + 1)?;
             if result.kind != kind {
                 return None;
             }
@@ -134,7 +137,8 @@ fn emit(
         if !magnitude.is_finite() || magnitude.is_subnormal() {
             return None;
         }
-        writeln!(shader.source, "    let r{index} = {source};").ok()?;
+
+        let index = output.emit(kind, source)?;
         registers.push(Register { index, kind, magnitude, exact });
     }
     registers.get(code.output).copied()

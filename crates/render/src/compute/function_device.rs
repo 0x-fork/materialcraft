@@ -39,7 +39,7 @@ impl FunctionDevice {
 
         let warp_angle = property == "angle";
         let angle_source;
-        let source = if warp_angle {
+        let source: &str = if warp_angle {
             angle_source = [include_str!("warp_angle.wgsl"), &shader.source].join("\n");
             &angle_source
         } else {

@@ -195,3 +195,65 @@ fn alternating_functions_reuse_source_with_current_image_and_value_bindings() {
     assert!(cook([16, 8], Kind::Gray, OutputFormat::U8, [f32::MAX; 2], 0.5).is_none());
     assert!(cook([16, 8], Kind::Gray, OutputFormat::U8, [0.5; 2], f32::MAX).is_none());
 }
+
+#[test]
+fn renamed_parameters_share_code_but_rebind_values_in_each_scope() {
+    for scope in [FunctionScope::Node, FunctionScope::ValueProcessor, FunctionScope::PixelProcessor] {
+        let lower = |name: &str, value| {
+            let mut graph = FunctionGraph::input(name, ValueType::Float);
+            let bias = graph.add_constant(Value::Float(0.125));
+            graph.output = Some(graph.add("add", &[graph.output.unwrap(), bias], None));
+            let frame = EvaluationContext {
+                scope,
+                position: [0.0; 2],
+                size: [16.0; 2],
+                images: &[],
+                image_formats: &[],
+                tile: true,
+                variables: &BTreeMap::from([(name.into(), Value::Float(value))]),
+            };
+            if scope == FunctionScope::Node {
+                gpu_parameter(&super::super::compile(&graph, 0).unwrap(), &frame)
+            } else {
+                let color = (scope == FunctionScope::PixelProcessor).then_some(false);
+                compile_gpu_function(&graph, 0, &[], &frame, &[], &BTreeMap::new(), color)
+            }
+        };
+        let first = lower("left", 0.25).unwrap();
+        let second = lower("right", 0.75).unwrap();
+
+        assert!(Arc::ptr_eq(&first.source, &second.source), "{scope:?}");
+        assert_ne!(first.uniforms, second.uniforms);
+        assert!(second.magnitude > first.magnitude);
+        assert!(lower("third", f32::INFINITY).is_none());
+    }
+}
+
+#[test]
+fn resident_values_rebind_by_first_use_and_preserve_distinct_ports() {
+    let lower = |left: &str, right: &str| {
+        let mut graph = FunctionGraph::input(left, ValueType::Float);
+        let other = graph.add("get_float1", &[], Some(Value::Text(right.into())));
+        graph.output = Some(graph.add("sub", &[graph.output.unwrap(), other], None));
+        let frame = EvaluationContext {
+            scope: FunctionScope::ValueProcessor,
+            position: [0.0; 2],
+            size: [16.0; 2],
+            images: &[],
+            image_formats: &[],
+            tile: true,
+            variables: &BTreeMap::new(),
+        };
+        let resident = BTreeMap::from([(left, (ValueType::Float, 1.0)), (right, (ValueType::Float, 0.75))]);
+        compile_gpu_function(&graph, 0, &[], &frame, &[], &resident, None).unwrap()
+    };
+
+    let first = lower("a", "b");
+    let reverse = lower("y", "x");
+    let shared = lower("a", "a");
+
+    assert!(Arc::ptr_eq(&first.source, &reverse.source));
+    assert!(reverse.bindings == ["y", "x"].map(|name| GpuFunctionBinding::Value(name.into())));
+    assert!(shared.bindings.len() < reverse.bindings.len());
+    assert_ne!(shared.source, reverse.source);
+}

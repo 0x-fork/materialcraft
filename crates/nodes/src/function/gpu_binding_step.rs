@@ -5,7 +5,7 @@ pub(super) enum GpuBindingStep {
     PixelDivision,
     Normalize,
     Resident(usize),
-    Uniform(usize),
+    Uniform { slot: usize, first: u8, end: u8 },
     ValueDivision,
     SquareRoot,
     Logarithm,

@@ -12,9 +12,13 @@ pub(super) fn lower(program: &Program, frame: &EvaluationContext<'_>) -> Option<
     }
 
     let [x, y] = operands(program, program.output, "vector2")?;
+    use std::sync::{Arc, LazyLock};
+    static HALF: LazyLock<Arc<str>> = LazyLock::new(|| [include_str!("value_sampler.wgsl"), HALF_STEP].concat().into());
+    static GRID: LazyLock<Arc<str>> = LazyLock::new(|| [include_str!("value_sampler.wgsl"), RANDOM_GRID].concat().into());
+
     let (source, uniforms, magnitude) = if x == y && operands::<2>(program, x, "div").is_some() {
         let value = half_step(program, frame, x)?;
-        (HALF_STEP, vec![[value, 0.0, 0.0, 0.0]], 0.5)
+        (HALF.clone(), vec![[value, 0.0, 0.0, 0.0]], 0.5)
     } else {
         let Value::Float2(size) = SystemVariable::Size.resolve(frame).ok()?? else { return None };
 
@@ -26,11 +30,11 @@ pub(super) fn lower(program: &Program, frame: &EvaluationContext<'_>) -> Option<
 
         // Every word of the uniform stream fits exactly in the binary32 significand
         let stream = [(seed & 0x00ff_ffff) as f32, multiplier as f32, increment as f32, f32::from(first == second)];
-        (RANDOM_GRID, vec![stream, x_axis, y_axis], x_bound.max(y_bound))
+        (GRID.clone(), vec![stream, x_axis, y_axis], x_bound.max(y_bound))
     };
 
     Some(GpuFunction {
-        source: [include_str!("value_sampler.wgsl"), source].concat(),
+        source,
         uniforms,
         bindings: Vec::new(),
         kind: ValueType::Float2,

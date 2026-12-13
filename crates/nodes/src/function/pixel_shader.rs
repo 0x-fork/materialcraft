@@ -30,7 +30,7 @@ pub fn compile_pixel_shader(program: &Program, frame: &EvaluationContext<'_>) ->
 
     const PIXEL_PROGRAM_BYTES: usize = 2 * 1024 * 1024;
     static CACHE: LazyLock<RwLock<ProgramCache<PixelProgram>>> = LazyLock::new(|| RwLock::new(ProgramCache::new(PIXEL_PROGRAM_BYTES)));
-    let key = ProgramKey::shader(program, true);
+    let key = ProgramKey::shader(program, true, &BTreeMap::new());
     let cached = key.as_ref().and_then(|key| CACHE.read().ok()?.get(key));
     if let Some(compiled) = cached {
         return compiled.bind(program, frame);

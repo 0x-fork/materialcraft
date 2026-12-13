@@ -101,3 +101,38 @@ fn value_processor_preserves_sampled_arithmetic_rounding() {
         assert_eq!(output.read_value().unwrap().map(f32::to_bits), expected.map(f32::to_bits), "uv {uv:?}");
     }
 }
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn packed_arguments_keep_the_correct_divisor_when_rebound() {
+    use materialcraft_core::ValueType;
+
+    let executor = NativeFilters::new(true, None);
+    let mut graph = FunctionGraph::input("amount", ValueType::Float);
+    let divisor = graph.add("get_float1", &[], Some(Value::Text("scale".into())));
+    graph.output = Some(graph.add("div", &[graph.output.unwrap(), divisor], None));
+    let program = compile(&graph, 0).unwrap();
+    for (amount, scale) in [(0.0, 0.125), (0.125, 0.25), (0.5, 0.0)] {
+        let frame = EvaluationContext {
+            scope: FunctionScope::ValueProcessor,
+            position: [0.0; 2],
+            size: [16.0; 2],
+            images: &[],
+            image_formats: &[],
+            tile: true,
+            variables: &BTreeMap::from([("amount".into(), Value::Float(amount)), ("scale".into(), Value::Float(scale))]),
+        };
+        let shader = compile_gpu_function(&graph, 0, &[], &frame, &[], &BTreeMap::new(), None);
+        if scale == 0.0 {
+            assert!(shader.is_none());
+            continue;
+        }
+
+        let shader = shader.unwrap();
+        let (output, _) = executor.gpu_function(&shader, &[], GpuFunctionOutput::Value, None).unwrap();
+        let expected = program.evaluate(&frame, &mut EvaluationState::default()).unwrap().as_f32().unwrap();
+
+        assert!(shader.uniforms.len() < frame.variables.len());
+        assert_eq!(output.read_value().unwrap()[0].to_bits(), expected.to_bits());
+    }
+}

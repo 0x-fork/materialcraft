@@ -15,6 +15,10 @@ use gpu_program::GpuProgram;
 mod gpu_binding_step;
 use gpu_binding_step::GpuBindingStep;
 
+#[path = "gpu_registers.rs"]
+mod gpu_registers;
+use gpu_registers::GpuRegisters;
+
 #[path = "gpu_offset.rs"]
 mod gpu_offset;
 
@@ -28,7 +32,7 @@ mod gpu_value_calls;
 mod gpu_value_math;
 
 pub struct GpuFunction {
-    pub source: String,
+    pub source: Arc<str>,
     pub uniforms: Vec<[f32; 4]>,
     pub bindings: Vec<GpuFunctionBinding>,
     pub kind: ValueType,
@@ -159,10 +163,12 @@ fn build(
     let mut value_math = false;
     let kind = ValueType::from_code(program.output_type())?;
     lanes(kind)?;
-    let mut shader = GpuProgram { source: String::new(), uniforms: 0, bindings: Vec::new(), kind, steps: Vec::with_capacity(program.instructions.len()) };
+    let mut shader = GpuProgram { source: Arc::default(), uniforms: 0, bindings: Vec::new(), kind, steps: Vec::with_capacity(program.instructions.len()) };
     let mut registers = Vec::with_capacity(program.instructions.len());
-    let mut body = String::new();
-    for (index, op) in program.instructions.iter().enumerate() {
+    let mut names = Vec::with_capacity(program.instructions.len());
+    let mut source = String::new();
+    let mut code = GpuRegisters::default();
+    for op in &program.instructions {
         if !op.control_registers.is_empty() || !value_scope && (op.pixel_interval.is_some() || op.reciprocal_factor.is_some()) {
             return None;
         }
@@ -174,7 +180,7 @@ fn build(
         };
         let id = op.definition.id;
         let inputs = op.inputs.iter().map(|&i| registers.get(i).copied()).collect::<Option<Vec<_>>>()?;
-        let read = |slot: usize| Some(format!("r{}", op.inputs.get(slot)?));
+        let read = |slot: usize| Some(format!("r{}", names.get(*op.inputs.get(slot)?)?));
         let (expression, step) = if let Some(call) = &op.call {
             if value_scope || op.literal || inputs.as_slice() != [kind] || !normalizes_vector(call, kind) {
                 return None;
@@ -194,7 +200,11 @@ fn build(
 
             let width = lanes(kind)?;
             let factors = product.shader_factors(id == "sub")?;
-            let [a, mut b, c] = factors.map(|(register, negative)| format!("{}r{register}", if negative { "-" } else { "" }));
+            let [Some(a), Some(mut b), Some(c)] =
+                factors.map(|(register, negative)| names.get(register).map(|name| format!("{}r{name}", if negative { "-" } else { "" })))
+            else {
+                return None;
+            };
             if width > 1 && registers.get(factors[1].0) == Some(&ValueType::Float) {
                 b = format!("vec{width}f({b})");
             }
@@ -208,7 +218,7 @@ fn build(
                 return None;
             }
 
-            let (slot, _) = shader.binding(GpuFunctionBinding::Value(name.into()))?;
+            let (slot, _) = shader.binding(&mut source, GpuFunctionBinding::Value(name.into()))?;
             (
                 format!("bitcast<vec4f>(vec4u(input_{slot}[0], input_{slot}[1], input_{slot}[2], input_{slot}[3])){}", suffix(kind)?),
                 GpuBindingStep::Resident(slot),
@@ -216,18 +226,12 @@ fn build(
         } else if id == "get_float2" && name == "$pos" && !value_scope {
             ("pos".into(), GpuBindingStep::Position)
         } else if id.starts_with("const_") || id.starts_with("get_") {
-            let slot = shader.uniform();
-            let expression = match kind {
-                ValueType::Boolean => format!("parameters[{slot}].x != 0.0"),
-                ValueType::Integer => format!("i32(parameters[{slot}].x)"),
-                _ => format!("parameters[{slot}]{}", suffix(kind)?),
-            };
-            (expression, GpuBindingStep::Uniform(slot))
+            shader.parameter(kind)?
         } else if matches!(id, "samplelum" | "samplecol") && matches!(inputs.as_slice(), [ValueType::Float2]) {
             let settings = op.value.as_ref().map(value_type::integers).transpose().ok()?.unwrap_or([0; 4]);
             let image = usize::try_from(settings[0]).ok()?;
             let (_, image_kind) = images.get(image).copied().flatten()?;
-            let (slot, dimensions) = shader.image(image, value_scope)?;
+            let (slot, dimensions) = shader.image(&mut source, image, value_scope)?;
             let step = GpuBindingStep::Sample { image, dimensions };
             let mode = match settings[1] {
                 0 => 2,
@@ -258,9 +262,10 @@ fn build(
         };
         registers.push(kind);
         shader.steps.push(step);
-        writeln!(body, "    let r{index} = {expression};").ok()?;
+        // Keep one binding and range check per original instruction even for a shared result
+        names.push(code.emit(kind, expression)?);
     }
-    let result = format!("r{}", program.output);
+    let result = format!("r{}", names.get(program.output)?);
     let packed = match (pixel_color, lanes(kind)?) {
         (None, 1) => format!("vec4f({result}, 0.0, 0.0, 0.0)"),
         (None, 2) => format!("vec4f({result}, 0.0, 0.0)"),
@@ -274,12 +279,13 @@ fn build(
         (_, 4) => result,
         _ => return None,
     };
-    shader.source.push_str(include_str!("value_sampler.wgsl"));
+    source.push_str(include_str!("value_sampler.wgsl"));
     if value_math {
-        shader.source.push_str(include_str!("uniform_math.wgsl"));
-        shader.source.push_str(include_str!("value_math.wgsl"));
+        source.push_str(include_str!("uniform_math.wgsl"));
+        source.push_str(include_str!("value_math.wgsl"));
     }
-    writeln!(shader.source, "fn evaluate_function(pos: vec2f) -> vec4f {{\n{body}    return {packed};\n}}").ok()?;
+    writeln!(source, "fn evaluate_function(pos: vec2f) -> vec4f {{\n{}    return {packed};\n}}", code.body).ok()?;
+    shader.source = source.into();
     Some(shader)
 }
 

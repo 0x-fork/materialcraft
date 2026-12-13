@@ -7,7 +7,7 @@ use std::fmt::Write;
 /// Shader and binding layout only. Every dispatch rechecks the bounds that
 /// protect image coordinates and arithmetic against non-finite results.
 pub(super) struct GpuProgram {
-    pub source: String,
+    pub source: std::sync::Arc<str>,
     pub uniforms: usize,
     pub bindings: Vec<GpuFunctionBinding>,
     pub kind: ValueType,
@@ -25,17 +25,19 @@ impl GpuProgram {
     ) -> Option<ProgramKey> {
         // Calls and fused sums can depend on linked bodies, literal coefficients and the pixel branch plan
         let exact = !value_scope && program.instructions.iter().any(|op| op.call.is_some() || op.pixel_product_sum.is_some());
-        let mut key = if exact { exact_pixel_key()? } else { ProgramKey::shader(program, !value_scope)? };
+        let mut key = if exact { exact_pixel_key()? } else { ProgramKey::shader(program, !value_scope, resident)? };
         key.word(u32::from(value_scope))?;
         key.word(pixel_color.map_or(0, |color| u32::from(color) + 1))?;
         key.length(images.len())?;
         for image in images {
             key.word(image.map_or(0, |(_, kind)| u32::from(kind == Kind::Color) + 1))?;
         }
-        key.length(resident.len())?;
-        for (name, &(kind, _)) in resident {
-            key.text(name)?;
-            key.word(kind as u32)?;
+        if exact {
+            key.length(resident.len())?;
+            for (name, &(kind, _)) in resident {
+                key.text(name)?;
+                key.word(kind as u32)?;
+            }
         }
 
         // Keep the two encodings disjoint even if their preceding bytes happen to match
@@ -53,7 +55,7 @@ impl GpuProgram {
             })
             .sum::<usize>();
         size_of::<Self>()
-            + self.source.capacity()
+            + self.source.len()
             + self.bindings.capacity() * size_of::<GpuFunctionBinding>()
             + names
             + self.steps.capacity() * size_of::<GpuBindingStep>()
@@ -66,6 +68,7 @@ impl GpuProgram {
         images: &[Option<([u32; 2], Kind)>],
         resident: &BTreeMap<&str, (ValueType, f32)>,
     ) -> Option<GpuFunction> {
+        let mut bindings = self.bindings.clone();
         let mut uniforms = Vec::with_capacity(self.uniforms);
         let mut bounds: Vec<f32> = Vec::with_capacity(self.steps.len());
         for (op, &step) in program.instructions.iter().zip(&self.steps) {
@@ -81,10 +84,22 @@ impl GpuProgram {
                     1.000_001
                 }
                 GpuBindingStep::Resident(slot) => {
-                    let GpuFunctionBinding::Value(name) = self.bindings.get(slot)? else { return None };
-                    resident.get(name.as_str())?.1
+                    let Some(Value::Text(current)) = &op.value else { return None };
+                    let GpuFunctionBinding::Value(name) = bindings.get_mut(slot)? else { return None };
+                    let &(kind, bound) = resident.get(current.as_str())?;
+                    if kind as u32 != op.type_code {
+                        return None;
+                    }
+
+                    name.clone_from(current);
+                    bound
                 }
-                GpuBindingStep::Uniform(_) => {
+                GpuBindingStep::Uniform { slot, first, end } => {
+                    if first == 0 {
+                        uniforms.push([0.0; 4]);
+                    }
+                    let row = uniforms.get_mut(slot.checked_sub(1)?)?;
+                    let target = row.get_mut(usize::from(first)..usize::from(end))?;
                     let value = operation::evaluate(op, &[], &mut BTreeMap::new(), &mut crate::random::FunctionRandom::default(), frame, None, None).ok()?;
                     match value {
                         Value::Int(value) => {
@@ -93,11 +108,11 @@ impl GpuProgram {
                                 return None;
                             }
 
-                            uniforms.push([value as f32, 0.0, 0.0, 0.0]);
+                            *target.first_mut()? = value as f32;
                             (value as f32).abs()
                         }
                         Value::Bool(value) => {
-                            uniforms.push([f32::from(value), 0.0, 0.0, 0.0]);
+                            *target.first_mut()? = f32::from(value);
                             1.0
                         }
                         value => {
@@ -106,7 +121,7 @@ impl GpuProgram {
                                 return None;
                             }
 
-                            uniforms.push(components);
+                            target.copy_from_slice(components.get(..target.len())?);
                             components.into_iter().map(f32::abs).fold(0.0, f32::max)
                         }
                     }
@@ -186,41 +201,54 @@ impl GpuProgram {
             uniforms.extend(coefficients.map(|[a, b, c]| [a, b, c, 0].map(|v| f32::from_bits(v as u32))));
         }
         let reads_graph_parameter = program.reads_graph_parameter(frame.variables);
-        Some(GpuFunction {
-            source: self.source.clone(),
-            uniforms,
-            bindings: self.bindings.clone(),
-            kind: self.kind,
-            magnitude,
-            reads_graph_parameter,
-            fixed_uniform_color: false,
-        })
+        Some(GpuFunction { source: self.source.clone(), uniforms, bindings, kind: self.kind, magnitude, reads_graph_parameter, fixed_uniform_color: false })
     }
 }
 
 impl GpuProgram {
+    // Consecutive parameters share a vec4 row. Image metadata and math tables keep their own rows
+    pub(super) fn parameter(&mut self, kind: ValueType) -> Option<(String, GpuBindingStep)> {
+        let width = match kind {
+            ValueType::Boolean | ValueType::Integer => 1,
+            _ => u8::try_from(super::lanes(kind)?).ok()?,
+        };
+        let (slot, first) = match self.steps.last() {
+            Some(&GpuBindingStep::Uniform { slot, end, .. }) if end + width <= 4 => (slot, end),
+            _ => (self.uniform(), 0),
+        };
+        let end = first + width;
+        let mask = "xyzw".get(usize::from(first)..usize::from(end))?;
+        let expression = match kind {
+            ValueType::Boolean => format!("parameters[{slot}].{mask} != 0.0"),
+            ValueType::Integer => format!("i32(parameters[{slot}].{mask})"),
+            _ if width == 4 => format!("parameters[{slot}]"),
+            _ => format!("parameters[{slot}].{mask}"),
+        };
+        Some((expression, GpuBindingStep::Uniform { slot, first, end }))
+    }
+
     pub(super) fn uniform(&mut self) -> usize {
         self.uniforms += 1;
         self.uniforms
     }
 
-    pub(super) fn binding(&mut self, binding: GpuFunctionBinding) -> Option<(usize, bool)> {
+    pub(super) fn binding(&mut self, source: &mut String, binding: GpuFunctionBinding) -> Option<(usize, bool)> {
         if let Some(slot) = self.bindings.iter().position(|existing| existing == &binding) {
             return Some((slot, false));
         }
 
         let slot = self.bindings.len();
         self.bindings.push(binding);
-        writeln!(self.source, "@group(0) @binding({}) var<storage, read> input_{slot}: array<u32>;", slot + 3).ok()?;
+        writeln!(source, "@group(0) @binding({}) var<storage, read> input_{slot}: array<u32>;", slot + 3).ok()?;
         Some((slot, true))
     }
 
-    pub(super) fn image(&mut self, index: usize, value_scope: bool) -> Option<(usize, bool)> {
-        let (slot, new) = self.binding(GpuFunctionBinding::Image(index))?;
+    pub(super) fn image(&mut self, source: &mut String, index: usize, value_scope: bool) -> Option<(usize, bool)> {
+        let (slot, new) = self.binding(source, GpuFunctionBinding::Image(index))?;
         if new {
             let param = self.uniform();
             writeln!(
-                self.source,
+                source,
                 "fn load_{slot}(p: vec2i) -> vec4f {{
     let settings = parameters[{param}];
     let i = u32(p.y * i32(settings.x) + p.x);
@@ -235,7 +263,7 @@ impl GpuProgram {
             .ok()?;
             if value_scope {
                 writeln!(
-                    self.source,
+                    source,
                     "fn sample_{slot}(uv: vec2f, mode: u32, scale: vec2f) -> vec4f {{
     let size = parameters[{param}].xy;
     let x = value_axis(uv.x, size.x, mode);
@@ -253,7 +281,7 @@ impl GpuProgram {
                 .ok()?;
             } else {
                 writeln!(
-                    self.source,
+                    source,
                     "fn pixel_sample_{slot}(position: vec2f, mode: u32) -> vec4f {{
     let size = vec2u(parameters[{param}].xy);
     let repeat = (mode & 2u) != 0u;

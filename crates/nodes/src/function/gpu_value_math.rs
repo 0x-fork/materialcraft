@@ -37,8 +37,9 @@ pub(super) fn minimum_divisor(program: &Program, steps: &[GpuBindingStep], unifo
     let mut minimum = f32::MAX;
     for lane in 0..width {
         let (source, component) = source_lane(program, index, lane)?;
-        let GpuBindingStep::Uniform(slot) = *steps.get(source)? else { return None };
-        let value = uniforms.get(slot.checked_sub(1)?)?.get(component)?.abs();
+        let GpuBindingStep::Uniform { slot, first, end } = *steps.get(source)? else { return None };
+        let row = uniforms.get(slot.checked_sub(1)?)?;
+        let value = row.get(usize::from(first)..usize::from(end))?.get(component)?.abs();
         if !value.is_normal() {
             return None;
         }
