@@ -128,7 +128,14 @@ pub(crate) fn route_row_keys(app: &mut MaterialCraftApp, ctx: &egui::Context, ra
     }
 
     let platform = craft_ui::runtime::windows::os_of(ctx);
+    // The runtime delivers events after a press in its next pass, with the clicked
+    // row selected. Leave those keys to the Explorer's scoped command bindings
+    let mut after_press = false;
     raw.events.retain(|event| {
+        after_press |= matches!(event, egui::Event::PointerButton { pressed: true, .. });
+        if after_press {
+            return true;
+        }
         let egui::Event::Key { key, modifiers, pressed: true, repeat, .. } = event else { return true };
         for id in ROWS {
             let Some(keys) = app.ui.shortcut_overrides.get(id) else { continue };
@@ -454,6 +461,39 @@ mod tests {
         h.key_press(egui::Key::Enter);
         h.run_steps(4);
         assert_eq!(h.state().session.selection, [materialcraft_engine::core::NodeId(id)]);
+    }
+
+    #[test]
+    fn a_row_shortcut_after_a_click_in_one_batch_acts_on_the_clicked_graph() {
+        use egui::{Event, Key, Modifiers, PointerButton};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.run("file.new", json!({"kind": "material", "name": "Second", "template": "empty"})).unwrap();
+        let first = app.session.pkg.graphs[0].name.clone();
+        let second = app.session.pkg.graphs[1].name.clone();
+        app.ui.shortcut_overrides.insert("ui.explorer.removeRow", vec!["F10".into()]);
+        app.apply_prefs();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
+            app
+        });
+        h.run_steps(4);
+        h.get(row(&first)).click();
+        h.run_steps(8);
+        let pos = h.get(row(&second)).rect().center();
+        h.hover_at(pos);
+        h.run_steps(2);
+        let modifiers = Modifiers::NONE;
+        h.input_mut().events.extend([
+            Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers },
+            Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers },
+            Event::Key { key: Key::F10, physical_key: None, pressed: true, repeat: false, modifiers },
+            Event::Key { key: Key::F10, physical_key: None, pressed: false, repeat: false, modifiers },
+        ]);
+        h.run_steps(8);
+        let graphs = &h.state().session.pkg.graphs;
+        assert!(graphs.iter().any(|graph| graph.name == first));
+        assert!(!graphs.iter().any(|graph| graph.name == second));
     }
 
     #[test]

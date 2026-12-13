@@ -422,6 +422,38 @@ fn apply_refuses_a_conflicting_assignment_added_after_recording() {
 }
 
 #[test]
+fn a_mouse_conflict_added_by_automation_keeps_the_draft_and_both_committed_stores_intact() {
+    let mut h = app_harness(app());
+    h.state_mut().ui.preferences_page = "shortcuts".into();
+    open(&mut h);
+    click(&mut h, Role::Button, "Shortcut for New graph");
+    let pos = h.get_by_label("OK").rect().center();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT });
+        h.run_steps(2);
+    }
+    let pointer = serde_json::json!({"button": "Left", "key": null, "mods": {"cmd": false, "ctrl": false, "alt": false, "shift": true}});
+    let patch = serde_json::json!({"prefs": {"pointerShortcuts": {"ui.newFunctionGraph": [pointer]}}});
+    let reply = materialcraft_ui_egui::control::handle(h.state_mut(), &egui::Context::default(), "ui.set", &patch);
+    assert!(reply.get("error").is_none(), "{reply}");
+    h.run_steps(3);
+    let saved = h.state().ui.prefs.clone();
+    click(&mut h, Role::Button, "OK");
+    assert!(h.state().ui.windows.preferences);
+    assert!(h.query_all_by_label_contains("is already the shortcut of Function").next().is_some());
+    assert_eq!(h.state().ui.prefs, saved);
+    assert!(h.state().ui.shortcut_overrides.get("ui.newGraph").is_none());
+
+    click(&mut h, Role::Button, "Shortcut for New graph");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    h.run_steps(3);
+    click(&mut h, Role::Button, "OK");
+    assert!(!h.state().ui.windows.preferences);
+    assert_eq!(h.state().ui.prefs, saved);
+    assert!(h.state().ui.shortcut_overrides.get("ui.newGraph").is_some());
+}
+
+#[test]
 fn deleting_a_displayed_pointer_shortcut_keeps_keys_added_by_automation() {
     let mut h = app_harness(app());
     h.state_mut().ui.preferences_page = "shortcuts".into();

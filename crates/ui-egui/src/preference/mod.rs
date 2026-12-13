@@ -162,7 +162,7 @@ impl PreferencesModel for PrefsDraft<'_> {
 
     fn reset_page(&mut self, page: &str) {
         if page == preferences_page::SHORTCUTS {
-            shortcuts_page::reset(&mut self.app.ui.preferences);
+            shortcuts_page::reset(&mut self.app.ui.preferences, craft_ui::runtime::windows::os_of(&self.ctx));
             return;
         }
         let defaults = Prefs::default();
@@ -188,7 +188,7 @@ impl PreferencesDraft for PrefsDraft<'_> {
         let Some(draft) = self.app.ui.preferences.draft.clone() else { return Ok(()) };
         let ui = &mut self.app.ui;
         let overrides = shortcuts_page::checked_overrides(&draft, &ui.shortcut_overrides, &self.ctx)?;
-        ui.prefs = draft.merged_prefs(&ui.prefs);
+        ui.prefs = shortcuts_page::checked_prefs(&draft, &ui.prefs, &self.ctx)?;
         ui.shortcut_overrides = overrides;
         crate::i18n::set_language(&ui.prefs.language);
         self.app.apply_prefs();

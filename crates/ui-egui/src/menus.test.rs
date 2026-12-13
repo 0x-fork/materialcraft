@@ -569,18 +569,23 @@ fn modified_right_drags_zoom_and_pan_without_opening_the_menu() {
 
     // The gesture follows its saved modifier, including a combination previously used by Zoom
     let prefs = &mut harness.state_mut().ui.prefs;
-    crate::gesture::Gesture::Pan.assign(
-        prefs,
-        Platform::current(),
-        0,
-        Some(crate::gesture::Pointer { mods: craft_keymap::Mods::ALT, ..crate::gesture::Pointer::plain(crate::gesture::Button::Right) }),
-    );
+    use crate::gesture::{Button, Pointer};
+    let right = Pointer { mods: craft_keymap::Mods::ALT, ..Pointer::plain(Button::Right) };
+    let left = Pointer { mods: craft_keymap::Mods::SHIFT, ..Pointer::plain(Button::Left) };
+    prefs.pointer_shortcuts.insert("ui.newGraph".into(), vec![left, right]);
+    prefs.pointer_shortcuts.insert("ui.explorer.openRow".into(), vec![right]);
+    crate::gesture::Gesture::Pan.assign(prefs, Platform::current(), 0, Some(right));
+    assert_eq!(prefs.pointer_shortcuts["ui.newGraph"], [left]);
+    assert_eq!(prefs.pointer_shortcuts["ui.explorer.openRow"], [right]);
     drag(&mut harness, Modifiers::ALT);
     let rebound = harness.state().ui.graph_camera;
     assert_ne!(rebound.pan, panned.pan);
     assert_eq!(rebound.zoom, panned.zoom);
 
-    crate::gesture::Gesture::Zoom.reset(&mut harness.state_mut().ui.prefs, Platform::current());
+    let prefs = &mut harness.state_mut().ui.prefs;
+    prefs.pointer_shortcuts.insert("ui.newFunctionGraph".into(), vec![right]);
+    crate::gesture::Gesture::Zoom.reset(prefs, Platform::current());
+    assert!(!prefs.pointer_shortcuts.contains_key("ui.newFunctionGraph"));
     drag(&mut harness, Modifiers::ALT);
     assert!(harness.state().ui.graph_camera.zoom > rebound.zoom, "reset restores zoom and releases Pan's conflicting alternative");
 }

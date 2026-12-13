@@ -34,10 +34,11 @@ pub(crate) enum Gesture {
 use Gesture::*;
 
 impl Gesture {
+    pub(crate) const NAVIGATION: [Self; 2] = [Pan, Zoom];
     pub(crate) const GRAPH: &[Self] = &[Toggle, MoveLink, Subtract, FreeMove, FrameOnly, Branch, Disconnect, Dot, Preview];
 
     pub(crate) const GROUPS: [(&'static str, &'static [Self]); 3] =
-        [("Navigation", &[Pan, Zoom]), ("Graph", Self::GRAPH), ("3D View", &[Orbit, Environment, LightOrbit, LightDistance, SelectMesh])];
+        [("Navigation", &Self::NAVIGATION), ("Graph", Self::GRAPH), ("3D View", &[Orbit, Environment, LightOrbit, LightDistance, SelectMesh])];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -105,15 +106,23 @@ impl Gesture {
         if self == other {
             return false;
         }
-        let navigation = |action| matches!(action, Pan | Zoom);
-        navigation(self)
-            || navigation(other)
+        Self::NAVIGATION.contains(&self)
+            || Self::NAVIGATION.contains(&other)
             || [[Orbit, LightOrbit, Environment, LightDistance].as_slice(), &[Branch, MoveLink], &[Toggle, Subtract]]
                 .iter()
                 .any(|group| group.contains(&self) && group.contains(&other))
     }
 
     fn displace(self, prefs: &mut Prefs, platform: Platform, input: Pointer) {
+        // Navigation competes with commands on every canvas, but never in Explorer
+        if Self::NAVIGATION.contains(&self) {
+            prefs.pointer_shortcuts.retain(|id, buttons| {
+                if !id.starts_with("ui.explorer.") {
+                    buttons.retain(|button| !button.matches(input, platform));
+                }
+                !buttons.is_empty()
+            });
+        }
         for &other in Self::GROUPS.iter().flat_map(|(_, group)| group.iter()) {
             if self.competes(other) && other.matches(prefs, platform, input) {
                 let mut remaining = other.bindings(prefs).into_owned();

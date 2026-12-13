@@ -26,9 +26,11 @@ use materialcraft_engine::node_library::LibraryItem;
 use super::preferences_page::{SHORTCUTS, SHORTCUTS_TITLE};
 use crate::MaterialCraftApp;
 use crate::commands::{EXPLORER_SCOPE, GRAPH_SCOPE, VIEW2D_SCOPE, VIEW3D_SCOPE};
+use crate::gesture::{Gesture, Pointer};
 use crate::graph::editor_target::EditorTarget;
 use crate::i18n::{tr, trf};
 use crate::node_shortcuts::creation;
+use crate::state::Prefs;
 use crate::thumbs::{LibrarySource, LibraryThumb};
 
 const NODES: &str = "shortcuts.nodes";
@@ -64,11 +66,16 @@ fn clear_nodes(overrides: &mut Overrides, graph: EditorTarget) -> bool {
     !keys.is_empty()
 }
 
-pub(super) fn reset(state: &mut super::preferences_state::State) {
+pub(super) fn reset(state: &mut super::preferences_state::State, platform: Platform) {
     let Some(draft) = &mut state.draft else { return };
     state.capturing = None;
     match state.shortcut_tab {
-        ShortcutTab::Mouse => draft.prefs.gestures.clear(),
+        ShortcutTab::Mouse => {
+            draft.prefs.gestures.clear();
+            for action in Gesture::NAVIGATION {
+                action.reset(&mut draft.prefs, platform);
+            }
+        }
         ShortcutTab::Application => {
             draft.prefs.pointer_shortcuts.retain(|key, _| creation(key).is_some());
             let keys: Vec<_> = draft.overrides.iter().filter(|(key, _)| creation(key).is_none()).map(|(key, _)| key.to_owned()).collect();
@@ -363,30 +370,12 @@ fn take_chord(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Command
     }
 
     let id = command.key();
-    // Pointer alternatives use the same scoping as keyboard bindings. Two node lists
-    // can reuse a button, but an application-wide command would shadow both
+    let policy = if node { Policy::Steal } else { Policy::Refuse };
     if let Edit::Pointer(input) = edit
-        && let Some(def) = keymap.bindable(command)
+        && let Some(message) = pointer_conflict(&keymap, &draft.prefs, command, input, policy)
     {
-        for (other, buttons) in &draft.prefs.pointer_shortcuts {
-            if other == &id || !buttons.iter().any(|button| button.matches(input, keymap.platform())) {
-                continue;
-            }
-            let Some(holder) = CommandRef::parse_key(other) else { continue };
-            let Some(owner) = keymap.bindable(&holder) else { continue };
-            if node && creation(&holder.id).is_some() {
-                continue;
-            }
-            if def.scope.is_app()
-                || owner.scope.is_app()
-                || def.scope == owner.scope
-                || node && owner.scope.as_str() == GRAPH_SCOPE.name()
-                || creation(&holder.id).is_some() && def.scope.as_str() == GRAPH_SCOPE.name()
-            {
-                taken(app, &keymap, &holder, input.display(keymap.platform()));
-                return false;
-            }
-        }
+        app.toast(message, true);
+        return false;
     }
     let mut keys = keymap.bindings(command);
     let mut pointers = draft.prefs.pointer_shortcuts.get(&id).cloned().unwrap_or_default();
@@ -437,7 +426,7 @@ fn take_chord(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Command
     // An intervening ui.set is committed state. Carry only this edit (including displaced
     // node bindings) into the draft so Apply can still identify independent changes
     let before = (draft.base_overrides != app.ui.shortcut_overrides).then(|| keymap.overrides().clone());
-    if let Err(error) = keymap.set_bindings(command, keys, if node { Policy::Steal } else { Policy::Refuse }) {
+    if let Err(error) = keymap.set_bindings(command, keys, policy) {
         if let AssignError::Taken(holders) = &error
             && let Some(holder) = holders.first()
         {
@@ -480,6 +469,75 @@ fn taken(app: &mut MaterialCraftApp, keymap: &craft_keymap::Keymap, holder: &Com
 fn conflict_message(keymap: &craft_keymap::Keymap, holder: &CommandRef, text: String) -> String {
     let name = keymap.bindable(holder).map_or_else(|| holder.id.clone(), |def| tr(&def.label).to_owned());
     trf("{text} is already the shortcut of {command}", &[("text", &text), ("command", &name)])
+}
+
+/// Different editor types can share node shortcuts. A common graph or application command
+/// would shadow the same input on any of those canvases
+fn pointer_conflict(map: &craft_keymap::Keymap, prefs: &Prefs, command: &CommandRef, input: Pointer, policy: Policy) -> Option<String> {
+    let def = map.bindable(command)?;
+    let platform = map.platform();
+    if def.scope.as_str() != EXPLORER_SCOPE.name()
+        && let Some(action) = Gesture::NAVIGATION.into_iter().find(|action| action.matches(prefs, platform, input))
+    {
+        return Some(trf("{text} is already the shortcut of {command}", &[("text", &input.display(platform)), ("command", &tr(action.label()))]));
+    }
+    let node = creation(&command.id).is_some();
+    let id = command.key_text();
+    for (other, buttons) in &prefs.pointer_shortcuts {
+        if other == id.as_ref() || !buttons.iter().any(|button| button.matches(input, platform)) {
+            continue;
+        }
+        let Some(holder) = CommandRef::parse_key(other) else { continue };
+        let Some(owner) = map.bindable(&holder) else { continue };
+        let other_node = creation(&holder.id).is_some();
+        if node && other_node && policy == Policy::Steal {
+            continue;
+        }
+        if def.scope.is_app()
+            || owner.scope.is_app()
+            || def.scope == owner.scope
+            || node && owner.scope.as_str() == GRAPH_SCOPE.name()
+            || other_node && def.scope.as_str() == GRAPH_SCOPE.name()
+        {
+            return Some(conflict_message(map, &holder, input.display(platform)));
+        }
+    }
+    None
+}
+
+/// Check new pointer assignments against the other writer's edits before committing either store
+pub(super) fn checked_prefs(draft: &super::preferences_state::Draft, committed: &Prefs, ctx: &egui::Context) -> Result<Prefs, String> {
+    let merged = draft.merged_prefs(committed);
+    let base = &draft.base_prefs;
+    let changed = |prefs: &Prefs| prefs.pointer_shortcuts != base.pointer_shortcuts || prefs.gestures != base.gestures;
+    if !changed(&draft.prefs) || !changed(committed) {
+        return Ok(merged);
+    }
+
+    let map = craft_ui::runtime::commands::keymap(ctx).ok_or_else(|| tr("Shortcuts are unavailable").to_owned())?;
+    for (id, buttons) in &merged.pointer_shortcuts {
+        let Some(command) = CommandRef::parse_key(id) else { continue };
+        for &button in buttons {
+            let input = Pointer { mods: button.mods.effective(map.platform()), ..button };
+            let assigned = |prefs: &Prefs| prefs.pointer_shortcuts.get(id).is_some_and(|keys| keys.iter().any(|key| key.matches(input, map.platform())));
+            if assigned(base) {
+                continue;
+            }
+            // Report the committed holder regardless of the alphabetical order of the two commands
+            if assigned(&draft.prefs) {
+                if let Some(message) = pointer_conflict(&map, &merged, &command, input, Policy::Refuse) {
+                    return Err(message);
+                }
+            } else if map.bindable(&command).is_some_and(|def| def.scope.as_str() != EXPLORER_SCOPE.name())
+                && Gesture::NAVIGATION
+                    .into_iter()
+                    .any(|action| action.matches(&draft.prefs, map.platform(), input) && !action.matches(base, map.platform(), input))
+            {
+                return Err(conflict_message(&map, &command, input.display(map.platform())));
+            }
+        }
+    }
+    Ok(merged)
 }
 
 /// A command may acquire a key after the user recorded it. Check only collisions between

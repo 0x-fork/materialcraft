@@ -474,7 +474,12 @@ mod tests {
     #[test]
     fn a_floating_view_gets_the_press_over_the_graph_even_before_hover_updates() {
         use crate::gesture::{Button, Pointer};
-        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        // The 2D viewport has no bounds until an image is ready
+        let graph = app.session.graph_mut().unwrap();
+        graph.size = [5; 2];
+        app.session.view2d.node = Some(graph.add_node("uniform", [0.0; 2]));
+        app.session.cook();
         app.control = Some(craft_automation::ControlChannel::new(std::sync::mpsc::channel().1));
         app.ui.dock.apply(Action::float(Panel::View2d, egui::Rect::from_min_size(egui::pos2(440.0, 120.0), vec2(400.0, 290.0))));
         app.ui.prefs.pointer_shortcuts.insert("node.add.node:blur".into(), vec![Pointer::plain(Button::Middle)]);
