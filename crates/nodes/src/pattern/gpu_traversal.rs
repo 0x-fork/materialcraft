@@ -347,15 +347,16 @@ fn build(
     let capacity = u32::try_from(graph.nodes.len()).ok()?.checked_mul(3)?.checked_add(1)?;
     let state_bytes = u64::from(capacity) * 32 + 16 + u64::try_from(shader.scope_bytes).ok()?;
     let traversal = include_str!("gpu_traversal.wgsl").replace("// SCOPE_FIELDS", &shader.scope_fields);
-    let depth = regular_quadrants(graph, &ids).filter(|_| shader.scope_bytes == 0);
-    let (entry, records, quadrant_groups) = if let Some(depth) = depth {
-        // Each group owns an 85-visit subtree plus its share of the prefix
+    let layout = regular_quadrants(graph, &ids).filter(|_| shader.scope_bytes == 0);
+    let (tree_depth, leaf_mask) = layout.unwrap_or((0, 0));
+    let (entry, records, quadrant_groups) = if let Some((depth, mask)) = layout {
+        // Each group owns three full levels, their connected leaves and its share of the prefix.
         // Every block except the first shares some ancestors with earlier blocks
         // A depth-eight copy permutation spans both halves, so retain that tree in a single block
         let group_limit = if super::resident_quadrants::copy_order(graph, depth) != super::CopyOrder::Traversal { 1024 } else { 512 };
         let groups = (1_u32 << (2 * (depth - 3))).min(group_limit);
         let mut ancestors = groups;
-        let mut visits = groups * 85;
+        let mut visits = groups * (21 + 16 * mask.count_ones());
         for _ in 0..depth - 3 {
             ancestors = ancestors.div_ceil(4);
             visits += ancestors;
@@ -366,9 +367,8 @@ fn build(
     } else {
         (include_str!("serial_traversal.wgsl"), records, 0)
     };
-    let tree_depth = depth.unwrap_or_default();
     let source = format!(
-        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\nconst TREE_DEPTH = {tree_depth}u;\nconst QUADRANT_GROUPS = {quadrant_groups}u;\n{}\n{}\n{}\n{entry}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
+        "const RECORDS: u32 = {records}u;\nconst SEPARATE_CHILD_VARIABLES: bool = {separate_children};\nconst STACK_SIZE: u32 = {capacity}u;\nconst ROOT: u32 = {root}u;\nconst TREE_DEPTH = {tree_depth}u;\nconst LEAF_MASK = {leaf_mask}u;\nconst QUADRANT_GROUPS = {quadrant_groups}u;\n{}\n{}\n{}\n{entry}\nfn step(repeating: bool) {{ switch visit.node {{\n{bodies}\n default: {{ invalid = true; }}\n }} }}",
         traversal,
         include_str!("../function/value_sampler.wgsl"),
         shader.source
@@ -383,22 +383,31 @@ fn build(
     })
 }
 
-// All four children must share one definition. The largest complete tree
-// allowed by the visit budget has eleven levels including the root
-fn regular_quadrants(graph: &PatternGraph, ids: &BTreeMap<u32, u32>) -> Option<u32> {
+// Shared definitions allow each group to replay its own ancestor path. A partial
+// last level keeps the original quadrant slots for offsets and seed advancement.
+fn regular_quadrants(graph: &PatternGraph, ids: &BTreeMap<u32, u32>) -> Option<(u32, u32)> {
     let mut id = graph.root?;
+    let mut mask = 15u32;
     for depth in 0..=10 {
         let node = graph.nodes.get((*ids.get(&id)? - 1) as usize)?;
         if node.kind != PatternNodeKind::Quadrant {
             return None;
         }
         if node.children.iter().all(Option::is_none) {
-            return (depth >= 3).then_some(depth);
+            return (depth >= 3).then_some((depth, mask));
         }
-
-        id = node.children.first().copied().flatten()?;
-        if node.children.as_slice() != [Some(id); 4] {
+        if mask != 15 || node.children.len() != 4 {
             return None;
+        }
+        id = *node.children.iter().flatten().next()?;
+        if node.children.as_slice() != [Some(id); 4] {
+            if depth != 7 || node.children.iter().flatten().any(|&child| child != id) {
+                return None;
+            }
+            mask = node.children.iter().enumerate().fold(0, |bits, (slot, child)| bits | (u32::from(child.is_some()) << slot));
+            if mask.count_ones() != 2 || super::resident_quadrants::copy_order(graph, 8) != super::CopyOrder::Paired {
+                return None;
+            }
         }
     }
     None

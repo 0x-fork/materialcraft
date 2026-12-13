@@ -20,6 +20,8 @@ struct Settings {
     axes: array<vec4f, 11>,
     shallow_order: vec4u,
     bitmap: vec4u,
+    bin_shift: vec2u,
+    bin_columns: u32,
 }
 struct Status {
     failed: atomic<u32>,
@@ -116,9 +118,10 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     let radius = draw_radius(draw, frame);
     let wave = settings.pattern == 11u;
     let variation_ok = select(draw.variation == settings.variation, abs(draw.variation) <= 3.40282346e38, wave);
-    let incompatible = draw.flags.x != settings.mode || !variation_ok || (settings.runs == 1u && !all(size >= vec2f(0.25 * extent)));
+    let terminal = settings.runs == 1u || settings.runs == 3u;
+    let incompatible = draw.flags.x != settings.mode || !variation_ok || (terminal && !all(size >= vec2f(0.25 * extent)));
     if draw.depth > 10u || draw.shape != settings.pattern || (!bitmap && incompatible)
-        || (settings.runs == 1u && !all(radius < vec2f(0.25))) || !all(size > vec2f(0.0)) || !all(size <= vec2f(10.0 * extent)) || !all(abs(draw.center) <= vec2f(4096.0)) {
+        || (terminal && !all(radius < vec2f(0.25))) || !all(size > vec2f(0.0)) || !all(size <= vec2f(10.0 * extent)) || !all(abs(draw.center) <= vec2f(4096.0)) {
         atomicStore(&state.failed, 1u);
         return;
     }
@@ -199,9 +202,11 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
             stamps[slot] = Stamp(projection, lower.x | (lower.y << 16u), select(settings.extra, cycles, wave), upper, tint, 1u);
             saved++;
             if wide { continue; }
-            for (var row = lower.y / 8u; row <= (upper.y - 1u) / 8u; row++) {
-                for (var column = lower.x / 8u; column <= (upper.x - 1u) / 8u; column++) {
-                    enqueue(row * (dims.x / 8u) + column, rank);
+            let begin = lower >> settings.bin_shift;
+            let end = (upper - vec2u(1u)) >> settings.bin_shift;
+            for (var row = begin.y; row <= end.y; row++) {
+                for (var column = begin.x; column <= end.x; column++) {
+                    enqueue(row * settings.bin_columns + column, rank);
                 }
             }
         }

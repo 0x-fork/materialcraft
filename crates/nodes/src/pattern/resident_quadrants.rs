@@ -47,6 +47,7 @@ pub enum CopyOrder {
     Traversal,
     Terminal,
     Sparse,
+    Paired,
 }
 
 pub(super) fn copy_order(graph: &PatternGraph, depth: u32) -> CopyOrder {
@@ -56,6 +57,7 @@ pub(super) fn copy_order(graph: &PatternGraph, depth: u32) -> CopyOrder {
 
     let mut draws = 0u32;
     let mut next = graph.root;
+    let mut paired = false;
     for level in 0..=depth {
         let Some(node) = graph.nodes.iter().find(|node| Some(node.id) == next) else { return CopyOrder::Traversal };
         let literal = |name| node.parameters.get(name).map_or(Some(0), Value::as_i32);
@@ -64,9 +66,13 @@ pub(super) fn copy_order(graph: &PatternGraph, depth: u32) -> CopyOrder {
             Some(2..=16) if literal("blendingmode") == Some(0) => draws |= 1 << level,
             _ => return CopyOrder::Traversal,
         }
-        next = node.children.first().copied().flatten();
+        if level == 7 {
+            paired = node.children.iter().flatten().count() == 2;
+        }
+        next = node.children.iter().flatten().next().copied();
     }
     match draws {
+        0b1_1000_0000 if paired => CopyOrder::Paired,
         0b1_1000_0000 => CopyOrder::Terminal,
         0b1_1111_1100 => CopyOrder::Sparse,
         _ => CopyOrder::Traversal,

@@ -41,14 +41,15 @@ fn count_copies(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocat
     // The depth-first offset from parallel_quadrants.wgsl for a depth-seven parent
     let path = id.x;
     let digits = countOneBits(path) + countOneBits(path & 0xaaaaaaaau);
-    let first = 7u + (path * 16u - digits) / 3u;
+    let paired = settings.runs == 3u;
+    let first = 7u + (path * 16u - digits) / 3u - select(0u, path * 2u, paired);
     let subtree = path / 256u;
     let sparse = settings.runs == 2u;
     // A sparse lane takes up to six consecutive visits, including the
     // relocated depth-two parent in one of every four subtrees
     let parent = subtree % 4u == select(0u, 2u, subtree >= 48u);
     let subtree_size = 1365u + u32(parent);
-    let lane_visits = select(5u, min(6u, subtree_size - min(subtree_size, lane * 6u)), sparse);
+    let lane_visits = select(select(5u, 3u, paired), min(6u, subtree_size - min(subtree_size, lane * 6u)), sparse);
     var counts: array<u32, 6>;
     var total = 0u;
     for (var i = 0u; i < lane_visits; i++) {
@@ -61,7 +62,7 @@ fn count_copies(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocat
         let gain = draw.alpha * settings.levels[min(draw.depth, 10u)].z;
         // The host selects a different order for missing draws or non-normal gains
         if draw.depth != select(8u, 7u, i == 0u) || draw.shape != settings.pattern
-            || !(abs(gain) >= 1.17549435e-38 && abs(gain) <= 3.40282346e38) {
+            || (paired && any(abs(draw.size) < vec2f(1e-8))) || !(abs(gain) >= 1.17549435e-38 && abs(gain) <= 3.40282346e38) {
             atomicStore(&state.failed, 1u);
         }
         let copies = copy_count(draw, draw_radius(draw, draw_frame(draw)));

@@ -134,6 +134,7 @@ impl BlurDevice {
         if !job.sampled_images.is_empty() || cancelled() {
             return None;
         }
+        let paired = params.copy_order == materialcraft_nodes::pattern::CopyOrder::Paired;
         let repeated = depth == 0 && job.quadrant_groups == 0;
         // A switch can skip individual draws, so the root iteration count
         // does not predict the length of its serial record stream.
@@ -145,7 +146,9 @@ impl BlurDevice {
             // the completion word before publishing any partial tree.
             (1, job.max_records.checked_sub(1)?)
         } else if !bitmap && (3..=10).contains(&depth) && job.quadrant_groups != 0 {
-            (1u32 << (2 * (depth - 3)), ((1u32 << (2 * (depth + 1))) - 1) / 3)
+            let leaves = 1u32 << (2 * depth);
+            let ancestors = (leaves - 1) / 3;
+            (leaves / 64, ancestors + if paired { leaves / 2 } else { leaves })
         } else {
             return None;
         };
@@ -170,11 +173,16 @@ impl BlurDevice {
         // Reuse a single block of records and up to four periodic copies per stamp.
         // Never publish partial pixels on a tile pool overflow.
         // Stamp in fx_map_bins.wgsl has a 32-byte projection, two bounds,
-        // a tint and a copy count. Eight chain heads per 8x8 tile.
+        // a tint and a copy count. Eight chain heads per spatial bin.
         let wide = if ordered { 0 } else { count.min(WIDE_DRAWS) };
         let stamp_slots = if ordered { ORDERED_CAPACITY } else { count * 4 + wide * COPIES_PER_WIDE_DRAW };
         let stamp_bytes = u64::from(stamp_slots) * 56;
-        let state_bytes = HEAD_OFFSET + pixels / 64 * 8 * 4;
+        // Share a bin between adjacent 8x8 workgroups on large paired trees.
+        // This caps the number of links per stamp without enlarging the pool.
+        let shift = [w, h].map(|side| 3 + u32::from(paired && side > 2048));
+        let columns = w >> shift[0];
+        let rows = h >> shift[1];
+        let state_bytes = HEAD_OFFSET + u64::from(columns) * u64::from(rows) * 8 * 4;
         let link_bytes = (pixels * 2).clamp(512 * 1024, 2 * 1024 * 1024) * 8;
         let constants = bytemuck::cast_slice(&job.constants);
         if limits.max_storage_buffers_per_shader_stage < (if bitmap { 7 } else { 4 })
@@ -182,7 +190,8 @@ impl BlurDevice {
         {
             return None;
         }
-        let mut settings = [[0u32; 4]; 28];
+        let mut settings = [[0u32; 4]; 29];
+        settings[28] = [shift[0], shift[1], columns, 0];
         settings[0] = [w, h, u32::from(params.tiling[0]) + 2 * u32::from(params.tiling[1]), params.blend];
         settings[1] = [params.background.to_bits(), params.extra.to_bits(), maximum, blocks];
         settings[2] = [params.pattern, params.variation.to_bits(), u32::try_from(params.sample_limit).ok()?, u32::try_from(params.copy_limit).ok()?];
@@ -201,7 +210,7 @@ impl BlurDevice {
             self.quadrants = scoped(device, || Some(QuadrantPipelines::new(device)));
         }
         let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false });
-        let upload_settings = |settings: &[[u32; 4]; 28]| initialized_buffer(device, "FX-Map raster parameters", Usage::UNIFORM, bytemuck::bytes_of(settings));
+        let upload_settings = |settings: &[[u32; 4]; 29]| initialized_buffer(device, "FX-Map raster parameters", Usage::UNIFORM, bytemuck::bytes_of(settings));
         let (records, state, traverse, links) = scoped(device, || {
             let input = initialized_buffer(device, "FX-Map constants", Usage::STORAGE, constants)?;
             let records = buffer("FX-Map visits", records_bytes, Usage::STORAGE | Usage::COPY_DST | Usage::COPY_SRC);

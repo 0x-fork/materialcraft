@@ -198,7 +198,8 @@ fn quadrant_centers(parent: Visit) -> array<vec2f, 4> {
 fn quadrants(children: vec4u) {
     if all(children == vec4u(0u)) { return; }
     if PARALLEL_QUADRANTS {
-        visit.node = children.x;
+        // Connected slots share one definition, but slot zero can be empty.
+        visit.node = children.x | children.y | children.z | children.w;
         return;
     }
     let centers = quadrant_centers(visit);

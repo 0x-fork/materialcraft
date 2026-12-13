@@ -121,7 +121,8 @@ fn pair_tail(pair: SparsePair) {
 }
 
 fn sparse_ranks() -> bool {
-    if atomicLoad(&state.heads[64]) == 0u { return false; }
+    // Only the sparse four-child layout requires an inactive draw.
+    if settings.runs == 2u && atomicLoad(&state.heads[64]) == 0u { return false; }
     for (var group = 0u; group < 64u; group++) {
         bounds[group + 1u] = bounds[group] + atomicLoad(&state.heads[group]);
         ranked.starts[group / 4u][group % 4u] = bounds[group];

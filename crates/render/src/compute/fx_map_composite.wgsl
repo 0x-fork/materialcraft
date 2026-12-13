@@ -30,9 +30,10 @@ fn mark_visit(index: u32) {
 }
 
 @compute @workgroup_size(8, 8)
-fn composite(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+fn composite(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lane: u32) {
     if lane < 8u && atomicLoad(&state.failed) == 0u {
-        let tile = group.y * (settings.dimensions.x / 8u) + group.x;
+        let bin = id.xy >> settings.bin_shift;
+        let tile = bin.y * settings.bin_columns + bin.x;
         var link = atomicLoad(&state.heads[8u * tile + lane]);
         while link != 0u {
             let item = links[link - 1u];

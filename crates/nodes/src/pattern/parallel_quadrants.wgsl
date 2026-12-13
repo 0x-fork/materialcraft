@@ -1,7 +1,8 @@
-// A workgroup owns a complete four-level subtree. Lane zero replays the
+// A workgroup owns a four-level subtree. Lane zero replays the
 // ancestor path for the inherited seed and branch offsets. Each ancestor
 // writes only in the first workgroup below it
 const PARALLEL_QUADRANTS = true;
+const LEAVES = countOneBits(LEAF_MASK);
 const PREFIX_DEPTH = TREE_DEPTH - 3u;
 const SUBTREES = 1u << (2u * PREFIX_DEPTH);
 var<workgroup> subtree: u32;
@@ -15,12 +16,14 @@ fn digit_sum(path: u32) -> u32 {
 
 fn record_index(path: u32, depth: u32) -> u32 {
     let span = 1u << (2u * (TREE_DEPTH + 1u - depth));
-    return depth + (path * span - digit_sum(path)) / 3u;
+    // Subtract the missing leaves under every preceding parent.
+    let omitted = (path * (span / 16u)) * (4u - LEAVES);
+    return depth + (path * span - digit_sum(path)) / 3u - omitted;
 }
 
 // Include each shared ancestor exactly once, in the block with its first child
 fn block_start(first: u32) -> u32 {
-    var offset = first * 85u;
+    var offset = first * (21u + 16u * LEAVES);
     var ancestors = first;
     for (var i = 0u; i < PREFIX_DEPTH; i++) {
         ancestors = (ancestors + 3u) / 4u;
@@ -62,13 +65,23 @@ fn traverse(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) g
     for (var depth = 0u; depth <= TREE_DEPTH; depth++) {
         let level = max(depth, PREFIX_DEPTH) - PREFIX_DEPTH;
         let width = 1u << (2u * level);
-        if lane < width {
+        let paired_leaf = LEAVES == 2u && depth == TREE_DEPTH;
+        if lane < select(width, width / 2u, paired_leaf) {
             let shift = 2u * (max(depth, PREFIX_DEPTH) - depth);
             let path = (subtree >> shift) * width + lane;
+            var ordinal = record_index(path, depth);
+            var pending = depth * 3u - digit_sum(path);
             if depth == 0u {
                 visit = Visit(vec2f(0.5), 1.0, 0u, 0u, constants[0].x, ROOT, 0u);
             } else if depth <= PREFIX_DEPTH {
                 visit = descend(visit, path & 3u);
+            } else if paired_leaf {
+                let parent = subtree * 16u + lane / 2u;
+                let child = lane % 2u;
+                let slot = select(firstTrailingBit(LEAF_MASK), firstLeadingBit(LEAF_MASK), child != 0u);
+                visit = descend(parents[5u + lane / 2u], slot);
+                ordinal = record_index(parent, depth - 1u) + 1u + child;
+                pending = (depth - 1u) * 3u - digit_sum(parent) + 1u - child;
             } else {
                 let prior = (width / 4u - 1u) / 3u;
                 visit = descend(parents[prior + lane / 4u], path & 3u);
@@ -78,13 +91,12 @@ fn traverse(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) g
             let write = ((subtree >> shift) << shift) == subtree;
             count = 0u;
             if write {
-                count = record_index(path, depth) - start + 1u;
+                count = ordinal - start + 1u;
                 state.records[count - 1u] = DrawRecord();
                 state.records[count - 1u].words[9] = depth;
             }
             step(false);
             if write {
-                let pending = depth * 3u - digit_sum(path);
                 state.records[count - 1u].words[14] |= pending << 2u;
                 state.records[count - 1u].words[15] |= node << 1u;
             }
