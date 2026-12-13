@@ -530,8 +530,8 @@ fn evaluate(
         .ok_or("FX-Map GPU property compilation failed")?;
         let resident = if background.is_some() || !job.sampled_images.is_empty() {
             None
-        } else if job.quadrant_groups > 0 && device_inputs.iter().all(Option::is_none) {
-            super::resident_quadrants::parameters(context, graph, opacity_depth)
+        } else if opacity_depth > 0 && device_inputs.iter().all(Option::is_none) {
+            super::resident_quadrants::parameters(context, graph, opacity_depth, job.quadrant_groups != 0)
         } else {
             super::resident_iterations::parameters(context, graph, device_inputs, &image_slots, base_level_only)
         };

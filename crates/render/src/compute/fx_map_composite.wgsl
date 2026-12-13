@@ -5,17 +5,28 @@ var<workgroup> ranges: array<atomic<u32>, 96>;
 var<workgroup> pages: array<atomic<u32>, 3>;
 
 fn paint(index: u32, pixel: vec2u, prior: f32) -> f32 {
-    let first = select(index * 4u, index, settings.runs != 0u);
-    let n = stamps[first].copies;
+    let base = select(index * 4u, index, settings.runs != 0u);
+    let encoded = stamps[base].copies;
+    let first = select(base, encoded >> 8u, encoded > 255u);
+    let n = encoded & 255u;
+    var result = prior;
     for (var i = 0u; i < n; i++) {
         let stamp = stamps[first + i];
-        if any(pixel < stamp.lower) || any(pixel >= stamp.upper) { continue; }
+        let lower = vec2u(stamp.lower & 0xffffu, stamp.lower >> 16u);
+        if any(pixel < lower) || any(pixel >= stamp.upper) { continue; }
         let local = stamp_uv(stamp.projection, pixel);
         if (stamp.projection.first.x & ROTATED_PLANE) != 0u && any(abs(local) > vec2f(1.0)) { continue; }
         let uv = clamp(local, vec2f(-1.0), vec2f(1.0));
-        return contribution(stamp, uv, pixel, prior);
+        result = contribution(stamp, uv, pixel, result);
+        if encoded <= 255u { return result; }
     }
-    return prior;
+    return result;
+}
+
+fn mark_visit(index: u32) {
+    atomicOr(&visits[index >> 5u], 1u << (index & 31u));
+    atomicOr(&ranges[index >> 10u], 1u << ((index >> 5u) & 31u));
+    atomicOr(&pages[index >> 15u], 1u << ((index >> 10u) & 31u));
 }
 
 @compute @workgroup_size(8, 8)
@@ -25,12 +36,13 @@ fn composite(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_id) gr
         var link = atomicLoad(&state.heads[8u * tile + lane]);
         while link != 0u {
             let item = links[link - 1u];
-            let index = item.x;
-            atomicOr(&visits[index >> 5u], 1u << (index & 31u));
-            atomicOr(&ranges[index >> 10u], 1u << ((index >> 5u) & 31u));
-            atomicOr(&pages[index >> 15u], 1u << ((index >> 10u) & 31u));
+            mark_visit(item.x);
             link = item.y;
         }
+    }
+    let wide = min(atomicLoad(&state.wide_count), 256u);
+    for (var i = lane; i < wide; i += 64u) {
+        mark_visit(state.wide_draws[i]);
     }
     workgroupBarrier();
     if atomicLoad(&state.failed) != 0u { return; }

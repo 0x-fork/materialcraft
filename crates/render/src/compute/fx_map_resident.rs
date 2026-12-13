@@ -12,7 +12,11 @@ const ORDERED_CAPACITY: u32 = 96 * 1024;
 const SUBTREES: usize = 64;
 const MAX_RUNS: usize = 36;
 const ORDER_WORDS: usize = SUBTREES / 4 + MAX_RUNS;
-const HEAD_OFFSET: u64 = 24;
+// A few early draws can cover the entire image more than once.
+// Store their IDs ahead of the per-tile heads instead of linking every tile.
+const WIDE_DRAWS: u32 = 256;
+const COPIES_PER_WIDE_DRAW: u32 = 36;
+const HEAD_OFFSET: u64 = 28 + WIDE_DRAWS as u64 * 4;
 
 pub(super) struct QuadrantPipelines {
     count: wgpu::ComputePipeline,
@@ -29,6 +33,8 @@ pub(super) struct QuadrantPipelines {
 impl QuadrantPipelines {
     const SOURCE: &'static str = concat!(
         include_str!("fx_map_bins.wgsl"),
+        include_str!("fx_map_wrap.wgsl"),
+        include_str!("fx_map_sparse.wgsl"),
         include_str!("fx_map_order.wgsl"),
         include_str!("fx_map_rank.wgsl"),
         include_str!("fx_map_scale.wgsl"),
@@ -124,13 +130,18 @@ impl BlurDevice {
         let start = Instant::now();
         let depth = u32::try_from(params.levels.len()).ok()?.checked_sub(1)?;
         let bitmap = params.bitmap.is_some();
+        let ordered = params.copy_order != materialcraft_nodes::pattern::CopyOrder::Traversal;
         if !job.sampled_images.is_empty() || cancelled() {
             return None;
         }
         let repeated = depth == 0 && job.quadrant_groups == 0;
         let (subtrees, visits) = if repeated {
             (1, 1)
-        } else if !bitmap && (4..=10).contains(&depth) && job.quadrant_groups != 0 {
+        } else if job.quadrant_groups == 0 && !bitmap && (1..=10).contains(&depth) {
+            // The serial traversal must finish in a single block. prepare checks
+            // the completion word before publishing any partial tree.
+            (1, job.max_records.checked_sub(1)?)
+        } else if !bitmap && (3..=10).contains(&depth) && job.quadrant_groups != 0 {
             (1u32 << (2 * (depth - 3)), ((1u32 << (2 * (depth + 1))) - 1) / 3)
         } else {
             return None;
@@ -143,7 +154,7 @@ impl BlurDevice {
         if visits as usize > job.visit_limit
             || blocks == 0
             || !subtrees.is_multiple_of(lanes)
-            || if params.ordered_copies { depth != 8 || blocks != 1 || count != visits } else { !(1..=44_032).contains(&count) }
+            || if ordered { depth != 8 || blocks != 1 || count != visits } else { !(1..=44_032).contains(&count) }
             || params.size.iter().any(|side| !(64..=4096).contains(side) || !side.is_power_of_two())
         {
             return None;
@@ -157,7 +168,8 @@ impl BlurDevice {
         // Never publish partial pixels on a tile pool overflow.
         // Stamp in fx_map_bins.wgsl has a 32-byte projection, two bounds,
         // a tint and a copy count. Eight chain heads per 8x8 tile.
-        let stamp_slots = if params.ordered_copies { ORDERED_CAPACITY } else { count * 4 };
+        let wide = if ordered { 0 } else { count.min(WIDE_DRAWS) };
+        let stamp_slots = if ordered { ORDERED_CAPACITY } else { count * 4 + wide * COPIES_PER_WIDE_DRAW };
         let stamp_bytes = u64::from(stamp_slots) * 56;
         let state_bytes = HEAD_OFFSET + pixels / 64 * 8 * 4;
         let link_bytes = (pixels * 2).clamp(512 * 1024, 2 * 1024 * 1024) * 8;
@@ -174,8 +186,9 @@ impl BlurDevice {
         for (row, level) in settings[3..].iter_mut().zip(&params.levels) {
             *row = level.map(f32::to_bits);
         }
-        settings[14][0] = u32::from(params.ordered_copies);
+        settings[14][0] = params.copy_order as u32;
         settings[14][2] = u32::from(repeated);
+        settings[14][3] = count * 4;
         for (row, axis) in settings[15..26].iter_mut().zip(params.axes) {
             *row = axis.map(f32::to_bits);
         }
@@ -221,7 +234,7 @@ impl BlurDevice {
         }
         let mut stats = BlurExecution {
             adapter: self.name.clone(),
-            dispatches: blocks * 3 + 1 + 2 * u32::from(params.ordered_copies),
+            dispatches: blocks * 3 + 1 + 2 * u32::from(ordered),
             input_upload_bytes: (constants.len() + size_of_val(&settings)) as u64,
             reused_input_bytes: 0,
             device_copy_bytes: 0,
@@ -274,7 +287,7 @@ impl BlurDevice {
                 )
             };
             let finish = bind(device, &pipelines.finish, &[(0, &config), (5, &output), (7, &self.normalized)]);
-            if params.ordered_copies {
+            if ordered {
                 // Reuse the tile heads for subtree counts until the submission order is ready.
                 let count = bind(device, &pipelines.count, &[(0, &config), (1, &records), (2, &state), (4, &links), (12, &pipelines.rotations)]);
                 let rank = bind(device, &pipelines.rank, &[(0, &config), (2, &state), (10, &pipelines.plans), (11, &order)]);
@@ -290,8 +303,8 @@ impl BlurDevice {
                 }
                 // Reset the traversal header, link allocator and heads. Keep the
                 // subtree cursor and the status words and draw mode across all blocks.
-                encoder.clear_buffer(&state, HEAD_OFFSET - 4, None);
-                if !params.ordered_copies && (!repeated || block > 0) {
+                encoder.clear_buffer(&state, 20, None);
+                if !ordered && (!repeated || block > 0) {
                     encoder.clear_buffer(&records, 0, Some(64));
                     dispatch(&mut encoder, &traversal, &traverse, [lanes, 1]);
                 }

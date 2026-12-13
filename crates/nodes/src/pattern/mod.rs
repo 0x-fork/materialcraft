@@ -17,7 +17,7 @@ mod raster_plan;
 mod region;
 mod resident_iterations;
 mod resident_quadrants;
-pub use resident_quadrants::ResidentQuadrants;
+pub use resident_quadrants::{CopyOrder, ResidentQuadrants};
 mod repeated_quadrants;
 mod repeated_six_level;
 mod shape;

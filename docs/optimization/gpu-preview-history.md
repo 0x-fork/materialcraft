@@ -558,6 +558,44 @@ Never overwrite a published plane. Avoiding one full float plane saves 16 MiB
 for 2K grayscale or 64 MiB for 2K RGBA in eligible passes. Peak adapter memory
 was not measured in this run.
 
+## 13 December 2026 · Find related FX-Map graphs before specializing
+
+A slow graph instance can include queue waits. Profile the referenced graph
+alone at the inherited size, format, seed and exposed values. Check the transfer
+counters of its child nodes before choosing a change. Then inspect all bundled
+SBS graphs for the same eligibility condition. Group them by traversal shape,
+first drawing level, blend and filtering rank, state shared between visits,
+and whether a periodic copy can cover a pixel more than once. Keep the
+eligibility check independent of graph names and node IDs.
+
+A structural pass over 549 bundled SBS files found 306 pattern graphs. Following
+the common quadrant path from each root reached 88 complete trees or leaves,
+36 nonuniform branches, 176 iteration nodes and 6 switches. These counts describe
+the source graphs. Actual device eligibility depends on the resolved inputs,
+runtime values and GPU limits. Repeating a stateful branch in parallel can change
+random draws or the value observed by the next iteration.
+
+- Repeated copies of a large draw can overlap. Keep their order inside the draw
+  and mark that draw once per tile. The same compositor handles small rotated
+  copies and stores a wave's frequency in the space saved by packing its bounds.
+- Small irregular quadrant trees can retain a single GPU traversal block when
+  their draws share a supported rank. Reject an unfinished block. The root-child
+  permutation for complete six-level trees does not apply to irregular branches.
+- In sparse depth-eight trees, zero-opacity visits consume no batch capacity.
+  Compute the offsets on the device and validate the submission ranges before
+  using them. Other additive layouts can require different ordering rules.
+
+At 2048 x 2048 on the same RTX 5090 Vulkan setup, Wood Fibers 1 alone went
+from 905.6 to 26.4 ms (median of seeds 17, 18 and 19). Its FX-Map visits
+349,525 nodes per seed. The isolated graph's readback fell from 22,370,816
+bytes to 16 bytes, and median upload from 110,361,892 to 3,216 bytes.
+In Concrete 002 the same instance went from 781 to 30 ms. The full graph
+went from 801.4 to 246.1 ms, with 6.26 MiB of readback per seed. All nine
+material channel means agreed with the previous build. This is a timing
+comparison within the PR. The speedup includes changes to other FX-Maps.
+The reference build included repeated bitmap draws. The updated build also
+included repeated analytic shapes.
+
 ## Open regressions and coverage
 
 The opt-in test `worker_publishes_matching_mixed_previews_after_edit_and_undo` failed

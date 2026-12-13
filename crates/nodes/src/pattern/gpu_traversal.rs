@@ -352,7 +352,7 @@ fn build(
         // Each group owns an 85-visit subtree plus its share of the prefix
         // Every block except the first shares some ancestors with earlier blocks
         // A depth-eight copy permutation spans both halves, so retain that tree in a single block
-        let group_limit = if super::resident_quadrants::ordered_copies(graph, depth) { 1024 } else { 512 };
+        let group_limit = if super::resident_quadrants::copy_order(graph, depth) != super::CopyOrder::Traversal { 1024 } else { 512 };
         let groups = (1_u32 << (2 * (depth - 3))).min(group_limit);
         let mut ancestors = groups;
         let mut visits = groups * 85;
@@ -393,7 +393,7 @@ fn regular_quadrants(graph: &PatternGraph, ids: &BTreeMap<u32, u32>) -> Option<u
             return None;
         }
         if node.children.iter().all(Option::is_none) {
-            return (depth >= 4).then_some(depth);
+            return (depth >= 3).then_some(depth);
         }
 
         id = node.children.first().copied().flatten()?;

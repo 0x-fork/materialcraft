@@ -42,9 +42,21 @@ fn count_copies(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocat
     let path = id.x;
     let digits = countOneBits(path) + countOneBits(path & 0xaaaaaaaau);
     let first = 7u + (path * 16u - digits) / 3u;
-    var counts: array<u32, 5>;
+    let subtree = path / 256u;
+    let sparse = settings.runs == 2u;
+    // A sparse lane takes up to six consecutive visits, including the
+    // relocated depth-two parent in one of every four subtrees
+    let parent = subtree % 4u == select(0u, 2u, subtree >= 48u);
+    let subtree_size = 1365u + u32(parent);
+    let lane_visits = select(5u, min(6u, subtree_size - min(subtree_size, lane * 6u)), sparse);
+    var counts: array<u32, 6>;
     var total = 0u;
-    for (var i = 0u; i < 5u; i++) {
+    for (var i = 0u; i < lane_visits; i++) {
+        if sparse {
+            counts[i] = sparse_count(records.entries[sparse_index(subtree, lane * 6u + i)]);
+            total += counts[i];
+            continue;
+        }
         let draw = records.entries[first + i];
         let gain = draw.alpha * settings.levels[min(draw.depth, 10u)].z;
         // The host selects a different order for missing draws or non-normal gains
@@ -66,12 +78,12 @@ fn count_copies(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocat
         prefix[lane] += partial;
         workgroupBarrier();
     }
-    let subtree = path / 256u;
     if lane == 255u { atomicStore(&state.heads[subtree], prefix[lane]); }
     var start = prefix[lane] - total;
-    for (var i = 0u; i < 5u; i++) {
+    for (var i = 0u; i < lane_visits; i++) {
         // The link allocator reserves one offset per visit at the end of the pool
-        links[arrayLength(&links) - 1u - (first + i)].x = (subtree << 16u) | start;
+        let index = select(first + i, sparse_index(subtree, lane * 6u + i), sparse);
+        links[arrayLength(&links) - 1u - index].x = (subtree << 16u) | start;
         start += counts[i];
     }
 }

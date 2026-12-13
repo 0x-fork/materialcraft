@@ -63,5 +63,7 @@ fn assign_ranks() -> bool {
 
 @compute @workgroup_size(1)
 fn rank_copies() {
-    if !assign_ranks() { atomicStore(&state.failed, 1u); }
+    if settings.runs == 2u {
+        if !sparse_ranks() { atomicStore(&state.failed, 1u); }
+    } else if !assign_ranks() { atomicStore(&state.failed, 1u); }
 }

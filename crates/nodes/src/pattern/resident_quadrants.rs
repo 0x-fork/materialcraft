@@ -20,7 +20,7 @@ pub struct ResidentQuadrants<'a> {
     pub pattern: u32,
     pub variation: f32,
     pub extra: f32,
-    pub ordered_copies: bool,
+    pub copy_order: CopyOrder,
     /// Inverse root-child or grandchild permutation, four byte-sized ranks per word.
     pub shallow_order: [u32; 4],
     pub sample_limit: u64,
@@ -38,35 +38,66 @@ impl ResidentQuadrants<'_> {
     }
 }
 
-// Only the final two levels draw. Each depth-seven parent emits five additive stamps
-pub(super) fn ordered_copies(graph: &PatternGraph, depth: u32) -> bool {
+/// Values match the submission layouts consumed by the count and rank passes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum CopyOrder {
+    Traversal,
+    Terminal,
+    Sparse,
+}
+
+pub(super) fn copy_order(graph: &PatternGraph, depth: u32) -> CopyOrder {
     if depth != 8 {
-        return false;
+        return CopyOrder::Traversal;
     }
 
+    let mut draws = 0u32;
     let mut next = graph.root;
     for level in 0..=depth {
-        let Some(node) = graph.nodes.iter().find(|node| Some(node.id) == next) else { return false };
+        let Some(node) = graph.nodes.iter().find(|node| Some(node.id) == next) else { return CopyOrder::Traversal };
         let literal = |name| node.parameters.get(name).map_or(Some(0), Value::as_i32);
-        if level < 7 {
-            if literal("patterntype") != Some(0) {
-                return false;
-            }
-        } else if !matches!(literal("patterntype"), Some(2..=16)) || literal("blendingmode") != Some(0) {
-            return false;
+        match literal("patterntype") {
+            Some(0) => {}
+            Some(2..=16) if literal("blendingmode") == Some(0) => draws |= 1 << level,
+            _ => return CopyOrder::Traversal,
         }
         next = node.children.first().copied().flatten();
     }
-    true
+    match draws {
+        0b1_1000_0000 => CopyOrder::Terminal,
+        0b1_1111_1100 => CopyOrder::Sparse,
+        _ => CopyOrder::Traversal,
+    }
 }
 
-pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth: u32) -> Option<ResidentQuadrants<'static>> {
+// Small irregular trees use the serial GPU traversal. Validate one definition per
+// (node, depth) even when several paths reference it, without expanding visits.
+fn drawing_levels(graph: &PatternGraph, depth: u32) -> Option<Vec<(u32, &materialcraft_core::PatternNode)>> {
+    let by_id: std::collections::BTreeMap<_, _> = graph.nodes.iter().map(|n| (n.id, n)).collect();
+    let mut pending = vec![(0, graph.root?)];
+    let mut visited = std::collections::BTreeSet::new();
+    let mut result = Vec::new();
+    while let Some((level, id)) = pending.pop() {
+        if !visited.insert((level, id)) {
+            continue;
+        }
+        let node = *by_id.get(&id)?;
+        if level > depth || node.kind != PatternNodeKind::Quadrant {
+            return None;
+        }
+        result.push((level, node));
+        pending.extend(node.children.iter().flatten().map(|&child| (level + 1, child)));
+    }
+    Some(result)
+}
+
+pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth: u32, parallel: bool) -> Option<ResidentQuadrants<'static>> {
     const RESIDENT_SIDE: std::ops::RangeInclusive<u32> = 64..=4096;
-    let first_draw_depth = if depth >= 8 { 7 } else { 3 };
     const MAX_TREE_DEPTH: u32 = 10;
 
     let size = [context.w, context.h];
-    if !(4..=MAX_TREE_DEPTH).contains(&depth)
+    if !(1..=MAX_TREE_DEPTH).contains(&depth)
         || size.iter().any(|side| !side.is_power_of_two() || !RESIDENT_SIDE.contains(side))
         || context.b("color_mode")
         || context.b("cull_outside")
@@ -84,39 +115,22 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
         return None;
     }
 
-    // Each drawing level has one shared definition across all its visits
-    let mut id = graph.root?;
     let mut drawing = None;
     let mut draws = 0u32;
     let mut levels = [[0.0; 4]; 11];
     let mut axes = [[0.0; 4]; 11];
-    for level in 0..=depth {
-        let node = graph.nodes.iter().find(|node| node.id == id)?;
-        if node.kind != PatternNodeKind::Quadrant {
-            return None;
-        }
-
-        if level < depth {
-            id = node.children.first().copied().flatten()?;
-            if node.children.as_slice() != [Some(id); 4] {
-                return None;
-            }
-        } else if node.children.iter().any(Option::is_some) {
-            return None;
-        }
-
+    for (level, node) in drawing_levels(graph, depth)? {
         let literal = |name| node.parameters.get(name).map_or(Some(0), Value::as_i32);
         let pattern = literal("patterntype")?;
         if pattern == 0 {
             continue;
         }
 
-        draws |= 1 << level;
         let mode = literal("blendingmode")?;
         let scalar = |name| node.parameters.get(name).map_or(Some(0.0), Value::as_f32);
-        let variation = scalar("patternsuppl")?;
-        // Bound subpixel gradients and keep wrapped copies in separate tiles
-        let widths = 0.25..=10.0;
+        let variation = if pattern == 11 { 0.0 } else { scalar("patternsuppl")? };
+        // Larger extents can exceed the bounded pool of periodic copies
+        let widths = raster::MIN_STAMP_SIZE..=10.0;
         match node.parameters.get("patternsize") {
             Some(Value::Float2(size)) if size.iter().all(|side| widths.contains(side)) => {}
             Some(Value::Function(_)) | None => {}
@@ -124,27 +138,49 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
         }
 
         let key = (pattern, mode, variation.to_bits());
-        if level < first_draw_depth || !(2..=16).contains(&pattern) || !variation.is_finite() || !(0..=2).contains(&mode) || *drawing.get_or_insert(key) != key
-        {
+        if level == 0 || !(2..=16).contains(&pattern) || !variation.is_finite() || !(0..=2).contains(&mode) || *drawing.get_or_insert(key) != key {
             return None;
         }
 
-        (levels[level as usize], axes[level as usize]) = frame(node.parameters.get("patternrotation"))?;
+        let i = level as usize;
+        let (geometry, rotation) = frame(node.parameters.get("patternrotation"))?;
+        if draws & (1 << level) != 0 && (levels[i] != geometry || axes[i] != rotation) {
+            return None;
+        }
+        draws |= 1 << level;
+        levels[i] = geometry;
+        axes[i] = rotation;
     }
 
     // A four-way root rules out a fork and maximum blends never reorder.
     // For additive trees the first depth-nine visit rules out both mixed and underfilled runs at depth ten.
     let (pattern, mode, bits) = drawing?;
-    let ordered_copies = ordered_copies(graph, depth);
+    // A nonuniform child layout cannot use the complete tree's permutations.
+    if !parallel && depth >= 6 && mode == 0 {
+        return None;
+    }
+    let copy_order = if parallel { copy_order(graph, depth) } else { CopyOrder::Traversal };
+    let [x, y] = context.tiling_axes();
+    if copy_order == CopyOrder::Sparse && x != y {
+        return None;
+    }
     let variation = f32::from_bits(bits);
     let extra = if pattern == 11 { shape::wave_cycles(variation) } else { shape::inverse_width(pattern, variation) };
+    // Early draws rule out the terminal and mixed-depth permutations. A full
+    // depth-eight tree starting at level two can still use sparse copy ordering.
+    let first = draws.trailing_zeros();
+    let sequential = match depth {
+        8 => false,
+        9 => first < 7,
+        _ => true,
+    };
     // A hard half-bell needs exact positive-u spans from the general rasterizer.
-    if mode == 0 && (8..MAX_TREE_DEPTH).contains(&depth) && !ordered_copies || !extra.is_finite() || pattern == 12 && extra == 0.0 {
+    if mode == 0 && !sequential && copy_order == CopyOrder::Traversal || !extra.is_finite() || pattern == 12 && extra == 0.0 {
         return None;
     }
 
     let mut shallow_order = [0; 4];
-    if depth == 6 {
+    if parallel && depth == 6 {
         // The root's four children are submitted in reverse order.
         shallow_order[0] = u32::from_le_bytes([3, 2, 1, 0]);
     } else if depth == 7 && mode == 0 && matches!(draws, 0b1000_0000 | 0b1100_0000) {
@@ -173,7 +209,7 @@ pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth:
         variation,
         extra,
         axes,
-        ordered_copies,
+        copy_order,
         shallow_order,
         sample_limit,
         copy_limit,

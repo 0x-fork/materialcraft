@@ -1,5 +1,5 @@
-// The traversal writes a complete depth-first interval. No stamp may affect
-// a tile twice: eligible extents are smaller than half the unit window.
+// The traversal writes a complete depth-first interval. Every tile sees
+// the same order, including copies of stamps spanning multiple periods.
 struct Settings {
     dimensions: vec2u,
     tiling: u32,
@@ -16,7 +16,7 @@ struct Settings {
     runs: u32,
     base_only: u32,
     repeated: u32,
-    _padding: u32,
+    wide_start: u32,
     axes: array<vec4f, 11>,
     shallow_order: vec4u,
     bitmap: vec4u,
@@ -28,11 +28,14 @@ struct Status {
     block: atomic<u32>,
     draw_modes: atomic<u32>,
     allocated: atomic<u32>,
+    wide_count: atomic<u32>,
+    wide_draws: array<u32, 256>,
     heads: array<atomic<u32>>,
 }
 struct Stamp {
     projection: Projection,
-    lower: vec2u,
+    lower: u32,
+    extra: f32,
     upper: vec2u,
     tint: f32,
     copies: u32,
@@ -96,7 +99,7 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     if draw.shape == 0u { return; }
     let bitmap = settings.pattern >= 256u;
     let size = draw.size;
-    if settings.repeated != 0u && any(abs(size) < vec2f(1e-8)) { return; }
+    if settings.runs == 0u && any(abs(size) < vec2f(1e-8)) { return; }
     if bitmap {
         if draw.depth != 0u || draw.flags.x > 2u || draw.flags.y > 2u {
             atomicStore(&state.failed, 1u);
@@ -111,9 +114,11 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     let extent = bitcast<f32>((127u - min(draw.depth, 10u)) << 23u);
     let frame = draw_frame(draw);
     let radius = draw_radius(draw, frame);
-    let incompatible = draw.flags.x != settings.mode || draw.variation != settings.variation || (settings.repeated == 0u && !all(size >= vec2f(0.25 * extent)));
+    let wave = settings.pattern == 11u;
+    let variation_ok = select(draw.variation == settings.variation, abs(draw.variation) <= 3.40282346e38, wave);
+    let incompatible = draw.flags.x != settings.mode || !variation_ok || (settings.runs == 1u && !all(size >= vec2f(0.25 * extent)));
     if draw.depth > 10u || draw.shape != settings.pattern || (!bitmap && incompatible)
-        || !all(radius < vec2f(0.25)) || !all(size > vec2f(0.0)) || !all(size <= vec2f(10.0 * extent)) || !all(abs(draw.center) <= vec2f(4096.0)) {
+        || (settings.runs == 1u && !all(radius < vec2f(0.25))) || !all(size > vec2f(0.0)) || !all(size <= vec2f(10.0 * extent)) || !all(abs(draw.center) <= vec2f(4096.0)) {
         atomicStore(&state.failed, 1u);
         return;
     }
@@ -131,8 +136,25 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     let enabled = (vec2u(settings.tiling) & vec2u(1u, 2u)) != vec2u(0u);
     let anchor = floor(draw.center);
     let next = draw.center - anchor < radius;
-    let outer = draw.center + select(vec2f(0.0), vec2f(next) - anchor, enabled);
-    let count = copy_count(draw, radius);
+    var outer = draw.center + select(vec2f(0.0), vec2f(next) - anchor, enabled);
+    var count = copy_count(draw, radius);
+    var first = 4u * stream_index;
+    let wide = settings.runs == 0u && any(radius >= vec2f(0.25));
+    if wide || settings.runs == 2u {
+        let span = wrapped_span(draw.center, radius, enabled);
+        outer = span.outer;
+        count = span.count;
+    }
+    if wide {
+        let slot = atomicAdd(&state.wide_count, 1u);
+        first = settings.wide_start + slot * 36u;
+        if slot >= 256u || count.x * count.y > 36u || first + 36u > arrayLength(&stamps) {
+            atomicStore(&state.failed, 1u);
+            return;
+        }
+        state.wide_draws[slot] = stream_index;
+        stamps[4u * stream_index].copies = 0u;
+    }
     let extra = count.x * count.y - u32(settings.repeated == 0u);
     if extra != 0u && (extra > settings.copies_allowed || atomicAdd(&state.copies, extra) > settings.copies_allowed - extra) {
         atomicStore(&state.failed, 1u);
@@ -142,7 +164,7 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
     var saved = 0u;
     for (var y = 0u; y < count.y; y++) {
         for (var x = 0u; x < count.x; x++) {
-            let center = outer - vec2f(f32(x), f32(y));
+            let center = wrapped_center(outer, vec2u(x, y));
             var lower = vec2u(clamp(floor((center - radius) * vec2f(dims)),vec2f(0.0),vec2f(dims)));
             var upper = vec2u(clamp(ceil((center + radius) * vec2f(dims)),vec2f(0.0),vec2f(dims)));
             if any(lower >= upper) { continue; }
@@ -162,7 +184,7 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
             samples += max(span.x * span.y, max(extent.x, extent.y));
             if any(span == vec2u(0u)) { continue; }
             var rank = stream_index;
-            var slot = 4u * stream_index + saved;
+            var slot = first + saved;
             if settings.runs != 0u {
                 rank = copy_rank(links[arrayLength(&links) - 1u - index].x, y * count.x + x);
                 slot = rank;
@@ -171,8 +193,12 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
                     return;
                 }
             }
-            stamps[slot] = Stamp(projection, lower, upper, tint, 1u);
+            // Output coordinates fit in 16 bits. Keep the per-draw wave frequency
+            // alongside them without growing the stamp buffer.
+            let cycles = min(fma(6.0, max(0.0, draw.variation), 1.5), 3.40282346e38);
+            stamps[slot] = Stamp(projection, lower.x | (lower.y << 16u), select(settings.extra, cycles, wave), upper, tint, 1u);
             saved++;
+            if wide { continue; }
             for (var row = lower.y / 8u; row <= (upper.y - 1u) / 8u; row++) {
                 for (var column = lower.x / 8u; column <= (upper.x - 1u) / 8u; column++) {
                     enqueue(row * (dims.x / 8u) + column, rank);
@@ -180,6 +206,6 @@ fn prepare(@builtin(global_invocation_id) id: vec3u) {
             }
         }
     }
-    if settings.runs == 0u && saved > 0u { stamps[4u * stream_index].copies = saved; }
+    if settings.runs == 0u && saved > 0u { stamps[4u * stream_index].copies = select(0u, first << 8u, wide) | saved; }
     if samples > settings.samples_allowed || atomicAdd(&state.samples, samples) > settings.samples_allowed - samples { atomicStore(&state.failed, 1u); }
 }

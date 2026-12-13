@@ -48,7 +48,7 @@ pub(super) fn parameters<'a>(
     } else if slots.is_empty() {
         let pattern @ 2..=16 = leaf.parameters.get("patterntype")?.as_i32()? else { return None };
         let blend @ 0..=2 = leaf.parameters.get("blendingmode").map_or(Some(0), Value::as_i32)? else { return None };
-        let variation = leaf.parameters.get("patternsuppl").map_or(Some(0.0), Value::as_f32)?;
+        let variation = if pattern == 11 { 0.0 } else { leaf.parameters.get("patternsuppl").map_or(Some(0.0), Value::as_f32)? };
         let extra = if pattern == 11 { super::shape::wave_cycles(variation) } else { super::shape::inverse_width(pattern, variation) };
         if !variation.is_finite() || !extra.is_finite() || (pattern == 12 && extra == 0.0) {
             return None;
@@ -77,7 +77,7 @@ pub(super) fn parameters<'a>(
         pattern,
         variation,
         extra,
-        ordered_copies: false,
+        copy_order: super::CopyOrder::Traversal,
         shallow_order: [0; 4],
         sample_limit,
         copy_limit,

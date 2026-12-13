@@ -139,6 +139,28 @@ fn resident_shallow_quadrants_keep_child_order_with_rotating_stamps() {
     }
 }
 
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_multiperiod_stamps_preserve_overlaps_and_traversal_order() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    for depth in [5, 9] {
+        let mut pattern = overlapping_quadrants(depth);
+        let last = pattern.nodes[depth].parameters.clone();
+        let mut extent = FunctionGraph::default();
+        let range = extent.add_constant(Value::Float(7.0));
+        let height = extent.add_constant(Value::Float(1.5));
+        let width = extent.add("rand", &[range], None);
+        extent.output = Some(extent.add("vector2", &[width, height], None));
+        for node in &mut pattern.nodes[1..] {
+            node.parameters = last.clone();
+            node.parameters.insert("patternsize".into(), Value::Function(Box::new(extent.clone())));
+        }
+        pattern.nodes[1].parameters.insert("patternsize".into(), Value::Float2([1.5, 7.0]));
+        check(&gpu, pattern, OutputFormat::F32, if depth == 5 { [64, 64] } else { [256, 128] });
+    }
+}
+
 fn check(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w, h]: [u32; 2]) {
     compare(gpu, pattern, format, [w, h], &[]);
 }
@@ -207,3 +229,9 @@ fn compare(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w,
         panic!("{} mismatches, first at ({}, {}), resident={a:?}, host-planned={b:?}", 1 + differences.count(), index % width, index / width);
     }
 }
+
+#[path = "fx_map_resident_wave.test.rs"]
+mod wave;
+
+#[path = "fx_map_resident_sparse.test.rs"]
+mod sparse;
