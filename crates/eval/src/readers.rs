@@ -80,22 +80,43 @@ impl Readers {
         }
 
         if let Some(editor) = &options.editor {
+            if !editor.pinned.contains(&id) {
+                for port in 0..result.outputs.len() {
+                    let output = &result.outputs[port];
+                    if !matches!(output, NodeOutput::Device(_))
+                        && !self.retain_host(std::iter::once(output), reuse.history_limit)
+                        && editor.source.compact_host(id, port, result, options.cancel)
+                    {
+                        reuse.release(result.key);
+                    }
+                }
+            }
+
             crate::PreviewCache::retire(cooked, editor, id, self.cost.get(&id).copied().unwrap_or_default(), reuse);
             return;
         }
 
         // Nested graphs only return requested roots. Stage small CPU results for
         // history, but never hold more retired host images than history could admit
-        if !options.replay && !result.outputs.iter().any(|port| matches!(port, NodeOutput::Device(_) | NodeOutput::DeviceValue(_))) {
-            let bytes = result.outputs.iter().flat_map(NodeOutput::planes).map(|plane| crate::expandable_plane::allocation(plane).1);
-            let retained = bytes.fold(self.retained_host_bytes, usize::saturating_add);
-            if retained <= reuse.history_limit {
-                self.retained_host_bytes = retained;
-                return;
-            }
+        if !options.replay
+            && !result.outputs.iter().any(|port| matches!(port, NodeOutput::Device(_) | NodeOutput::DeviceValue(_)))
+            && self.retain_host(result.outputs.iter(), reuse.history_limit)
+        {
+            return;
         }
 
         reuse.release(result.key);
         cooked.nodes.remove(&id);
+    }
+
+    fn retain_host<'a>(&mut self, outputs: impl Iterator<Item = &'a NodeOutput>, limit: usize) -> bool {
+        let bytes = outputs.flat_map(NodeOutput::planes).map(|image| crate::expandable_plane::allocation(image).1);
+        let retained = bytes.fold(self.retained_host_bytes, usize::saturating_add);
+        if retained > limit {
+            return false;
+        }
+
+        self.retained_host_bytes = retained;
+        true
     }
 }

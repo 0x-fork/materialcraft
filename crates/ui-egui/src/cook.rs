@@ -362,18 +362,27 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     use materialcraft_engine::eval::Options;
     let spawned = std::thread::Builder::new().name("materialcraft-cook".into()).spawn(move || {
         let mut opts = Options::new(dec.as_ref());
+
+        // Optional progress pictures share the space of one 2K float color image
+        const PROGRESS_BYTES: usize = 2048 * 2048 * 4 * size_of::<f32>();
+        let remaining = std::sync::atomic::AtomicUsize::new(PROGRESS_BYTES);
         let finished = |id, result: &NodeResult| {
             if thread_flag.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
             }
             done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-            // Progress events must release retired GPU buffers
-            if visible.contains(&id)
-                && (!selective
-                    || pinned.contains(&id)
-                    || !result.outputs.iter().any(|o| matches!(o, materialcraft_engine::eval::NodeOutput::Device(_)) && !o.is_thumbnail()))
-            {
+            // A queued progress message must not keep every retired image alive
+            let admit = || {
+                use std::sync::atomic::Ordering::Relaxed;
+                if result.outputs.iter().any(|o| matches!(o, materialcraft_engine::eval::NodeOutput::Device(_)) && !o.is_thumbnail()) {
+                    return false;
+                }
+
+                let bytes = result.host_image_bytes();
+                remaining.try_update(Relaxed, Relaxed, |available| available.checked_sub(bytes)).is_ok()
+            };
+            if visible.contains(&id) && (!selective || pinned.contains(&id) || admit()) {
                 let _ = pictures.send((id, result.clone()));
             }
             if !pending.swap(true, std::sync::atomic::Ordering::AcqRel) {

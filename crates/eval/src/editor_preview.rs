@@ -7,6 +7,7 @@ use materialcraft_nodes::atomic::BlurExecutor;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+mod host_thumbnail;
 mod node_picture;
 mod preview_source;
 use node_picture::NodePicture;

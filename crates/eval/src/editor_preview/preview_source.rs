@@ -42,6 +42,25 @@ impl PreviewSource {
         true
     }
 
+    pub(crate) fn compact_host(self: &Arc<Self>, id: NodeId, port: usize, result: &mut NodeResult, cancel: Option<&std::sync::atomic::AtomicBool>) -> bool {
+        let Some(output) = result.outputs.get(port) else { return false };
+        if matches!(output, NodeOutput::Device(_)) {
+            return false;
+        }
+
+        let Some(image) = output.ready_image() else { return false };
+        let size = [image.width(), image.height()];
+        let reduced = size.map(|side| side.min(NODE_FACE_SIDE));
+        let cancelled = || cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
+        let Some(bytes) = materialcraft_nodes::thumbnail::rgba8(image, reduced, &cancelled) else { return false };
+        let icon = Arc::new(super::host_thumbnail::HostThumbnail(bytes));
+        let picture = NodePicture { icon, source: self.clone(), id, port, key: result.key, mean: Arc::default() };
+        let format = result.output_base(port).map_or(result.base.format, |base| base.format);
+        let preview = materialcraft_nodes::atomic::MaterialImage::new(size, image.kind(), format, Arc::new(picture), || None);
+        Arc::make_mut(&mut result.outputs)[port] = NodeOutput::Device(Arc::new(preview));
+        true
+    }
+
     pub(super) fn replay(&self, roots: Vec<NodeId>, observer: Option<&crate::CookObserver<'_>>) -> Cooked {
         let cache = self.cache.upgrade().unwrap_or_else(|| Arc::new(Mutex::new(Cache::new(0))));
         let mut options = Options::new(self.decoder.as_ref());

@@ -12,6 +12,7 @@ pub(crate) fn preview_device_images(session: &Session) -> (usize, u64) {
     for graph in std::iter::once(&session.cooked).chain(session.material_cooked.values()) {
         for output in graph.nodes.values().flat_map(|node| node.outputs.iter()) {
             if let materialcraft_eval::NodeOutput::Device(image) = output
+                && image.plane.bytes() != 0
                 && planes.insert(std::sync::Arc::as_ptr(&image.plane).cast::<()>())
             {
                 bytes = bytes.saturating_add(image.plane.bytes());

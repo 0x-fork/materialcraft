@@ -1113,3 +1113,52 @@ fn first_edit_of_a_single_output_reuses_a_multi_pass_input_until_pressure() {
     assert!(edited.nodes[&small].outputs[0].is_thumbnail());
     assert!(!edited.nodes[&output].outputs[0].is_thumbnail());
 }
+
+#[test]
+fn an_evicted_host_filter_replays_and_recovers_when_selected() {
+    let mut graph = Graph::new("Host preview");
+    graph.size = [8, 7];
+    let source = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(source).unwrap().params.insert("color".into(), Value::Color([0.5, 0.25, 0.75, 0.5]));
+    let levels = graph.add_node("levels", [0.0; 2]);
+    graph.node_mut(levels).unwrap().params.insert("out_high".into(), Value::Float4([0.75, 0.5, 0.25, 1.0]));
+    let blur = graph.add_node("blur", [0.0; 2]);
+    let output = graph.add_node("output", [0.0; 2]);
+    graph.connect(source, "output", levels, "input").unwrap();
+    graph.connect(levels, "output", blur, "input").unwrap();
+    graph.connect(blur, "output", output, "input").unwrap();
+    let mut package = Package::new("Host preview");
+    package.graphs.push(graph);
+    let cache = Arc::new(Mutex::new(Cache::new(1)));
+    let executor = Arc::new(TestExecutor::default());
+    let mut options = Options::new(&|_| None);
+    options.blur_executor = Some(executor.as_ref());
+    options.keep_device_outputs = true;
+    let oracle = cook(&package, 0, &options, &Mutex::new(Cache::new(0)));
+    let expected = oracle.image(levels, 0).unwrap();
+    assert!(oracle.nodes[&levels].outputs[0].ready_image().is_some());
+
+    options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, None, Default::default());
+    let first = cook(&package, 0, &options, &cache);
+
+    let card = &first.nodes[&levels].outputs[0];
+    assert!(card.is_thumbnail());
+    assert!(card.ready_image().is_none());
+    assert_eq!(card.image_info(), oracle.nodes[&levels].outputs[0].image_info());
+    let NodeOutput::Device(picture) = card else { panic!("missing picture") };
+    let bytes = picture.plane.thumbnail(crate::NODE_FACE_SIDE).unwrap();
+    assert!(bytes.as_chunks::<4>().0.iter().all(|&p| p == expected.get(0, 0, false).map(|v| (v * 255.0).round() as u8)));
+    assert!(card.ready_image().is_none());
+    assert!(!first.nodes[&output].outputs[0].is_thumbnail());
+    assert_eq!(first.image(output, 0), oracle.image(output, 0));
+    first.prepare_preview_means();
+    assert_eq!(card.preview_mean(), Some(expected.mean()));
+    assert!(card.ready_image().is_none());
+    assert_eq!(first.image(levels, 0).unwrap(), expected);
+
+    options.enable_editor_preview(&package, 0, Arc::new(|_| None), executor.clone(), &cache, Some(first), [levels].into());
+    let selected = cook(&package, 0, &options, &cache);
+
+    assert!(!selected.nodes[&levels].outputs[0].is_thumbnail());
+    assert_eq!(selected.image(levels, 0).unwrap(), expected);
+}
