@@ -273,3 +273,24 @@ fn graph_properties_screenshot() {
     harness.run_steps(5);
     harness.render().unwrap().save(directory.join("history-preferences.png")).unwrap();
 }
+
+#[test]
+fn explorer_marks_the_bundled_package_read_only_until_save_as() {
+    use egui_kittest::kittest::NodeT;
+
+    let name = "clouds_3.mcraft";
+    let mut session = materialcraft_engine::new_session();
+    session.path = Some(materialcraft_engine::formats::sbs::library::root().join(name).to_string_lossy().into_owned());
+    let mut harness = app_harness(MaterialCraftApp::headless(session, UiState::default()), false);
+    let read_only = |h: &Harness<'_, MaterialCraftApp>| {
+        let package = h.get(By::new().role(egui::Role::TreeItem).label(name));
+        package.accesskit_node().description().is_some_and(|description| description.contains("Read-only"))
+    };
+    assert!(read_only(&harness));
+
+    let directory = tempfile::tempdir().unwrap();
+    harness.state_mut().run("file.saveAs", json!({"path": directory.path().join(name)})).unwrap();
+    harness.run_steps(4);
+
+    assert!(!read_only(&harness));
+}

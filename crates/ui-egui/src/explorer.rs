@@ -14,6 +14,7 @@ mod context_menu;
 mod explorer_state;
 mod explorer_target;
 mod explorer_tree;
+mod read_only_package;
 pub(crate) use actions::is_package_file;
 pub(crate) use context_menu::target as row_target;
 pub use explorer_state::ExplorerState;
