@@ -537,17 +537,44 @@ impl Session {
     // An extent or seed edit releases acquired input textures even if another edit restores
     // the original value before the next preview. A grouped edit publishes only once.
     fn reset_changed_sampling(&mut self, other: &Package) {
-        let context = |package: &Package, index: usize| package.graphs.get(index).map(|g| (g.size, g.seed, g.seed_mode));
-        let reset = |index, cooked: &mut Cooked| {
-            if cooked.preview_sampling.is_some() && context(&self.pkg, index) != context(other, index) {
+        self.retire_intermediates(Some(other));
+    }
+
+    // A synchronous uncached cook replaces every intermediate but keeps the sampling history
+    fn retire_intermediates(&mut self, previous: Option<&Package>) {
+        let retire = |index: usize, cooked: &mut Cooked| {
+            if let Some(previous) = previous {
+                let context = |package: &Package| package.graphs.get(index).map(|g| (g.size, g.seed, g.seed_mode));
+                if context(&self.pkg) == context(previous) {
+                    return;
+                }
+
                 cooked.preview_sampling = None;
+            }
+            cooked.preview_plan = None;
+
+            // Keep the selected images, graph outputs and displayed material until publication
+            let Some(graph) = self.pkg.graphs.get(index) else { return };
+            let mut keep: std::collections::BTreeSet<_> = graph.nodes.iter().filter(|n| n.def == "output").map(|n| n.id).collect();
+            keep.extend(self.material_preview.channels.values().filter(|s| s.graph == index).map(|s| s.node));
+            if index == self.graph {
+                keep.extend(self.view2d.node);
+                keep.extend(self.selection.iter().copied());
+            }
+            for (id, result) in &mut cooked.nodes {
+                if !keep.contains(id)
+                    && !result.outputs.is_empty()
+                    && result.outputs.iter().all(|output| matches!(output, materialcraft_eval::NodeOutput::Device(_)))
+                {
+                    result.outputs = Arc::default();
+                }
             }
         };
         if let Some(index) = self.cooked_graph {
-            reset(index, &mut self.cooked);
+            retire(index, &mut self.cooked);
         }
         for (&index, cooked) in &mut self.material_cooked {
-            reset(index, cooked);
+            retire(index, cooked);
         }
     }
 
@@ -570,8 +597,13 @@ impl Session {
 
     /// Cook the open graph at its authored size, on this thread.
     pub fn cook(&mut self) -> &Cooked {
+        if self.cook_resources.cache_mib == 0 {
+            self.retire_intermediates(None);
+        }
+
         let dec = self.resource_decoder();
-        let mut opts = self.evaluation_options(&dec);
+        let previous = (self.cooked_graph == Some(self.graph)).then_some(&self.cooked);
+        let mut opts = Options::session_preview(&dec, self.environment, self.graph, &self.cache, self.blur_executor.as_ref(), previous);
         let observer = materialcraft_eval::CookObserver { focus: None, previous_ms: self.cooked.node_times(), finished: &|_, _| {} };
         if self.cooked_graph == Some(self.graph) && !observer.previous_ms.is_empty() {
             opts.observer = Some(&observer);

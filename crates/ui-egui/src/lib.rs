@@ -19,6 +19,10 @@ pub mod cook;
 mod cook_progress;
 mod data_colors; // P3(views-w9): vw.A1
 pub mod data_root;
+#[cfg(not(target_arch = "wasm32"))]
+mod display_loss_recovery;
+#[cfg(not(target_arch = "wasm32"))]
+mod display_recovery_app;
 pub mod docking;
 mod edit_commit;
 pub mod explorer;
@@ -36,6 +40,8 @@ mod home_screen;
 pub mod i18n;
 pub mod levels_editor;
 pub mod library;
+#[cfg(test)]
+mod lost_plane;
 mod material_preview_menu;
 mod menu_item;
 pub mod menus;
@@ -90,6 +96,8 @@ pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
 pub use material_craft_app::MaterialCraftApp;
 pub use material_craft_app::StartOptions;
 pub use materialcraft_engine::eval::now_ms;
+#[cfg(not(target_arch = "wasm32"))]
+pub use materialcraft_render::configure_material_device;
 pub use state::UiState;
 #[cfg(not(target_arch = "wasm32"))]
 pub use user_directory::user_dir;

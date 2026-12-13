@@ -99,6 +99,11 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
         .description(tr("Channels shown"))
         .show(ui);
 
+    // The measuring pass has no rows and would clear the open menu's keyboard shortcuts
+    if !craft_ui::runtime::measure::effect(ui.ctx(), "2D channel menu") {
+        return;
+    }
+
     let mut picked = None;
     Menu::new(tr("Channels shown")).values().opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
         for (id, label) in CHANNELS {

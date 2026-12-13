@@ -42,12 +42,18 @@ fn references(package: &Package) -> Vec<String> {
 }
 
 fn remap(package: &mut Package, names: &BTreeMap<String, String>) {
+    // Mutable access would copy shared graphs even when no references need rewriting
+    if names.is_empty() {
+        return;
+    }
+
     for graph in &mut package.graphs {
         for instance in graph.instances_mut() {
             if let Some(path) = names.get(&instance.package) {
                 instance.package = path.clone();
             }
         }
+
         for node in &mut graph.nodes {
             if let Some(Value::Text(path)) = node.params.get_mut("sbs_package")
                 && let Some(new) = names.get(path)
@@ -210,4 +216,17 @@ fn ensure_directory(root: &std::path::Path, relative: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn remapping_without_links_preserves_shared_graphs() {
+    let mut document = Package::new("Material");
+    let mut graph = materialcraft_core::Graph::new("Surface");
+    graph.add_node("uniform", [0.0; 2]);
+    document.graphs.push(graph);
+    let mut snapshot = document.clone();
+
+    remap(&mut snapshot, &BTreeMap::new());
+
+    assert!(document.graphs[0].weak_snapshot().ptr_eq(&snapshot.graphs[0].weak_snapshot()));
 }

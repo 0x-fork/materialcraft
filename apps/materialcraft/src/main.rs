@@ -289,60 +289,77 @@ fn agents(ctx: &egui::Context, dir: Option<std::path::PathBuf>, control: Option<
 
 fn main() {
     let Some(arguments) = prepare_launch() else { return };
+
     let nightly = launch_profile::current().is_nightly();
 
-    // Windows: the update helper is a copy of this program started with `--finish-update`.
+    // On Windows the updater restarts this binary with `--finish-update`
     #[cfg(windows)]
     if !nightly && let Some(result) = craft_update::self_update::finish(&materialcraft_ui_egui::UPDATE_APP, &std::env::args_os().skip(1).collect::<Vec<_>>()) {
         std::process::exit(i32::from(result.is_err()));
     }
-    // The Launcher protocol's own tokens are consumed here, so parse what it left.
+
+    // Launch preparation already consumed the Launcher protocol's arguments
     let args = match parse_args(&arguments) {
-        Ok(Some(a)) => a,
+        Ok(Some(parsed)) => parsed,
         Ok(None) => return,
-        Err(e) => {
-            eprintln!("materialcraft: {e}");
+        Err(error) => {
+            eprintln!("materialcraft: {error}");
             std::process::exit(2);
         }
     };
 
-    let prev = std::panic::take_hook();
+    let previous_panic_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         eprintln!("materialcraft: internal error: {info}");
-        prev(info);
+        previous_panic_hook(info);
     }));
+
     let session = initial_session(&args);
+
     use craft_window::policy;
     let window_frame = policy::decide_for(craft_window::Prefix::new("MATERIALCRAFT"), policy::Backend::from_env(), policy::TitleBarPref::Integrated);
     let mut viewport = policy::apply(
         egui::ViewportBuilder::default().with_title(os_window::name_for(os_window::identity())).with_inner_size(DEFAULT_SIZE).with_min_inner_size(MIN_SIZE),
         &window_frame.frame,
     );
-    // Stable keeps eframe's implicit app id, so its saved layout stays where it is; a Nightly
-    // carries its own id so docks, compositor rules and the taskbar list it separately.
+
+    // Keep the stable layout under its existing app ID
+    // Give Nightly its own dock, compositor and taskbar identity
     if nightly {
         viewport = viewport.with_app_id(os_window::app_id());
     }
-    if let Some(i) = icon() {
-        viewport = viewport.with_icon(i);
+    if let Some(icon) = icon() {
+        viewport = viewport.with_icon(icon);
     }
-    // Scripted runs (agents, tests) set MATERIALCRAFT_NO_PREFS so they neither read nor overwrite the user's saved layout and settings: state goes to a throwaway file
+
+    // Scripted runs with MATERIALCRAFT_NO_PREFS use temporary settings and layout files
     let persistence_path = persistence_path();
-    // Without a persistence path eframe wrote `app.ron` in its own folder for the window's name.
+
+    // Look up legacy eframe settings by the old window name
     let legacy_settings = persistence_path.clone().or_else(|| eframe::storage_dir(os_window::name_for(os_window::identity())).map(|dir| dir.join("app.ron")));
     let start = materialcraft_ui_egui::StartOptions { frame: Some(window_frame), settings: settings_location(), legacy_settings };
     let control = args.control;
-    // Throwaway preferences are MATERIALCRAFT_NO_PREFS, not "a persistence path exists": a stable
-    // run that only redirects MATERIALCRAFT_DATA_DIR keeps its storage and its update prompt.
+
+    // Redirecting MATERIALCRAFT_DATA_DIR still permits update checks and persistent settings
     let throwaway_prefs = std::env::var_os("MATERIALCRAFT_NO_PREFS").is_some();
     let startup_update_check = !nightly && checks_for_updates_at_start(control, throwaway_prefs);
-    // A Nightly profile is not the app the launcher's switch names, and a scripted run keeps no
-    // settings: neither takes agents.
-    let agents_dir = (!nightly && !throwaway_prefs).then(materialcraft_automation::agents::settings_dir);
-    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, persistence_path, ..Default::default() };
 
-    // After the primary claim, before entering the window loop. No document names, paths or
-    // diagnostic payload is collected.
+    // Only a regular stable run uses the Launcher's agent setting
+    let agents_dir = (!nightly && !throwaway_prefs).then(materialcraft_automation::agents::settings_dir);
+    let mut options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Wgpu, persistence_path, ..Default::default() };
+
+    // The material worker shares the presentation device and its buffer limits
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        let original = setup.device_descriptor.clone();
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = original(adapter);
+            materialcraft_ui_egui::configure_material_device(&mut descriptor, adapter);
+            descriptor
+        });
+    }
+
+    // Start the Nightly health record after claiming the primary instance
+    // Keep document names, paths and diagnostic payloads out of this record
     let (nightly_session, session_health_warning) =
         match nightly_session::Session::begin_with_health(launch_profile::current().root(), BUILT_VERSION, (!BUILD_SHA.is_empty()).then_some(BUILD_SHA)) {
             Ok(state) => state,
@@ -353,24 +370,27 @@ fn main() {
         };
     let previous_nightly_unclean = nightly_session.as_ref().is_some_and(nightly_session::Session::previous_unclean);
     let shared_session: nightly_session::Shared = std::sync::Arc::new(std::sync::Mutex::new(nightly_session));
-    // Set once a window has posted the interruption notice; until then the record must survive.
+
+    // Retain the prior interruption record until the app posts its notice
     let unclean_notice_shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let exit_session = shared_session.clone();
     let exit_notice = unclean_notice_shown.clone();
 
-    let r = eframe::run_native(
+    let run_result = eframe::run_native(
         os_window::name_for(os_window::identity()),
         options,
         Box::new(move |cc| {
             let mut app = MaterialCraftApp::new(cc, session, start);
             app.build_version = BUILT_VERSION.to_owned();
             app.build_commit = BUILD_SHA.to_owned();
-            // macOS quits inside AppKit's terminate, so the record is finished from the exit hook.
+
+            // AppKit can terminate the process before run_native returns
             let hook_session = exit_session.clone();
             let hook_notice = exit_notice.clone();
             app.at_exit = Some(Box::new(move || {
                 nightly_session::finish_once(&hook_session, hook_notice.load(std::sync::atomic::Ordering::Relaxed));
             }));
+
             app.set_startup_update_check(startup_update_check);
             if let Some((requests, listening)) = control.and_then(|port| control_server::start(port, cc.egui_ctx.clone())) {
                 app.control = Some(craft_automation::ControlChannel::new(requests));
@@ -388,16 +408,18 @@ fn main() {
                 app.toast(message, false);
                 exit_notice.store(previous_nightly_unclean, std::sync::atomic::Ordering::Relaxed);
             }
-            Ok(Box::new(app))
+
+            Ok(Box::new(app.with_display_loss_recovery(|message| {
+                let _ = rfd::MessageDialog::new().set_title("MaterialCraft").set_description(message).set_level(rfd::MessageLevel::Error).show();
+            })))
         }),
     );
-    // This is a controlled return: a handled startup error is not an abnormal exit. The exit hook
-    // normally already finished the record; this covers a start that created no window.
+
+    // A handled startup failure can return without creating a window or calling the exit hook
     nightly_session::finish_once(&shared_session, unclean_notice_shown.load(std::sync::atomic::Ordering::Relaxed));
-    if let Err(e) = r {
-        eprintln!("materialcraft: {e}");
-        // Say why instead of exiting silently (`start_failure`).
-        start_failure::report(&e);
+    if let Err(error) = run_result {
+        eprintln!("materialcraft: {error}");
+        start_failure::report(&error);
         std::process::exit(1);
     }
 }
