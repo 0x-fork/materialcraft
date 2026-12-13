@@ -88,6 +88,9 @@ impl MaterialCraftApp {
             if saved > 0 {
                 message.push_str("\n\n");
                 message.push_str(&trf("Open the recovered .mcraft files in the subfolders of {folder}", &[("folder", &root.display())]));
+            } else if failed > 0 {
+                message.push_str("\n\n");
+                message.push_str(&trf("MaterialCraft tried to save recovery copies in {folder}.", &[("folder", &root.display())]));
             }
             if failed > 0 {
                 message.push_str("\n\n");
@@ -233,5 +236,30 @@ mod tests {
         let message = receive.try_recv().unwrap();
         assert!(message.contains(&root.path().display().to_string()));
         assert!(message.contains(&crate::i18n::trf("Recovery failed for {count} modified package(s).", &[("count", &1)])));
+    }
+
+    #[test]
+    fn total_write_failure_reports_the_attempted_recovery_folder() {
+        use crate::i18n::trf;
+
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("recovery");
+        std::fs::write(&destination, b"occupied").unwrap();
+
+        // Initialize the app so shutdown passes real save errors to the notification
+        let mut app = MaterialCraftApp::headless(sample_session(), UiState::default());
+        app.session.modified = true;
+        app.display_loss.destination = Some(destination.clone());
+        let (send, receive) = std::sync::mpsc::channel();
+        let signal = app.display_loss.listener(egui::Context::default(), None);
+        let mut desktop = app.with_display_loss_recovery(move |message| send.send(message).unwrap());
+
+        signal(DeviceLostReason::Unknown, String::new());
+        eframe::App::on_exit(&mut desktop);
+
+        let message = receive.try_recv().unwrap();
+        assert!(message.contains(&destination.display().to_string()), "the failure message must name the attempted folder");
+        assert!(message.contains(&trf("Recovery failed for {count} modified package(s).", &[("count", &1)])));
+        assert!(!message.contains(&trf("Open the recovered .mcraft files in the subfolders of {folder}", &[("folder", &destination.display())])));
     }
 }
