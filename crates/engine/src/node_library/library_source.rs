@@ -2,10 +2,7 @@
 
 use super::{LibraryPlacement, NodeLibrary, placements};
 use materialcraft_core::Package;
-use materialcraft_formats::{
-    project,
-    sbs::{SbsDocument, library},
-};
+use materialcraft_formats::{project, sbs::SbsDocument};
 use sha2::{Digest, Sha256};
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
@@ -22,8 +19,8 @@ pub(super) enum Loaded {
     Layout(Vec<LibraryPlacement>, [u8; 32]),
 }
 
-pub(super) fn load(uri: &str, previous: Option<&NodeLibrary>) -> Result<Loaded, String> {
-    let bytes = library::read(uri)?;
+pub(super) fn load(uri: &str, previous: Option<&NodeLibrary>, read_package: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Result<Loaded, String> {
+    let bytes = read_package(uri)?;
     let digest = Sha256::digest(&bytes).into();
     if let Some(lib) = previous
         && let Some((old, range)) = lib.layout_sources.get(uri)
@@ -31,6 +28,7 @@ pub(super) fn load(uri: &str, previous: Option<&NodeLibrary>) -> Result<Loaded, 
     {
         return Ok(Loaded::Layout(lib.placements[range.clone()].to_vec(), digest));
     }
+
     let read_resource = crate::file_cmds::linked_files(uri);
     if let Some((source, package)) = previous.and_then(|lib| lib.sources.get(uri).zip(lib.packages.get(uri)))
         && source.digest == digest

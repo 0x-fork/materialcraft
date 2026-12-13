@@ -1,21 +1,19 @@
 //! SBS XML and its adjacent resources, either as files or a MaterialCraft ZIP.
 //! Both representations use the same clean-room SBS reader and writer.
 
+mod project_archive;
 mod project_files;
+pub(crate) use project_archive::ProjectArchive;
 pub use project_files::ProjectFiles;
 
 use crate::{FormatError, Result, sbs};
-use materialcraft_core::{Package, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use materialcraft_core::{Package, Resource, Value};
+use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
 
 pub const EXT: &str = "mcraft";
 pub const SBS_ENTRY: &str = "package.sbs";
-/// Most members one archive may hold; a header count is checked before any member is read.
-const MAX_ENTRIES: usize = 100_000;
-/// Largest member read.
-const MAX_ENTRY_BYTES: u64 = 256 << 20;
 /// Most bytes all members may expand to together. Without a total, many individually allowed
 /// members could expand far past what one open should spend (audit: MaterialCraft #1).
 const MAX_TOTAL_EXPANDED_BYTES: u64 = 1 << 30;
@@ -82,50 +80,23 @@ fn resolve(owner: &str, reference: &str) -> Result<String> {
 
 /// Validate and unpack the archive once, including when the catalog needs the layout XML.
 pub fn unpack(bytes: &[u8]) -> Result<ProjectFiles> {
-    unpack_bounded(bytes, MAX_TOTAL_EXPANDED_BYTES)
-}
-
-pub(crate) fn unpack_bounded(bytes: &[u8], max_total_bytes: u64) -> Result<ProjectFiles> {
-    let mut archive =
-        craft_zip::Archive::open(bytes, craft_zip::Limits { max_entries: MAX_ENTRIES as u64, max_total_bytes }).map_err(|error| bad(error.to_string()))?;
-    if archive.has_duplicate_names() {
-        return Err(bad("Invalid or duplicate archive entry"));
-    }
-
-    let mut files = BTreeMap::new();
-    let mut seen = BTreeSet::new();
-    for index in 0..archive.len() {
-        let name = archive.entry_name(index).map_err(|error| bad(error.to_string()))?.ok_or_else(|| bad("Missing archive entry"))?;
-        let path = name.trim_end_matches('/');
-        if path.is_empty()
-            || path.contains('\\')
-            || resolve("", path)? != path
-            || !seen.insert(path.to_ascii_lowercase())
-            || archive.entry_is_symlink(index).map_err(|error| bad(error.to_string()))? == Some(true)
-        {
-            return Err(bad(format!("Invalid or duplicate archive entry `{name}`")));
-        }
-
-        if archive.entry_is_dir(index).map_err(|error| bad(error.to_string()))? == Some(true) {
-            continue;
-        }
-
-        let content = archive.read_index(index, MAX_ENTRY_BYTES).map_err(|error| bad(error.to_string()))?.ok_or_else(|| bad("Missing archive entry"))?;
-
-        files.insert(name, materialcraft_core::ResourceBytes::new(content));
-    }
-
-    let roots: Vec<_> = files.keys().filter(|name| !name.contains('/') && name.to_ascii_lowercase().ends_with(".sbs")).cloned().collect();
-    if roots.len() != 1 {
-        return Err(bad("A MaterialCraft archive must contain exactly one SBS file at its root"));
-    }
-
-    let entry = roots.first().ok_or_else(|| bad("Missing SBS entry"))?.clone();
-    Ok(ProjectFiles { entry, files })
+    ProjectArchive::open(bytes, MAX_TOTAL_EXPANDED_BYTES)?.unpack()
 }
 
 pub fn read(bytes: &[u8], identity: &str) -> Result<sbs::SbsRead> {
     read_files(&unpack(bytes)?, identity, None, &|reference| sbs::library::read(reference).ok())
+}
+
+/// The namespace for dependencies private to this archive identity.
+pub fn dependency_prefix(identity: &str) -> String {
+    format!("mcraft://{identity}!/")
+}
+
+pub(crate) fn detach_archive_member(resource: &mut Resource) {
+    // A library SBS can retain shared aliases, but must write its own copy of an archive member
+    if !resource.bytes.is_empty() && !resource.source.starts_with("sbs://") {
+        resource.source.clear();
+    }
 }
 
 /// The catalog has already parsed the root to inspect its layout. Use the same document for
@@ -138,10 +109,11 @@ pub fn read_files(
 ) -> Result<sbs::SbsRead> {
     let root = &archive.entry;
     let files = &archive.files;
-    let prefix = format!("mcraft://{identity}!/");
+    let prefix = dependency_prefix(identity);
     let mut packages = BTreeMap::new();
     let mut pending = vec![root.clone()];
     let mut warnings = Vec::new();
+    let mut root_referenced = false;
     while let Some(file) = pending.pop() {
         if packages.contains_key(&file) {
             continue;
@@ -161,6 +133,10 @@ pub fn read_files(
         };
 
         warnings.append(&mut read.warnings);
+        for resource in &mut read.pkg.resources {
+            detach_archive_member(resource);
+        }
+
         let mut names = BTreeMap::new();
         for reference in references(&read.pkg) {
             if reference.starts_with("sbs://") {
@@ -172,6 +148,7 @@ pub fn read_files(
                 return Err(bad(format!("Missing archived dependency `{target}`")));
             }
 
+            root_referenced |= target == *root;
             names.insert(reference, format!("{prefix}{target}"));
             pending.push(target);
         }
@@ -180,9 +157,10 @@ pub fn read_files(
         packages.insert(file, read.pkg);
     }
 
-    // Single-package library archives already have a catalog identity
-    let mut root_package = if catalog_document.is_some() && packages.len() == 1 { packages.remove(root) } else { packages.get(root).cloned() }
-        .ok_or_else(|| bad("Missing SBS package"))?;
+    // Keep the root alias when a graph refers to its archive member by filename
+    let mut root_package =
+        if catalog_document.is_some() && packages.len() == 1 && !root_referenced { packages.remove(root) } else { packages.get(root).cloned() }
+            .ok_or_else(|| bad("Missing SBS package"))?;
     root_package.dependencies = packages.into_iter().map(|(path, package)| (format!("{prefix}{path}"), std::sync::Arc::new(package))).collect();
     Ok(sbs::SbsRead { pkg: root_package, warnings })
 }

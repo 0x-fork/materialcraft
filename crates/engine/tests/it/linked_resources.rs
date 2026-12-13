@@ -247,7 +247,7 @@ fn a_nested_sbs_link_prefers_the_archive_and_falls_back_to_xml() {
         use materialcraft_engine::{NodeLibrary, formats::project::ProjectFiles};
 
         let uri = "sbs://nested/source.sbs";
-        let archive = root.join("assets/sbs/nested/source.mcraft");
+        let archive = root.join("assets/sbs/nested/source.McRaFt");
         let mut package = resource_package("");
         package.graphs[0].name = "Archived".into();
         package.resources[0].bytes = ResourceBytes::new(TILE.to_vec());
@@ -263,9 +263,67 @@ fn a_nested_sbs_link_prefers_the_archive_and_falls_back_to_xml() {
         assert_eq!(session.path.as_deref(), Some(uri));
         assert_eq!(session.graph().unwrap().name, "Archived");
 
+        let copy = root.join("assets/sbs/nested/copy.sbs");
+        execute(&mut session, "file.saveCopyAs", &json!({"path": copy})).unwrap();
         std::fs::remove_file(archive).unwrap();
+        let mut reopened = Session::with_library(Package::new("Reopened"), Default::default());
+        file_cmds::open_file(&mut reopened, copy.to_str().unwrap()).unwrap();
+
+        assert!(reopened.load_warnings.is_empty(), "{:?}", reopened.load_warnings);
+        assert_eq!(reopened.pkg.resources[0].bytes.as_slice(), TILE);
+
         execute(&mut session, "file.reload", &json!({})).unwrap();
+
         assert_eq!(session.graph().unwrap().name, "Constant");
         assert_eq!(session.path.as_deref(), Some(uri));
+    });
+}
+
+#[test]
+fn saving_catalog_archives_releases_replaced_private_members() {
+    with_library_files("saving_catalog_archives_releases_replaced_private_members", |root| {
+        use materialcraft_engine::{NodeLibrary, core::GraphInstance, formats::project::ProjectFiles};
+        use std::sync::Arc;
+
+        let alias = "sbs://nested/source.sbs";
+        let archive = root.join("assets/sbs/nested/source.mcraft");
+        let project = |name: &str| {
+            let mut child = Package::new("Private");
+            child.graphs.push(Graph::new(name));
+            let mut graph = Graph::new("Archive");
+            let node = graph.add_node("graph_instance", [0.0; 2]);
+            graph.node_mut(node).unwrap().instance = Some(GraphInstance {
+                label: name.into(),
+                package: "private.sbs".into(),
+                graph: name.into(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                defaults: Default::default(),
+            });
+            let mut package = Package::new("Archive");
+            package.graphs.push(graph);
+            package.dependencies.insert("private.sbs".into(), Arc::new(child));
+            package
+        };
+        ProjectFiles::build(&project("First"), "source.mcraft", true).unwrap().write_archive(&archive).unwrap();
+        let mut session = Session::with_library(project("Second"), NodeLibrary::shared());
+        let dependency = |session: &Session| session.pkg.dependencies[alias].graphs[0].instances().next().unwrap().package.clone();
+        let first_member = dependency(&session);
+
+        execute(&mut session, "file.saveAs", &json!({"path": archive})).unwrap();
+
+        assert!(!session.pkg.dependencies.contains_key(&first_member));
+        let second_member = dependency(&session);
+        assert!(session.pkg.dependencies[&second_member].graph_by_name("Second").is_some());
+        let previous_member = Arc::downgrade(&session.pkg.dependencies[&second_member]);
+
+        let third = project("Third");
+        session.pkg.graphs = third.graphs;
+        session.pkg.dependencies.extend(third.dependencies);
+        execute(&mut session, "file.save", &json!({})).unwrap();
+
+        assert!(!session.pkg.dependencies.contains_key(&second_member));
+        assert!(previous_member.upgrade().is_none());
+        assert!(session.pkg.dependencies[&dependency(&session)].graph_by_name("Third").is_some());
     });
 }

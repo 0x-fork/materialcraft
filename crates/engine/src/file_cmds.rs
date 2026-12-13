@@ -233,7 +233,7 @@ fn open_resolved(
 }
 
 pub(crate) fn read_package_bytes(bytes: &[u8], name: &str, linked: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<materialcraft_formats::sbs::SbsRead> {
-    // Linked-material cooks can pass SBS XML under a .mcraft name.
+    // Linked-material cooks can pass SBS XML under a .mcraft name
     if materialcraft_formats::project::is_archive(bytes) {
         return Ok(materialcraft_formats::project::read(bytes, name)?);
     }
@@ -273,10 +273,11 @@ fn package_for_save(session: &Session, path: Option<&str>) -> Package {
         let in_place = session.path.as_deref().is_some_and(|current| current == path || current == crate::document_path::normalize(path));
         let mut packages = std::collections::BTreeMap::new();
         for instance in package.graphs.iter_mut().flat_map(|graph| graph.instances_mut()) {
-            // Catalog links follow the selected library even when the caller is saved inside it.
+            // Catalog links follow the selected library even when the caller is saved inside it
             if instance.package.is_empty() || (in_place && instance.package.starts_with("sbs://")) {
                 continue;
             }
+
             let source = std::mem::take(&mut instance.package);
             let reference = packages
                 .entry(source)
@@ -284,6 +285,7 @@ fn package_for_save(session: &Session, path: Option<&str>) -> Package {
             instance.package.clone_from(reference);
         }
     }
+
     package
 }
 
@@ -317,6 +319,7 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
         if package.graphs.is_empty() || !package.resources.is_empty() {
             return None;
         }
+
         let package_uri = names.get(&key)?;
         let mut reference = match session.library.packages.get(package_uri) {
             Some(known) => (**known).clone(),
@@ -332,6 +335,7 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
                 instance.package.clone_from(uri);
                 continue;
             }
+
             let path = if instance.package.starts_with("sbs://") {
                 library::disk_path(root, &instance.package).ok()?
             } else {
@@ -343,14 +347,14 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
             pending.push(key);
         }
 
-        // Loaded calls carry resolved argument types and bodies. Compare both copies
-        // against the same interfaces so that authored edits remain distinguishable.
+        // Resolve both sides against the same interfaces so authored edits remain visible
         crate::linked_packages::interfaces(&mut reference, &session.library.packages);
         crate::linked_packages::interfaces(&mut normalized, &session.library.packages);
         if normalized.graphs != reference.graphs {
             return None;
         }
     }
+
     Some(uri)
 }
 
@@ -388,6 +392,7 @@ pub fn check_save_path(path: &str) -> Result<()> {
 pub fn write_package_at(session: &Session, path: &str) -> Result<usize> {
     check_save_path(path)?;
     let files = save_files_at(session, path)?;
+
     if is_mcraft(path) {
         Ok(files.write_archive(std::path::Path::new(path))?)
     } else {
@@ -450,6 +455,7 @@ pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
     s.path = Some(path.clone());
     s.refresh_saved_links(&path);
     s.modified = false;
+
     Ok(json!({"path": path, "bytes": bytes}))
 }
 

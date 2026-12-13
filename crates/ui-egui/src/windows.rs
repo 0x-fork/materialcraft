@@ -159,9 +159,11 @@ pub(crate) fn package_filters(open: bool, archive: bool) -> Vec<(&'static str, &
 /// gets that format's extension
 pub(crate) fn package_dialog(open: bool, archive: bool) -> PickRequest {
     let request = if open { PickRequest::open("document") } else { PickRequest::save("document").suggested_extension(if archive { "mcraft" } else { "sbs" }) };
+
     // Browser SBS downloads wrap the XML and its resources in a transport ZIP, which opens as the package
     let download: Option<(&'static str, &'static [&'static str])> =
         (open && cfg!(target_arch = "wasm32")).then_some(("SBS Package Download (*.zip)", &["zip"][..]));
+
     package_filters(open, archive).into_iter().chain(download).fold(request, |request, (name, extensions)| request.filter(name, extensions))
 }
 
@@ -246,6 +248,7 @@ pub fn file_action(app: &mut MaterialCraftApp, id: &str) -> bool {
         "file.saveCopyAs" => crate::web_files::save_copy(app),
         _ => return false,
     }
+
     true
 }
 

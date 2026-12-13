@@ -28,11 +28,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let package = convert::package(&bytes, &source)?;
     let nodes: usize = package.graphs.iter().flat_map(|graph| graph.functions()).map(|function| function.nodes.len()).sum();
-    let saved = if destination.ends_with(".mcraft") {
+    let saved = if Path::new(&destination).extension().is_some_and(|extension| extension.eq_ignore_ascii_case(materialcraft_formats::project::EXT)) {
         materialcraft_formats::project::ProjectFiles::build(&package, &destination, true)?.zip()?
     } else {
         materialcraft_formats::sbs::write_sbs(&package)?
     };
+
     materialcraft_formats::write_atomic(Path::new(&destination), &saved)?;
 
     eprintln!("Saved {} function graphs and {nodes} nodes to {destination}", package.graphs.len());

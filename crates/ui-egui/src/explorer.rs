@@ -151,12 +151,13 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.run("view.2d", json!({"node": node.0}));
         app.ui.dock.focus(crate::docking::Panel::View2d);
 
-        if app.session.graph().is_ok_and(|graph| graph.node(node).is_ok_and(|port| port.def == "output")) {
+        if app.session.graph().is_ok_and(|graph| graph.node(node).is_ok_and(|graph_node| graph_node.def == "output")) {
             app.graph.center_output = Some((materialcraft_engine::GraphTarget::active(&app.session), node));
             app.ui.dock.focus(crate::docking::Panel::Graph);
             ui.ctx().request_repaint();
         }
     }
+
     if let Some((target, parent)) = output.movement
         && actions::activate(app, target.document())
     {

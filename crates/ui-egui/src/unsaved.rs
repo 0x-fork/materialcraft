@@ -167,6 +167,7 @@ fn save(app: &mut MaterialCraftApp, mut pending: Pending, document: u64) -> Opti
 
     if crate::windows::writable_package_path(app).is_some() {
         crate::windows::file_action(app, "file.save");
+
         // A save that leaves the package modified did not save it
         pending.step = if modified(app, document) { pending.guard.save_failed() } else { pending.guard.saved() };
         return Some(pending);
@@ -220,6 +221,7 @@ pub(crate) fn perform(app: &mut MaterialCraftApp, action: Guarded) {
 /// The Save / Don't Save / Cancel question for the package the held action asks about
 pub fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let Some(pending) = &app.unsaved else { return };
+
     // While a save runs, the question is not open
     let GuardStep::Ask(document) = pending.step else { return };
     let (scope, remaining) = (pending.guard.scope(), pending.guard.remaining());
@@ -229,8 +231,9 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         return;
     }
 
-    // The framework asks the one unsaved-changes question every Craft app asks: its words and order are fixed
+    // Use the shared dialog to keep the prompt and choices consistent across apps
     let dialog = UnsavedChangesDialog::new(scope, app.session.pkg.name.clone()).remaining(remaining);
+
     // `app.unsaved`'s Ask step is the open state
     let mut open = true;
     if let Some(answer) = dialog.opened(Bind::bound(&mut open)).show(ui).answer {
@@ -250,8 +253,10 @@ pub(crate) fn finish_save_dialog(app: &mut MaterialCraftApp, saved: bool) {
     if !app.unsaved.as_ref().is_some_and(|pending| pending.saving) {
         return;
     }
+
     let Some(mut pending) = app.unsaved.take() else { return };
     pending.saving = false;
+
     // A save that leaves the package modified did not save it
     let saved = saved && matches!(pending.step, GuardStep::Save(document) if !modified(app, document));
     pending.step = if saved { pending.guard.saved() } else { pending.guard.save_failed() };

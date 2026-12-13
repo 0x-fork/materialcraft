@@ -145,12 +145,14 @@ impl NodeLibrary {
         let mut out = NodeLibrary::default();
         let mut seen = BTreeSet::new();
         let unique: Vec<_> = files.iter().filter(|uri| seen.insert(*uri)).collect();
-        let load = |uri: &String| library_source::load(uri, previous);
+        let read_package = library::package_reader();
+        let load = |uri: &String| library_source::load(uri, previous, &read_package);
+
         #[cfg(not(target_arch = "wasm32"))]
         let loaded: Vec<_> = {
             use rayon::prelude::*;
-            // Catalog readers can also be called by a cook worker. Use a separate pool so waiting for
-            // the shared library cannot block the workers that must finish constructing it.
+
+            // Use a separate pool so a cook worker can wait for the library safely
             const MAX_PARSERS: usize = 8;
             let workers = std::thread::available_parallelism().map_or(1, usize::from).min(unique.len()).min(MAX_PARSERS);
             if workers > 1
@@ -163,6 +165,7 @@ impl NodeLibrary {
         };
         #[cfg(target_arch = "wasm32")]
         let loaded = unique.iter().map(|uri| load(uri));
+
         for (uri, result) in unique.iter().copied().zip(loaded) {
             match result {
                 Ok(library_source::Loaded::Package(package, source)) => {

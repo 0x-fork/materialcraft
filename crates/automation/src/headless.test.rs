@@ -124,3 +124,29 @@ fn workspace_saves_check_the_resolved_destination_before_creating_files() {
     assert!(app.session.modified);
     assert!(app.session.path.is_none());
 }
+
+#[cfg(unix)]
+#[test]
+fn workspace_save_preserves_a_bundled_package_symlink() {
+    use crate::{AuthorizedWorkspace, Headless};
+
+    let assets = std::env::current_exe().unwrap().with_file_name("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let bundled = tempfile::tempdir_in(assets).unwrap();
+    let user_library = tempfile::tempdir().unwrap();
+    let original = user_library.path().join("source.mcraft");
+    std::fs::write(&original, b"user package").unwrap();
+    let installed_link = bundled.path().join("source.mcraft");
+    std::os::unix::fs::symlink(&original, &installed_link).unwrap();
+    let workspace = AuthorizedWorkspace::new(None, Some(bundled.path())).unwrap();
+    let mut app = Headless::confined(materialcraft_engine::new_session(), workspace);
+    app.command_run("graph.rename", serde_json::json!({"name": "Edited"})).unwrap();
+
+    let error = app.save(Some("source.mcraft")).unwrap_err();
+
+    assert!(error.to_string().contains("read-only"), "{error}");
+    assert_eq!(std::fs::read_link(installed_link).unwrap(), original);
+    assert_eq!(std::fs::read(original).unwrap(), b"user package");
+    assert!(app.session.modified);
+    assert!(app.session.path.is_none());
+}
