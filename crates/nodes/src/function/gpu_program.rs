@@ -146,6 +146,7 @@ impl GpuProgram {
                     1.000_001
                 }
                 GpuBindingStep::Forward => input(0)?,
+                GpuBindingStep::RoundOutward => input(0)?.ceil(),
                 GpuBindingStep::Maximum(left, right) => input(left)?.max(input(right)?),
                 GpuBindingStep::Arithmetic { multiply } => {
                     let bound = if multiply { input(0)? * input(1)? } else { input(0)? + input(1)? };

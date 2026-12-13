@@ -790,6 +790,44 @@ fn value_processor_reads_only_texels_reached_by_its_function() {
 }
 
 #[test]
+fn value_processor_reads_one_texel_group_per_distinct_plane() {
+    for shared in [false, true] {
+        let mut graph = Graph::new("Sampled values");
+        graph.size = [7; 2];
+        let a = graph.add_node("uniform", [0.0; 2]);
+        let b = if shared { a } else { graph.add_node("uniform", [0.0; 2]) };
+        graph.node_mut(b).unwrap().params.insert("color".into(), Value::Color([0.25; 4]));
+        let processor = graph.add_node("value_processor", [0.0; 2]);
+        graph.connect(a, "output", processor, "input0").unwrap();
+        graph.connect(b, "output", processor, "input1").unwrap();
+        let mut function = FunctionGraph::constant(Value::Float2([-0.25, 0.6]));
+        let uv = function.output.unwrap();
+        let left = function.add("samplelum", &[uv], Some(Value::Int2([0, 1])));
+        let right = function.add("samplelum", &[uv], Some(Value::Int2([1, 2])));
+        function.output = Some(function.add("sub", &[left, right], None));
+        graph.node_mut(processor).unwrap().params.insert("function".into(), Value::Function(Box::new(function)));
+        let mut package = Package::new("Sampling");
+        package.graphs.push(graph);
+        let executor = TestExecutor::default();
+        let mut options = Options::new(&|_| None);
+        options.blur_executor = Some(&executor);
+
+        let result = cook(&package, 0, &options, &Mutex::new(Cache::default()));
+        let reference = cook(&package, 0, &Options::new(&|_| None), &Mutex::new(Cache::default()));
+
+        assert!(reference.value(processor, 0).is_some());
+        assert_eq!(result.value(processor, 0), reference.value(processor, 0));
+        for source in [a, b] {
+            let NodeOutput::Device(image) = &result.nodes[&source].outputs[0] else { panic!("expected device input") };
+            assert_eq!(image.ready_host().is_some(), shared);
+            if !shared {
+                assert!(result.gpu_work.readback_bytes < image.plane.bytes());
+            }
+        }
+    }
+}
+
+#[test]
 fn value_processor_passes_a_device_value_to_a_pixel_processor_without_mapping_it() {
     let mut graph = Graph::new("Material");
     graph.size = [7; 2];

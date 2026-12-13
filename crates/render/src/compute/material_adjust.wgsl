@@ -1,10 +1,18 @@
-fn levels_pixel(i: u32) -> vec4<f32> {
+fn levels_lookup(i: u32) -> vec4<f32> {
     let code = vec4<u32>(first(i) * 65535.0 + 0.5);
     if settings.size.w == 1u {
         return vec4<f32>(bitcast<f32>(b[code.x]));
     }
     let offsets = code * 4u + vec4<u32>(0u, 1u, 2u, 3u);
     return bitcast<vec4<f32>>(vec4<u32>(b[offsets.x], b[offsets.y], b[offsets.z], b[offsets.w]));
+}
+
+fn levels_pixel(i: u32) -> vec4f {
+    let curved = levels_lookup(i);
+    if settings.operation.y == 0u { return curved; }
+    let low = bitcast<vec4f>(settings.parameters);
+    let high = bitcast<vec4f>(settings.source_sizes);
+    return fma(curved, high - low, low);
 }
 
 fn grayscale_pixel(i: u32) -> vec4<f32> {

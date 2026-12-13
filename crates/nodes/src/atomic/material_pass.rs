@@ -276,6 +276,8 @@ impl MaterialPass {
                 super::WarpSampling::new(context.w, context.h, 1.0, context.f("angle"), tile, context.format).step
             };
             Self::DynamicDirectionalWarp { scale, tile, intensity, angle }
+        } else if matches!(pass, Self::Levels { .. }) && !functions.is_empty() {
+            Self::DynamicProperties { filter: Box::new(pass), functions }
         } else {
             pass
         };
@@ -288,6 +290,7 @@ impl MaterialPass {
     pub fn function_parameters(definition: &str) -> &'static [&'static str] {
         match definition {
             "blend" => &["opacity"],
+            "levels" => &["out_low", "out_high"],
             "uniform" => &["color"],
             "hsl" => &["hue", "saturation", "lightness"],
             "gradient_dynamic" => &["position"],
@@ -313,7 +316,17 @@ impl MaterialPass {
             return None;
         }
 
-        if matches!(definition, "transformation" | "directional_warp") {
+        if definition == "levels" {
+            use materialcraft_core::ValueType;
+
+            if !context.b("clamp_intermediate")
+                || functions.values().any(|shader| !matches!(shader.kind, ValueType::Float | ValueType::Float3 | ValueType::Float4))
+            {
+                return None;
+            }
+        }
+
+        if matches!(definition, "transformation" | "directional_warp" | "levels") {
             return Self::execute_impl(definition, context, inputs, functions, executor, cancel);
         }
 
@@ -324,9 +337,7 @@ impl MaterialPass {
             Self::Hsl { .. } | Self::GradientDynamic { .. } | Self::Normal { .. } | Self::Sharpen { .. } | Self::Grayscale { .. } => {
                 Self::DynamicProperties { filter: Box::new(pass), functions }
             }
-            Self::Blend { mode: mode @ 0..=8, alpha, color_blending, .. } => {
-                Self::DynamicBlend { mode, opacity: functions.remove("opacity")?, alpha, color_blending }
-            }
+            Self::Blend { mode, alpha, color_blending, .. } => Self::DynamicBlend { mode, opacity: functions.remove("opacity")?, alpha, color_blending },
             Self::Warp { tile, directional: false, nearest, .. } => {
                 let scalar = functions.remove("intensity")?;
 

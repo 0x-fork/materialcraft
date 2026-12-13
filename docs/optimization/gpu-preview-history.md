@@ -596,6 +596,34 @@ comparison within the PR. The speedup includes changes to other FX-Maps.
 The reference build included repeated bitmap draws. The updated build also
 included repeated analytic shapes.
 
+## 13 December 2026 · Coverage beyond the example sweep
+
+A scan of the bundled sources found 40 distinct dynamic filter controls outside
+base parameters. Graphs reachable from the 36 examples contained 29. They also
+contained 9 of 731 pixel processor bodies and none of the 87 value processor
+bodies. These are structural counts. The image counters cannot tell which
+branches ran or whether a scalar instruction ran on the host.
+
+- Keep a repeated grayscale leaf behind a switch on the device when the serial
+  traversal fits in one block. The root count cannot predict how many visits
+  the switch suppresses. Check completion before publishing the image and keep
+  writes visible to later iterations.
+- Keep the Levels input curve separate from normalized output endpoints when
+  those endpoints come from functions. Preserve scalar luminance and apply the
+  output range with a fused multiply-add. Blend modes above Divide can use
+  opacity outside the slider range. Apply the same hard limits as the host.
+- Round magnitude bounds outward for floor and ceiling. When a value program
+  still needs host evaluation, count sample instructions per input. Independent
+  one-off samples can fetch only their texels. Calls, loops and repeated reads
+  of the same plane still need the conservative path.
+
+The 2K comparison uses three seed changes per graph. The standalone Wood Fibers 1
+baseline was 4,188.02 ms. The eight slowest remaining material rows were retimed
+after the FX-Map changes, before the extensions above. All 24 seed changes
+matched the previous sweep's output channel means and reported no host image
+operations. The median of the 13 individual speedups was 73.73 times. This
+selected set cannot predict the speedup across the full library.
+
 ## Open regressions and coverage
 
 The opt-in test `worker_publishes_matching_mixed_previews_after_edit_and_undo` failed

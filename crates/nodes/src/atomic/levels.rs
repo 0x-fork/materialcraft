@@ -88,6 +88,8 @@ struct ChannelRange {
     scale: f32,
     gamma: f32,
     out_low: f32,
+    // Keep the original endpoint when the device replaces only the lower one
+    out_high: f32,
     out_span: f32,
 }
 
@@ -100,7 +102,7 @@ impl ChannelRange {
         let scale = if scale.is_subnormal() { 0.0_f32.copysign(scale) } else { scale };
         let mid = if in_mid.is_finite() { in_mid.clamp(0.0, 1.0) } else { 0.5 };
         let gamma = if mid <= 0.5 { (9.0 - 16.0 * mid).recip() } else { 16.0 * mid - 7.0 };
-        Self { in_low, scale, gamma, out_low, out_span: out_high - out_low }
+        Self { in_low, scale, gamma, out_low, out_high, out_span: out_high - out_low }
     }
 
     fn map(&self, value: f32, clamp: bool) -> f32 {

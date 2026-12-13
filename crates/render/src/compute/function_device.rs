@@ -50,8 +50,8 @@ impl FunctionDevice {
 
         // The property pass reuses the slot otherwise reserved for pixel dimensions
         let lane = match property {
-            "hue" | "red" | "scalar" | "intensity" | "angle" | "position" | "color" => 0.0,
-            "saturation" | "green" => 1.0,
+            "hue" | "red" | "scalar" | "intensity" | "angle" | "position" | "color" | "out_low" => 0.0,
+            "saturation" | "green" | "out_high" => 1.0,
             "lightness" | "blue" => 2.0,
             "alpha" => 3.0,
             "weights" => 4.0,

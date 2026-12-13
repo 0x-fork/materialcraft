@@ -8,6 +8,23 @@ pub struct LevelsCurve {
 }
 
 impl LevelsCurve {
+    /// Separate the output endpoints from the input table for device evaluation.
+    pub fn split_output(&self) -> Option<(Self, [f32; 4], [f32; 4])> {
+        if !self.clamp {
+            return None;
+        }
+
+        let low = self.ranges.each_ref().map(|channel| channel.out_low);
+        let high = self.ranges.each_ref().map(|channel| channel.out_high);
+        let mut input = self.clone();
+        for channel in &mut input.ranges {
+            channel.out_low = 0.0;
+            channel.out_high = 1.0;
+            channel.out_span = 1.0;
+        }
+        Some((input, low, high))
+    }
+
     /// Compare the resolved arithmetic, including signed zeros and the table layout.
     pub fn same_table(&self, other: &Self) -> bool {
         self.clamp == other.clamp && self.channels == other.channels && (0..self.channels).all(|i| self.ranges[i].bits() == other.ranges[i].bits())
@@ -40,7 +57,7 @@ impl LevelsCurve {
 
 impl ChannelRange {
     fn bits(&self) -> [u32; 5] {
-        let Self { in_low, scale, gamma, out_low, out_span } = *self;
+        let Self { in_low, scale, gamma, out_low, out_span, .. } = *self;
         [in_low, scale, gamma, out_low, out_span].map(f32::to_bits)
     }
 }

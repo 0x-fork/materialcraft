@@ -39,7 +39,8 @@ pub(crate) fn material_scalar(
     parameters: &BTreeMap<String, Value>,
     parameter: &str,
 ) -> Option<GpuFunction> {
-    if definition.id == "blend" && !(0..=8).contains(&parameters.get("mode")?.as_i32()?) {
+    let levels = definition.id == "levels" && matches!(parameter, "out_low" | "out_high");
+    if levels && parameters.get("clamp_intermediate") != Some(&Value::Bool(true)) {
         return None;
     }
 
@@ -47,7 +48,8 @@ pub(crate) fn material_scalar(
     let shader = gpu_parameter(program, &frame)?;
     let expected = ValueType::of(parameters.get(parameter)?)?;
     let uniform = (definition.id, parameter) == ("uniform", "color");
-    if !(shader.kind == expected || uniform && matches!(shader.kind, ValueType::Float | ValueType::Float3)) || !shader.bindings.is_empty() {
+    let widened = uniform || levels && expected == ValueType::Float4;
+    if !(shader.kind == expected || widened && matches!(shader.kind, ValueType::Float | ValueType::Float3)) || !shader.bindings.is_empty() {
         return None;
     }
 
@@ -59,6 +61,7 @@ pub(crate) fn material_scalar(
     // These controls consume the raw function result without a shader clamp
     if matches!(definition.id, "warp" | "hsl" | "sharpen" | "normal" | "gradient_dynamic" | "grayscale_conversion")
         || (definition.id, parameter) == ("directional_warp", "angle")
+        || definition.id == "blend" && parameters.get("mode")?.as_i32()? > 8
     {
         // The combined weights vector shares the hard limits of each channel
         let control = if parameter == "weights" { "red" } else { parameter };
@@ -79,7 +82,18 @@ pub(crate) fn restore_scalar(
     size: [u32; 2],
     parameters: &mut BTreeMap<String, Value>,
 ) -> Result<(), String> {
-    let value = program.evaluate(&node_frame(variables, size), &mut EvaluationState::default())?;
+    let frame = node_frame(variables, size);
+    let mut state = EvaluationState::default();
+    let value = if definition.id == "levels" && matches!(parameter, "out_low" | "out_high") {
+        // Normalize before averaging grayscale endpoints, retaining scalar luminance
+        let value = program.evaluate_normalized_color(&frame, &mut state)?;
+        match value {
+            Value::Float4([level, _, _, _]) if program.output_type() == ValueType::Float as u32 => Value::Float(level),
+            value => value,
+        }
+    } else {
+        program.evaluate(&frame, &mut state)?
+    };
     let value = match value {
         Value::Float4(rgba) if definition.id == "uniform" && program.uses_fixed_uniform_color(variables) => Value::Color(rgba),
         value => value,

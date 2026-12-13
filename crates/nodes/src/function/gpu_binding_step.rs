@@ -8,6 +8,7 @@ pub(super) enum GpuBindingStep {
     Uniform,
     Sample { image: usize, dimensions: bool },
     Forward,
+    RoundOutward,
     Maximum(usize, usize),
     Arithmetic { multiply: bool },
     Boolean,

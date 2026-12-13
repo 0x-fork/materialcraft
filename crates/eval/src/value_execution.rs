@@ -7,7 +7,7 @@ pub(crate) fn evaluate_value(
     variables: &dyn materialcraft_nodes::GraphVariables,
     seed: u32,
     size: [u32; 2],
-    sample: impl Fn(bool, usize, [f32; 2], bool, bool) -> Result<Option<([f32; 4], Kind)>, String>,
+    sample: impl Fn(&[u8], usize, [f32; 2], bool, bool) -> Result<Option<([f32; 4], Kind)>, String>,
     tile: bool,
 ) -> Result<Value, String> {
     use materialcraft_nodes::function::{EvaluationContext, EvaluationState, FunctionScope, compile_with_literal_inputs};
@@ -27,8 +27,8 @@ pub(crate) fn evaluate_value(
         variables: variables.graph_values(),
     };
 
-    let single_read = program.has_single_image_read();
-    let sample = |index, uv, bilinear, repeat| sample(single_read, index, uv, bilinear, repeat);
+    let reads = program.image_read_counts().unwrap_or([0; materialcraft_nodes::MAX_IMAGE_INPUTS]);
+    let sample = |index, uv, bilinear, repeat| sample(&reads, index, uv, bilinear, repeat);
     let value = program.evaluate_with_image_sampler(&context, &mut EvaluationState::default(), Some(&sample))?;
     Ok(match value {
         Value::Int(v) => Value::Int(stored_integer(v)),

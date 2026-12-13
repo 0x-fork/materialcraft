@@ -133,19 +133,23 @@ impl ProgramCode {
         })
     }
 
-    /// A straight-line function with one sampler can perform a single device read.
-    pub fn has_single_image_read(&self) -> bool {
-        let mut seen_sampler = false;
+    /// Count direct sampler instructions per image slot, saturating at u8::MAX.
+    /// Calls and loops may sample an input repeatedly through one instruction.
+    pub fn image_read_counts(&self) -> Option<[u8; crate::MAX_IMAGE_INPUTS]> {
+        let mut reads = [0u8; crate::MAX_IMAGE_INPUTS];
         for op in &self.instructions {
             if op.call.is_some() || op.definition.id == "while" {
-                return false;
+                return None;
             }
 
-            if matches!(op.definition.id, "samplecol" | "samplelum") && std::mem::replace(&mut seen_sampler, true) {
-                return false;
+            if matches!(op.definition.id, "samplecol" | "samplelum") {
+                let settings = op.value.as_ref().map(value_type::integers).transpose().ok()?;
+                let slot = settings.map_or(0, |settings| settings[0]);
+                let count = reads.get_mut(usize::try_from(slot).ok()?)?;
+                *count = count.saturating_add(1);
             }
         }
-        seen_sampler
+        Some(reads)
     }
 
     fn instruction(&self, index: usize) -> Result<&Instruction, String> {

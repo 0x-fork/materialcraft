@@ -346,7 +346,7 @@ pub(crate) async fn cook_node<'a>(
     ));
     for (name, (shader, _)) in &gpu_functions {
         let inputs = shader.uniforms.iter().map(|value| value.map(f32::to_bits)).collect::<Vec<_>>();
-        key = hash_of(&(key, name, &shader.source, shader.fixed_uniform_color, inputs));
+        key = hash_of(&(key, name, &shader.source, shader.kind as u32, shader.fixed_uniform_color, inputs));
     }
 
     if options.previous_sampling.is_some() && (input_image.is_some() || device_input.is_some() && direct_device_input.is_none()) {
@@ -638,7 +638,7 @@ pub(crate) async fn cook_node<'a>(
         BoundVariables { values: &host_variables, ..bindings }
     };
     let value = if node.def == "value_processor" && !node.disabled {
-        let sample = |single_read, index: usize, uv, bilinear, repeat| {
+        let sample = |reads: &[u8], index: usize, uv, bilinear, repeat| {
             if options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
                 return Err("material evaluation cancelled".into());
             }
@@ -648,7 +648,12 @@ pub(crate) async fn cook_node<'a>(
                 MaterialInput::Host(image) => image,
                 MaterialInput::Device(image) => {
                     // Share one host image across repeated samples to avoid per-instruction waits
-                    if single_read && let Some((pixel, bytes)) = image.sample_uniform(uv, format, bilinear, repeat, options.cancel) {
+                    if reads.get(index) == Some(&1)
+                        && !sources.iter().zip(reads).enumerate().any(|(slot, (source, &count))| {
+                            slot != index && count != 0 && matches!(source, Some(MaterialInput::Device(other)) if Arc::ptr_eq(&image.plane, &other.plane))
+                        })
+                        && let Some((pixel, bytes)) = image.sample_uniform(uv, format, bilinear, repeat, options.cancel)
+                    {
                         record_readback(bytes, options);
                         return Ok(Some((pixel, image.kind)));
                     }

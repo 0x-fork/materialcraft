@@ -1358,7 +1358,7 @@ fn blend_opacity_function_writes_filter_settings_without_readback() {
 
     let executor = NativeFilters::new(true, None);
     let definition = find("blend").unwrap();
-    let foreground = Image::gray(8, 8, |_, _| 1.0).with_integer_sampling(true);
+    let foreground = Image::gray(8, 8, |x, _| if x == 0 { 0.4 } else { 1.0 }).with_integer_sampling(true);
     let background = Image::gray(8, 8, |_, _| 0.0).with_integer_sampling(true);
     let inputs = [Some(foreground), Some(background)];
     let sources = inputs.each_ref().map(|image| image.as_ref().map(MaterialInput::Host));
@@ -1369,7 +1369,13 @@ fn blend_opacity_function_writes_filter_settings_without_readback() {
     let b = function.add_constant(Value::Float(0.25));
     function.output = Some(function.add("ifelse", &[selected, a, b], None));
 
-    for (layer, fixed) in [(-1, vec![]), (1, vec![]), (-1, vec![String::from("layer")])] {
+    for (layer, fixed, mode) in [(-1, vec![], 0), (1, vec![], 0), (-1, vec![String::from("layer")], 0), (1, vec![], 10)] {
+        let mut function = function.clone();
+        if mode == 10 {
+            // Screen preserves out-of-range opacity before applying the mask.
+            let high = function.add_constant(Value::Float(1.5));
+            function.output = Some(function.add("ifelse", &[selected, high, b], None));
+        }
         let variables = BTreeMap::from([("layer".into(), Value::Int(layer))]);
         let frame = EvaluationContext {
             scope: FunctionScope::Node,
@@ -1381,7 +1387,7 @@ fn blend_opacity_function_writes_filter_settings_without_readback() {
             variables: &variables,
         };
         let opacity = compile_with_literal_inputs(&function, 0, &fixed).unwrap().evaluate(&frame, &mut EvaluationState::default()).unwrap();
-        let params = resolve_params(definition, &BTreeMap::from([("opacity".into(), opacity)]));
+        let params = resolve_params(definition, &BTreeMap::from([("opacity".into(), opacity), ("mode".into(), Value::Enum(mode))]));
         let context = CookContext {
             w: 8,
             h: 8,

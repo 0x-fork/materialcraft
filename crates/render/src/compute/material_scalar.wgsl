@@ -5,6 +5,7 @@
 const OPERATION = 2u;
 const FILTER_PARAMETERS = 3u;
 const NORMAL = 2u;
+const LEVELS = 3u;
 const UNIFORM_COLOR = 4u;
 const GRAYSCALE = 5u;
 const SHARPEN = 7u;
@@ -26,6 +27,22 @@ fn material_scalar() {
     let value = result.x;
     let dimensions = filter_settings[0];
     let lane = u32(parameters[0].x);
+    if operation.x == LEVELS {
+        let width = parameters[0].y;
+        var color = clamp(result, vec4f(0.0), vec4f(1.0));
+        if width == 1.0 {
+            color = vec4f(color.xxx, 1.0);
+        } else if dimensions.w == 1u {
+            // Correct the reciprocal product to match the host's rounded division
+            let sum = (color.x + color.y) + color.z;
+            let estimate = sum * (1.0 / 3.0);
+            color = vec4f(fma(fma(-estimate, 3.0, sum), 1.0 / 3.0, estimate));
+        } else if width == 3.0 {
+            color.w = 1.0;
+        }
+        filter_settings[FILTER_PARAMETERS + lane] = bitcast<vec4u>(color);
+        return;
+    }
     if operation.x == UNIFORM_COLOR {
         let width = parameters[0].y;
         var color = result;
@@ -85,5 +102,5 @@ fn material_scalar() {
     }
 
     // Blend modes 0 through 8 clamp opacity before masking
-    filter_settings[FILTER_PARAMETERS].x = bitcast<u32>(clamp(value, 0.0, 1.0));
+    filter_settings[FILTER_PARAMETERS].x = bitcast<u32>(select(value, clamp(value, 0.0, 1.0), operation.y <= 8u));
 }

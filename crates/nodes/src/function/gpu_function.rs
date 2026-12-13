@@ -96,12 +96,12 @@ fn bind_program(
         return None;
     }
 
-    // Some devices flush subnormal products or differences before a comparison
+    // Some devices flush subnormal products or differences before a comparison or rounding
     // Reject the affected programs before looking up a previously compiled shader
     let folded_arithmetic = program.instructions.iter().any(|op| op.literal && matches!(op.definition.id, "add" | "sub" | "mul" | "mulscalar"));
     if folded_arithmetic
         && (frame.scope == FunctionScope::Node
-            || program.instructions.iter().any(|op| matches!(op.definition.id, "gt" | "gteq" | "lr" | "lreq" | "eq" | "noteq")))
+            || program.instructions.iter().any(|op| matches!(op.definition.id, "gt" | "gteq" | "lr" | "lreq" | "eq" | "noteq" | "floor" | "ceil")))
     {
         return None;
     }
@@ -302,6 +302,7 @@ fn expression(
         ("abs" | "neg", []) if *a == kind && lanes(kind).is_some() => {
             (if id == "abs" { format!("abs({x})") } else { format!("-{x}") }, GpuBindingStep::Forward)
         }
+        ("floor" | "ceil", []) if *a == kind && lanes(kind).is_some() => (format!("{id}({x})"), GpuBindingStep::RoundOutward),
         ("add" | "sub" | "mul" | "mulscalar", [b]) if *a == kind && (*b == kind || id == "mulscalar" && *b == Float) => {
             let count = lanes(kind)?;
             let y = read(1)?;

@@ -98,6 +98,36 @@ fn gpu_lowering_declines_lossy_comparisons_even_after_caching() {
 }
 
 #[test]
+fn sampled_rounding_expands_magnitude_and_rejects_folded_underflow() {
+    for (op, factor) in [("floor", -0.5), ("ceil", 0.5)] {
+        let mut graph = FunctionGraph::constant(Value::Float2([0.5; 2]));
+        let sample = graph.add("samplelum", &[graph.output.unwrap()], Some(Value::Int2([0, 1])));
+        let scale = graph.add_constant(Value::Float(factor));
+        let scaled = graph.add("mul", &[sample, scale], None);
+        graph.output = Some(graph.add(op, &[scaled], None));
+        let frame = EvaluationContext {
+            scope: FunctionScope::ValueProcessor,
+            position: [0.0; 2],
+            size: [8.0; 2],
+            images: &[],
+            image_formats: &[OutputFormat::U16],
+            tile: true,
+            variables: &BTreeMap::new(),
+        };
+        let lower = |graph: &FunctionGraph| compile_gpu_function(graph, 0, &[], &frame, &[Some(([8, 8], Kind::Gray))], &BTreeMap::new(), None);
+
+        let rounded = lower(&graph).unwrap();
+        let expected = if op == "floor" { factor.floor() } else { factor.ceil() };
+        assert!(rounded.magnitude >= expected.abs());
+
+        let small = graph.add_constant(Value::Float(f32::MIN_POSITIVE));
+        let product = graph.add("mul", &[small, scale], None);
+        graph.output = Some(graph.add(op, &[product], None));
+        assert!(lower(&graph).is_none());
+    }
+}
+
+#[test]
 fn alternating_functions_reuse_source_with_current_image_and_value_bindings() {
     let mut graph = FunctionGraph::input("position", ValueType::Float2);
     let sample = graph.add("samplelum", &[graph.output.unwrap()], Some(Value::Int2([0, 1])));

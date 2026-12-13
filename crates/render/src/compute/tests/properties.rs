@@ -12,6 +12,9 @@ fn resident_filter_properties_match_host_without_readback() {
     for (node, images, controls) in [
         ("uniform", vec![], vec![("color", rgba.clone())]),
         ("uniform", vec![], vec![("color", Value::Float(0.625))]),
+        ("levels", vec![Some(gray.clone())], vec![("out_low", Value::Float(0.33333)), ("out_high", Value::Float(0.823))]),
+        ("levels", vec![Some(gray.clone())], vec![("out_high", Value::Float4([0.75, 0.25, 1.0, 0.125]))]),
+        ("levels", vec![Some(color.clone())], vec![("out_low", rgba.clone()), ("out_high", Value::Float(0.375))]),
         ("hsl", vec![Some(color.clone())], vec![("hue", Value::Float(0.25)), ("saturation", Value::Float(0.375)), ("lightness", Value::Float(0.625))]),
         ("grayscale_conversion", vec![Some(color.clone())], vec![("weights", rgba), ("matte", Value::Float(0.25))]),
         ("grayscale_conversion", vec![Some(color.clone())], vec![("red", Value::Float(0.125)), ("alpha", Value::Float(0.75))]),

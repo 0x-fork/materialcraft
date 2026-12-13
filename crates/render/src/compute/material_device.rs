@@ -382,6 +382,9 @@ impl BlurDevice {
             Some((mode, buffer))
         };
         let (a_mode, a) = if let Some(source) = input(0) { load(0, source)? } else { (0, empty.clone()) };
+        let [aw, ah] = input(0).map_or(size, |image| image.size());
+        let [bw, bh] = input(1).map_or(size, |image| image.size());
+        let mut source_sizes = [aw, ah, bw, bh];
         let (operation, parameters, (b_mode, b), (mask_mode, mask)) = match pass {
             MaterialPass::DynamicProperties { .. } | MaterialPass::Blur { .. } | MaterialPass::AxisBlur { .. } | MaterialPass::ShearedBlur { .. } => {
                 return None;
@@ -419,6 +422,13 @@ impl BlurDevice {
             }
             MaterialPass::GradientDynamic { position, vertical, tile } => {
                 ([13, u32::from(*vertical), u32::from(*tile), 0], [position.to_bits(), 0, 0, 0], load(1, input(1)?)?, (0, empty.clone()))
+            }
+            MaterialPass::Levels { curve } if properties.is_some() => {
+                let (input_curve, low, high) = curve.split_output()?;
+                let b = material.levels.bind(device, &input_curve, &mut uploaded, &mut reused)?;
+                // Levels reads an already resized plane, so the final row can hold the upper endpoint
+                source_sizes = high.map(f32::to_bits);
+                ([3, 1, 0, 0], low.map(f32::to_bits), (GRAY_FLOAT, b), (0, empty.clone()))
             }
             MaterialPass::Levels { curve } => {
                 let b = material.levels.bind(device, curve, &mut uploaded, &mut reused)?;
@@ -497,8 +507,6 @@ impl BlurDevice {
         };
 
         // Emboss has no mask, so both spare input words can carry the full precision light vector
-        let [aw, ah] = input(0).map_or(size, |image| image.size());
-        let [bw, bh] = input(1).map_or(size, |image| image.size());
         let inputs = match pass {
             MaterialPass::Emboss { light, .. } => [a_mode, b_mode, light[0].to_bits(), light[1].to_bits()],
             MaterialPass::AffineTransform { matte, .. } | MaterialPass::DynamicTransform { matte, .. } => {
@@ -510,7 +518,7 @@ impl BlurDevice {
             }
             _ => [a_mode, b_mode, mask_mode, 0],
         };
-        let settings = [[size[0], size[1], maximum, kind.channels() as u32], inputs, operation, parameters, [aw, ah, bw, bh]];
+        let settings = [[size[0], size[1], maximum, kind.channels() as u32], inputs, operation, parameters, source_sizes];
         let (scalar, angle) = match pass {
             MaterialPass::DynamicBlend { opacity, .. } => (Some(opacity), None),
             MaterialPass::DynamicWarp { intensity, .. } => (Some(intensity), None),
