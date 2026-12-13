@@ -34,6 +34,11 @@ pub struct ResidentQuadrants<'a> {
 }
 
 impl ResidentQuadrants<'_> {
+    /// Aligned projections require power-of-two dimensions and complete raster workgroups.
+    pub fn supports_size(size: [u32; 2]) -> bool {
+        size.into_iter().all(|side| side.is_power_of_two() && (super::TILE_SIDE..=4096).contains(&side))
+    }
+
     /// Parent endpoints, run ordering and batch capacities shared with the host planner.
     pub fn submission_plans() -> [[[u32; 4]; 37]; 2] {
         TileCopies::submission_plans()
@@ -101,12 +106,11 @@ fn drawing_levels(graph: &PatternGraph, depth: u32) -> Option<Vec<(u32, &materia
 }
 
 pub(super) fn parameters(context: &CookContext<'_>, graph: &PatternGraph, depth: u32, parallel: bool) -> Option<ResidentQuadrants<'static>> {
-    const RESIDENT_SIDE: std::ops::RangeInclusive<u32> = 64..=4096;
     const MAX_TREE_DEPTH: u32 = 10;
 
     let size = [context.w, context.h];
     if !(1..=MAX_TREE_DEPTH).contains(&depth)
-        || size.iter().any(|side| !side.is_power_of_two() || !RESIDENT_SIDE.contains(side))
+        || !ResidentQuadrants::supports_size(size)
         || context.b("color_mode")
         || context.b("cull_outside")
         || context.inputs.iter().any(Option::is_some)

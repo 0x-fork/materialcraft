@@ -84,6 +84,13 @@ fn resident_quadrants_match_host_planned_raster_bit_for_bit() {
     super::logs();
     let gpu = NativeFilters::new(true, None);
     check(&gpu, overlapping_quadrants(10), OutputFormat::F32, [256, 64]);
+    // A fixed-size noise source can be smaller than the tree's grid of leaf stamps.
+    let mut tiny = overlapping_quadrants(5);
+    let params = &mut tiny.nodes[5].parameters;
+    params.insert("patterntype".into(), Value::Int(2));
+    params.remove("frameoffset");
+    params.remove("patternsize");
+    check(&gpu, tiny, OutputFormat::U16, [16, 16]);
     // The shorter tree uses a maximum blend and covers both sides of the wrap.
     let mut pattern = overlapping_quadrants(7);
     let params = &mut pattern.nodes[7].parameters;
@@ -232,13 +239,57 @@ fn resident_bitmap_iterations_keep_rotated_draws_on_device_across_blocks() {
     compare(&gpu, pattern, OutputFormat::U16, [256, 256], &[None, Some(image)]);
 }
 
-fn compare(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w, h]: [u32; 2], inputs: &[Option<Image>]) {
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn resident_cells_1_rotated_stamps_stay_on_device_at_2k() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    // Cells 1 at distance 14. Randomize centers across the wrap to isolate tile binning.
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Iterate);
+    let leaf = pattern.add(PatternNodeKind::Quadrant).unwrap();
+    pattern.nodes[0].children[1] = Some(leaf);
+    pattern.nodes[0].parameters.insert("numberadded".into(), Value::Int(29 * 29));
+    let mut turns = FunctionGraph::default();
+    let unit = turns.add_constant(Value::Float(1.0));
+    let x = turns.add("rand", &[unit], None);
+    turns.output = Some(x);
+    let mut offset = turns.clone();
+    let y = offset.add("rand", &[unit], None);
+    offset.output = Some(offset.add("vector2", &[x, y], None));
+    pattern.nodes[1].parameters = BTreeMap::from([
+        ("patterntype".into(), Value::Int(4)),
+        ("patternsize".into(), Value::Float2([5.0 / 29.0; 2])),
+        ("patternrotation".into(), Value::Function(Box::new(turns))),
+        ("branchoffset".into(), Value::Function(Box::new(offset))),
+        ("blendingmode".into(), Value::Int(1)),
+    ]);
+
+    let (host_bytes, resident_bytes, _) = compare_pixels(&gpu, pattern, OutputFormat::U16, [2048; 2], &[], 1.0);
+    // The full traversal fits in a fraction of this image. Only status words should return.
+    let record_bytes = std::mem::size_of::<[u32; TRAVERSAL_WORDS]>() as u64;
+    assert!(resident_bytes < record_bytes && host_bytes > record_bytes, "resident {resident_bytes}, host {host_bytes}");
+}
+
+fn compare(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, size: [u32; 2], inputs: &[Option<Image>]) {
+    let (host_bytes, resident_bytes, image_bytes) = compare_pixels(gpu, pattern, format, size, inputs, 0.265924);
+    assert!(host_bytes > image_bytes, "expected traversal records, got {host_bytes} bytes");
+    assert!(resident_bytes < image_bytes, "resident path read back {resident_bytes} bytes");
+}
+
+fn compare_pixels(
+    gpu: &NativeFilters,
+    pattern: PatternGraph,
+    format: OutputFormat,
+    [w, h]: [u32; 2],
+    inputs: &[Option<Image>],
+    opacity: f32,
+) -> (u64, u64, u64) {
     let params = resolve_params(
         find("fx_map").unwrap(),
         &BTreeMap::from([
             ("pattern".into(), Value::PatternGraph(Box::new(pattern))),
             ("color_mode".into(), Value::Bool(false)),
-            ("opacity".into(), Value::Float(0.265924)),
+            ("opacity".into(), Value::Float(opacity)),
         ]),
     );
     let vars = BTreeMap::new();
@@ -255,14 +306,13 @@ fn compare(gpu: &NativeFilters, pattern: PatternGraph, format: OutputFormat, [w,
     let (actual, resident_bytes) = render(gpu);
 
     let image_bytes = std::mem::size_of_val(reference.data()) as u64;
-    assert!(host_bytes > image_bytes, "expected traversal records, got {host_bytes} bytes");
-    assert!(resident_bytes < image_bytes, "resident path read back {resident_bytes} bytes");
     assert!(reference.data().windows(2).any(|pair| pair[0] != pair[1]), "expected varying stamp contributions");
     let mut differences = actual.data().iter().zip(reference.data()).enumerate().filter(|(_, (a, b))| a.to_bits() != b.to_bits());
     if let Some((index, (a, b))) = differences.next() {
         let width = context.w as usize;
         panic!("{} mismatches, first at ({}, {}), resident={a:?}, host-planned={b:?}", 1 + differences.count(), index % width, index / width);
     }
+    (host_bytes, resident_bytes, image_bytes)
 }
 
 #[path = "fx_map_resident_wave.test.rs"]

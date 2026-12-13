@@ -2,7 +2,7 @@ use super::{blur_device::BlurDevice, function_device::scoped, fx_map_float_plane
 use craft_texture::Kind;
 use materialcraft_nodes::{
     atomic::{BlurExecution, MaterialPlane},
-    pattern::{GpuTraversal, ResidentQuadrants, TRAVERSAL_WORDS},
+    pattern::{GpuTraversal, ResidentQuadrants, TILE_SIDE, TRAVERSAL_WORDS},
 };
 use std::{sync::Arc, time::Instant};
 use wgpu::BufferUsages as Usage;
@@ -155,13 +155,13 @@ impl BlurDevice {
         let lanes = job.quadrant_groups.max(1);
         let mut blocks = subtrees / lanes;
         let [w, h] = params.size;
-        let groups = [w / 8, h / 8];
+        let groups = [w / TILE_SIDE, h / TILE_SIDE];
         let count = job.max_records.checked_sub(1)?;
         if visits as usize > job.visit_limit
             || blocks == 0
             || !subtrees.is_multiple_of(lanes)
             || if ordered { depth != 8 || blocks != 1 || count != visits } else { !(1..=44_032).contains(&count) }
-            || params.size.iter().any(|side| !(64..=4096).contains(side) || !side.is_power_of_two())
+            || !ResidentQuadrants::supports_size(params.size)
         {
             return None;
         }
@@ -177,13 +177,26 @@ impl BlurDevice {
         let wide = if ordered { 0 } else { count.min(WIDE_DRAWS) };
         let stamp_slots = if ordered { ORDERED_CAPACITY } else { count * 4 + wide * COPIES_PER_WIDE_DRAW };
         let stamp_bytes = u64::from(stamp_slots) * 56;
-        // Share a bin between adjacent 8x8 workgroups on large paired trees.
-        // This caps the number of links per stamp without enlarging the pool.
-        let shift = [w, h].map(|side| 3 + u32::from(paired && side > 2048));
+        // Repeated analytic stamps can cover many workgroups even at 2K. Share
+        // their candidate lists while retaining exact per-pixel coverage and order.
+        let max_bins = if repeated && !bitmap {
+            128
+        } else if paired {
+            256
+        } else {
+            4096 / TILE_SIDE
+        };
+        let shift = params.size.map(|side| (side / max_bins).max(TILE_SIDE).ilog2());
         let columns = w >> shift[0];
         let rows = h >> shift[1];
-        let state_bytes = HEAD_OFFSET + u64::from(columns) * u64::from(rows) * 8 * 4;
-        let link_bytes = (pixels * 2).clamp(512 * 1024, 2 * 1024 * 1024) * 8;
+        let bins = u64::from(columns) * u64::from(rows);
+        // The copy ranking pass borrows the heads for 64 counts and an inactive-draw flag.
+        let heads = (bins * 8).max(SUBTREES as u64 + 1);
+        let state_bytes = HEAD_OFFSET + heads * 4;
+        // A non-wide stamp has at most four periodic copies, each linked at most
+        // once per bin. Small noise sources need only a fraction of the normal pool.
+        let link_limit = (pixels * 2).clamp(512 * 1024, 2 * 1024 * 1024);
+        let link_bytes = if ordered { link_limit } else { link_limit.min(bins * u64::from(count) * 4) } * 8;
         let constants = bytemuck::cast_slice(&job.constants);
         if limits.max_storage_buffers_per_shader_stage < (if bitmap { 7 } else { 4 })
             || [records_bytes, stamp_bytes, state_bytes, link_bytes, pixels * 4, constants.len() as u64].into_iter().any(|n| n > limit)
