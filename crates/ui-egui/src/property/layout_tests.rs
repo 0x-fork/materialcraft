@@ -129,3 +129,25 @@ fn every_slider_spans_the_panel_with_its_number_at_the_end() {
         assert!((track.width() - first_track.width()).abs() < 1.0, "{name}: every track is as long: {all:?}");
     }
 }
+
+/// The Properties panel for a node of `def` in a material graph.
+fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let id = app.run("graph.node.add", json!({"def": def})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.select", json!({"ids": [id]})).unwrap();
+    panel(app, def)
+}
+
+#[test]
+fn the_value_input_shows_its_default_in_a_group_without_an_image_usage() {
+    let harness = node_of("input_value");
+    assert!(harness.query_all_by_label("Value").count() > 0, "the default value sits in a Value group");
+    assert!(harness.query_all_by_label("Default value").count() > 0, "the default value row is shown");
+    assert!(harness.query_all_by_label("Component Usage").count() == 0, "an image usage does not apply to a value");
+}
+
+#[test]
+fn a_value_input_shows_no_image_base_parameters() {
+    assert!(node_of("transformation").query_all_by_label("Base parameters").count() > 0, "an image node shows its base parameters");
+    assert!(node_of("input_value").query_all_by_label("Base parameters").count() == 0, "a value input makes no image");
+}

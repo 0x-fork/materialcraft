@@ -49,15 +49,20 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     }
     let saved = super::caption::saved_node(app, node.id).cloned();
     let base_unsaved = |parameter: BaseParameter| saved.as_ref().is_some_and(|saved| parameter.value(&saved.base) != parameter.value(&node.base));
-    let title = marked(tr("Base parameters"), BaseParameter::ALL.into_iter().any(base_unsaved));
-    section(ui, "base", &title, |ui| base_params(app, ui, node));
+    // A node that makes no image has no image base parameters.
+    if has_image_base(&node.def) {
+        let title = marked(tr("Base parameters"), BaseParameter::ALL.into_iter().any(base_unsaved));
+        section(ui, "base", &title, |ui| base_params(app, ui, node));
+    }
     crate::value_input_editor::show(app, ui, node);
     if node.def == "input_value"
         && let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default")
     {
-        super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
-            super::caption::line(ui, |ui| super::caption::caption(ui, tr("Default value"), false), actions);
-            crate::value_input_editor::default_value(app, ui, node);
+        section(ui, "value", tr("Value"), |ui| {
+            super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
+                super::caption::line(ui, |ui| super::caption::caption(ui, tr("Default value"), false), actions);
+                crate::value_input_editor::default_value(app, ui, node);
+            });
         });
     }
     // A parameter has unsaved changes while its value differs from the one the saved package holds.
@@ -80,7 +85,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             crate::levels_editor::show(app, ui, node);
         }
         for parameter in &definition.params {
-            if node.def == "input_value" && parameter.id == "default" {
+            // The value input's default has its own group; its image usage does not apply to a value.
+            if node.def == "input_value" && matches!(parameter.id, "default" | "usage") {
                 continue;
             }
 
@@ -97,6 +103,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             }
         }
     });
+}
+
+/// Whether the node's base parameters (size, format, tiling, seed) apply: a value input outputs a value, not an image.
+fn has_image_base(def: &str) -> bool {
+    def != "input_value"
 }
 
 fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
