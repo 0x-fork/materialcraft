@@ -201,22 +201,52 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     }
 
     let saved = super::caption::saved_node(app, node.id).map(|saved| saved.params.clone());
-    for entry in exposed {
-        let unsaved = saved.as_ref().is_some_and(|saved| saved.get(&entry.id) != node.params.get(&entry.id));
-        let descriptor = ParameterDescriptor::for_node(&app.session.pkg, node, &entry.id);
-        let current = node.params.get(&entry.id).unwrap_or_else(|| descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default)).clone();
-        let literal = |app: &mut MaterialCraftApp, ui: &mut Ui, actions: super::parameter::Actions<'_>| {
-            input_editor(app, ui, &entry, &current, unsaved, actions, |app, events| {
-                let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
-            });
-        };
-        if let Some(descriptor) = descriptor
-            && descriptor.supports_function
-        {
-            super::parameter_control::row(app, ui, node, &descriptor, None, literal);
-        } else {
-            literal(app, ui, &mut |_| {});
+    // Ungrouped inputs stay in place; each named group becomes a section at its first input
+    let mut groups: Vec<&str> = Vec::new();
+    for entry in &exposed {
+        if !groups.contains(&entry.group.as_str()) {
+            groups.push(&entry.group);
         }
+    }
+    for group in groups {
+        let entries = exposed.iter().filter(|entry| entry.group == group);
+        if group.is_empty() {
+            for entry in entries {
+                instance_param(app, ui, node, entry, saved.as_ref());
+            }
+        } else {
+            let entries: Vec<_> = entries.collect();
+            section(ui, &format!("instance-group-{group}"), group, |ui| {
+                for entry in &entries {
+                    instance_param(app, ui, node, entry, saved.as_ref());
+                }
+            });
+        }
+    }
+}
+
+/// One exposed input of an instance, with its function actions when the input accepts a function.
+fn instance_param(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    node: &materialcraft_engine::core::Node,
+    entry: &ExposedParameter,
+    saved: Option<&std::collections::BTreeMap<String, Value>>,
+) {
+    let unsaved = saved.is_some_and(|saved| saved.get(&entry.id) != node.params.get(&entry.id));
+    let descriptor = ParameterDescriptor::for_node(&app.session.pkg, node, &entry.id);
+    let current = node.params.get(&entry.id).unwrap_or_else(|| descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default)).clone();
+    let literal = |app: &mut MaterialCraftApp, ui: &mut Ui, actions: super::parameter::Actions<'_>| {
+        input_editor(app, ui, entry, &current, unsaved, actions, |app, events| {
+            let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
+        });
+    };
+    if let Some(descriptor) = descriptor
+        && descriptor.supports_function
+    {
+        super::parameter_control::row(app, ui, node, &descriptor, None, literal);
+    } else {
+        literal(app, ui, &mut |_| {});
     }
 }
 
@@ -327,6 +357,42 @@ mod tests {
         harness.run();
 
         assert!((shown(&harness).unwrap() - 0.5).abs() < 1e-3);
+    }
+
+    /// Guards #452: inputs the instanced graph groups appear under their group's heading, so equal labels in
+    /// different groups stay apart, and ungrouped inputs stay outside any group.
+    #[test]
+    fn instance_inputs_appear_under_their_graph_groups() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mix", "label": "Mix", "default": 0.5})).unwrap();
+        for (id, group) in [("diffuse_contrast", "Diffuse"), ("height_contrast", "Height")] {
+            app.run("graph.exposed.add", json!({"id": id, "label": "Contrast", "group": group, "default": 0.25})).unwrap();
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 900.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+        let top = |label: &str| harness.get_all(By::new().label(label)).map(|node| node.rect().min.y).fold(f32::INFINITY, f32::min);
+        let fields: Vec<f32> = harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Contrast")).map(|node| node.rect().min.y).collect();
+        let (diffuse, height) = (top("Diffuse"), top("Height"));
+
+        assert_eq!(fields.len(), 2);
+        assert!(top("Mix") < diffuse, "the ungrouped input comes before the groups");
+        assert!(fields.iter().any(|&y| y > diffuse && y < height), "one Contrast sits in Diffuse");
+        assert!(fields.iter().any(|&y| y > height), "the other sits in Height");
     }
 
     /// The node properties of a fresh Blur in a harness.
