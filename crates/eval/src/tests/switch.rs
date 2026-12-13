@@ -292,6 +292,44 @@ fn nested_fractional_switches_share_property_frames_with_later_probes() {
 }
 
 #[test]
+fn switch_skips_unselected_transforms_but_keeps_their_validation() {
+    let mut graph = Graph::new("Transformed inputs");
+    graph.size = [4; 2];
+    graph.format = OutputFormat::U16;
+    let source = graph.add_node("input_grayscale", [0.0; 2]);
+    graph.node_mut(source).unwrap().params.insert("identifier".into(), Value::Text("source".into()));
+    let switch = graph.add_node("blend", [0.0; 2]);
+    graph.node_mut(switch).unwrap().params.insert("mode".into(), Value::Enum(7));
+    let [fg, bg] = [("foreground", 0.25), ("background", 0.5)].map(|(port, offset)| {
+        let transform = graph.add_node("transformation", [0.0; 2]);
+        graph.node_mut(transform).unwrap().params.insert("offset".into(), Value::Float2([offset, 0.0]));
+        graph.connect(source, "output", transform, "input").unwrap();
+        graph.connect(transform, "output", switch, port).unwrap();
+        transform
+    });
+    let mut package = Package::new("Transforms");
+    package.graphs.push(graph);
+    let history = Mutex::new(Cache::new(0));
+    let mut options = Options::new(&no_res);
+    options.inputs.insert("source".into(), Image::gray(16, 16, |x, _| x as f32 / 16.0));
+    for opacity in [0.0, 0.5, 1.0] {
+        package.graphs[0].node_mut(switch).unwrap().params.insert("opacity".into(), Value::Float(opacity));
+        options.only = None;
+        let eager = cook(&package, 0, &options, &history);
+        assert_ne!(eager.image(fg, 0).unwrap(), eager.image(bg, 0).unwrap());
+        options.only = Some(vec![switch]);
+        let selected = cook(&package, 0, &options, &history);
+        assert_eq!(selected.nodes.contains_key(&fg), opacity > 0.0);
+        assert_eq!(selected.nodes.contains_key(&bg), opacity < 1.0);
+        assert_eq!(selected.image(switch, 0).unwrap(), eager.image(switch, 0).unwrap());
+    }
+
+    package.graphs[0].node_mut(bg).unwrap().params.insert("matrix".into(), Value::Float4([0.0; 4]));
+    let invalid = cook(&package, 0, &options, &history);
+    assert!(invalid.nodes[&bg].error.is_some());
+}
+
+#[test]
 fn nested_switch_reuses_the_pattern_and_skips_unrequested_transformed_levels() {
     use materialcraft_core::{PatternGraph, PatternNodeKind};
     let mut graph = Graph::new("Octaves");

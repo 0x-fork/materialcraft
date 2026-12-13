@@ -14,7 +14,7 @@ pub(crate) fn switch(node: &Node) -> bool {
 // These filters store every sample at their declared precision. A raw caller image can contain NaNs
 fn stores_samples(node: &Node) -> bool {
     match node.def.as_str() {
-        "uniform" | "blend" | "directional_warp" | "warp" | "blur" | "levels" | "grayscale_conversion" => true,
+        "uniform" | "blend" | "directional_warp" | "warp" | "blur" | "levels" | "grayscale_conversion" | "transformation" => true,
         "directional_blur" => {
             // A one-texel blur can skip angle validation when its projected radius vanishes
             !node.bindings.contains_key("angle")
@@ -62,7 +62,7 @@ fn image_only(registry: &Package, package: &Package, root: &Graph, prepared: &Pr
                 return false;
             }
             match node.def.as_str() {
-                "input_grayscale" | "input_color" | "output" | "transformation" | "gradient_map" => true,
+                "input_grayscale" | "input_color" | "output" | "gradient_map" => true,
                 // Only this frame can supply the evaluated generator. A caller probing through an
                 // instance must never traverse an FX program at scratch resolution.
                 "fx_map" => std::ptr::eq(graph, root) && prepared.index.incoming(node.id).is_empty(),
