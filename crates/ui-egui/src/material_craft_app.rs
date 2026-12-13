@@ -125,6 +125,8 @@ pub struct MaterialCraftApp {
     pub function_editor: Option<function::FunctionEditor>,
     pub(crate) inspected_graph: Option<materialcraft_engine::GraphTarget>,
     pub(crate) inspected_folder: Option<(u64, String)>,
+    /// The document of the package row picked in the Explorer
+    pub(crate) inspected_package: Option<u64>,
     /// The selection the last frame saw, so a change to it can end an Explorer inspection
     seen_selection: Vec<materialcraft_engine::core::NodeId>,
     pub(crate) expose_parameter_dialog: Option<crate::properties::ExposeParameterDialog>,
@@ -336,6 +338,7 @@ impl MaterialCraftApp {
             function_editor: None,
             inspected_graph: None,
             inspected_folder: None,
+            inspected_package: None,
             seen_selection: Vec::new(),
             expose_parameter_dialog: None,
             graph_parents: Vec::new(),
@@ -582,6 +585,7 @@ impl MaterialCraftApp {
     pub(crate) fn clear_inspection(&mut self) {
         self.inspected_graph = None;
         self.inspected_folder = None;
+        self.inspected_package = None;
     }
 
     /// Selecting nodes, by the canvas or a command, shows them in Properties instead of an inspected graph or folder
@@ -603,6 +607,9 @@ impl MaterialCraftApp {
             .is_some_and(|(document, path)| !self.session.package(*document).is_ok_and(|package| package.folder_paths().contains(path)))
         {
             self.inspected_folder = None;
+        }
+        if self.inspected_package.is_some_and(|document| self.session.package(document).is_err()) {
+            self.inspected_package = None;
         }
         if self.inspected_graph.is_some_and(|target| target.get(&self.session).is_err()) {
             self.inspected_graph = None;

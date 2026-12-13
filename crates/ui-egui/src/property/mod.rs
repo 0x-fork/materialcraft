@@ -8,6 +8,7 @@ mod input;
 #[cfg(test)]
 mod layout_tests;
 mod node;
+mod package;
 pub(crate) mod parameter;
 mod parameter_control;
 #[cfg(test)]
@@ -33,6 +34,12 @@ pub fn title(app: &MaterialCraftApp) -> String {
 
     if let Some((_, path)) = &app.inspected_folder {
         return format!("{} - {}", path.rsplit('/').next().unwrap_or(path), tr("Properties"));
+    }
+
+    if let Some(document) = app.inspected_package
+        && let Ok(package) = app.session.package(document)
+    {
+        return format!("{} - {}", package.name, tr("Properties"));
     }
 
     if let Some(target) = app.inspected_graph
@@ -102,6 +109,15 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some((document, path)) = app.inspected_folder.clone() {
         inspect(app, ui, (document, path.clone()), |app, ui| folder::show(app, ui, document, &path));
         return;
+    }
+
+    if let Some(document) = app.inspected_package {
+        if app.session.package(document).is_ok() {
+            inspect(app, ui, (document, "package"), |app, ui| package::show(app, ui, document));
+            return;
+        }
+
+        app.inspected_package = None;
     }
 
     if let Some(target) = app.inspected_graph {

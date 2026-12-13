@@ -26,16 +26,44 @@ use crate::i18n::tr;
 
 /// Inspects the graph in the Properties panel.
 fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::GraphTarget) {
+    app.clear_inspection();
     app.inspected_graph = Some(target);
-    app.inspected_folder = None;
     app.ui.dock.focus(crate::docking::Panel::Properties);
 }
 
 /// Inspects the folder in the Properties panel.
 fn inspect_folder(app: &mut MaterialCraftApp, target: (u64, String)) {
+    app.clear_inspection();
     app.inspected_folder = Some(target);
-    app.inspected_graph = None;
     app.ui.dock.focus(crate::docking::Panel::Properties);
+}
+
+/// Inspects the package in the Properties panel.
+fn inspect_package(app: &mut MaterialCraftApp, document: u64) {
+    app.clear_inspection();
+    app.inspected_package = Some(document);
+    app.ui.dock.focus(crate::docking::Panel::Properties);
+}
+
+/// Selects the node `node` of graph `index` in its package, opening that graph first when it is not the open one.
+/// Returns false when the package or the graph could not be opened.
+fn select_node(app: &mut MaterialCraftApp, document: u64, index: usize, node: materialcraft_engine::core::NodeId) -> bool {
+    if !actions::activate(app, document) {
+        return false;
+    }
+
+    if index != app.session.graph && app.run("graph.open", json!({"graph": index})).is_none() {
+        return false;
+    }
+
+    app.pattern_editor = None;
+    app.clear_inspection();
+    app.function_editor = None;
+    app.run("graph.annotation.select", json!({}));
+    app.run("graph.select", json!({"ids": [node.0]}));
+    app.graph.inspected_node = Some(node);
+    app.ui.dock.focus(crate::docking::Panel::Properties);
+    true
 }
 
 /// Selects the row as a click does.
@@ -43,6 +71,10 @@ pub(crate) fn select(app: &mut MaterialCraftApp, target: ExplorerTarget) {
     match &target {
         ExplorerTarget::Graph { document, index } => inspect_graph(app, materialcraft_engine::GraphTarget { document: *document, graph: *index }),
         ExplorerTarget::Folder { document, path } => inspect_folder(app, (*document, path.clone())),
+        ExplorerTarget::Package { document } => inspect_package(app, *document),
+        ExplorerTarget::Node { document, graph, node } => {
+            select_node(app, *document, *graph, *node);
+        }
         _ => {}
     }
     app.ui.explorer.selected = Some(target);
@@ -130,22 +162,19 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(target) = output.inspected_folder {
         inspect_folder(app, target);
     }
+    if let Some(document) = output.inspected_package {
+        inspect_package(app, document);
+    }
+    if let Some((document, index, node)) = output.picked_node
+        && !select_node(app, document, index, node)
+    {
+        return;
+    }
     if let Some((document, index, node)) = output.opened_node {
-        if !actions::activate(app, document) {
+        if !select_node(app, document, index, node) {
             return;
         }
 
-        if index != app.session.graph && app.run("graph.open", json!({"graph": index})).is_none() {
-            return;
-        }
-
-        app.pattern_editor = None;
-        app.clear_inspection();
-        app.function_editor = None;
-        app.run("graph.annotation.select", json!({}));
-        app.run("graph.select", json!({"ids": [node.0]}));
-        app.graph.inspected_node = Some(node);
-        app.ui.dock.focus(crate::docking::Panel::Properties);
         app.run("view.2d", json!({"node": node.0}));
         app.ui.dock.focus(crate::docking::Panel::View2d);
     }

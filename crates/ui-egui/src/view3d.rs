@@ -76,7 +76,7 @@ fn panel_context(app: &MaterialCraftApp) -> u64 {
     let mut hasher = DefaultHasher::new();
     let session = &app.session;
     (session.document_id, session.graph, &session.selection, app.graph.inspected_node, &app.inspected_folder).hash(&mut hasher);
-    format!("{:?} {:?}", app.inspected_graph, session.annotation_selection).hash(&mut hasher);
+    format!("{:?} {:?} {:?}", app.inspected_graph, app.inspected_package, session.annotation_selection).hash(&mut hasher);
     (app.function_editor.is_some(), app.pattern_editor.is_some()).hash(&mut hasher);
     app.function_editor.as_ref().map(|editor| (&editor.selection, editor.inspected_node)).hash(&mut hasher);
     app.pattern_editor.as_ref().map(|editor| (&editor.selection, editor.inspected_node)).hash(&mut hasher);

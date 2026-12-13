@@ -31,6 +31,10 @@ pub(super) struct Output {
     pub movement: Option<(ExplorerTarget, String)>,
     /// A graph row was picked.
     pub inspected_graph: Option<GraphTarget>,
+    /// A package row was picked: its document.
+    pub inspected_package: Option<u64>,
+    /// A port row was picked: its document, graph and node.
+    pub picked_node: Option<(u64, usize, NodeId)>,
     /// A folder row was picked: its document and path.
     pub inspected_folder: Option<(u64, String)>,
     /// A rename the in-place editor committed.
@@ -240,11 +244,13 @@ impl DisplayOrder<ExplorerTarget> for ExplorerRows {
 
 impl ItemSource<ExplorerTarget> for ExplorerRows {}
 
-/// Records a click on a row: it is selected, and a graph or folder row is inspected.
+/// Records a click on a row: it is selected, and a package, graph or folder row is inspected, a port row selected.
 fn pick(state: &mut ExplorerState, out: &mut Output, target: ExplorerTarget) {
     match &target {
         ExplorerTarget::Graph { document, index } => out.inspected_graph = Some(GraphTarget { document: *document, graph: *index }),
         ExplorerTarget::Folder { document, path } => out.inspected_folder = Some((*document, path.clone())),
+        ExplorerTarget::Package { document } => out.inspected_package = Some(*document),
+        ExplorerTarget::Node { document, graph, node } => out.picked_node = Some((*document, *graph, *node)),
         _ => {}
     }
     state.selected = Some(target);

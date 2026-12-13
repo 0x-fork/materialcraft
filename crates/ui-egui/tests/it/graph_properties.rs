@@ -40,7 +40,10 @@ fn harness(render: bool) -> Harness<'static, MaterialCraftApp> {
     function.attributes.description = "A reusable function.\nAnother line.".into();
     function.attributes.label = "Readable helper".into();
     function.attributes.author_url = "https://example.org".into();
-    package.graphs = vec![Graph::new("Material"), function];
+    let mut material = Graph::new("Material");
+    let output = material.add_node("output", [0.0; 2]);
+    material.node_mut(output).unwrap().label = "Albedo_out".into();
+    package.graphs = vec![material, function];
     let mut app = MaterialCraftApp::headless(Session::new(package), UiState::default());
     app.run("file.newPackage", json!({"name": "Canvas"})).unwrap();
     app.run("file.new", json!({"template": "empty", "name": "Open_graph"})).unwrap();
@@ -272,4 +275,24 @@ fn graph_properties_screenshot() {
     harness.state_mut().ui.windows.preferences = true;
     harness.run_steps(5);
     harness.render().unwrap().save(directory.join("history-preferences.png")).unwrap();
+}
+
+#[test]
+fn explorer_package_and_output_rows_show_their_own_properties() {
+    let mut harness = harness(false);
+    assert_ne!(harness.state().session.document_id, 0, "the Canvas package is open, not Source");
+
+    select(&mut harness, "Source");
+
+    assert_eq!(harness.get(field("Name")).value().as_deref(), Some("Source"));
+    for label in ["Identifier", "Label", "Author"] {
+        assert!(harness.query(field(label)).is_none(), "the package panel shows the graph attribute {label}");
+    }
+
+    select(&mut harness, "Albedo_out");
+
+    let state = harness.state();
+    assert_eq!(state.session.document_id, 0, "the output's package became the open one");
+    assert_eq!(state.session.selection.len(), 1);
+    assert!(harness.query(field("Name")).is_none(), "the package panel stays after the output was picked");
 }
