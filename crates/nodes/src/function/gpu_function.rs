@@ -21,6 +21,12 @@ mod gpu_offset;
 #[path = "gpu_linked.rs"]
 mod gpu_linked;
 
+#[path = "gpu_value_calls.rs"]
+mod gpu_value_calls;
+
+#[path = "gpu_value_math.rs"]
+mod gpu_value_math;
+
 pub struct GpuFunction {
     pub source: String,
     pub uniforms: Vec<[f32; 4]>,
@@ -64,6 +70,11 @@ pub fn compile_gpu_function(
 ) -> Option<GpuFunction> {
     let value_scope = frame.scope != FunctionScope::PixelProcessor;
     let program: Program = super::compile::compile_program(graph, seed, literal_inputs, (!value_scope).then_some(frame)).ok()?;
+    let program = if frame.scope == FunctionScope::ValueProcessor && program.instructions.iter().any(|op| op.call.is_some()) {
+        gpu_value_calls::expand(&program)?
+    } else {
+        program
+    };
 
     bind_program(&program, frame, images, resident, pixel_color, || ProgramKey::function(graph, literal_inputs, Some(frame)))
 }
@@ -98,7 +109,12 @@ fn bind_program(
 
     // Some devices flush subnormal products or differences before a comparison or rounding
     // Reject the affected programs before looking up a previously compiled shader
-    let folded_arithmetic = program.instructions.iter().any(|op| op.literal && matches!(op.definition.id, "add" | "sub" | "mul" | "mulscalar"));
+    let value_processor = frame.scope == FunctionScope::ValueProcessor;
+    let folded_arithmetic = program.instructions.iter().any(|op| {
+        op.literal
+            && matches!(op.definition.id, "add" | "sub" | "mul" | "mulscalar")
+            && !(value_processor && op.definition.id == "mul" && gpu_value_math::normal_product(program, &op.inputs))
+    });
     if folded_arithmetic
         && (frame.scope == FunctionScope::Node
             || program.instructions.iter().any(|op| matches!(op.definition.id, "gt" | "gteq" | "lr" | "lreq" | "eq" | "noteq" | "floor" | "ceil")))
@@ -109,13 +125,16 @@ fn bind_program(
     const GPU_PROGRAM_BYTES: usize = 4 * 1024 * 1024;
     static CACHE: LazyLock<RwLock<ProgramCache<GpuProgram>>> = LazyLock::new(|| RwLock::new(ProgramCache::new(GPU_PROGRAM_BYTES)));
 
-    let key = GpuProgram::key(program, value_scope, images, resident, pixel_color, exact_pixel_key);
+    let key = GpuProgram::key(program, value_scope, images, resident, pixel_color, exact_pixel_key).and_then(|mut key| {
+        key.word(u32::from(value_processor))?;
+        Some(key)
+    });
     let cached = key.as_ref().and_then(|key| CACHE.read().ok()?.get(key));
     if let Some(compiled) = cached {
         return compiled.bind(program, frame, images, resident);
     }
 
-    let compiled = build(program, value_scope, images, resident, pixel_color)?;
+    let compiled = build(program, frame.scope, images, resident, pixel_color)?;
     let shader = compiled.bind(program, frame, images, resident)?;
     if let Some(key) = key
         && let Ok(mut cache) = CACHE.write()
@@ -128,7 +147,7 @@ fn bind_program(
 
 fn build(
     program: &Program,
-    value_scope: bool,
+    scope: FunctionScope,
     images: &[Option<([u32; 2], Kind)>],
     resident: &BTreeMap<&str, (ValueType, f32)>,
     pixel_color: Option<bool>,
@@ -136,6 +155,8 @@ fn build(
     #[cfg(test)]
     COMPILES.with(|count| count.set(count.get() + 1));
 
+    let value_scope = scope != FunctionScope::PixelProcessor;
+    let mut value_math = false;
     let kind = ValueType::from_code(program.output_type())?;
     lanes(kind)?;
     let mut shader = GpuProgram { source: String::new(), uniforms: 0, bindings: Vec::new(), kind, steps: Vec::with_capacity(program.instructions.len()) };
@@ -201,7 +222,7 @@ fn build(
                 ValueType::Integer => format!("i32(parameters[{slot}].x)"),
                 _ => format!("parameters[{slot}]{}", suffix(kind)?),
             };
-            (expression, GpuBindingStep::Uniform)
+            (expression, GpuBindingStep::Uniform(slot))
         } else if matches!(id, "samplelum" | "samplecol") && matches!(inputs.as_slice(), [ValueType::Float2]) {
             let settings = op.value.as_ref().map(value_type::integers).transpose().ok()?.unwrap_or([0; 4]);
             let image = usize::try_from(settings[0]).ok()?;
@@ -227,6 +248,11 @@ fn build(
             } else {
                 (format!("value_gray({sample})"), step)
             }
+        } else if scope == FunctionScope::ValueProcessor
+            && let Some(lowered) = gpu_value_math::expression(id, kind, &inputs, read, op.literal)
+        {
+            value_math = true;
+            lowered
         } else {
             expression(id, op.value.as_ref(), kind, &inputs, read, op.literal)?
         };
@@ -249,6 +275,10 @@ fn build(
         _ => return None,
     };
     shader.source.push_str(include_str!("value_sampler.wgsl"));
+    if value_math {
+        shader.source.push_str(include_str!("uniform_math.wgsl"));
+        shader.source.push_str(include_str!("value_math.wgsl"));
+    }
     writeln!(shader.source, "fn evaluate_function(pos: vec2f) -> vec4f {{\n{body}    return {packed};\n}}").ok()?;
     Some(shader)
 }
@@ -320,7 +350,7 @@ fn expression(
             (format!("{id}({x}, {})", read(1)?), GpuBindingStep::Maximum(0, 1))
         }
         ("swizzle1" | "swizzle2" | "swizzle3" | "swizzle4", []) => {
-            let setting = value_type::integers(setting?).ok()?;
+            let setting = setting.map(value_type::integers).transpose().ok()?.unwrap_or([0; 4]);
             let width = lanes(kind)?;
             let source_width = lanes(*a)?;
             let components = setting

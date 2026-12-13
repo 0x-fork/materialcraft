@@ -1199,16 +1199,7 @@ fn evaluate(
 
 pub(crate) fn accumulate_execution(total: &mut Option<BlurExecution>, execution: BlurExecution) {
     if let Some(total) = total {
-        total.dispatches += execution.dispatches;
-        total.input_upload_bytes += execution.input_upload_bytes;
-        total.reused_input_bytes += execution.reused_input_bytes;
-        total.device_copy_bytes += execution.device_copy_bytes;
-        total.readback_bytes += execution.readback_bytes;
-        total.window_uploads += execution.window_uploads;
-        total.setup_ms += execution.setup_ms;
-        total.encode_ms += execution.encode_ms;
-        total.submit_to_host_ms += execution.submit_to_host_ms;
-        total.device_pass_ms = total.device_pass_ms.zip(execution.device_pass_ms).map(|(a, b)| a + b);
+        total.include(execution);
     } else {
         *total = Some(execution);
     }

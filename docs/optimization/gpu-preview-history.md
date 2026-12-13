@@ -624,6 +624,28 @@ matched the previous sweep's output channel means and reported no host image
 operations. The median of the 13 individual speedups was 73.73 times. This
 selected set cannot predict the speedup across the full library.
 
+## 13 December 2026 · Keeping value programs on the device
+
+Thirteen of the 87 value processor bodies contained reachable image samples.
+The graph in `normal_uncombine` reads two different images. Its linked
+helpers, vector division and interpolation explain why testing subtraction
+alone cannot establish coverage of the full asset.
+
+- Select the device for graph producers independently of their pixel count.
+  Wait for the shared device during contention. Only standalone filters that
+  return host images retain a cold startup threshold.
+- Bind resident inputs directly and prepare only referenced packed host
+  images. Expand bounded, pure calls before computing the program key.
+  Recheck divisor bounds when a uniform changes on a cached program.
+- Measure transfers before reading the result for comparison. An adapter
+  test using two different source images reported zero bytes uploaded and
+  zero bytes downloaded by the value program. Its final scalar matched the
+  CPU result exactly. The second test exercised sampled arithmetic. Neither
+  test establishes end-to-end coverage of the bundled library.
+- Remaining limits include mutable calls, loops, integer-valued outputs and
+  divisors whose magnitude cannot be established at binding time. Trace
+  value and image transfers separately when extending these paths.
+
 ## Open regressions and coverage
 
 The opt-in test `worker_publishes_matching_mixed_previews_after_edit_and_undo` failed

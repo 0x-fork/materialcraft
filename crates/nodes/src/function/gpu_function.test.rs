@@ -128,6 +128,37 @@ fn sampled_rounding_expands_magnitude_and_rejects_folded_underflow() {
 }
 
 #[test]
+fn cached_sampled_division_rechecks_every_denominator_component() {
+    let mut graph = FunctionGraph::input("scale", ValueType::Float2);
+    let scale = graph.output.unwrap();
+    let uv = graph.add_constant(Value::Float2([0.5; 2]));
+    let a = graph.add("samplelum", &[uv], Some(Value::Int2([0, 0])));
+    let b = graph.add("samplelum", &[uv], Some(Value::Int2([1, 0])));
+    let pair = graph.add("vector2", &[a, b], None);
+    graph.output = Some(graph.add("div", &[pair, scale], None));
+    let lower = |scale| {
+        let frame = EvaluationContext {
+            scope: FunctionScope::ValueProcessor,
+            position: [0.0; 2],
+            size: [8.0; 2],
+            images: &[],
+            image_formats: &[OutputFormat::U16; 2],
+            tile: true,
+            variables: &BTreeMap::from([("scale".into(), Value::Float2(scale))]),
+        };
+        compile_gpu_function(&graph, 0, &[], &frame, &[Some(([8, 8], Kind::Gray)); 2], &BTreeMap::new(), None)
+    };
+
+    let first = lower([7.0; 2]).unwrap();
+    let smaller = lower([7.0, -0.5]).unwrap();
+
+    assert_eq!(first.source, smaller.source);
+    assert!(smaller.magnitude > first.magnitude);
+    assert!(lower([7.0, 0.0]).is_none());
+    assert!(lower([0.0, 7.0]).is_none());
+}
+
+#[test]
 fn alternating_functions_reuse_source_with_current_image_and_value_bindings() {
     let mut graph = FunctionGraph::input("position", ValueType::Float2);
     let sample = graph.add("samplelum", &[graph.output.unwrap()], Some(Value::Int2([0, 1])));

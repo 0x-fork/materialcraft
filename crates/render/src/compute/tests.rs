@@ -4,6 +4,7 @@ mod linked_direction;
 mod properties;
 mod transform;
 mod unreadable;
+mod value_processor;
 
 use super::*;
 use craft_texture::Kind;
@@ -1564,7 +1565,7 @@ fn cancelled_sibling_leaves_while_the_device_remains_occupied() {
 fn eligible_sibling_blurs_both_use_the_warm_device() {
     let (tx, busy) = std::sync::mpsc::channel();
     let executor = NativeFilters { force: true, contention: Some(tx), ..Default::default() };
-    let side = WARM_PIXELS.isqrt() as u32;
+    let side = 512_u32;
     let input = Image::gray(side, side, |x, y| ((x ^ y) % 256) as f32 / 255.0).with_integer_sampling(true);
     let token = AtomicBool::new(false);
     let filter = |reach| executor.execute(&input, &[BlurAxis { reach, horizontal: true, tile: true }], OutputFormat::U16, Some(&token)).unwrap();
@@ -1576,7 +1577,7 @@ fn eligible_sibling_blurs_both_use_the_warm_device() {
         let input = &input;
         let first = scope.spawn(move || {
             executor
-                .run(WARM_PIXELS, WARM_PIXELS, false, false, Some(token), |device, cancelled| {
+                .run(Some(u64::from(side).pow(2)), false, Some(token), |device, cancelled| {
                     entered.send(()).unwrap();
                     busy.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
                     device.filter(input, &[BlurAxis { reach: 7.5, horizontal: true, tile: true }], 65535, cancelled)

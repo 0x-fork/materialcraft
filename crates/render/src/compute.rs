@@ -70,7 +70,6 @@ fn upload_plane(device: &wgpu::Device, label: &'static str, image: &Image) -> Op
 const MAX_PLANE_BYTES: usize = 64 << 20;
 // The cold crossover includes opening a compute device. A one-axis job amortizes that cost later
 const COLD_PIXEL_PASSES: u64 = 2 * 2048 * 2048;
-const WARM_PIXELS: u64 = 512 * 512;
 
 pub(super) fn executor() -> Option<Arc<dyn BlurExecutor>> {
     new_executor(None)
@@ -137,7 +136,7 @@ impl BlurExecutor for NativeFilters {
         }
 
         let pixels = u64::from(w) * u64::from(h);
-        self.run(pixels, pixels * passes.len() as u64, false, false, cancel, |device, cancelled| device.filter(image, passes, maximum, cancelled))
+        self.run(Some(pixels * passes.len() as u64), false, cancel, |device, cancelled| device.filter(image, passes, maximum, cancelled))
     }
 
     fn directional_warp(&self, source: &Image, map: &Image, sampling: WarpSampling, cancel: Option<&AtomicBool>) -> Option<(Image, BlurExecution)> {
@@ -156,7 +155,7 @@ impl BlurExecutor for NativeFilters {
         }
         let pixels = u64::from(map.width()) * u64::from(map.height());
         // Four texture taps and a second input. Include both transfers when choosing the cold crossover.
-        self.run(pixels, pixels * 2, true, false, cancel, |device, cancelled| {
+        self.run(Some(pixels * 2), true, cancel, |device, cancelled| {
             device.filters(&[source, map], &[GrayFilter::DirectionalWarp { source: 0, map: 1, sampling }], map, cancelled)
         })
     }
@@ -176,7 +175,7 @@ impl BlurExecutor for NativeFilters {
         }
 
         // Use the same admission policy as image filters
-        self.run(pixels, pixels, false, false, cancel, |device, cancelled| device.pixel_processor(shader, size, maximum, cancelled))
+        self.run(None, false, cancel, |device, cancelled| device.pixel_processor(shader, size, maximum, cancelled))
     }
 
     fn retain_host_fallback(&self) -> bool {
@@ -194,29 +193,22 @@ impl BlurExecutor for NativeFilters {
         format: OutputFormat,
         cancel: Option<&AtomicBool>,
     ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
-        self.run(0, 0, false, true, cancel, |device, cancelled| device.resident_quadrants(job, params, fx_map_device::precision(format), cancelled))
+        self.run(None, false, cancel, |device, cancelled| device.resident_quadrants(job, params, fx_map_device::precision(format), cancelled))
     }
 
     fn fx_map_traversal(&self, job: &GpuTraversal<'_>, cancel: Option<&AtomicBool>) -> Option<(Vec<[u32; TRAVERSAL_WORDS]>, BlurExecution)> {
         // Traversal precedes the tile counts used to estimate raster work
-        self.run(0, 0, false, true, cancel, |device, _| device.fx_map_traversal(job, cancel))
+        self.run(None, false, cancel, |device, _| device.fx_map_traversal(job, cancel))
     }
 
     fn fx_map(&self, batch: &GpuRaster<'_>, format: OutputFormat, cancel: Option<&AtomicBool>) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
         let maximum = fx_map_device::precision(format);
-        let pixels = u64::from(batch.size[0]) * u64::from(batch.size[1]);
-
-        // Tile coverage is a better dispatch estimate than output area for overlapping stamps
-        let tiles = batch.size.map(|side| side.div_ceil(materialcraft_nodes::pattern::TILE_SIDE));
-        let tile_count = (tiles[0] * tiles[1]) as usize;
-        let visits = u64::from(*batch.tiles.get(tile_count)?).checked_sub(tile_count as u64 + 1)?;
-        let samples = visits * u64::from(materialcraft_nodes::pattern::TILE_SIDE.pow(2));
-
-        // Dense tiles amortize device setup across more stamp visits
-        // Even tiny outputs can require many stamp visits
-        self.run(samples.max(pixels), samples.saturating_mul(4).max(COLD_PIXEL_PASSES), false, true, cancel, |device, cancelled| {
-            device.fx_map(batch, maximum, cancelled)
-        })
+        let [cols, rows] = batch.size.map(|side| side.div_ceil(materialcraft_nodes::pattern::TILE_SIDE));
+        let tile_count = cols.checked_mul(rows)? as usize;
+        if *batch.tiles.get(tile_count)? as usize <= tile_count {
+            return None;
+        }
+        self.run(None, false, cancel, |device, cancelled| device.fx_map(batch, maximum, cancelled))
     }
 
     fn material_pass(
@@ -229,9 +221,7 @@ impl BlurExecutor for NativeFilters {
         cancel: Option<&AtomicBool>,
     ) -> Option<(Arc<dyn MaterialPlane>, BlurExecution)> {
         let maximum = maximum_level(destination)?;
-        let pixels = u64::from(size[0]) * u64::from(size[1]);
-        let resident = inputs.iter().flatten().any(|input| matches!(input, MaterialInput::Device(_)));
-        self.run(pixels, pixels * 2, false, resident, cancel, |device, cancelled| device.material(pass, inputs, size, kind, maximum, cancelled))
+        self.run(None, false, cancel, |device, cancelled| device.material(pass, inputs, size, kind, maximum, cancelled))
     }
 
     fn gpu_function(
@@ -247,13 +237,8 @@ impl BlurExecutor for NativeFilters {
         }
 
         if inputs.is_empty() {
-            let pixels = match output {
-                GpuFunctionOutput::Value => 1,
-                GpuFunctionOutput::Image { size, .. } => u64::from(size[0]) * u64::from(size[1]),
-            };
-            return self.run(pixels, pixels, false, false, cancel, |device, cancelled| {
-                self.functions.lock().ok()?.gpu_function(shader, inputs, output, Some(device), cancelled)
-            });
+            return self
+                .run(None, false, cancel, |device, cancelled| self.functions.lock().ok()?.gpu_function(shader, inputs, output, Some(device), cancelled));
         }
 
         // Resident functions can use the input queue while legacy filters wait for readback
@@ -272,7 +257,7 @@ impl BlurExecutor for NativeFilters {
             return None;
         }
         let pixels = u64::from(grid.width()) * u64::from(grid.height());
-        self.run(pixels, pixels.saturating_mul(filters.len() as u64), true, false, cancel, |device, cancelled| device.filters(inputs, filters, grid, cancelled))
+        self.run(Some(pixels.saturating_mul(filters.len() as u64)), true, cancel, |device, cancelled| device.filters(inputs, filters, grid, cancelled))
     }
 }
 
@@ -304,17 +289,16 @@ impl NativeFilters {
 
     fn run<T>(
         &self,
-        pixels: u64,
-        cold_work: u64,
+        standalone_work: Option<u64>,
         warp: bool,
-        resident: bool,
         cancel: Option<&AtomicBool>,
         submit: impl FnOnce(&mut BlurDevice, &dyn Fn() -> bool) -> Option<(T, BlurExecution)>,
     ) -> Option<(T, BlurExecution)> {
         let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
 
-        // Keep small producers on the open viewport queue for direct binding
-        let prefer_device = self.force || resident || self.gpu.is_some();
+        // Only standalone operations returning a host image have a startup threshold.
+        // A graph producer may feed a long device chain, even at a single pixel.
+        let skip_startup = !self.force && self.gpu.is_none() && standalone_work.is_some_and(|work| work < COLD_PIXEL_PASSES);
 
         if cancelled() {
             return None;
@@ -323,7 +307,7 @@ impl NativeFilters {
         // Wait for shared scratch buffers to avoid switching to CPU during contention
         let slot = match self.device.state.try_lock() {
             Ok(slot) => slot,
-            Err(std::sync::TryLockError::WouldBlock) if prefer_device || pixels >= WARM_PIXELS => {
+            Err(std::sync::TryLockError::WouldBlock) => {
                 #[cfg(test)]
                 if let Some(signal) = &self.contention {
                     let _ = signal.send(());
@@ -338,8 +322,7 @@ impl NativeFilters {
             Err(_) => return None,
         };
         self.device.with_state(slot, |slot| {
-            let too_small = if slot.cold() { cold_work < COLD_PIXEL_PASSES } else { pixels < WARM_PIXELS };
-            if cancelled() || (!prefer_device && too_small) {
+            if cancelled() || (skip_startup && slot.cold()) {
                 return None;
             }
 

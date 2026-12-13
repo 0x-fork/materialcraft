@@ -18,3 +18,19 @@ pub struct BlurExecution {
     /// Device timestamp interval from the first reduction through the last filter pass.
     pub device_pass_ms: Option<f64>,
 }
+
+impl BlurExecution {
+    /// Include the work of another submission on this adapter.
+    pub fn include(&mut self, execution: Self) {
+        self.dispatches += execution.dispatches;
+        self.input_upload_bytes += execution.input_upload_bytes;
+        self.reused_input_bytes += execution.reused_input_bytes;
+        self.device_copy_bytes += execution.device_copy_bytes;
+        self.readback_bytes += execution.readback_bytes;
+        self.window_uploads += execution.window_uploads;
+        self.setup_ms += execution.setup_ms;
+        self.encode_ms += execution.encode_ms;
+        self.submit_to_host_ms += execution.submit_to_host_ms;
+        self.device_pass_ms = self.device_pass_ms.zip(execution.device_pass_ms).map(|(a, b)| a + b);
+    }
+}

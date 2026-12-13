@@ -1,9 +1,9 @@
 use crate::{DeviceValue, NodeOutput, Options, ResolvedBaseParameters, node_execution::BoundVariables, value_execution::evaluate_value};
-use craft_texture::Kind;
+use craft_texture::{Kind, StoredSamples};
 use materialcraft_core::{OutputFormat, Value};
 use materialcraft_nodes::{
     CookContext, GraphVariables,
-    atomic::{BlurExecution, MaterialImage, MaterialInput},
+    atomic::{BlurExecution, MaterialImage, MaterialInput, MaterialPass},
     function::{EvaluationContext, FunctionScope, GpuFunctionBinding, GpuFunctionOutput, compile_gpu_function},
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -37,25 +37,43 @@ pub(crate) fn cook_gpu_function(
         .iter()
         .map(|input| match input {
             Some(MaterialInput::Device(image)) => Some((image.size, image.kind)),
+            // A U16 copy preserves packed U8 and U16 samples. Arbitrary floating-point
+            // values may fall between codes and need a different storage layout.
+            Some(MaterialInput::Host(image)) if image.integer_sampling() && matches!(image.stored_samples(), StoredSamples::U8(_) | StoredSamples::U16(_)) => {
+                Some(([image.width(), image.height()], image.kind()))
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
     let resident_metadata = resident.iter().map(|(&name, value)| (name, (value.kind, value.magnitude))).collect();
     let shader =
         compile_gpu_function(graph, base.seed, variables.literal_inputs(), &frame, &image_metadata, &resident_metadata, (!value_processor).then_some(color))?;
+    // Only upload referenced host ports. Bind all resident siblings directly, even
+    // when the first sampler in the program happens to reference a host bitmap.
+    let mut uploads = Vec::new();
     let bindings = shader
         .bindings
         .iter()
         .map(|input| match input {
             GpuFunctionBinding::Image(index) => match inputs.get(*index)? {
-                Some(MaterialInput::Device(image)) => Some(image.plane.as_ref()),
-                _ => None,
+                Some(MaterialInput::Device(image)) => Some(Arc::clone(&image.plane)),
+                Some(source @ MaterialInput::Host(_)) => {
+                    let (size, kind) = image_metadata[*index]?;
+                    let (plane, stats) = executor.material_pass(&MaterialPass::Copy, &[Some(*source)], size, kind, OutputFormat::U16, options.cancel)?;
+                    uploads.push(stats);
+                    Some(plane)
+                }
+                None => None,
             },
-            GpuFunctionBinding::Value(name) => Some(resident.get(name.as_str())?.plane.as_ref()),
+            GpuFunctionBinding::Value(name) => Some(Arc::clone(&resident.get(name.as_str())?.plane)),
         })
         .collect::<Option<Vec<_>>>()?;
     let output = if value_processor { GpuFunctionOutput::Value } else { GpuFunctionOutput::Image { size, kind, format: base.format } };
-    let (plane, execution) = executor.gpu_function(&shader, &bindings, output, options.cancel)?;
+    let planes = bindings.iter().map(AsRef::as_ref).collect::<Vec<_>>();
+    let (plane, mut execution) = executor.gpu_function(&shader, &planes, output, options.cancel)?;
+    for upload in uploads {
+        execution.include(upload);
+    }
 
     // Explicit device mode reports readback failure without evaluating the CPU program
     if value_processor && !executor.retain_host_fallback() {
@@ -65,9 +83,15 @@ pub(crate) fn cook_gpu_function(
     let sources = inputs
         .iter()
         .enumerate()
-        .map(|(index, output)| match output {
-            Some(MaterialInput::Device(image)) if shader.bindings.contains(&GpuFunctionBinding::Image(index)) => Some(image.retry_input()),
-            _ => None,
+        .map(|(index, output)| {
+            if !executor.retain_host_fallback() || !shader.bindings.contains(&GpuFunctionBinding::Image(index)) {
+                return None;
+            }
+            match output {
+                Some(MaterialInput::Device(image)) => Some(NodeOutput::Device(image.retry_input())),
+                Some(MaterialInput::Host(image)) => Some(NodeOutput::Image((*image).clone())),
+                None => None,
+            }
         })
         .collect::<Vec<_>>();
     let parameters = parameters.clone();
@@ -103,7 +127,7 @@ pub(crate) fn cook_gpu_function(
                     size,
                     |_, index, uv, bilinear, repeat| {
                         let Some(source) = sources.get(index).and_then(Option::as_ref) else { return Ok(None) };
-                        let image = source.host().ok_or("material input could not be read")?;
+                        let image = source.as_image().ok_or("material input could not be read")?;
                         let pixel = materialcraft_nodes::sample_uniform(image, uv, formats[index], bilinear, repeat);
                         Ok(Some((pixel, image.kind())))
                     },
@@ -120,7 +144,7 @@ pub(crate) fn cook_gpu_function(
             let inputs = sources
                 .iter()
                 .map(|source| match source {
-                    Some(image) => Some(Some(image.host()?.clone())),
+                    Some(image) => Some(Some(image.as_image()?.clone())),
                     None => Some(None),
                 })
                 .collect::<Option<Vec<_>>>()?;

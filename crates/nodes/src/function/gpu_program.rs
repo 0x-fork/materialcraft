@@ -84,7 +84,7 @@ impl GpuProgram {
                     let GpuFunctionBinding::Value(name) = self.bindings.get(slot)? else { return None };
                     resident.get(name.as_str())?.1
                 }
-                GpuBindingStep::Uniform => {
+                GpuBindingStep::Uniform(_) => {
                     let value = operation::evaluate(op, &[], &mut BTreeMap::new(), &mut crate::random::FunctionRandom::default(), frame, None, None).ok()?;
                     match value {
                         Value::Int(value) => {
@@ -147,6 +147,21 @@ impl GpuProgram {
                 }
                 GpuBindingStep::Forward => input(0)?,
                 GpuBindingStep::RoundOutward => input(0)?.ceil(),
+                GpuBindingStep::ValueDivision => {
+                    let divisor = super::gpu_value_math::minimum_divisor(program, &self.steps, &uniforms, *op.inputs.get(1)?)?;
+                    (input(0)? / divisor).next_up()
+                }
+                GpuBindingStep::SquareRoot => input(0)?.sqrt().next_up(),
+                // A finite normal float has a binary exponent between -126 and 127
+                GpuBindingStep::Logarithm => 128.0,
+                GpuBindingStep::Dot(width) => {
+                    let product = (input(0)? * input(1)?).next_up();
+                    (1..width).fold(product, |sum, _| (sum + product).next_up())
+                }
+                GpuBindingStep::Interpolation => {
+                    let delta = (input(0)? + input(1)?).next_up();
+                    (input(0)? + (delta * input(2)?).next_up()).next_up()
+                }
                 GpuBindingStep::Maximum(left, right) => input(left)?.max(input(right)?),
                 GpuBindingStep::Arithmetic { multiply } => {
                     let bound = if multiply { input(0)? * input(1)? } else { input(0)? + input(1)? };
@@ -157,6 +172,9 @@ impl GpuProgram {
                     bound.next_up()
                 }
             };
+            if !magnitude.is_finite() {
+                return None;
+            }
             bounds.push(magnitude);
         }
 
