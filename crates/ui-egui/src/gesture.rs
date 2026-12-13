@@ -113,6 +113,30 @@ impl Gesture {
                 .any(|group| group.contains(&self) && group.contains(&other))
     }
 
+    fn all() -> impl Iterator<Item = Self> {
+        Self::GROUPS.into_iter().flat_map(|(_, group)| group.iter().copied())
+    }
+
+    /// A draft edit can collide with a gesture assigned after Preferences opened.
+    /// Check only inputs introduced by the two independent edits, including restored defaults.
+    pub(crate) fn merge_conflict(base: &Prefs, draft: &Prefs, merged: &Prefs, platform: Platform) -> Option<(Self, Pointer)> {
+        for action in Self::all().filter(|action| draft.gestures.get(action) != base.gestures.get(action)) {
+            for &binding in action.bindings(merged).iter() {
+                let input = Pointer { mods: binding.mods.effective(platform), ..binding };
+                if action.matches(base, platform, input) {
+                    continue;
+                }
+
+                if let Some(holder) =
+                    Self::all().find(|other| action.competes(*other) && other.matches(merged, platform, input) && !other.matches(draft, platform, input))
+                {
+                    return Some((holder, input));
+                }
+            }
+        }
+        None
+    }
+
     fn displace(self, prefs: &mut Prefs, platform: Platform, input: Pointer) {
         // Navigation competes with commands on every canvas, but never in Explorer
         if Self::NAVIGATION.contains(&self) {
@@ -123,7 +147,7 @@ impl Gesture {
                 !buttons.is_empty()
             });
         }
-        for &other in Self::GROUPS.iter().flat_map(|(_, group)| group.iter()) {
+        for other in Self::all() {
             if self.competes(other) && other.matches(prefs, platform, input) {
                 let mut remaining = other.bindings(prefs).into_owned();
                 remaining.retain(|binding| !binding.matches(input, platform));

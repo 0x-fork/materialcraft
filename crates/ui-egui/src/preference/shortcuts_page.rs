@@ -471,6 +471,10 @@ fn conflict_message(keymap: &craft_keymap::Keymap, holder: &CommandRef, text: St
     trf("{text} is already the shortcut of {command}", &[("text", &text), ("command", &name)])
 }
 
+fn gesture_conflict_message(holder: Gesture, input: Pointer, platform: Platform) -> String {
+    trf("{text} is already the shortcut of {command}", &[("text", &input.display(platform)), ("command", &tr(holder.label()))])
+}
+
 /// Different editor types can share node shortcuts. A common graph or application command
 /// would shadow the same input on any of those canvases
 fn pointer_conflict(map: &craft_keymap::Keymap, prefs: &Prefs, command: &CommandRef, input: Pointer, policy: Policy) -> Option<String> {
@@ -479,7 +483,7 @@ fn pointer_conflict(map: &craft_keymap::Keymap, prefs: &Prefs, command: &Command
     if def.scope.as_str() != EXPLORER_SCOPE.name()
         && let Some(action) = Gesture::NAVIGATION.into_iter().find(|action| action.matches(prefs, platform, input))
     {
-        return Some(trf("{text} is already the shortcut of {command}", &[("text", &input.display(platform)), ("command", &tr(action.label()))]));
+        return Some(gesture_conflict_message(action, input, platform));
     }
     let node = creation(&command.id).is_some();
     let id = command.key_text();
@@ -515,6 +519,10 @@ pub(super) fn checked_prefs(draft: &super::preferences_state::Draft, committed: 
     }
 
     let map = craft_ui::runtime::commands::keymap(ctx).ok_or_else(|| tr("Shortcuts are unavailable").to_owned())?;
+    if let Some((holder, input)) = Gesture::merge_conflict(base, &draft.prefs, &merged, map.platform()) {
+        return Err(gesture_conflict_message(holder, input, map.platform()));
+    }
+
     for (id, buttons) in &merged.pointer_shortcuts {
         let Some(command) = CommandRef::parse_key(id) else { continue };
         for &button in buttons {

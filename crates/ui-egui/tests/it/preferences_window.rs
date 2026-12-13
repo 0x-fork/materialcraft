@@ -485,6 +485,48 @@ fn deleting_a_displayed_pointer_shortcut_keeps_keys_added_by_automation() {
 }
 
 #[test]
+fn apply_refuses_competing_gestures_until_the_independent_edit_uses_a_different_button() {
+    let mut h = app_harness(app());
+    h.state_mut().ui.preferences_page = "shortcuts".into();
+    open(&mut h);
+    click(&mut h, Role::Button, "Add shortcut for New graph");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    h.run_steps(3);
+    click(&mut h, Role::Tab, "Mouse");
+    click(&mut h, Role::Button, "Shortcut 2 for Pan");
+    let pos = h.get_by_label("OK").rect().center();
+    let modifiers = Modifiers::SHIFT | Modifiers::ALT;
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers });
+        h.run_steps(2);
+    }
+
+    let set_zoom = |h: &mut Harness<'static, MaterialCraftApp>, button: &str| {
+        let input = serde_json::json!({"button": button, "key": null, "mods": {"cmd": false, "ctrl": false, "alt": true, "shift": true}});
+        let patch = serde_json::json!({"prefs": {"gestures": {"zoom": [input]}}});
+        let reply = materialcraft_ui_egui::control::handle(h.state_mut(), &egui::Context::default(), "ui.set", &patch);
+        assert!(reply.get("error").is_none(), "{reply}");
+        h.run_steps(3);
+    };
+    set_zoom(&mut h, "Left");
+    let saved = h.state().ui.prefs.clone();
+    click(&mut h, Role::Button, "OK");
+
+    assert!(h.state().ui.windows.preferences);
+    assert!(h.query_all_by_label_contains("is already the shortcut of Zoom").next().is_some());
+    assert_eq!(h.state().ui.prefs, saved);
+    assert!(h.state().ui.shortcut_overrides.get("ui.newGraph").is_none());
+
+    set_zoom(&mut h, "Right");
+    click(&mut h, Role::Button, "OK");
+    assert!(!h.state().ui.windows.preferences);
+    let prefs = serde_json::to_value(&h.state().ui.prefs).unwrap();
+    assert_eq!(prefs["gestures"]["pan"][1]["button"], "Left");
+    assert_eq!(prefs["gestures"]["zoom"][0]["button"], "Right");
+    assert!(h.state().ui.shortcut_overrides.get("ui.newGraph").is_some());
+}
+
+#[test]
 fn a_recorded_mouse_alternative_pans_without_clicking_through_preferences() {
     let mut harness = app_harness(app());
     harness.state_mut().ui.preferences_page = "shortcuts".into();
