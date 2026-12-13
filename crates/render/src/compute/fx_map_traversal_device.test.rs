@@ -10,7 +10,10 @@ use materialcraft_nodes::{
 };
 use std::{
     collections::BTreeMap,
-    sync::{Arc, OnceLock, atomic::AtomicBool},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 type Record = [u32; TRAVERSAL_WORDS];
@@ -19,6 +22,7 @@ struct Capture<'a> {
     gpu: &'a NativeFilters,
     traversal: OnceLock<Vec<Record>>,
     compare_quadrants: bool,
+    short_iterations: bool,
 }
 
 impl BlurExecutor for Capture<'_> {
@@ -31,8 +35,23 @@ impl BlurExecutor for Capture<'_> {
     }
 
     fn fx_map_traversal(&self, job: &GpuTraversal<'_>, cancel: Option<&AtomicBool>) -> Option<(Vec<Record>, BlurExecution)> {
+        if self.short_iterations {
+            job.previous_records.store(job.max_records, Ordering::Relaxed);
+        }
         let (records, stats) = self.gpu.fx_map_traversal(job, cancel)?;
-        assert!(stats.dispatches > 1 && stats.readback_bytes > 0, "expected multiple GPU traversal dispatches");
+        if self.short_iterations {
+            let (cached, compact) = self.gpu.fx_map_traversal(job, cancel)?;
+            assert_eq!(cached, records);
+            assert!(compact.readback_bytes < stats.readback_bytes);
+            assert_eq!(compact.dispatches, stats.dispatches);
+            job.previous_records.store(2, Ordering::Relaxed);
+            let (grown, recovered) = self.gpu.fx_map_traversal(job, cancel)?;
+            assert_eq!(grown, records, "traversal grew beyond the predicted readback");
+            assert_eq!(recovered.dispatches, stats.dispatches);
+            assert!(recovered.readback_bytes >= std::mem::size_of_val(records.as_slice()) as u64);
+        } else {
+            assert!(stats.dispatches > 1 && stats.readback_bytes > 0, "expected multiple GPU traversal dispatches");
+        }
         if self.compare_quadrants {
             compare_quadrants(self.gpu, job, &records);
         }
@@ -46,7 +65,7 @@ impl BlurExecutor for Capture<'_> {
     }
 }
 
-fn iterations(gpu: &NativeFilters, seed: u32, columns: i32, rows: i32, first_child: bool) -> Vec<Record> {
+fn iterations(gpu: &NativeFilters, seed: u32, columns: i32, rows: i32, first_child: bool, short_iterations: bool) -> Vec<Record> {
     let mut pattern = PatternGraph::with_root(PatternNodeKind::Iterate);
     let leaf = pattern.add(PatternNodeKind::Quadrant).unwrap();
     pattern.nodes[0].children[0] = first_child.then_some(leaf);
@@ -78,10 +97,19 @@ fn iterations(gpu: &NativeFilters, seed: u32, columns: i32, rows: i32, first_chi
     let vars = BTreeMap::from([("columns".into(), Value::Int(columns)), ("rows".into(), Value::Int(rows)), ("gain".into(), Value::Float(0.75))]);
     let format = OutputFormat::F32;
     let context = CookContext { w: 4, h: 4, seed, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
-    let capture = Capture { gpu, traversal: OnceLock::new(), compare_quadrants: false };
+    let capture = Capture { gpu, traversal: OnceLock::new(), compare_quadrants: false, short_iterations };
     let (output, _, _) = cook_with_material_inputs(&context, &[], false, format, &[], Some(&capture), None).unwrap();
     assert!(matches!(output, ComputedImage::Device(_)));
     capture.traversal.into_inner().unwrap()
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn repeated_short_iterations_reuse_the_readback_size_and_recover_missing_draws() {
+    super::logs();
+    let gpu = NativeFilters::new(true, None);
+    let records = iterations(&gpu, 41, 12, 9, false, true);
+    assert_eq!(records.len() - 2, 12 * 9);
 }
 
 #[test]
@@ -91,8 +119,8 @@ fn parallel_iterations_match_serial_draws_across_dispatches() {
     let gpu = NativeFilters::new(true, None);
     // Cover a partial final workgroup and repeated dispatches with a changing seed
     for (seed, columns, rows) in [(17, 140, 120), (u32::MAX, 137, 65)] {
-        let parallel = iterations(&gpu, seed, columns, rows, false);
-        let serial = iterations(&gpu, seed, columns, rows, true);
+        let parallel = iterations(&gpu, seed, columns, rows, false, false);
+        let serial = iterations(&gpu, seed, columns, rows, true, false);
 
         // The extra first child forces serial traversal without consuming an iteration seed
         let [header, root, draws @ ..] = parallel.as_slice() else { panic!("missing parallel root") };
@@ -118,6 +146,7 @@ fn compare_quadrants(gpu: &NativeFilters, job: &GpuTraversal<'_>, records: &[Rec
         constants: job.constants.clone(),
         sampled_images: job.sampled_images.clone(),
         max_records: job.max_records,
+        previous_records: job.previous_records.clone(),
         state_bytes: job.state_bytes,
         visit_limit: job.visit_limit,
         quadrant_groups: 0,
@@ -184,7 +213,7 @@ fn parallel_quadrants_preserve_serial_depth_first_order_and_seed_across_dispatch
         let vars = BTreeMap::new();
         let format = OutputFormat::F32;
         let context = CookContext { w: 4, h: 4, seed, format, tile: false, inputs: &[], input_formats: &[], params: &params, vars: &vars, resource: &|_| None };
-        let capture = Capture { gpu: &gpu, traversal: OnceLock::new(), compare_quadrants: true };
+        let capture = Capture { gpu: &gpu, traversal: OnceLock::new(), compare_quadrants: true, short_iterations: false };
         let (output, _, _) = cook_with_material_inputs(&context, &[], false, format, &[], Some(&capture), None).unwrap();
 
         assert!(matches!(output, ComputedImage::Device(_)));

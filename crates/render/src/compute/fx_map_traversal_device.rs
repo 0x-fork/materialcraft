@@ -76,7 +76,19 @@ impl BlurDevice {
             device_pass_ms: None,
         };
 
-        let (mut encoder, readback, settings, output, atlas, images) = scoped(device, || {
+        // Dynamic iterations can reserve thousands of visits for only a few draws.
+        // Keep the full device buffer, but transfer a prefix with room for modest growth.
+        let previous = job.previous_records.load(Ordering::Relaxed);
+        let prefix = previous.saturating_add(previous / 4).clamp(1, job.max_records);
+        let staging = |size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("FX-Map draw readback"),
+                size,
+                usage: Usage::COPY_DST | Usage::MAP_READ,
+                mapped_at_creation: false,
+            })
+        };
+        let (mut encoder, mut readback, settings, output, atlas, images) = scoped(device, || {
             let mut encoder = device.create_command_encoder(&Default::default());
             let mut atlas = None;
             let make_atlas = || {
@@ -152,13 +164,7 @@ impl BlurDevice {
                 mapped_at_creation: false,
             });
 
-            // One wait covers both the header and bounded record list
-            let readback = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("FX-Map draw readback"),
-                size: output_bytes,
-                usage: Usage::COPY_DST | Usage::MAP_READ,
-                mapped_at_creation: false,
-            });
+            let readback = staging(u64::from(prefix) * size_of::<DrawRecord>() as u64);
             Some((encoder, readback, settings, output, atlas, images))
         })?;
         stats.encode_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -175,29 +181,51 @@ impl BlurDevice {
                 encoder.clear_buffer(&output, 0, Some(size_of::<DrawRecord>() as u64));
             }
             dispatch(device, &mut encoder, &pipeline, [&settings, &output, &atlas, &images], [job.quadrant_groups.max(1), 1]);
-            encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_bytes);
+            encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, readback.size());
             stats.dispatches += 1;
-            stats.readback_bytes += output_bytes;
-            let finished = self.read_checked(encoder, &readback, &cancelled, |bytes| {
+            stats.readback_bytes += readback.size();
+            let (finished, missing) = self.read_checked(encoder, &readback, &cancelled, |bytes| {
                 let block: &[DrawRecord] = bytemuck::try_cast_slice(bytes).ok()?;
                 let header = block.first()?;
                 let n = header[0] as usize;
-                if !matches!(header[1], 1 | 2) || n == 0 || records.len() - 1 + n > job.visit_limit || cancelled() {
+                if !matches!(header[1], 1 | 2)
+                    || n == 0
+                    || n >= job.max_records as usize
+                    || (records.len() - 1).checked_add(n)? > job.visit_limit
+                    || cancelled()
+                {
                     return None;
                 }
 
                 records[0][2] |= header[2];
-                records.extend_from_slice(block.get(1..=n)?);
-                Some(header[1] == 1)
+                let available = n.min(block.len() - 1);
+                records.extend_from_slice(&block[1..1 + available]);
+                Some((header[1] == 1, n - available))
             })?;
+            if missing != 0 {
+                // Fetch the tail before another dispatch can overwrite this block.
+                let bytes = missing as u64 * size_of::<DrawRecord>() as u64;
+                let tail = scoped(device, || Some(staging(bytes)))?;
+                let mut copy = device.create_command_encoder(&Default::default());
+                copy.copy_buffer_to_buffer(&output, readback.size(), &tail, 0, bytes);
+                self.read_checked(copy, &tail, &cancelled, |bytes| {
+                    records.extend_from_slice(bytemuck::try_cast_slice(bytes).ok()?);
+                    Some(())
+                })?;
+                stats.readback_bytes += bytes;
+            }
             if finished {
                 break;
             }
 
+            if readback.size() != output_bytes {
+                readback = scoped(device, || Some(staging(output_bytes)))?;
+            }
             encoder = device.create_command_encoder(&Default::default());
         }
         records[0][0] = u32::try_from(records.len() - 1).ok()?;
         records[0][1] = 1;
+        job.previous_records.store(records[0][0].saturating_add(1), Ordering::Relaxed);
         stats.submit_to_host_ms = submitted.elapsed().as_secs_f64() * 1000.0;
         Some((records, stats))
     }

@@ -8,6 +8,7 @@ pub(super) struct TraversalProgram {
     pub constants: Vec<[u32; 4]>,
     pub sampled_slots: Vec<usize>,
     pub max_records: u32,
+    pub previous_records: Arc<std::sync::atomic::AtomicU32>,
     pub quadrant_groups: u32,
     pub state_bytes: u64,
 }

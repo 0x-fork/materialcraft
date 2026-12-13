@@ -28,6 +28,8 @@ pub struct GpuTraversal<'a> {
     pub constants: Vec<[u32; 4]>,
     pub sampled_images: Vec<(usize, MaterialInput<'a>, OutputFormat)>,
     pub max_records: u32,
+    /// Advisory only. A different seed or sampled image can change the number of visits.
+    pub previous_records: Arc<std::sync::atomic::AtomicU32>,
     /// Number of independent subtrees per dispatch, or zero for a single workgroup
     pub quadrant_groups: u32,
     pub state_bytes: u64,
@@ -82,6 +84,7 @@ pub(super) fn plan<'a>(
         constants,
         sampled_images,
         max_records: program.max_records,
+        previous_records: program.previous_records.clone(),
         quadrant_groups: program.quadrant_groups,
         state_bytes: program.state_bytes,
         visit_limit,
@@ -378,6 +381,7 @@ fn build(
         constants: shader.constants,
         sampled_slots: shader.sampled_slots.into_iter().collect(),
         max_records: records,
+        previous_records: Arc::new(std::sync::atomic::AtomicU32::new(records)),
         quadrant_groups,
         state_bytes,
     })
