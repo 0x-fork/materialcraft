@@ -29,6 +29,8 @@ pub(crate) struct ViewportInk {
     pub grid: Rgba,
     /// The tile edge and the UV lines.
     pub accent: Rgba,
+    /// The thin outline around a picture, so its edge shows on the pasteboard whatever its own edge colour.
+    pub frame: Rgba,
 }
 
 impl ViewportInk {
@@ -45,6 +47,7 @@ impl ViewportInk {
             light: Rgba::rgb(0xff, 0xff, 0xff),
             grid: Rgba([0xa0, 0xa0, 0xa0, 96]),
             accent: tokens.color.accent.solid,
+            frame: Rgba::rgb(0x00, 0x00, 0x00),
         }
     }
 }

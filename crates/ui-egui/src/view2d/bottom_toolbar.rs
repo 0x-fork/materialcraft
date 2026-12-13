@@ -3,9 +3,10 @@
 use craft_behavior::IconId;
 use craft_behavior::kurbo::Size;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{Button, IconButton, ToggleButton};
+use craft_ui::buttons::{IconButton, PopupMark, ToggleButton};
 use craft_ui::canvas::{ViewCommands, ViewTarget};
 use craft_ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui::display::Divider;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::Env;
@@ -65,7 +66,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 
             // The backdrop and alpha handling only act with all channels; the bar keeps its members either way
             let all_channels = channel == "rgba";
-            setting(ui, &mut body_acts, "grid", "Show a checkerboard behind transparent pixels", "checkerboard", settings.checkerboard, all_channels);
+            setting(ui, &mut body_acts, "checkerboard", "Show a checkerboard behind transparent pixels", "checkerboard", settings.checkerboard, all_channels);
             setting(ui, &mut body_acts, "blend", "The colors are already multiplied by their alpha", "premultiplied", settings.premultiplied, all_channels);
             setting(ui, &mut body_acts, "monitor", "The values are sRGB encoded; off shows them as linear light", "srgb", settings.srgb, true);
         },
@@ -89,15 +90,18 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     }
 }
 
-/// The channel button and its menu of radio rows, each with the key that picks it over the view
+/// The channel button, an icon with a menu mark, and its menu of radio rows, each with the key that picks it over the
+/// view. The button is named for what it does and reads as a combo box with the shown channel as its value.
 fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
     let label = CHANNELS.iter().find(|(id, ..)| *id == current).map_or("RGB", |(_, label, _)| label);
-    let opener = Button::new(tr(label))
-        .trailing_icon(craft_ui::controls::disclosure::DisclosureGlyph::menu_button())
+    let name = tr("Channels shown");
+    let opener = IconButton::new(icon("layers"))
+        .label(name)
+        .tooltip(name)
         .popup(PopupKind::Menu)
+        .popup_mark(PopupMark::Menu)
+        .choice(tr(label))
         .selected(current != "rgba")
-        .tooltip(tr("Channels shown"))
-        .description(tr("Channels shown"))
         .show(ui);
 
     // The measuring pass has no rows and would clear the open menu's keyboard shortcuts
@@ -118,28 +122,32 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
     }
 }
 
-/// In reading order: tiling, sizing, Fit, 1:1, Zoom out, the zoom field, Zoom in and the zoom lock at the end
+/// In reading order: tiling, sizing, Fit and 1:1; Zoom out, the zoom field and Zoom in; the zoom lock at the end. A rule
+/// sets each group off from the next.
 fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engine::View2d, image: Option<(craft_behavior::CanvasView, Size)>, fit: bool) {
     let has_image = image.is_some();
-    setting(ui, acts, "grid_small", "Repeat the image to check its tiling", "tiled", settings.tiled, true);
-    setting(ui, acts, "ruler", "Show the image in the proportions of the graph's physical size", "physicalSize", settings.physical_size, true);
+    setting(ui, acts, "grid", "Repeat the image to check its tiling", "tiled", settings.tiled, true);
+    setting(ui, acts, "person-simple", "Show the image in the proportions of the graph's physical size", "physicalSize", settings.physical_size, true);
 
-    if IconButton::new(icon("maximize_2")).label(tr("Fit")).tooltip(tr("Fit")).selected(fit).enabled(has_image).show(ui).clicked() {
+    if IconButton::new(icon("corners-out")).label(tr("Fit")).tooltip(tr("Fit")).selected(fit).enabled(has_image).show(ui).clicked() {
         acts.push(Act::Fit);
     }
-    if Button::new("1:1").tooltip(tr("Actual pixels")).enabled(has_image).show(ui).clicked() {
+    if IconButton::new(icon("arrows-out-cardinal")).label("1:1").tooltip(tr("Actual pixels")).enabled(has_image).show(ui).clicked() {
         acts.push(Act::Zoom(ViewCommands::ActualPixels));
     }
-    if IconButton::new(icon("minus")).label(tr("Zoom out")).tooltip(tr("Zoom out")).enabled(has_image).show(ui).clicked() {
+    Divider::vertical().show(ui);
+
+    if IconButton::new(icon("minus-circle")).label(tr("Zoom out")).tooltip(tr("Zoom out")).enabled(has_image).show(ui).clicked() {
         acts.push(Act::Zoom(ViewCommands::ZoomOut));
     }
     let field = ZoomField::new(tr("Zoom"), image.map(|(view, _)| view), image.map_or(Size::ZERO, |(_, document)| document)).show(ui);
     if let Some(view) = field.view.value() {
         acts.push(Act::Field(*view));
     }
-    if IconButton::new(icon("plus")).label(tr("Zoom in")).tooltip(tr("Zoom in")).enabled(has_image).show(ui).clicked() {
+    if IconButton::new(icon("plus-circle")).label(tr("Zoom in")).tooltip(tr("Zoom in")).enabled(has_image).show(ui).clicked() {
         acts.push(Act::Zoom(ViewCommands::ZoomIn));
     }
+    Divider::vertical().show(ui);
 
     let lock = if settings.maintain_zoom { "lock" } else { "lock_open" };
     setting(ui, acts, lock, "Keep the zoom when the image size changes; off keeps the image's size on screen", "maintainZoom", settings.maintain_zoom, true);

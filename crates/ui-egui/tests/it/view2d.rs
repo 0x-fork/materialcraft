@@ -350,13 +350,44 @@ fn select_output_switches_between_the_graph_outputs() {
 fn the_channel_menu_settles_and_accepts_keyboard_selection() {
     let mut harness = harness(app(true));
 
-    click(&mut harness, "RGB");
+    // The button is an icon: it is named for what it does and carries the shown channel as its value
+    assert_eq!(harness.get_by_label("Channels shown").value().as_deref(), Some("RGB"));
+
+    harness.get_by_label("Channels shown").click();
+    harness.run();
     harness.key_press(egui::Key::End);
     harness.run();
     harness.key_press(egui::Key::Enter);
     harness.run();
 
     assert_eq!(harness.state().session.view2d.channel, "a");
+    assert_eq!(harness.get_by_label("Channels shown").value().as_deref(), Some("Alpha"));
+}
+
+/// The bottom bar in reading order as the reference lays it out: tiling, sizing, Fit and 1:1; Zoom out, the zoom field
+/// and Zoom in; the zoom lock. Each group sits apart from the next.
+#[test]
+fn the_zoom_controls_come_in_groups_in_reading_order() {
+    let harness = harness(app(false));
+    let at = |label: &str| harness.get_by_label(label).rect();
+    let controls = [
+        at("Repeat the image to check its tiling"),
+        at("Show the image in the proportions of the graph's physical size"),
+        at("Fit"),
+        at("1:1"),
+        at("Zoom out"),
+        at("Zoom"),
+        at("Zoom in"),
+        at("Keep the zoom when the image size changes; off keeps the image's size on screen"),
+    ];
+    for pair in controls.windows(2) {
+        assert!(pair[0].max.x <= pair[1].min.x, "{pair:?} are out of reading order");
+    }
+
+    let gap = |from: usize| controls[from + 1].min.x - controls[from].max.x;
+    let within = gap(2);
+    assert!(gap(3) > within, "no rule between the sizing buttons and the zoom: {} against {within}", gap(3));
+    assert!(gap(6) > within, "no rule between the zoom and the zoom lock: {} against {within}", gap(6));
 }
 
 #[test]
@@ -404,4 +435,40 @@ fn a_gray_image_only_offers_its_luminance() {
 
     assert!(harness.query_by_label("Red").is_none());
     assert!(harness.query_all_by_label("Luminance").count() >= 1);
+}
+
+/// The rect strokes among `shapes`, nested shapes included
+fn rect_strokes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(Rect, egui::Stroke)> {
+    fn walk(shape: &egui::Shape, found: &mut Vec<(Rect, egui::Stroke)>) {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().for_each(|shape| walk(shape, found)),
+            egui::Shape::Rect(rect) if rect.stroke.width > 0.0 => found.push((rect.rect, rect.stroke)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut found));
+    found
+}
+
+#[test]
+fn a_thin_dark_frame_marks_the_edge_of_the_image_and_tiling_swaps_it_for_the_tile_edge() {
+    let mut harness = harness(app(false));
+    let frames = |harness: &Harness<'static, MaterialCraftApp>| rect_strokes(&harness.output().shapes);
+    let area = image_area(&harness);
+    let side = harness.state().ui.image_camera.zoom as f32 * GRAPH_SIZE as f32;
+    let is_image =
+        |(rect, _): &(Rect, egui::Stroke)| (rect.width() - side).abs() < 3.0 && (rect.height() - side).abs() < 3.0 && area.contains_rect(rect.shrink(2.0));
+
+    let plain = frames(&harness);
+    let frame = plain.iter().find(|stroke| is_image(stroke)).expect("a stroke around the image");
+    assert!(frame.1.color.r() < 16 && frame.1.color.g() < 16 && frame.1.color.b() < 16, "the frame is dark: {frame:?}");
+
+    harness.state_mut().run("view.2d", json!({"tiled": true})).unwrap();
+    harness.run();
+    let tiled = frames(&harness);
+    assert!(
+        !tiled.iter().any(|(rect, stroke)| is_image(&(*rect, *stroke)) && stroke.color.r() < 16 && stroke.color.g() < 16 && stroke.color.b() < 16),
+        "{tiled:?}"
+    );
 }

@@ -486,6 +486,8 @@ fn paint_overlays(painter: &ContentPainterCx<'_>, view: &CanvasView, size: [u32;
     let tile = tile(view, size);
     if tiled {
         painter.data_shapes([Shape::rect_stroke(tile, 0.0, Stroke::new(1.0, rgba_color(ink.accent)), StrokeKind::Outside)]);
+    } else {
+        painter.data_shapes([Shape::rect_stroke(tile, 0.0, Stroke::new(1.0, rgba_color(ink.frame)), StrokeKind::Outside)]);
     }
     if let Some(edges) = edges {
         super::uv_overlay::paint(painter, view, edges, size, ink.accent);
