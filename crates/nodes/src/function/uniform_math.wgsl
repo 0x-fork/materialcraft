@@ -1,7 +1,8 @@
 // Uniform function arithmetic rounds products before additions
 fn pattern_product(a: f32, b: f32) -> f32 {
-    // Observing the exponent prevents contraction into the following sum on Vulkan
-    return value_flush1(a * b);
+    // Keep a preceding scale from folding into this product on software Vulkan
+    // Negative zero preserves the product sign. Observe the exponent before the next sum
+    return value_flush1(fma(a, b, -0.0));
 }
 
 fn pattern_trig(angle: f32, cosine: bool) -> f32 {
