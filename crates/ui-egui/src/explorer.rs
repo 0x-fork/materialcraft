@@ -140,8 +140,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
 
         app.pattern_editor = None;
-        app.inspected_graph = None;
-        app.inspected_folder = None;
+        app.clear_inspection();
         app.function_editor = None;
         app.run("graph.annotation.select", json!({}));
         app.run("graph.select", json!({"ids": [node.0]}));

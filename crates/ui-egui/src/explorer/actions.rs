@@ -13,8 +13,7 @@ pub(super) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command
         let mut parameters = target.parameters();
         parameters["document"] = json!(target.document());
         if app.run(command, parameters).is_some() {
-            app.inspected_folder = None;
-            app.inspected_graph = None;
+            app.clear_inspection();
         }
         return;
     }
