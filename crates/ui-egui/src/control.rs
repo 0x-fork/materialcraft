@@ -693,6 +693,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 Ok(Ok(v)) => {
                     app.sync_preferences_after_command(id);
                     app.close_subgraph_after(id);
+                    app.show_pattern_selection(id, &params, &v);
                     ok(v)
                 }
                 Ok(Err(e)) => err(e),

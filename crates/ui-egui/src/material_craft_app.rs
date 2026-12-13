@@ -514,6 +514,7 @@ impl MaterialCraftApp {
 
                 self.sync_preferences_after_command(id);
                 self.close_subgraph_after(id);
+                self.show_pattern_selection(id, &params, &v);
                 if id == "graph.node.function.edit"
                     && let Ok(target) = serde_json::from_value::<materialcraft_engine::FunctionGraphTarget>(v["target"].clone())
                 {
@@ -574,6 +575,20 @@ impl MaterialCraftApp {
             && matches!(editor.target, function::FunctionTarget::Graph)
         {
             editor.selection = self.session.selection.iter().filter_map(|id| u32::try_from(id.0).ok()).collect();
+        }
+    }
+
+    /// A selection command aimed at the open FX-Map graph (`pattern` names its owner) selects in that editor too, as its own
+    /// clicks do, so Properties and `ui.inspect` show what an agent selected.
+    pub(crate) fn show_pattern_selection(&mut self, command: &str, params: &Value, result: &Value) {
+        if !matches!(command, "graph.select" | "edit.selectAll" | "edit.selectNone" | "graph.selectUpstream" | "graph.selectDownstream") {
+            return;
+        }
+        let Some(owner) = params.get("pattern").and_then(Value::as_u64) else { return };
+        let graph = params.get("graph").and_then(Value::as_u64).map_or(self.session.graph, |graph| graph as usize);
+        let Some(editor) = self.pattern_editor.as_mut().filter(|editor| editor.node.0 == owner && editor.graph == graph) else { return };
+        if let Some(ids) = result.get("ids").and_then(|ids| serde_json::from_value(ids.clone()).ok()) {
+            editor.selection = ids;
         }
     }
 
