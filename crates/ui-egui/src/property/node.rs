@@ -95,11 +95,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             } else {
                 param_row(app, ui, node.id, parameter, current.clone(), changed, &mut |_| {});
             }
-            // A 2×2 transform gets rotate, mirror and scale actions under its values
-            if parameter.id == "matrix" && matches!(node.def.as_str(), "transformation" | "text") && !node.functions.contains_key("matrix") {
-                // Text draws its glyphs through the matrix; Transformation 2D samples its input through it
-                let forward = node.def == "text";
-                super::transform_actions::show(app, ui, node.id, parameter.id, &current, forward);
+            // A literal 2×2 transform gets rotate, mirror and scale actions under its values
+            if parameter.id == "matrix"
+                && matches!(node.def.as_str(), "transformation" | "text")
+                && !node.functions.contains_key("matrix")
+                && !node.bindings.contains_key("matrix")
+            {
+                super::transform_actions::show(app, ui, node.id, parameter.id, &current);
             }
         }
     });
