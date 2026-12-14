@@ -75,6 +75,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(crate::graph_tabs::specs());
         v.extend(crate::graph_search_commands::specs());
         v.extend(crate::graph_search_commands::cleanup_specs());
+        v.extend(crate::layered_psd_commands::specs());
         v.extend(crate::exposed_input_commands::specs());
         v.extend(crate::graph_property_commands::specs());
         v.extend(crate::alignment_commands::specs());

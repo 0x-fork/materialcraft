@@ -45,6 +45,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if app.ui.windows.plugin_manager {
         crate::plugin_manager::show(app, ui);
     }
+    crate::graph::psd_export::show(app, ui);
     crate::unsaved::show(app, ui);
     crate::properties::ExposeParameterDialog::show(app, ui);
     #[cfg(target_arch = "wasm32")]

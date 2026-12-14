@@ -329,7 +329,7 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Tools");
     let button = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("wrench"))).label(label).tooltip(label).popup(PopupKind::Menu).show(ui);
     let material = material_graph(app);
-    let (mut clean, mut reexport) = (false, false);
+    let (mut clean, mut reexport, mut psd) = (false, false, false);
     Menu::new(label).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
         // Clean removes the nodes that feed no output, as Remove unused nodes > This graph only does, without a message
         clean = MenuItem::new(tr("Clean")).enabled(material).show(ui).ran;
@@ -341,13 +341,18 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
             reexport = true;
         }
         Divider::horizontal().show(ui);
-        soon(ui, "PSD exporter");
+        if MenuItem::new(tr("Export layered PSD...")).enabled(material).show(ui).ran {
+            psd = true;
+        }
     });
     if clean {
         app.run("graph.removeUnused", json!({"functions": false}));
     }
     if reexport {
         crate::export::reexport(app);
+    }
+    if psd {
+        super::psd_export::open(app);
     }
 }
 

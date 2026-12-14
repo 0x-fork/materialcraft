@@ -109,7 +109,7 @@ fn reset_computed(session: &mut Session, _: &J) -> Result<J> {
 }
 
 /// The name a Console line gives `node`: its label, else the graph it instances, else its definition's label.
-fn node_name(node: &Node) -> String {
+pub(crate) fn node_name(node: &Node) -> String {
     if !node.label.is_empty() {
         return node.label.clone();
     }

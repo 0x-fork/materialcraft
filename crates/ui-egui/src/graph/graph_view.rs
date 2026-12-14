@@ -65,6 +65,8 @@ pub struct GraphView {
     pub(crate) shown_graph: Option<(u64, usize)>,
     /// The package and graph `extent` belongs to
     pub(crate) extent_graph: Option<(u64, usize)>,
+    /// Tools > Export layered PSD...'s panel, while it is open
+    pub(crate) psd_export: Option<super::psd_export::PsdExporter>,
 }
 
 /// The frames', comments' and pins' ids and rects on screen, in that order.
@@ -284,6 +286,7 @@ impl Default for GraphView {
             view_export: None,
             shown_graph: None,
             extent_graph: None,
+            psd_export: None,
         }
     }
 }

@@ -64,6 +64,9 @@ pub(crate) enum Then {
     /// The graph view export's PNG: the export runs once the path is picked, if the graph is still the active one
     #[cfg(not(target_arch = "wasm32"))]
     ExportView(GraphRef),
+    /// The layered PSD panel's file
+    #[cfg(not(target_arch = "wasm32"))]
+    PsdFile,
     /// A download with no follow-up beyond its toast (the browser build's exports).
     #[cfg(any(target_arch = "wasm32", test))]
     Download,
@@ -390,6 +393,7 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
                 app.toast(tr("The open graph has no view to export"), true);
             }
         }
+        Then::PsdFile => crate::graph::psd_export::picked_file(app, picked),
         then @ Then::DownloadPackage { .. } => downloaded(app, then),
         // The host wrote the bytes where the user picked
         #[cfg(any(target_arch = "wasm32", test))]

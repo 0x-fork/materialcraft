@@ -58,6 +58,7 @@ mod navigation;
 #[cfg(test)]
 mod node_look_tests;
 mod node_style;
+pub(crate) mod psd_export;
 pub(crate) mod search;
 pub(crate) mod selection_commands;
 pub(crate) mod tabs;

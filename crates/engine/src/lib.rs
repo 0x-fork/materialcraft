@@ -66,6 +66,7 @@ mod graph_search_commands;
 mod graph_tabs;
 mod graph_target;
 mod history_prefs;
+mod layered_psd_commands;
 mod library_cache_commands;
 mod library_cache_prefs;
 pub use graph_target::GraphTarget;
