@@ -208,7 +208,7 @@ fn luminance_range(image: &craft_texture::Image) -> Option<(f32, f32)> {
 
 fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     const NAME: &str = "graph.node.levels.auto";
-    let id = node_param(s, NAME, p, "id")?;
+    let id = levels_node(s, NAME, p)?;
     let node = s.graph()?.node(id)?;
     if node.def != "levels" {
         return Err(bad(NAME, "the node is not a Levels node"));
