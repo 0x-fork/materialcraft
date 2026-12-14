@@ -329,14 +329,17 @@ fn mark_inspected(app: &MaterialCraftApp, ui: &Ui, canvas_rect: Rect) {
     let Some(id) = app.graph.inspected_node else { return };
     let Some((_, rect)) = app.graph.rects.iter().find(|(node, _)| *node == id) else { return };
     let tokens = crate::theme::Tokens::get(ui.ctx());
-    // Sized to the node, so even a small dot node keeps the marker on its own corner
-    let radius = (rect.width().min(rect.height()) * 0.25).clamp(1.5, 7.0);
+    // Sized to the node and inside it, so the marker never sits beside a small node; one too small to hold it gets none
+    let radius = (rect.width().min(rect.height()) * 0.25).min(7.0);
+    if radius < 1.0 {
+        return;
+    }
     let center = rect.right_top() + vec2(-radius, radius);
     // A sublayer of the canvas registered after the node cards' body: above the cards, below popovers
     let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("inspected-marker"));
     ui.ctx().set_sublayer(ui.layer_id(), layer);
     let painter = ui.ctx().layer_painter(layer).with_clip_rect(canvas_rect);
-    painter.circle(center, radius, tokens.accent, egui::Stroke::new(1.5, tokens.text_strong));
+    painter.circle(center, radius, tokens.accent, egui::Stroke::new((radius * 0.3).min(1.5), tokens.text_strong));
 }
 
 fn publish(app: &mut MaterialCraftApp, list: &mut NodeList, view: &CanvasView, annotation_rects: &[AnnotationRect]) {
