@@ -157,6 +157,13 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
     if invert {
         app.run("graph.node.levels.invert", json!({"id": n.id.0}));
     }
+    // Fits the input range to the input image's luminance; needs an input and free input ends
+    let input_driven = ["in_low", "in_high"].iter().any(|id| n.bindings.contains_key(*id) || n.functions.contains_key(*id));
+    let connected = app.session.graph().ok().and_then(|graph| graph.input_of(n.id, "input")).is_some();
+    let auto = ui.add_enabled_ui(connected && !input_driven, |ui| craft_ui::buttons::Button::new(tr("Auto level")).show(ui).clicked()).inner;
+    if auto {
+        app.run("graph.node.levels.auto", json!({"id": n.id.0}));
+    }
     if data.is_none() && app.session.graph().ok().and_then(|graph| graph.input_of(n.id, "input")).is_none() {
         let _ = Text::new(tr("Connect an input to see its histogram")).shade(Shade::Muted).show(ui);
     }
