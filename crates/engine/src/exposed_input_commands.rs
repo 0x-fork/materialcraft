@@ -152,8 +152,8 @@ fn prepare_input(session: &Session, parameters: &J) -> Result<(ExposedParameter,
     };
     let input = ExposedParameter {
         visible_if: String::new(),
-        // A dropdown keeps the values its entries store, as its labels are kept
-        option_values: source_input.map_or_else(Vec::new, |input| input.option_values.clone()),
+        // A dropdown keeps the values its entries store, as its labels are kept; another editor stores no list
+        option_values: source_input.filter(|_| editor == Some(ParameterEditor::Dropdown)).map_or_else(Vec::new, |input| input.option_values.clone()),
         id: identifier.clone(),
         connectable: false,
         label: strp(parameters, "label").unwrap_or_else(|| descriptor.as_ref().map_or(identifier.as_str(), |descriptor| descriptor.label.as_str())).into(),
