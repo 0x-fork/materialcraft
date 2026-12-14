@@ -1270,16 +1270,17 @@ fn open_embedded(definition: &str) -> Frames {
 }
 
 /// Guards the quick-node icons' size (review on #347): a toolbar button's icon is as large as the same node's icon in
-/// the Add node menu.
+/// the Add node menu. Blend leads the quick nodes in the reference order, so it shows in a 1600-point window; the
+/// later ones (Blur among them) scroll behind the row's end group there and paint no icon.
 #[test]
 fn the_quick_node_icons_are_as_large_as_the_add_node_menu_icons() {
     let mut frames = Frames::new(new_session());
     frames.run(Vec::new(), Modifiers::NONE);
-    let button = frames.rect_of(egui::accesskit::Role::Button, "Blur");
+    let button = frames.rect_of(egui::accesskit::Role::Button, "Blend");
     let toolbar = icon_side_in(&frames, button);
     let at = frames.app.graph.view.center() - vec2(300.0, 100.0);
     open_add_node(&mut frames, at);
-    let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Blur");
+    let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Blend");
     let menu = icon_side_in(&frames, row);
     assert!(menu > 0.0, "the menu row {row:?} shows an icon");
     // An icon is drawn on whole pixels inside its control's bounds, so a control at a fractional position draws it up to
