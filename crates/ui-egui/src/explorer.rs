@@ -51,15 +51,17 @@ fn inspect_package(app: &mut MaterialCraftApp, document: u64) {
 /// Selects the node `node` of graph `index` in its package, opening that graph first when it is not the open one.
 /// Returns false when the package or the graph could not be opened.
 fn select_node(app: &mut MaterialCraftApp, document: u64, index: usize, node: materialcraft_engine::core::NodeId) -> bool {
+    let shown = (app.session.document_id, app.session.graph);
     if !actions::activate(app, document) {
         return false;
     }
 
-    if index != app.session.graph {
-        if app.run("graph.open", json!({"graph": index})).is_none() {
-            return false;
-        }
-        // Picking a port row keeps the camera: no fit of the newly opened graph. Activating it centres the port.
+    if index != app.session.graph && app.run("graph.open", json!({"graph": index})).is_none() {
+        return false;
+    }
+    // Picking a port row keeps the camera, also when another package opened on the port's graph: no fit of the newly
+    // shown graph. Activating the row centres the port.
+    if (app.session.document_id, app.session.graph) != shown {
         app.graph.keep_camera(index);
     }
 
@@ -68,6 +70,8 @@ fn select_node(app: &mut MaterialCraftApp, document: u64, index: usize, node: ma
     // Picking the same port again also ends a 3D inspection (renderer settings), which no selection change would end
     crate::view3d::uninspect(app);
     app.function_editor = None;
+    // With the editors closed, annotation commands address the material graph, not a closed editor's FX-Map
+    crate::annotation::activate(app, materialcraft_engine::AnnotationTarget::Graph);
     app.run("graph.annotation.select", json!({}));
     // The pick replaces the whole selection, wires included, so a later Delete removes only the picked node
     app.graph.selected_wires = Default::default();
