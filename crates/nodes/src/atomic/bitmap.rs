@@ -68,8 +68,12 @@ impl Placement {
             _ => (fw, fh),
         };
         let (ox, oy) = if self.top_left { (0.0, 0.0) } else { ((fw - dw) * 0.5, (fh - dh) * 0.5) };
-        let kind = if color { source.kind() } else { Kind::Gray };
-        let image = Image::generate(w, h, kind, |x, y| {
+        // A smooth reduction filters the source down to the drawn size first: bilinear lookups alone read only a 2×2
+        // footprint and would skip detail
+        let reduced = (!self.nearest && (dw < sw || dh < sh)).then(|| source.resize(dw.round().max(1.0) as u32, dh.round().max(1.0) as u32, false));
+        let source = reduced.as_ref().unwrap_or(source);
+        // Placement keeps every channel, padding alpha included; the output conversion comes last
+        let image = Image::generate(w, h, Kind::Color, |x, y| {
             let (u, v) = ((x as f32 + 0.5 - ox) / dw, (y as f32 + 0.5 - oy) / dh);
             if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
                 return self.padding;
@@ -218,5 +222,26 @@ mod placement_tests {
         let covered = (0..8).filter(|&y| image.get(0, y, false)[1] > 0.0).count();
 
         assert_eq!(covered, 4);
+    }
+
+    fn placement() -> Placement {
+        Placement { mode: 0, nearest: false, top_left: false, padding: [0.0; 4] }
+    }
+
+    #[test]
+    fn a_grayscale_output_converts_the_sampled_colour() {
+        let red = Image::filled(4, 4, Kind::Color, [1.0, 0.0, 0.0, 1.0]);
+        let placed = Placement { mode: 2, ..placement() }.image(&red, [4, 4], false);
+        // All channels reach the conversion, so red is darker than white
+        assert!(placed.get_gray(1, 1, false) < 1.0);
+    }
+
+    #[test]
+    fn a_smooth_reduction_keeps_thin_lines_in_proportion() {
+        // White columns cover a quarter of the source
+        let lines = Image::generate(64, 64, Kind::Gray, |x, _| if x % 8 == 3 || x % 8 == 4 { [1.0; 4] } else { [0.0; 4] });
+        let placed = Placement { mode: 1, ..placement() }.image(&lines, [8, 8], false);
+        let mean = (0..8).map(|x| placed.get_gray(x, 4, false)).sum::<f32>() / 8.0;
+        assert!(mean > 0.05 && mean < 0.75, "the reduction averages the lines, mean {mean}");
     }
 }
