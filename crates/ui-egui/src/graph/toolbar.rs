@@ -20,9 +20,9 @@ use serde_json::json;
 /// The align and distribute modes of the alignment tools, in the toolbar's order.
 const ALIGN_MODES: [&str; 8] = ["left", "hcenter", "right", "top", "vcenter", "bottom", "hdistribute", "vdistribute"];
 
-/// Row 1 tools MaterialCraft has no feature for yet, by place: (tooltip, icon). Each shows disabled, its tooltip saying
-/// so.
-const UNAVAILABLE_MIDDLE: &[(&str, &str)] = &[("Link creation mode", "link"), ("Rectangle links", "route_elbow")];
+/// The row 1 tool after Link creation mode MaterialCraft has no feature for yet: (tooltip, icon). It shows disabled,
+/// its tooltip saying so.
+const UNAVAILABLE_MIDDLE: (&str, &str) = ("Rectangle links", "route_elbow");
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let function = app.function_editor.is_some();
@@ -201,7 +201,8 @@ fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let prefs = &mut app.ui.prefs;
     toolbar_toggle(ui, "Node toolbar", "panels_top_left", &mut prefs.show_node_toolbar);
     toolbar_toggle(ui, "Parent toolbar", "layers", &mut prefs.show_parent_toolbar);
-    UNAVAILABLE_MIDDLE.iter().for_each(|tool| unavailable(ui, *tool));
+    link_mode_menu(ui);
+    unavailable(ui, UNAVAILABLE_MIDDLE);
     reset_menu(ui);
     tools_menu(app, ui);
     toolbar_toggle(ui, "Thumbs toolbar", "image", &mut app.ui.prefs.show_thumbs_toolbar);
@@ -246,6 +247,18 @@ fn information_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         for text in ["Frames titles", "Pins", "Portals names"] {
             soon(ui, text);
         }
+    });
+}
+
+/// Link creation mode: wires are made the Standard way; the Material and Compact material modes show as not
+/// available yet until how they differ is known.
+fn link_mode_menu(ui: &mut egui::Ui) {
+    let label = tr("Link creation mode");
+    let button = menu_button(ui, "link", label);
+    Menu::new(label).values().opened_by(&button, Trigger::Press).show(ui, |ui, _| {
+        let _ = MenuItem::new(tr("Standard")).radio_mark(true).show(ui);
+        soon(ui, "Material");
+        soon(ui, "Compact material");
     });
 }
 
