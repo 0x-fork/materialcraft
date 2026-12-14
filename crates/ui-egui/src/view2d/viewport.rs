@@ -65,7 +65,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let background = if settings.channel == "rgba" { background(app) } else { None };
     let share = background_share(&settings);
     let mixing = background.is_some() && share > 0;
-    let revision = revision(shown, &settings);
+    let revision = revision(shown, &settings, app.view2d.background_generation);
     let pixels = display_source(app, shown, revision);
     let premultiplied = app.view2d.shown_premultiplied;
     // When a small source covers the viewport, drawing its integer enlargement directly avoids uploading duplicated texels
@@ -233,10 +233,11 @@ fn zoom_lock(app: &MaterialCraftApp, size: [u32; 2], parent_changed: bool) -> Im
     camera.sanitized_for(image)
 }
 
-/// The revision of the picture: the cooked image and every setting that changes its texels.
-pub(super) fn revision(shown: &Shown, view: &View2d) -> Revision {
+/// The revision of the picture: the cooked image and every setting that changes its texels. `generation` counts the
+/// background files loaded, so loading the same path again, after the file changed, draws it again.
+pub(super) fn revision(shown: &Shown, view: &View2d, generation: u64) -> Revision {
     let mut hasher = DefaultHasher::new();
-    (shown.key, &view.channel, view.srgb, view.premultiplied, view.checkerboard, &view.background, background_share(view)).hash(&mut hasher);
+    (shown.key, &view.channel, view.srgb, view.premultiplied, view.checkerboard, &view.background, background_share(view), generation).hash(&mut hasher);
     Revision::new(hasher.finish())
 }
 
@@ -579,6 +580,21 @@ pub(super) fn background_share(view: &View2d) -> u32 {
     (view.background_mix.clamp(0.0, 1.0) * 1000.0).round() as u32
 }
 
+/// Decodes the file the user picked as the background image and, only when it decodes, makes it the background. A
+/// file that cannot be read leaves the current background in place and says why. Picking the path already shown
+/// reads the file again.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn pick_background(app: &mut MaterialCraftApp, path: &str) {
+    match load_background(path) {
+        Ok(image) => {
+            app.view2d.background = Some((path.to_owned(), Some(Arc::new(image))));
+            app.view2d.background_generation += 1;
+            app.run("view.2d", json!({"background": path}));
+        }
+        Err(error) => app.toast(format!("{}: {error}", tr("The background image could not be shown")), true),
+    }
+}
+
 /// The decoded background image, read again only when another file is chosen
 fn background(app: &mut MaterialCraftApp) -> Option<Arc<Image>> {
     let Some(path) = app.session.view2d.background.clone() else {
@@ -638,7 +654,7 @@ mod tests {
         let image = Image::filled(2, 2, materialcraft_engine::image::Kind::Color, [0.5; 4]);
         let mut shown =
             Shown { node: NodeId(0), image: ShownImage::Host(image), size: [2; 2], key: 1, levels: None, bits: "32", refining_to: None, draft: false };
-        let revision = revision(&shown, &app.session.view2d);
+        let revision = revision(&shown, &app.session.view2d, app.view2d.background_generation);
         let original = display_source(&mut app, &shown, revision).unwrap();
 
         shown.size = [8192; 2];
@@ -665,7 +681,7 @@ mod tests {
                 refining_to: None,
                 draft: false,
             };
-            let revision = revision(&shown, &app.session.view2d);
+            let revision = revision(&shown, &app.session.view2d, app.view2d.background_generation);
             display_source(&mut app, &shown, revision);
             let retained = app.view2d.shown.as_ref().map_or(0, |(_, _, pixels)| pixels.capacity());
             assert!(retained <= bytes, "the screenshot buffer holds no more than the image: {retained} bytes");

@@ -111,6 +111,12 @@ pub(crate) fn image_rect(app: &MaterialCraftApp, area: Rect) -> Option<Rect> {
     Some(Rect::from_two_pos(view.to_screen(Point::ZERO), view.to_screen(far)))
 }
 
+/// The user picked `path` in the Load Background Image dialog
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn pick_background(app: &mut MaterialCraftApp, path: &str) {
+    viewport::pick_background(app, path);
+}
+
 /// The exact displayed frame for clipboard callers, including commands received between draw passes
 pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcraft_engine::DisplaySnapshot>, &'static str> {
     let Some(shown) = Shown::current(app) else { return Ok(None) };
@@ -121,7 +127,9 @@ pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcra
         return Ok(None);
     }
 
-    if app.view2d.provisional_size.is_some() || app.view2d.shown_revision != Some(viewport::revision(&shown, &app.session.view2d)) {
+    if app.view2d.provisional_size.is_some()
+        || app.view2d.shown_revision != Some(viewport::revision(&shown, &app.session.view2d, app.view2d.background_generation))
+    {
         return Err(tr("The updated image has not been drawn yet"));
     }
 

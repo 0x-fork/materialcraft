@@ -276,7 +276,7 @@ mod tests {
         let Some(([_, color], _, window)) = resident() else { return };
         let mut app = showing(&color, window);
         let shown = Shown::current(&app).unwrap();
-        let revision = crate::view2d::viewport::revision(&shown, &app.session.view2d);
+        let revision = crate::view2d::viewport::revision(&shown, &app.session.view2d, app.view2d.background_generation);
         assert!(crate::view2d::viewport::display_source(&mut app, &shown, revision).is_none(), "the device draws the image");
         let expected = crate::view2d::display::display_pixels(&color.plane.download().unwrap(), &app.session.view2d);
 
@@ -304,7 +304,7 @@ mod tests {
 
         let host = Image::filled(2, 2, Kind::Color, [0.5; 4]);
         let shown = Shown { node: NodeId(0), image: ShownImage::Host(host), size: [2; 2], key: 1, levels: None, bits: "32", refining_to: None, draft: false };
-        let revision = crate::view2d::viewport::revision(&shown, &app.session.view2d);
+        let revision = crate::view2d::viewport::revision(&shown, &app.session.view2d, app.view2d.background_generation);
         assert!(crate::view2d::viewport::display_source(&mut app, &shown, revision).is_some());
 
         assert!(app.view2d.gpu.as_ref().is_some_and(|gpu| !gpu.holds_picture()), "the device picture outlived the image it showed");

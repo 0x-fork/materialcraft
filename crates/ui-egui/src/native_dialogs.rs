@@ -359,9 +359,7 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
         Then::LoadViewState { with_mesh } => {
             app.run("view.3d.loadState", json!({"path": picked, "mesh": with_mesh}));
         }
-        Then::BackgroundImage => {
-            app.run("view.2d", json!({"background": picked}));
-        }
+        Then::BackgroundImage => crate::view2d::pick_background(app, &picked),
         Then::BindInput(mut parameters, target) => {
             if GraphRef::active(app) != target {
                 not_applied(app);

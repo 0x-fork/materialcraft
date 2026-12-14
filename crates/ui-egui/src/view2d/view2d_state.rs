@@ -41,6 +41,8 @@ pub struct View2dState {
     pub(super) histogram: Option<(u64, Histogram)>,
     /// The background image file and the image decoded from it; none when the file could not be shown
     pub(super) background: Option<(String, Option<Arc<Image>>)>,
+    /// How many background files were loaded, so the picture follows a file loaded again from the same path
+    pub(super) background_generation: u64,
     /// Width and height of the image shown last frame
     pub(super) image_size: Option<[u32; 2]>,
     /// Document, graph and Parent Size on the last painted pass
@@ -121,6 +123,7 @@ impl Default for View2dState {
             provisional_size: None,
             histogram: None,
             background: None,
+            background_generation: 0,
             image_size: None,
             parent_size: None,
             hover: None,
