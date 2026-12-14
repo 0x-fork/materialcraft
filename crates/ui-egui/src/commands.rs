@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use craft_imaging::ui::raw_develop::RawDevelopCommands;
 use craft_keymap::{Binding, CommandDef, CommandKind, CommandRef, CommandScope, Platform, Scope};
 use craft_menu::Node;
 #[cfg(not(target_arch = "wasm32"))]
@@ -269,8 +270,11 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
     built(defs, generation)
         .replace_defaults("window.quit", Vec::new())
         .replace_defaults("edit.cut", Vec::new())
-        // The app's edit.selectAll owns this key, including when a user clears or replaces it.
+        // Clearing a MaterialCraft edit shortcut must also free it in the linked command sets
         .replace_defaults("edit.select_all", Vec::new())
+        .replace_defaults(RawDevelopCommands::SelectAll.id(), Vec::new())
+        .replace_defaults(RawDevelopCommands::CopySettings.id(), Vec::new())
+        .replace_defaults(RawDevelopCommands::PasteSettings.id(), Vec::new())
         .replace_defaults("edit.redo", redo.into_iter().collect())
         .replace_defaults(craft_ui::canvas::MomentaryCommands::Hand.id(), Vec::new())
         // The shared Delete command also binds Backspace. MaterialCraft reserves it for Delete and relink.

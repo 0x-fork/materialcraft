@@ -108,11 +108,16 @@ fn cleared_shortcuts_do_not_fall_back_to_framework_defaults() {
         assert_eq!(map.holder(&parse_shortcut(old).unwrap()), None, "{old} should be free");
     }
 
-    harness.state_mut().ui.shortcut_overrides.insert("edit.selectAll", Vec::new());
+    for id in ["edit.selectAll", "edit.copy", "edit.paste"] {
+        harness.state_mut().ui.shortcut_overrides.insert(id, Vec::new());
+    }
     harness.state_mut().apply_prefs();
     harness.run_steps(3);
+
     let map = craft_ui::runtime::commands::keymap(&harness.ctx).unwrap();
-    assert_eq!(map.holder(&parse_shortcut("Ctrl+A").unwrap()), None, "a cleared key stays free");
+    for key in ["Ctrl+A", "Ctrl+C", "Ctrl+V"] {
+        assert_eq!(map.holder(&parse_shortcut(key).unwrap()), None, "cleared {key} should stay free");
+    }
 }
 
 #[test]
