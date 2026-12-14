@@ -4,7 +4,7 @@ use serde_json::{Value as J, json};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::commands::strp;
-use crate::commands::{CommandSpec, always, bad};
+use crate::commands::{CommandSpec, always, bad, has_package};
 use crate::{DisplaySnapshot, Result, Session, cmd};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
@@ -19,6 +19,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             save_render
         ),
         cmd!("view.3d.exportGeometry", "Export displayed geometry", [], None, "{path} writes the captured displayed mesh as OBJ", always, export_geometry),
+        cmd!(
+            "view.3d.createResource",
+            "Create 3D Resource From Current Scene...",
+            [],
+            None,
+            "{name?} stores the captured displayed mesh, displacement included, as an OBJ resource in the package's Resources folder",
+            has_package,
+            create_resource
+        ),
         cmd!(
             "view.2d.copyImage",
             "Copy displayed image",
@@ -144,6 +153,25 @@ fn export_geometry(session: &mut Session, parameters: &J) -> Result<J> {
     let text = materialcraft_formats::mesh::obj_text(&mesh)?;
     materialcraft_formats::write_atomic(&path, text.as_bytes())?;
     Ok(json!({"path": path.display().to_string(), "triangles": mesh.triangle_count()}))
+}
+
+/// Store the displayed mesh as an OBJ resource, in one undo step; returns the resource name
+fn create_resource(session: &mut Session, parameters: &J) -> Result<J> {
+    const COMMAND: &str = "view.3d.createResource";
+    let snapshot = take(session, COMMAND)?;
+    let DisplaySnapshot::Geometry { mesh, .. } = snapshot else { return Err(bad(COMMAND, "a displayed 3D mesh is required")) };
+    DisplaySnapshot::valid_geometry(COMMAND, &mesh)?;
+    let base = crate::commands::strp(parameters, "name").map(materialcraft_formats::safe_file_name).filter(|name| !name.is_empty());
+    let base = base.unwrap_or_else(|| "Scene".into());
+    crate::folder_path::name(&base)?;
+
+    let text = materialcraft_formats::mesh::obj_text(&mesh)?;
+    session.edit("Create 3D resource", |session| {
+        let name = crate::file_cmds::resource_name(&session.pkg, "Resources", &base);
+        let file = format!("{name}.obj");
+        session.pkg.resources.push(materialcraft_core::Resource::new(name.clone(), file, materialcraft_core::ResourceBytes::new(text.into_bytes())));
+        Ok(json!({"name": name, "triangles": mesh.triangle_count()}))
+    })
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -16,8 +16,9 @@ mod gpu_view;
 mod menus;
 mod navigation;
 mod output;
+pub(crate) use output::displayed_mesh;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use output::{RenderExport, displayed_mesh, poll_render};
+pub(crate) use output::{RenderExport, poll_render};
 mod overlay;
 mod overlay_line;
 mod overlay_mark;

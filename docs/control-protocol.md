@@ -256,6 +256,8 @@ the read).
 | `view.3d.saveState`, `view.3d.loadState` | `{path}` writes the view's settings to a `.mcview` file (JSON); `{path, mesh?}` applies one, switching to its mesh only with `mesh`. Numbers out of range are clamped; a file that is not a state changes nothing |
 | `view.3d.reset` | `{}` back to the saved default view, or the built-in one |
 | `view.3d.loadMesh` | `{path}` shows an OBJ, glTF or GLB mesh (scene `custom`) |
+| `view.3d.useResource` | `{resource}` shows a 3D resource of the package (OBJ, glTF, GLB) like `view.3d.loadMesh`; double-clicking it in the Explorer does the same |
+| `view.3d.createResource` | `{name?}` stores the mesh the 3D view shows, displacement included, as an OBJ resource in `Resources` (one undo step). The app supplies the displayed mesh; the menu entry is Scene > Create 3D Resource From Current Scene... |
 | `library.list` | `{filter?, category?}`: every node with ports and parameters |
 | `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern)}`: the Library panel's category tree and its entries. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
 | `library.add` | `{entry, at?, snapToGrid?, function?: FunctionGraphTarget, pattern?: owner node id}`: add a `library.tree` entry to the open graph (function entries to a Function canvas; FX-Map nodes use `graph.pattern.edit`). Entries with `missing` refuse with the reason |

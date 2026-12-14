@@ -133,7 +133,20 @@ pub(super) fn export_geometry(app: &mut MaterialCraftApp) {
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::ExportGeometry(mesh));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// Keep the mesh the view shows, raised by the height output when it is, as an OBJ resource of the open package
+pub(super) fn create_resource(app: &mut MaterialCraftApp) {
+    let Some(mesh) = displayed_mesh(app) else {
+        app.toast(tr("The 3D view has not drawn a mesh yet"), true);
+        return;
+    };
+    let name = super::frame::shown_label(app);
+    let snapshot = materialcraft_engine::DisplaySnapshot::geometry(mesh);
+    if let Some(result) = app.run_with_display_snapshot("view.3d.createResource", serde_json::json!({"name": name}), snapshot).0 {
+        let created = result.get("name").and_then(|name| name.as_str()).unwrap_or_default();
+        app.toast(format!("{} {created}", tr("Created 3D resource")), false);
+    }
+}
+
 pub(crate) fn displayed_mesh(app: &MaterialCraftApp) -> Option<std::sync::Arc<materialcraft_engine::geom::Mesh>> {
     app.view3d.shown_scene.as_ref().map(|frame| frame.scene.mesh.clone())
 }

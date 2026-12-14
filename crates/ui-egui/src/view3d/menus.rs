@@ -109,7 +109,10 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.run("view.2d", json!({"uv": !uv}));
     }
     Divider::horizontal().show(ui);
-    unavailable(ui, "Create 3D Resource From Current Scene...");
+    // The mesh as the view shows it, displacement included, kept in the package as an OBJ resource
+    if MenuItem::new(tr("Create 3D Resource From Current Scene...")).show(ui).ran {
+        super::output::create_resource(app);
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     {

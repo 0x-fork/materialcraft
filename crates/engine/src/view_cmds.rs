@@ -52,6 +52,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             view3d
         ),
         cmd!("view.3d.loadMesh", "Load mesh...", [], None, "{path} shows an OBJ, glTF or GLB mesh in the 3D view (scene \"custom\")", always, load_mesh),
+        cmd!(
+            "view.3d.useResource",
+            "Show in 3D view",
+            [],
+            None,
+            "{resource} shows a 3D resource of the package (OBJ, glTF, GLB) in the 3D view (scene \"custom\")",
+            always,
+            use_resource
+        ),
         cmd!("view.3d.reset", "Reset scene", [], None, "{} back to the saved default view, or the built-in one", always, |s, _| {
             let mut view = s.default_view3d.clone().unwrap_or_default();
             if view.scene == "custom" && s.custom_mesh.is_none() {
@@ -115,6 +124,19 @@ fn load_mesh(s: &mut Session, p: &J) -> Result<J> {
     s.load_mesh_bytes(&name, &bytes)?;
     let tris = s.custom_mesh.as_ref().map_or(0, |(_, m)| m.triangle_count());
     Ok(json!({"name": name, "triangles": tris}))
+}
+
+fn use_resource(s: &mut Session, p: &J) -> Result<J> {
+    const COMMAND: &str = "view.3d.useResource";
+    let name = strp(p, "resource").ok_or_else(|| bad(COMMAND, "`resource` is required"))?;
+    let resource = s.pkg.resource(name).ok_or_else(|| bad(COMMAND, format!("no resource `{name}`")))?;
+    if !resource.is_mesh() {
+        return Err(bad(COMMAND, format!("`{name}` is not a 3D resource")));
+    }
+    let (file, bytes) = (resource.file.clone(), resource.bytes.clone());
+    s.load_mesh_bytes(&file, bytes.as_slice())?;
+    let tris = s.custom_mesh.as_ref().map_or(0, |(_, m)| m.triangle_count());
+    Ok(json!({"name": file, "triangles": tris}))
 }
 
 #[cfg(target_arch = "wasm32")]
