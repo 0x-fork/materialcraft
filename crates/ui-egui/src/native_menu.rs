@@ -33,7 +33,13 @@ pub(crate) fn layout(app: &MaterialCraftApp, ctx: &egui::Context) -> Layout {
     if let Some(keys) = &map {
         craft_menu::apply_keymap(&mut bar, keys);
     }
+    let typing = WindowHost::of(ctx).typing();
     craft_menu::apply_state(&mut bar, |command| {
+        // A text field can use the system clipboard even when the graph clipboard is empty
+        if typing && matches!(command.id.as_str(), "edit.cut" | "edit.copy" | "edit.paste") {
+            return ItemState::default().enabled(true);
+        }
+
         app.command_states.get(command).map_or_else(ItemState::default, |state| ItemState::default().enabled(state.is_enabled()).checked(state.is_checked()))
     });
     for (name, role) in [("File", MenuRole::File), ("Edit", MenuRole::Edit), ("Windows", MenuRole::Window), ("Help", MenuRole::Help)] {
@@ -122,11 +128,19 @@ pub(crate) fn clicks(app: &mut MaterialCraftApp, ctx: &egui::Context) {
 
 pub(crate) fn sync(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let Some(mut native) = app.native_menu.take() else { return };
-    native.set_gate(gate(app, ctx, Modality::capture(app, ctx)));
+    let gate = gate(app, ctx, Modality::capture(app, ctx));
+    native.set_gate(gate);
     let appearance = &app.ui.prefs.appearance;
     let themes = appearance.theme.as_ref().map(|pair| (pair.dark.as_str(), pair.light.as_str()));
-    let inputs =
-        (app.menu.revision(), app.command_states.revision(), keymap_generation(ctx), i18n::current().code, themes, appearance.mode.map(|mode| mode as u8));
+    let inputs = (
+        app.menu.revision(),
+        app.command_states.revision(),
+        gate.text_editing,
+        keymap_generation(ctx),
+        i18n::current().code,
+        themes,
+        appearance.mode.map(|mode| mode as u8),
+    );
     native.sync_with(&inputs, || layout(app, ctx));
     app.native_menu = Some(native);
 }
