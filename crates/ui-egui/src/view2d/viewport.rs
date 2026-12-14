@@ -569,7 +569,7 @@ fn fraction_under(pointer: Pos2, tile: Rect, tiled: bool) -> Option<[f32; 2]> {
 }
 
 /// The share of the background image in what shows, in thousandths
-fn background_share(view: &View2d) -> u32 {
+pub(super) fn background_share(view: &View2d) -> u32 {
     (view.background_mix.clamp(0.0, 1.0) * 1000.0).round() as u32
 }
 

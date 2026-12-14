@@ -102,6 +102,17 @@ impl<'a> ImageSource<'a> {
     }
 }
 
+/// The display pixels of a `size` image cross-faded with `background` (`share` thousandths of it), as the view draws
+/// them and premultiplied, for an explicit copy. The background is stretched over the image; `black` composes
+/// transparent pixels over black first, as the view does without its checkerboard.
+pub(super) fn mixed_pixels(size: [u32; 2], pixels: &[u8], premultiplied: bool, black: bool, background: &Image, share: u32) -> Vec<u8> {
+    let backdrop = if black { Backdrop::Black } else { Backdrop::Clear };
+    let source = ImageSource::new(size, pixels, premultiplied, backdrop, Revision::new(0)).mixed_with(Some(background), share);
+    let mut mixed = ColorImage::filled([size[0] as usize, size[1] as usize], Color32::TRANSPARENT);
+    source.read(PixelRect::of_size(source.size()), 1, &mut mixed);
+    mixed.pixels.iter().flat_map(|pixel| pixel.to_array()).collect()
+}
+
 /// `channel` multiplied by `alpha`, both 8-bit.
 fn premultiply(channel: u8, alpha: u8) -> u32 {
     (u32::from(channel) * u32::from(alpha) + 127) / 255

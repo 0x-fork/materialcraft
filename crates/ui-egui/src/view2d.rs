@@ -127,6 +127,15 @@ pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcra
 
     // Copying explicitly requests a readback
     let Some((width, height, pixels)) = app.view2d.copied_pixels()? else { return Ok(None) };
+
+    // A loaded background image is part of what the view draws, so it is part of the copy
+    let view = &app.session.view2d;
+    let share = viewport::background_share(view);
+    let background = app.view2d.background.as_ref().filter(|(path, _)| view.background.as_ref() == Some(path)).and_then(|(_, image)| image.as_deref());
+    if let Some(background) = background.filter(|_| view.channel == "rgba" && share > 0) {
+        let mixed = image_source::mixed_pixels([width, height], &pixels, app.view2d.shown_premultiplied, !view.checkerboard, background, share);
+        return Ok(Some(materialcraft_engine::DisplaySnapshot::image(width, height, std::sync::Arc::new(mixed), true)));
+    }
     Ok(Some(materialcraft_engine::DisplaySnapshot::image(width, height, pixels, app.view2d.shown_premultiplied)))
 }
 
