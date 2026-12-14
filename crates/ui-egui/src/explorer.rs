@@ -27,21 +27,23 @@ use crate::i18n::tr;
 
 /// Inspects the graph in the Properties panel.
 fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::GraphTarget) {
-    app.clear_inspection();
+    app.begin_inspection();
     app.inspected_graph = Some(target);
     app.ui.dock.focus(crate::docking::Panel::Properties);
 }
 
 /// Inspects the folder in the Properties panel.
 fn inspect_folder(app: &mut MaterialCraftApp, target: (u64, String)) {
-    app.clear_inspection();
+    app.begin_inspection();
     app.inspected_folder = Some(target);
     app.ui.dock.focus(crate::docking::Panel::Properties);
 }
 
 /// Inspects the package in the Properties panel.
 fn inspect_package(app: &mut MaterialCraftApp, document: u64) {
-    app.clear_inspection();
+    // Picking the package again also ends a 3D view part shown in Properties
+    crate::view3d::uninspect(app);
+    app.begin_inspection();
     app.inspected_package = Some(document);
     app.ui.dock.focus(crate::docking::Panel::Properties);
 }

@@ -612,6 +612,14 @@ impl MaterialCraftApp {
         self.inspected_package = None;
     }
 
+    /// Ends any inspection before a new one starts, and takes the current selections as seen, so a selection made
+    /// earlier in the same poll does not end the new inspection.
+    pub(crate) fn begin_inspection(&mut self) {
+        self.clear_inspection();
+        self.seen_selection.clone_from(&self.session.selection);
+        self.seen_editor = self.embedded_selection();
+    }
+
     /// The selection of the embedded editor in use, with which editor it is, as an FX-Map or a function parameter editor
     /// keeps it apart from the material's.
     fn embedded_selection(&self) -> Option<(EditorKey, Vec<u32>)> {
