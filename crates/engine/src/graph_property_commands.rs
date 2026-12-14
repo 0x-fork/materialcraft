@@ -17,7 +17,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Graph attributes",
             [],
             None,
-            "{graph?, document?, label?, category?, description?, author?, authorUrl?, tags?, group?, userData?, type? (a graph type id from materialcraft_core::GRAPH_TYPES)}",
+            "{graph?, document?, label?, category?, description?, author?, authorUrl?, tags?, group?, userData?, type? (a graph type id from materialcraft_core::GRAPH_TYPES, material graphs only)}",
             always,
             attributes
         ),
@@ -31,6 +31,10 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
             let id = value.as_str().ok_or_else(|| bad("graph.attributes", "`type` must be text"))?;
             if !materialcraft_core::GRAPH_TYPES.iter().any(|(known, _)| *known == id) {
                 return Err(bad("graph.attributes", format!("unknown graph type `{id}`")));
+            }
+            // A function graph is saved without a graph type, so the edit would be lost on reopening
+            if target.get(session)?.function.is_some() {
+                return Err(bad("graph.attributes", "a function graph has no graph type"));
             }
             Some(id.to_string())
         }

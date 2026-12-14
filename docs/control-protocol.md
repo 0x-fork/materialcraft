@@ -380,7 +380,7 @@ names. Graph metadata is saved in native SBS attributes for both material and fu
 `type` is one of the ids in `GRAPH_TYPES` (`""` none, `material`, `decal_material`,
 `atlas_material`, `light`, `light_texture`, `filter`, `mesh_based_generator`, `texture_generator`). It labels
 the graph and changes no inputs, outputs or nodes; SBS stores it as `<graphtype>`, and a graph without a type
-writes no line. Other ids read from a file are kept and shown as they are.
+writes no line. Other ids read from a file are kept and shown as they are. A function graph has no graph type: `type` on one is refused.
 Edits belong to the target package's undo history. Size, format, and seed commands accept the same
 optional targets.
 

@@ -196,3 +196,20 @@ fn graph_seed_inheritance_can_be_edited_without_changing_the_offset() {
     assert!(execute(&mut session, "graph.seed", &json!({"seed": 3, "inheritance": "unknown"})).is_err());
     assert_eq!(session.graph().unwrap().seed, 17);
 }
+
+#[test]
+fn a_graph_type_is_set_on_a_material_graph_and_refused_on_a_function_graph() {
+    use materialcraft_engine::core::{FunctionGraph, Value};
+    let mut function = Graph::new("Function");
+    function.function = Some(FunctionGraph::constant(Value::Float(1.0)));
+    let mut package = Package::new("Source");
+    package.graphs = vec![Graph::new("Material"), function];
+    let mut session = Session::new(package);
+
+    execute(&mut session, "graph.attributes", &json!({"graph": 0, "type": "filter"})).unwrap();
+    assert_eq!(session.pkg.graphs[0].attributes.graph_type, "filter");
+
+    assert!(execute(&mut session, "graph.attributes", &json!({"graph": 1, "type": "filter"})).is_err());
+    assert!(session.pkg.graphs[1].attributes.graph_type.is_empty());
+    assert!(execute(&mut session, "graph.attributes", &json!({"graph": 1, "label": "Still editable"})).is_ok());
+}
