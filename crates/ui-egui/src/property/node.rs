@@ -86,10 +86,17 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
 
             let current = node.params.get(parameter.id).cloned().unwrap_or_else(|| parameter.default.clone());
             let changed = unsaved(parameter.id);
-            let value = |id: &str| node.params.get(id).or_else(|| definition.params.iter().find(|other| other.id == id).map(|other| &other.default));
-            // A row that has no effect in the node's current state stays visible but disabled
+            let driven = |id: &str| node.functions.contains_key(id) || node.bindings.contains_key(id);
+            // A literal value; a driven one is known only when the graph cooks, so it gives none
+            let value = |id: &str| {
+                (!driven(id))
+                    .then(|| node.params.get(id).or_else(|| definition.params.iter().find(|other| other.id == id).map(|other| &other.default)))
+                    .flatten()
+            };
+            // A row that has no effect in the node's current state stays visible but disabled. A driven row stays enabled,
+            // so its function or binding can still be edited or removed.
             let connected = |port: &str| app.session.graph().ok().and_then(|graph| graph.input_of(node.id, port)).is_some();
-            ui.add_enabled_ui(applies(&node.def, parameter.id, value, connected), |ui| {
+            ui.add_enabled_ui(driven(parameter.id) || applies(&node.def, parameter.id, value, connected), |ui| {
                 if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
                     && descriptor.supports_function
                 {
@@ -232,9 +239,10 @@ fn applies<'a>(def: &str, id: &str, value: impl Fn(&str) -> Option<&'a Value>, c
         // Combining needs a source image to combine with
         ("distance", "combine") => connected("source"),
         // The matte level only fills transparent pixels when alpha is flattened
-        ("grayscale_conversion", "matte") => value("flatten_alpha").and_then(Value::as_bool).unwrap_or(false),
+        // A driven controller (no literal value) keeps the row enabled.
+        ("grayscale_conversion", "matte") => value("flatten_alpha").is_none_or(|flatten| flatten.as_bool() == Some(true)),
         // The fixed mip level applies only in manual mip mode
-        ("transformation", "mip_level") => value("mip_mode").and_then(Value::as_i32) == Some(1),
+        ("transformation", "mip_level") => value("mip_mode").is_none_or(|mode| mode.as_i32() == Some(1)),
         _ => true,
     }
 }
@@ -247,6 +255,15 @@ mod tests {
         kittest::{By, NodeT as _, Queryable},
     };
     use materialcraft_engine::core::NodeId;
+
+    /// Guards rows whose controller is driven: the cook may switch them on, so they stay enabled.
+    #[test]
+    fn a_driven_controller_keeps_its_dependent_row_enabled() {
+        let off = Value::Bool(false);
+        let literal = |id: &str| (id == "flatten_alpha").then_some(&off);
+        assert!(!applies("grayscale_conversion", "matte", literal, |_| true), "a literal off disables the row");
+        assert!(applies("grayscale_conversion", "matte", |_| None, |_| true), "a driven controller keeps it enabled");
+    }
 
     /// Guards each base enum showing its own value: a fresh node's Pixel ratio reads production's default, Stretch,
     /// whatever the dropdowns before it show.
