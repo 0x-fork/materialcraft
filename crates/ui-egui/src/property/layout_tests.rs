@@ -138,7 +138,7 @@ fn a_resource_picker_offers_the_import_of_its_nodes_kind_of_file() {
         let id = app.run("graph.node.add", json!({"def": def})).unwrap()["id"].as_u64().unwrap();
         app.run("graph.select", json!({"ids": [id]})).unwrap();
         let harness = panel(app, def);
-        harness.query_by_label(label).is_some()
+        harness.query_by_label(crate::i18n::tr(label)).is_some()
     };
     assert!(shows("svg", "Import SVG..."), "the SVG node imports SVG files");
     assert!(!shows("svg", "Import bitmap..."), "the SVG node does not offer a bitmap import");
