@@ -224,6 +224,8 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
         defs.push(def(CommandRef::new(*id), label, &app, None).with_icon(*icon));
     }
     defs.push(def(CommandRef::new("ui.graph.exportView"), "Export the full graph view at 1:1 resolution", &app, None).with_icon("camera"));
+    // No default shortcut: its key in the reference belongs to the Blur quick node here; the keymap can bind one
+    defs.push(def(CommandRef::new("ui.graph.reexport"), "Reexport outputs", &app, None));
     for (id, label) in EXPLORER_ONLY {
         defs.push(def(CommandRef::new(*id), label, &app, None));
     }

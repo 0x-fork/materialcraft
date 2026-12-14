@@ -59,6 +59,25 @@ pub(crate) fn open(app: &mut MaterialCraftApp, tab: ExportTab) {
     app.ui.windows.export = true;
 }
 
+/// Tools > Reexport outputs: the open graph's outputs again with the saved export settings, or the Export window on
+/// its first tab while none are saved.
+pub(crate) fn reexport(app: &mut MaterialCraftApp) {
+    let settings = app.ui.export.clone();
+    let unsaved = settings == ExportSettings::default() || (!cfg!(target_arch = "wasm32") && settings.destination.trim().is_empty());
+    if unsaved {
+        open(app, ExportTab::FromGraph);
+        return;
+    }
+    // As the window's Export: its destination may lie outside the folders an agent may write to
+    if app.agent_driven() {
+        app.toast(tr("An AI agent can't export from this window: it writes outside the agent folders"), true);
+        return;
+    }
+    crate::edit_commit::flush_pending_text(app);
+    let graph = app.session.graph;
+    export_images(app, &settings, &[graph], Value::Null);
+}
+
 /// Draw the window on a copy of the saved settings: Save settings and Export keep it, Close drops it
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut open = true;
