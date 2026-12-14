@@ -62,4 +62,4 @@ pub use levels::{LevelsCurve, levels_fn};
 pub use material_pass::MaterialPass;
 pub use material_plane::{ComputedImage, MaterialImage, MaterialInput, MaterialPlane};
 pub use normal::height_to_normal;
-pub use output::output_kind;
+pub use output::{EXPORT_FORMAT_CODES, output_kind};

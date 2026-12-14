@@ -453,7 +453,7 @@ impl<'text> SbsReader<'text, '_> {
         graph: &mut Graph,
         comp_node: XmlNode<'_, 'text>,
         image_inputs: &HashMap<String, InputBridge>,
-        outputs: &HashMap<String, (String, u32, u32, OutputTexts)>,
+        outputs: &HashMap<String, (String, u32, u32, OutputTexts, OutputExport)>,
     ) -> ReadNode {
         let gpos = child_element(comp_node, "GUILayout").and_then(|l| child_value(l, "gpos")).map(parse_floats).unwrap_or_default();
         let pos = [gpos.first().copied().unwrap_or(0.0) - NODE_HALF_SIZE[0], gpos.get(1).copied().unwrap_or(0.0) - NODE_HALF_SIZE[1]];
@@ -508,11 +508,16 @@ impl<'text> SbsReader<'text, '_> {
             }
             "compOutputBridge" => {
                 let output = child_value(implementation, "output").unwrap_or("");
-                let (identifier, usage, channels, texts) =
-                    outputs.get(output).cloned().unwrap_or_else(|| ("output".into(), ComponentUsage::ANY_INDEX, 1, Default::default()));
+                let (identifier, usage, channels, texts, (format, mipmaps)) =
+                    outputs.get(output).cloned().unwrap_or_else(|| ("output".into(), ComponentUsage::ANY_INDEX, 1, Default::default(), (0, 0)));
                 let (id, index, node) = push_node(graph, "output", pos);
                 if let Some(node) = node {
                     node.params.insert("identifier".into(), Value::Text(identifier));
+                    for (name, position) in [("export_format", format), ("mipmaps", mipmaps)] {
+                        if position != 0 {
+                            node.params.insert(name.into(), Value::Enum(position));
+                        }
+                    }
                     for (name, text) in ["description", "group", "user_data"].into_iter().zip(texts) {
                         if !text.is_empty() {
                             node.params.insert(name.into(), Value::Text(text));
@@ -824,13 +829,16 @@ pub(super) fn push_node<'g>(graph: &'g mut Graph, def: &str, pos: [f32; 2]) -> (
 /// The descriptive texts of a graph output: description, group and user data.
 pub(super) type OutputTexts = [String; 3];
 
-pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u32, u32, OutputTexts)> {
-    // User data lives with the output's root entry, matched by the output's uid
-    let tags: HashMap<&str, &str> = child_element(element, "root")
+/// An output's export format and mipmap levels as menu positions.
+pub(super) type OutputExport = (u32, u32);
+
+pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u32, u32, OutputTexts, OutputExport)> {
+    // User data, export format and mipmaps live with the output's root entry, matched by the output's uid
+    let entries: HashMap<&str, XmlNode> = child_element(element, "root")
         .and_then(|root| child_element(root, "rootOutputs"))
         .into_iter()
         .flat_map(|outputs| children_named(outputs, "rootOutput"))
-        .filter_map(|entry| Some((child_value(entry, "output")?, child_value(entry, "usertag").unwrap_or(""))))
+        .filter_map(|entry| Some((child_value(entry, "output")?, entry)))
         .collect();
     let mut outputs = HashMap::new();
     for output in child_element(element, "graphOutputs").into_iter().flat_map(|o| children_named(o, "graphoutput")) {
@@ -840,8 +848,13 @@ pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u
         let uid = child_value(output, "uid").unwrap_or("");
         let description = child_element(output, "attributes").and_then(|attributes| child_value(attributes, "description")).unwrap_or("");
         let group = child_value(output, "group").unwrap_or("");
-        let texts = [description.to_string(), group.to_string(), tags.get(uid).copied().unwrap_or("").to_string()];
-        outputs.insert(uid.to_string(), (identifier, usage, channels, texts));
+        let entry = entries.get(uid);
+        let user_data = entry.and_then(|entry| child_value(*entry, "usertag")).unwrap_or("");
+        let number = |name| entry.and_then(|entry| child_value(*entry, name)).and_then(|value| value.parse::<u32>().ok()).unwrap_or(0);
+        let format = materialcraft_nodes::atomic::EXPORT_FORMAT_CODES.iter().position(|code| *code == number("format")).unwrap_or(0) as u32;
+        let mipmaps = number("mipmaps").min(15);
+        let texts = [description.to_string(), group.to_string(), user_data.to_string()];
+        outputs.insert(uid.to_string(), (identifier, usage, channels, texts, (format, mipmaps)));
     }
 
     outputs
