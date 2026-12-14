@@ -28,6 +28,8 @@ use crate::i18n::tr;
 fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::GraphTarget) {
     app.inspected_graph = Some(target);
     app.inspected_folder = None;
+    // A selection change before this inspection must not end it
+    app.seen_selection.clone_from(&app.session.selection);
     app.ui.dock.focus(crate::docking::Panel::Properties);
 }
 
@@ -35,6 +37,8 @@ fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::Graph
 fn inspect_folder(app: &mut MaterialCraftApp, target: (u64, String)) {
     app.inspected_folder = Some(target);
     app.inspected_graph = None;
+    // A selection change before this inspection must not end it
+    app.seen_selection.clone_from(&app.session.selection);
     app.ui.dock.focus(crate::docking::Panel::Properties);
 }
 
