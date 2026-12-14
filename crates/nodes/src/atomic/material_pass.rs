@@ -408,7 +408,12 @@ impl MaterialPass {
                 let mode = context.i("mode");
                 let color_blending = context.i("color_blending");
                 let opacity = context.f("opacity");
-                if !(0..crate::ops::BLEND_MODES.len() as i32).contains(&mode) || !matches!(color_blending, 0..=3) || !opacity.is_finite() {
+                // The device blend covers the whole image, with or without function-driven parameters
+                if !(0..crate::ops::BLEND_MODES.len() as i32).contains(&mode)
+                    || !matches!(color_blending, 0..=3)
+                    || !opacity.is_finite()
+                    || super::blend_crop(context.params).is_some()
+                {
                     return None;
                 }
 

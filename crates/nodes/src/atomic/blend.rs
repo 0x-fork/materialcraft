@@ -96,7 +96,11 @@ pub fn blend_with_opacity(context: &CookContext, dynamic_opacity: bool) -> CookR
     let copies_foreground = selected == Some(0);
     let foreground = resized_input(context, 0, if copies_foreground { InputResize::Copy } else { InputResize::Filter });
     let background = resized_input(context, 1, if opacity == 0.0 { InputResize::Copy } else { InputResize::Filter });
-    let kind = if [&foreground, &background].iter().any(|i| i.as_ref().is_some_and(|i| !i.is_gray())) { Kind::Color } else { Kind::Gray };
+    let crop = blend_crop(context.params);
+    // Outside a crop without a background the result is transparent, which only a color image can hold
+    let transparent_outside = crop.is_some() && background.is_none();
+    let kind =
+        if transparent_outside || [&foreground, &background].iter().any(|i| i.as_ref().is_some_and(|i| !i.is_gray())) { Kind::Color } else { Kind::Gray };
     let foreground = foreground.unwrap_or_else(|| Image::filled(context.w, context.h, kind, [0.0, 0.0, 0.0, 0.0]));
     let connected_background = background.is_some();
     let background = background.unwrap_or_else(|| Image::filled(context.w, context.h, kind, [0.0, 0.0, 0.0, 1.0]));
@@ -105,7 +109,6 @@ pub fn blend_with_opacity(context: &CookContext, dynamic_opacity: bool) -> CookR
     let blend_alpha = context.b("alpha") && !foreground.is_gray();
     let clamp =
         matches!(context.format, materialcraft_core::OutputFormat::U8 | materialcraft_core::OutputFormat::U16 | materialcraft_core::OutputFormat::Inherit);
-    let crop = blend_crop(context.params);
     let (w, h) = (context.w as f32, context.h as f32);
     Ok(vec![Image::generate(context.w, context.h, kind, |x, y| {
         // Outside the cropping area the background passes as if the foreground had no weight
@@ -114,10 +117,10 @@ pub fn blend_with_opacity(context: &CookContext, dynamic_opacity: bool) -> CookR
             within(u, left, right) && within(v, top, bottom)
         });
         let (x, y) = (x as i64, y as i64);
-        if !inside && !connected_background {
-            return [0.0; 4];
+        if !inside {
+            return if connected_background { background.get(x, y, false) } else { [0.0; 4] };
         }
-        let m = if inside { mask.as_ref().map_or(1.0, |m| m.get_gray(x, y, false)) } else { 0.0 };
+        let m = mask.as_ref().map_or(1.0, |m| m.get_gray(x, y, false));
         // These modes read the mask through its transparency before applying global opacity.
         let m = if ((0..=2).contains(&mode) && color_blending == 0) || matches!(mode, 3 | 7 | 8) || (matches!(mode, 4..=6) && color_blending != 2) {
             1.0 - (1.0 - m)
@@ -322,7 +325,11 @@ mod tests {
     }
 
     fn cropped(mode: u32, crop: [f32; 4], background: Option<Image>) -> Image {
-        let inputs = [Some(Image::filled(4, 4, Kind::Color, [0.5, 0.5, 0.5, 1.0])), background, None];
+        cropped_over(Image::filled(4, 4, Kind::Color, [0.5, 0.5, 0.5, 1.0]), mode, crop, background)
+    }
+
+    fn cropped_over(foreground: Image, mode: u32, crop: [f32; 4], background: Option<Image>) -> Image {
+        let inputs = [Some(foreground), background, None];
         let params = resolve_params(&definition(), &BTreeMap::from([("mode".into(), Value::Enum(mode)), ("crop".into(), Value::Float4(crop))]));
         let vars = BTreeMap::new();
         let context = CookContext {
@@ -362,5 +369,18 @@ mod tests {
         let image = cropped(0, [0.0, 0.5, 0.0, 1.0], None);
         assert!(image.get(0, 0, false)[3] > 0.0);
         assert_eq!(image.get(3, 0, false), [0.0; 4]);
+
+        // A grayscale foreground still leaves the area outside transparent
+        let image = cropped_over(Image::filled(4, 4, Kind::Gray, [0.5, 0.5, 0.5, 1.0]), 0, [0.0, 0.5, 0.0, 1.0], None);
+        assert!(image.get(0, 0, false)[3] > 0.0);
+        assert_eq!(image.get(3, 0, false), [0.0; 4]);
+    }
+
+    #[test]
+    fn a_cropping_area_returns_the_background_bits_outside() {
+        // Straight alpha would multiply and divide these by the small alpha and change the last bit
+        let pixel = [0.003, 0.003, 0.003, 0.007];
+        let image = cropped(3, [0.0, 0.5, 0.0, 0.5], Some(Image::filled(4, 4, Kind::Color, pixel)));
+        assert_eq!(image.get(3, 3, false).map(f32::to_bits), pixel.map(f32::to_bits));
     }
 }
