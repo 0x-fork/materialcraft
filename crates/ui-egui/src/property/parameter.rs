@@ -127,10 +127,12 @@ fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &s
         send(app, &mut *out, &dial.events, |reading| json!(turns_after_dial(turns, *reading) as f32));
         ui.vertical(|ui| {
             let range = turns.min(-1.0)..=turns.max(1.0);
-            let events = slider(tr("Turns"), turns, range, 3).show(ui).edit.events;
+            // Typing is not held to the track, so more than one turn can be entered; the track then grows to hold it
+            let open = f64::NEG_INFINITY..=f64::INFINITY;
+            let events = slider(tr("Turns"), turns, range, 3).typed_range(open.clone()).show(ui).edit.events;
             send(app, &mut *out, &events, |shown| json!(*shown as f32));
             let range = degrees.min(-360.0)..=degrees.max(360.0);
-            let events = slider(tr("Degrees"), degrees, range, 1).show(ui).edit.events;
+            let events = slider(tr("Degrees"), degrees, range, 1).typed_range(open).show(ui).edit.events;
             send(app, &mut *out, &events, |shown| json!((shown / 360.0) as f32));
         });
     });
