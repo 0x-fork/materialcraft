@@ -173,7 +173,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     if let Some(fraction) = sampler.hover {
         app.view2d.hover = Some(super::pixel_readout::PixelReadout::position(size, fraction));
     }
-    size_line(ui, output.response.rect, shown, crate::cook::held_preview_status(app));
+    size_line(ui, output.response.rect, shown, crate::cook::held_preview_status(app), settings.information);
 }
 
 /// The view with no image: the dark surround and the hint, and nothing kept of the last image
@@ -518,14 +518,17 @@ fn sampler_mark(painter: &ContentPainterCx<'_>, center: Pos2) {
 }
 
 /// The size, kind and bit depth of the image at the bottom-left corner of `rect`, on a dark backing so it reads over
-/// any image. It senses nothing, so every press stays the canvas's.
-fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, held: Option<&str>) {
+/// any image, while Image Information is on; the rendering status shows either way. It senses nothing, so every press
+/// stays the canvas's.
+fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, held: Option<&str>, information: bool) {
     let kind = if shown.image.is_gray() { tr("Grayscale") } else { "RGBA" };
     let [image_width, image_height] = shown.image.size();
     let [width, height] = shown.size;
-    let mut line = format!("{width} x {height} ({kind}, {}bpc)", shown.bits);
+    let mut line = if information { format!("{width} x {height} ({kind}, {}bpc)", shown.bits) } else { String::new() };
     if let Some([width, height]) = shown.refining_to {
-        line.push_str(" · ");
+        if !line.is_empty() {
+            line.push_str(" · ");
+        }
         if let Some(status) = held {
             line.push_str(status);
             if shown.draft {
@@ -539,6 +542,9 @@ fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, held: Option<&str>) {
         } else {
             line.push_str(&crate::i18n::trf("Rendering · resized from {width} × {height}", &[("width", &image_width), ("height", &image_height)]));
         }
+    }
+    if line.is_empty() {
+        return;
     }
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);

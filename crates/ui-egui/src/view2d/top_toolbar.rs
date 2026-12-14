@@ -184,7 +184,7 @@ fn background_row(ui: &mut Ui, acts: &mut Vec<Act>, mix: f32) {
             acts.push(Act::View(json!({"backgroundMix": 0.0})));
         }
         let mut value = f64::from(mix);
-        Slider::new(Bind::bound(&mut value), 0.0..=1.0).label(tr("Mix of the Source Image and the Background Image")).step(0.01).show(ui);
+        Slider::new(Bind::bound(&mut value).reset(0.5), 0.0..=1.0).label(tr("Mix of the Source Image and the Background Image")).step(0.01).show(ui);
         if (value - f64::from(mix)).abs() > f64::EPSILON {
             acts.push(Act::View(json!({"backgroundMix": value})));
         }

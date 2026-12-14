@@ -284,9 +284,7 @@ fn resizing_from_fit_draws_a_resampled_image_on_the_first_frame_until_exact_pixe
             assert_eq!(pixels[i..i + 4], source[j..j + 4], "each resize samples the original pixels");
         }
         assert!(Arc::ptr_eq(&source, &h.state().view2d.shown.as_ref().unwrap().2));
-        let label = format!("{width} x {height} (");
-        assert_eq!(h.get(By::new().label_contains(&label)).accesskit_node().live(), egui::accesskit::Live::Polite);
-        assert!(h.query(By::new().label_contains("Rendering · resized from")).is_some());
+        assert_eq!(h.get(By::new().label_contains("Rendering · resized from")).accesskit_node().live(), egui::accesskit::Live::Polite);
         assert!(h.get_by_label("Copy Image to Clipboard").accesskit_node().is_disabled());
         assert_eq!(copy(h.state_mut())["ok"], false);
         h.step();
