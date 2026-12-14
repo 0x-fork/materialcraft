@@ -139,8 +139,11 @@ mod tests {
         app.pattern_editor = Some(crate::pattern::PatternEditor::new(app.session.graph, owner));
         assert!(app.pattern_editor.as_ref().is_some_and(|editor| editor.selection.is_empty()));
 
+        app.run("graph.comment.add", json!({"pattern": owner.0})).unwrap();
+        assert!(app.session.annotation_selection.is_some());
         app.run("graph.select", json!({"ids": [root], "pattern": owner.0})).unwrap();
         assert_eq!(app.pattern_editor.as_ref().map(|editor| editor.selection.clone()), Some(vec![root]));
+        assert!(app.session.annotation_selection.is_none(), "a selected node replaces the selected annotation");
 
         app.run("edit.selectNone", json!({"pattern": owner.0})).unwrap();
         assert!(app.pattern_editor.as_ref().is_some_and(|editor| editor.selection.is_empty()));

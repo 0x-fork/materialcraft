@@ -587,7 +587,11 @@ impl MaterialCraftApp {
         let Some(owner) = params.get("pattern").and_then(Value::as_u64) else { return };
         let graph = params.get("graph").and_then(Value::as_u64).map_or(self.session.graph, |graph| graph as usize);
         let Some(editor) = self.pattern_editor.as_mut().filter(|editor| editor.node.0 == owner && editor.graph == graph) else { return };
-        if let Some(ids) = result.get("ids").and_then(|ids| serde_json::from_value(ids.clone()).ok()) {
+        if let Some(ids) = result.get("ids").and_then(|ids| serde_json::from_value::<Vec<u32>>(ids.clone()).ok()) {
+            // Selected nodes and a selected annotation exclude each other, or Properties would keep showing the annotation.
+            if !ids.is_empty() {
+                self.session.annotation_selection = None;
+            }
             editor.selection = ids;
         }
     }
