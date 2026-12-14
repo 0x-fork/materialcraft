@@ -166,14 +166,16 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
 /// Width, height, output format and random seed.
 /// The open material graph's physical size in centimetres: three sliders, x, y and z. Zero means none.
 fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let Ok(size) = app.session.graph().map(|graph| graph.physical_size) else { return };
     section(ui, "graph-physical-size", tr("Physical size (cm)"), |ui| {
         for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+            // Read for each axis, so an edit committed by an earlier axis in this frame is kept
+            let Ok(size) = app.session.graph().map(|graph| graph.physical_size) else { return };
             let value = f64::from(size[axis]);
             // The track covers a metre; a typed size may be larger, never negative
             super::caption::caption(ui, label, false);
-            let name = format!("{} {label}", tr("Physical size"));
-            let field = super::parameter::slider(&name, value, 0.0..=value.max(100.0), 2).typed_range(0.0..=f64::from(f32::MAX));
+            let name = format!("{label} {}", tr("physical size"));
+            // The track steps in hundredths; a typed size keeps its own precision, so a small size is not rounded to none
+            let field = super::parameter::slider(&name, value, 0.0..=value.max(100.0), 2).typed_range(0.0..=f64::from(f32::MAX)).typed_decimals(6);
             let events = field.show(ui).edit.events;
             let _ = edit_commit::send(app, &events, "graph.context", |shown| {
                 let mut edited = size;
