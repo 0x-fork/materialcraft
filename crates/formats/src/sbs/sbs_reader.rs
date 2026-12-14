@@ -320,7 +320,7 @@ impl<'text> SbsReader<'text, '_> {
                     .unwrap_or(Value::Color([0.5, 0.5, 0.5, 1.0]));
                 image_inputs.insert(
                     child_value(input, "uid").unwrap_or("").to_string(),
-                    InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default },
+                    InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default, texts: input_texts(input) },
                 );
                 continue;
             }
@@ -337,7 +337,7 @@ impl<'text> SbsReader<'text, '_> {
             if connectable && !element.has_tag_name("function") {
                 image_inputs.insert(
                     child_value(input, "uid").unwrap_or("").to_string(),
-                    InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default },
+                    InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default, texts: input_texts(input) },
                 );
                 continue;
             }
@@ -499,6 +499,15 @@ impl<'text> SbsReader<'text, '_> {
                     node.params.insert("usage".into(), Value::Enum(input.map_or(ComponentUsage::ANY_INDEX, |input| input.usage)));
                     if let Some(input) = input {
                         node.params.insert("default".into(), input.default.clone());
+                        let [label, description, group, user_data] = input.texts.clone();
+                        if matches!(code, 1 | 2) {
+                            node.label = label;
+                            for (name, text) in [("description", description), ("group", group), ("user_data", user_data)] {
+                                if !text.is_empty() {
+                                    node.params.insert(name.into(), Value::Text(text));
+                                }
+                            }
+                        }
                     }
 
                     node.base = read_base_params(params, self.warnings);
@@ -825,4 +834,10 @@ pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u
     }
 
     outputs
+}
+
+/// An image input's label, description, group and user data (`usertags`).
+fn input_texts(input: XmlNode) -> [String; 4] {
+    let attribute = |name| child_element(input, "attributes").and_then(|attributes| child_value(attributes, name)).unwrap_or("").to_string();
+    [attribute("label"), attribute("description"), child_value(input, "group").unwrap_or("").to_string(), attribute("usertags")]
 }
