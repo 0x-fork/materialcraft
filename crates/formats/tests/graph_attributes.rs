@@ -32,3 +32,25 @@ fn native_graph_attributes_load_and_survive_sbs_save() {
         assert!(xml.contains("<hideInLibrary v=\"1\"/>"));
     }
 }
+
+#[test]
+fn output_description_group_and_user_data_survive_a_save() {
+    let xml = br#"<package><content><graph><identifier v="Out"/>
+        <graphOutputs><graphoutput><identifier v="basecolor"/><uid v="7"/><attributes><label v="Base"/><description v="Albedo of the surface"/></attributes>
+        <group v="Surface"/></graphoutput></graphOutputs>
+        <compNodes><compNode><uid v="9"/><compImplementation><compOutputBridge><output v="7"/></compOutputBridge></compImplementation></compNode></compNodes>
+        <root><rootOutputs><rootOutput><output v="7"/><format v="0"/><usertag v="pipeline tag"/></rootOutput></rootOutputs></root>
+        </graph></content></package>"#;
+    let text = |package: &materialcraft_core::Package, name: &str| match package.graphs[0].nodes[0].params.get(name) {
+        Some(materialcraft_core::Value::Text(text)) => text.clone(),
+        _ => String::new(),
+    };
+    let imported = read_sbs(xml, "out.sbs", &|_| None).unwrap().pkg;
+    let expected = ["Albedo of the surface", "Surface", "pipeline tag"];
+
+    assert_eq!(["description", "group", "user_data"].map(|name| text(&imported, name)), expected);
+
+    let saved = read_sbs(&write_sbs(&imported).unwrap(), "saved.sbs", &|_| None).unwrap().pkg;
+
+    assert_eq!(["description", "group", "user_data"].map(|name| text(&saved, name)), expected);
+}
