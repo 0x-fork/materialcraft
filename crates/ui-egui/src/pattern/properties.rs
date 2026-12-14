@@ -61,7 +61,18 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     to_function |= IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Function")).show(ui).clicked();
                 }
             };
+            // Image settings apply only to a pattern that draws an image input
+            let pattern = node
+                .parameters
+                .get("patterntype")
+                .or_else(|| definition.params.iter().find(|other| other.id == "patterntype").map(|other| &other.default))
+                .and_then(Value::as_i32);
+            let applies = !matches!(parameter.id, "imageindex" | "imagefiltering" | "imagepremul")
+                || pattern.is_none_or(materialcraft_engine::nodes::pattern::image_pattern);
             ui.push_id(parameter.id, |ui| {
+                if !applies {
+                    ui.disable();
+                }
                 if function {
                     crate::properties::caption::line(ui, |ui| caption(ui, tr(parameter.label), unsaved), &mut actions);
                     let _ = craft_ui::display::Text::new(tr("Function")).tone(craft_theme::variant::Tone::Accent).show(ui);

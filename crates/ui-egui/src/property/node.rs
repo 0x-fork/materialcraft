@@ -86,15 +86,19 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
 
             let current = node.params.get(parameter.id).cloned().unwrap_or_else(|| parameter.default.clone());
             let changed = unsaved(parameter.id);
-            if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
-                && descriptor.supports_function
-            {
-                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
-                    param_row(app, ui, node.id, parameter, current.clone(), changed, actions)
-                });
-            } else {
-                param_row(app, ui, node.id, parameter, current, changed, &mut |_| {});
-            }
+            let value = |id: &str| node.params.get(id).or_else(|| definition.params.iter().find(|other| other.id == id).map(|other| &other.default));
+            // A row that has no effect in the node's current state stays visible but disabled
+            ui.add_enabled_ui(applies(&node.def, parameter.id, value), |ui| {
+                if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
+                    && descriptor.supports_function
+                {
+                    super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
+                        param_row(app, ui, node.id, parameter, current.clone(), changed, actions)
+                    });
+                } else {
+                    param_row(app, ui, node.id, parameter, current.clone(), changed, &mut |_| {});
+                }
+            });
         }
     });
 }
@@ -220,6 +224,18 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     }
 }
 
+/// Whether parameter `id` of a `def` node affects the result, given the node's other values. Rows that do not are
+/// shown disabled, as the cook functions ignore them.
+fn applies<'a>(def: &str, id: &str, value: impl Fn(&str) -> Option<&'a Value>) -> bool {
+    match (def, id) {
+        // The matte level only fills transparent pixels when alpha is flattened
+        ("grayscale_conversion", "matte") => value("flatten_alpha").and_then(Value::as_bool).unwrap_or(false),
+        // The fixed mip level applies only in manual mip mode
+        ("transformation", "mip_level") => value("mip_mode").and_then(Value::as_i32) == Some(1),
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +343,36 @@ mod tests {
         harness.run();
 
         assert!((shown(&harness).unwrap() - 0.5).abs() < 1e-3);
+    }
+
+    /// Guards #462: the matte level is disabled until flatten alpha is on, as the cook ignores it before.
+    #[test]
+    fn the_matte_level_is_disabled_until_alpha_is_flattened() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let id = NodeId(app.run("graph.node.add", json!({"def": "grayscale_conversion"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(320.0, 1400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(id).unwrap().clone();
+                    show(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+        let disabled = |harness: &Harness<'_, MaterialCraftApp>| {
+            harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Matte level")).all(|node| node.accesskit_node().is_disabled())
+        };
+
+        assert!(disabled(&harness), "matte level is off while alpha is kept");
+
+        harness.state_mut().run("graph.node.param", json!({"id": id, "param": "flatten_alpha", "value": true})).unwrap();
+        harness.run();
+
+        assert!(!disabled(&harness), "matte level applies once alpha is flattened");
     }
 
     /// The node properties of a fresh Blur in a harness.
