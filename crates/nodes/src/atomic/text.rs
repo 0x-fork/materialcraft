@@ -128,12 +128,21 @@ pub(super) fn definition() -> NodeDefinition {
         .cook(text)
 }
 
+/// The matrix glyphs are drawn through, in the stored order. Files store a Text node's matrix as Transformation 2D's,
+/// mapping output positions to the drawing (a stored `0.5 0 0 0.5` draws twice as large), so glyphs are drawn through
+/// its inverse, as the package-font renderer does. A singular matrix draws untransformed, as there.
+fn drawing_matrix([a, b, c, d]: [f32; 4]) -> [f32; 4] {
+    let determinant = a * d - b * c;
+    let inverse = [d / determinant, -b / determinant, -c / determinant, a / determinant];
+    if determinant == 0.0 || !inverse.iter().all(|value| value.is_finite()) { [1.0, 0.0, 0.0, 1.0] } else { inverse }
+}
+
 /// The capsule segments of `text` in pixel space
 fn layout(context: &CookContext, text: &str) -> Vec<CapsuleSegment> {
     let unit = context.f("fontsize").max(0.0) * context.h as f32 / 8.0;
     let (advance, line_height) = (6.0, 10.0);
     let (alignment, position) = (context.i("alignment"), context.v2("position"));
-    let matrix = context.v4("matrix");
+    let matrix = drawing_matrix(context.v4("matrix"));
     let anchor = [(0.5 + position[0]) * context.w as f32, (0.5 + position[1]) * context.h as f32];
     let lines: Vec<&str> = text.split('\n').collect();
 
@@ -157,7 +166,8 @@ fn layout(context: &CookContext, text: &str) -> Vec<CapsuleSegment> {
                     .iter()
                     .map(|p| {
                         let (x, y) = ((glyph_x + p[0]) * unit, (y0 + p[1]) * unit);
-                        [anchor[0] + x * matrix[0] + y * matrix[1], anchor[1] + x * matrix[2] + y * matrix[3]]
+                        // Column-wise, as Transformation 2D reads the stored order: x' = a·x + c·y, y' = b·x + d·y
+                        [anchor[0] + x * matrix[0] + y * matrix[2], anchor[1] + x * matrix[1] + y * matrix[3]]
                     })
                     .collect();
                 match points.as_slice() {
@@ -198,6 +208,35 @@ mod tests {
 
     use super::*;
     use crate::{find, resolve_params};
+
+    /// Guards the matrix's direction: a stored half scale draws the text larger, as the package font and files read it.
+    #[test]
+    fn a_stored_half_scale_draws_the_text_larger() {
+        let definition = find("text").unwrap();
+        let vars = BTreeMap::new();
+        let extent = |matrix: [f32; 4]| {
+            use materialcraft_core::Value;
+            let controls = BTreeMap::from([("text".into(), Value::Text("AB".into())), ("matrix".into(), Value::Float4(matrix))]);
+            let params = resolve_params(definition, &controls);
+            let context = CookContext {
+                w: 256,
+                h: 256,
+                seed: 0,
+                format: materialcraft_core::OutputFormat::U16,
+                tile: false,
+                inputs: &[],
+                input_formats: &[],
+                params: &params,
+                resource: &|_| None,
+                vars: &vars,
+            };
+            let xs: Vec<f32> = layout(&context, "AB").iter().flat_map(|segment| [segment.start[0], segment.end[0]]).collect();
+            xs.iter().copied().fold(f32::MIN, f32::max) - xs.iter().copied().fold(f32::MAX, f32::min)
+        };
+        assert!(extent([0.5, 0.0, 0.0, 0.5]) > extent([1.0, 0.0, 0.0, 1.0]), "half the stored scale is twice the drawn size");
+        // The stored order: b couples y to x in Transformation 2D, so it leaves the drawn width alone
+        assert!((extent([1.0, 0.5, 0.0, 1.0]) - extent([1.0, 0.0, 0.0, 1.0])).abs() < 0.5, "b shears y by x, leaving the x extent");
+    }
 
     #[test]
     fn font_data_is_well_formed() {
