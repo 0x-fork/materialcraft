@@ -93,13 +93,14 @@ impl Placement {
 fn box_reduced(source: &Image, w: u32, h: u32) -> Image {
     let (sw, sh) = (source.width().max(1), source.height().max(1));
     let (w, h) = (w.clamp(1, sw), h.clamp(1, sh));
-    let (step_x, step_y) = (sw as f32 / w as f32, sh as f32 / h as f32);
+    let (step_x, step_y) = (f64::from(sw) / f64::from(w), f64::from(sh) / f64::from(h));
     // The share of texel `t` inside the span `[start, end)`
-    let share = |t: u32, start: f32, end: f32| (end.min(t as f32 + 1.0) - start.max(t as f32)).max(0.0);
+    let share = |t: u32, start: f64, end: f64| (end.min(f64::from(t) + 1.0) - start.max(f64::from(t))).max(0.0);
     Image::generate(w, h, Kind::Color, |x, y| {
-        let (left, top) = (x as f32 * step_x, y as f32 * step_y);
+        let (left, top) = (f64::from(x) * step_x, f64::from(y) * step_y);
         let (right, bottom) = (left + step_x, top + step_y);
-        let mut sum = [0.0f32; 4];
+        // f64 sums: an f32 sum stops growing at 2^24 texels, which a large bitmap reaches
+        let mut sum = [0.0f64; 4];
         let mut weight = 0.0;
         for ty in top as u32..(bottom.ceil() as u32).min(sh) {
             let wy = share(ty, top, bottom);
@@ -107,12 +108,12 @@ fn box_reduced(source: &Image, w: u32, h: u32) -> Image {
                 let texel_weight = wy * share(tx, left, right);
                 let texel = source.get(i64::from(tx), i64::from(ty), false);
                 for (total, value) in sum.iter_mut().zip(texel) {
-                    *total += value * texel_weight;
+                    *total += f64::from(value) * texel_weight;
                 }
                 weight += texel_weight;
             }
         }
-        if weight > 0.0 { sum.map(|total| total / weight) } else { sum }
+        if weight > 0.0 { sum.map(|total| (total / weight) as f32) } else { [0.0; 4] }
     })
 }
 
