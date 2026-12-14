@@ -159,8 +159,17 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             return true;
         }
         "ui.graph.exportView" => {
+            let exportable = target == EditorTarget::Material && app.graph.extent.area() > 0.0;
             let path = params.get("path").and_then(Value::as_str).map(str::to_string);
-            if target != EditorTarget::Material || !super::view_export::start(app, ctx, path) {
+            // The desktop asks where the image goes before the export runs; the browser downloads it after
+            #[cfg(not(target_arch = "wasm32"))]
+            if exportable && path.is_none() {
+                let name = app.session.graph().map(|graph| graph.name.clone()).unwrap_or_default();
+                let then = crate::native_dialogs::Then::ExportView(crate::native_dialogs::GraphRef::active(app));
+                crate::native_dialogs::ask(app, super::view_export::save_request(&name), then);
+                return true;
+            }
+            if !exportable || !super::view_export::start(app, path) {
                 app.toast(crate::i18n::tr("The open graph has no view to export"), true);
             }
             return true;

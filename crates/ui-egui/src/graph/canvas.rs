@@ -216,6 +216,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let shown_key = super::shown_key(app, &ui.ctx().clone());
 
     let grid_step = f64::from(app.session.grid_size) * f64::from(GRID_SUBDIVISIONS);
+    let exporting = app.graph.view_export.is_some();
 
     let mut shown = None;
     // The editor is an instance of the graph scope around its canvas, as the 2D view is of its own: the graph keys
@@ -234,16 +235,19 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     .navigation(navigation)
                     .focus_on_show(shown_key)
                     .keeps_tab(tab_search)
-                    .ground(crate::graph::canvas::ground(ui))
+                    .ground(super::view_export::ground(app).map_or_else(|| ground(ui), DataColor::new))
                     .view(Bind::given(given))
                     .show(ui, |ui, body| {
                         let space = canvas_space(&body.env)?;
-                        let _ = CanvasGrid::new(tr("Grid"))
-                            .spacing(DocVec::new(grid_step, grid_step))
-                            .subdivisions(GRID_SUBDIVISIONS)
-                            .color(grid_ink(ui))
-                            .picture()
-                            .show_at(ui, body.rect);
+                        // An export of the view draws the nodes alone, over its plain grounds
+                        if !exporting {
+                            let _ = CanvasGrid::new(tr("Grid"))
+                                .spacing(DocVec::new(grid_step, grid_step))
+                                .subdivisions(GRID_SUBDIVISIONS)
+                                .color(grid_ink(ui))
+                                .picture()
+                                .show_at(ui, body.rect);
+                        }
                         let mut graph = NodeGraph::new(&list.positions, &kinds, &list.topology.wires)
                             .label(tr("Node graph"))
                             .command_scope(GRAPH_SCOPE)
@@ -295,7 +299,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 
     super::search::show(app, ui, SearchEditor::Material);
-    footer(app, ui, canvas_rect);
+    if !exporting {
+        footer(app, ui, canvas_rect);
+    }
 }
 
 /// Stores what the canvas showed this pass in screen points, for `ui.inspect`, scripted input and the event mapping:
