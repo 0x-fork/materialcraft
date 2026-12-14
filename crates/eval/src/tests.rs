@@ -426,6 +426,7 @@ fn cached_instances_distinguish_fixed_and_bound_integer_arguments() {
     let mut child = Graph::new("Selector");
     child.exposed.push(ExposedParameter {
         visible_if: String::new(),
+        option_values: Vec::new(),
         connectable: false,
         id: "index".into(),
         label: "Index".into(),
@@ -483,6 +484,7 @@ fn assert_instance_angle_precision(argument: Value) {
     let mut child = Graph::new("Angle");
     child.exposed.push(ExposedParameter {
         visible_if: String::new(),
+        option_values: Vec::new(),
         id: "turn".into(),
         label: "Turn".into(),
         default: argument.clone(),
@@ -2437,6 +2439,7 @@ fn graph_seed_functions_use_the_child_argument_before_cooking_its_nodes() {
     let (mut package, instance, output) = instanced_seed_field();
     let input = ExposedParameter {
         visible_if: String::new(),
+        option_values: Vec::new(),
         id: "offset".into(),
         label: "Offset".into(),
         default: Value::Int(5),
@@ -2583,6 +2586,7 @@ fn computed_graph_output_sizes_read_instance_arguments_and_parent_axes() {
     let child = &mut package.graphs[1];
     let input = ExposedParameter {
         visible_if: String::new(),
+        option_values: Vec::new(),
         id: "axes".into(),
         label: "Axes".into(),
         default: Value::Int2([-1, 1]),

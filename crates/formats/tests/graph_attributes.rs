@@ -47,3 +47,22 @@ fn an_input_visibility_condition_survives_a_save() {
 
     assert_eq!(saved.graphs[0].exposed[0].visible_if, condition);
 }
+
+#[test]
+fn a_list_with_its_own_stored_values_keeps_them_through_a_save() {
+    let xml = br#"<package><content><graph><identifier v="Paths"/><paraminputs><paraminput><identifier v="startup"/><uid v="2"/>
+        <type v="16"/><defaultValue><constantValueInt1 v="10"/></defaultValue><defaultWidget><name v="dropdownlist"/><options>
+        <option><name v="parameters"/><value v="0;0;First;1;Second;10;Tenth;1000;Custom"/></option></options></defaultWidget>
+        </paraminput></paraminputs></graph></content></package>"#;
+    let imported = read_sbs(xml, "paths.sbs", &|_| None).unwrap().pkg;
+    let input = &imported.graphs[0].exposed[0];
+
+    assert_eq!(input.options.len(), 4);
+    assert_eq!(input.option_values, [0, 1, 10, 1000]);
+    assert_eq!(input.default.as_i32(), Some(10), "the stored value stays the value, not a position");
+
+    let saved = read_sbs(&write_sbs(&imported).unwrap(), "saved.sbs", &|_| None).unwrap().pkg;
+    let input = &saved.graphs[0].exposed[0];
+
+    assert_eq!((input.options.len(), input.option_values.as_slice(), input.default.as_i32()), (4, [0, 1, 10, 1000].as_slice(), Some(10)));
+}
