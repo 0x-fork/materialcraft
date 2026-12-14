@@ -305,9 +305,7 @@ mod tests {
         let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
         let mut harness = Harness::builder()
             .with_size(egui::vec2(420.0, 200.0))
-            .with_context_setup(|ctx| {
-                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
-            })
+            .with_context_setup(super::super::input::install_decimal_point_runtime)
             .build_ui_state(
                 move |ui, app: &mut MaterialCraftApp| {
                     let node = app.session.graph().unwrap().node(instance).unwrap().clone();
@@ -336,9 +334,7 @@ mod tests {
         app.session.modified = false;
         Harness::builder()
             .with_size(egui::vec2(320.0, 1200.0))
-            .with_context_setup(|ctx| {
-                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
-            })
+            .with_context_setup(super::super::input::install_decimal_point_runtime)
             .build_ui_state(
                 move |ui, app: &mut MaterialCraftApp| {
                     let node = app.session.graph().unwrap().node(id).unwrap().clone();

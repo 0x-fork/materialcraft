@@ -38,6 +38,10 @@ fn type_text(h: &mut Harness<'static, MaterialCraftApp>, text: &str) {
     h.step();
     h.run_steps(4);
 }
+/// The decimal separator of the machine's number format, which the headless app uses when no locale is injected.
+fn decimal_separator() -> char {
+    craft_i18n::Format::new(&craft_i18n::Region::system(), craft_i18n::Digits::Locale).separators().0
+}
 fn pair(h: &Harness<'static, MaterialCraftApp>, id: NodeId, param: &str) -> [f32; 2] {
     match h.state().session.graph().unwrap().node(id).unwrap().params.get(param) {
         Some(Value::Float2(v)) => *v,
@@ -73,10 +77,11 @@ fn graph_name_typed_across_frames_commits_on_focus_loss() {
 }
 #[test]
 fn offset_x_commits_on_enter_and_focus_loss_with_undo() {
+    let decimal = decimal_separator();
     for enter in [true, false] {
         let (mut h, id) = harness(false);
         focus_x(&mut h, 0);
-        type_text(&mut h, "0.4");
+        type_text(&mut h, &format!("0{decimal}4"));
         if enter {
             h.key_press(Key::Enter);
             h.step();
@@ -96,9 +101,10 @@ fn offset_x_commits_on_enter_and_focus_loss_with_undo() {
 }
 #[test]
 fn clicking_the_canvas_and_switching_nodes_keep_the_right_values() {
+    let decimal = decimal_separator();
     let (mut h, id) = harness(false);
     focus_x(&mut h, 0);
-    type_text(&mut h, "0.4");
+    type_text(&mut h, &format!("0{decimal}4"));
     let pos = h.state().graph.view.left_top() + vec2(20.0, 20.0);
     h.event(Event::PointerMoved(pos));
     h.step();
@@ -112,7 +118,7 @@ fn clicking_the_canvas_and_switching_nodes_keep_the_right_values() {
     h.state_mut().run("graph.select", json!({"ids": [id.0]})).unwrap();
     h.run_steps(4);
     focus_x(&mut h, 0);
-    type_text(&mut h, "0.5");
+    type_text(&mut h, &format!("0{decimal}5"));
     let other = NodeId(h.state_mut().run("graph.node.add", json!({"def":"transformation","at":[300,0]})).unwrap()["id"].as_u64().unwrap());
     h.run_steps(4);
     h.key_press(Key::Enter);
@@ -170,9 +176,10 @@ fn integer_input_and_slider_track_both_update_the_node() {
 
 #[test]
 fn a_negative_decimal_can_be_typed_across_frames() {
+    let decimal = decimal_separator().to_string();
     let (mut h, id) = harness(false);
     focus_x(&mut h, 0);
-    for part in ["-", ".", "5"] {
+    for part in ["-", decimal.as_str(), "5"] {
         type_text(&mut h, part);
     }
     h.key_press(Key::Enter);
@@ -184,9 +191,10 @@ fn a_negative_decimal_can_be_typed_across_frames() {
 #[test]
 #[ignore = "requires an offscreen GPU"]
 fn exact_offset_screenshot() {
+    let decimal = decimal_separator();
     let (mut h, id) = harness(true);
     focus_x(&mut h, 0);
-    type_text(&mut h, "0.4");
+    type_text(&mut h, &format!("0{decimal}4"));
     h.key_press(Key::Enter);
     h.step();
     h.run_steps(8);

@@ -171,6 +171,23 @@ fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, num
     field.show(ui).edit.events.map(|typed| typed.unwrap_or(number))
 }
 
+/// Installs the headless runtime with `en-US` number formatting so numeric input and display in property tests do not
+/// follow the host machine's locale.
+#[cfg(test)]
+pub(super) fn install_decimal_point_runtime(ctx: &egui::Context) {
+    MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+    let (i18n, problems) = craft_i18n::I18n::from_owned(std::iter::empty(), &[]);
+    assert!(problems.is_empty(), "{problems:?}");
+    i18n.set_format(craft_i18n::Format::from_tag("en-US"));
+    let info = craft_host::AppInfo { id: "materialcraft", name: "MaterialCraft", version: materialcraft_engine::VERSION };
+    let host = std::sync::Arc::new(craft_host::Host::builder(info).i18n(std::sync::Arc::new(i18n)).build());
+    craft_ui::shell::embed::before_input(ctx, |_| {
+        let mut input = craft_ui::runtime::frame::FrameInput::new(craft_ui::runtime::env::RootEnv::default());
+        input.host = Some(host);
+        input
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,9 +215,7 @@ mod tests {
             let state = State { app: MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), value: Value::Float(0.5) };
             let mut harness = Harness::builder()
                 .with_step_dt(1.0 / 60.0)
-                .with_context_setup(|ctx| {
-                    MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
-                })
+                .with_context_setup(install_decimal_point_runtime)
                 .build_ui_state(
                     |ui, state: &mut State| {
                         let State { app, value } = state;
@@ -239,9 +254,7 @@ mod tests {
         .unwrap();
         let state = State { app: MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), value: Value::Float2([1.0, 1.0]) };
         let mut harness = Harness::builder()
-            .with_context_setup(|ctx| {
-                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
-            })
+            .with_context_setup(install_decimal_point_runtime)
             .build_ui_state(
                 |ui, state: &mut State| {
                     let State { app, value } = state;
