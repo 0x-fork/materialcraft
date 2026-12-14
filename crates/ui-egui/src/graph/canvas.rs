@@ -329,10 +329,12 @@ fn mark_inspected(app: &MaterialCraftApp, ui: &Ui, canvas_rect: Rect) {
     let Some(id) = app.graph.inspected_node else { return };
     let Some((_, rect)) = app.graph.rects.iter().find(|(node, _)| *node == id) else { return };
     let tokens = crate::theme::Tokens::get(ui.ctx());
-    let radius = (rect.height() * 0.08).clamp(3.0, 7.0);
-    let center = rect.right_top() + vec2(-radius * 1.6, radius * 1.6);
-    // The node cards are drawn on a sublayer of the canvas, so the marker goes on a layer above them, clipped to it
-    let layer = egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("inspected-marker"));
+    // Sized to the node, so even a small dot node keeps the marker on its own corner
+    let radius = (rect.width().min(rect.height()) * 0.25).clamp(1.5, 7.0);
+    let center = rect.right_top() + vec2(-radius, radius);
+    // A sublayer of the canvas registered after the node cards' body: above the cards, below popovers
+    let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("inspected-marker"));
+    ui.ctx().set_sublayer(ui.layer_id(), layer);
     let painter = ui.ctx().layer_painter(layer).with_clip_rect(canvas_rect);
     painter.circle(center, radius, tokens.accent, egui::Stroke::new(1.5, tokens.text_strong));
 }
