@@ -63,8 +63,10 @@ pub struct GraphView {
     /// The package and graph open after the last command, which tells a tab command that switched graphs from one that
     /// closed a background tab
     pub(crate) shown_graph: Option<(u64, usize)>,
-    /// The package and graph `extent` belongs to
+    /// The package and graph `extent` belongs to, and a view export waiting for the canvas to frame the open graph,
+    /// with its path
     pub(crate) extent_graph: Option<(u64, usize)>,
+    pub(crate) export_pending: Option<((u64, usize), Option<String>)>,
     /// Tools > Export layered PSD...'s panel, while it is open
     pub(crate) psd_export: Option<super::psd_export::PsdExporter>,
 }
@@ -286,6 +288,7 @@ impl Default for GraphView {
             view_export: None,
             shown_graph: None,
             extent_graph: None,
+            export_pending: None,
             psd_export: None,
         }
     }

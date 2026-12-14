@@ -81,7 +81,8 @@ fn a_queued_image_export_finishes_its_submitted_document_after_the_editor_closes
     harness.run_steps(4);
     open(harness.state_mut(), ExportTab::FromGraph);
     harness.run_steps(4);
-    harness.get_by_label("Export outputs").click();
+    // The window's title reads the same: the button is the one to press
+    harness.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::Button).label("Export outputs")).click();
     harness.run_steps(4);
 
     let app = harness.state_mut();

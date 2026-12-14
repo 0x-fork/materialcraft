@@ -2,7 +2,7 @@
 
 use craft_theme::variant::Tone;
 use craft_ui::bars::{Bar, BarItem, BarItems, BarKind, StatusMessage};
-use craft_ui::contract::{BodyCx, Show as _, ShowContainer as _};
+use craft_ui::contract::{BodyCx, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::{Shade, Spinner, Text};
 use egui::Ui;
 
@@ -49,7 +49,7 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
     Bar::new(tr("Status bar"), BarKind::Status)
         .trailing(move |ui, _| {
             if let Some(done) = exporting {
-                craft_ui::display::Progress::new(done).show(ui);
+                craft_ui::display::Progress::new(done).label(tr("Exporting graph view")).show(ui);
             }
             Text::new(readout.clone()).shade(Shade::Faint).show(ui);
         })

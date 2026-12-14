@@ -32,7 +32,12 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
         "ui.graph.quickAdd" => Some(params.get("def").and_then(Value::as_str).is_some()),
         "ui.graph.nodeSearch" | "ui.graph.frame" => Some(true),
         "ui.graph.reexport" => Some(app.session.graph().is_ok_and(|graph| graph.function.is_none())),
-        "ui.graph.exportView" => Some(target == super::editor_target::EditorTarget::Material && app.session.graph().is_ok() && app.graph.view_export.is_none()),
+        "ui.graph.exportView" => Some(
+            target == super::editor_target::EditorTarget::Material
+                && app.session.graph().is_ok()
+                && app.graph.view_export.is_none()
+                && app.graph.export_pending.is_none(),
+        ),
         "ui.graph.viewOutputs" | "ui.graph.resetViewOutputs" => Some(app.session.graph().is_ok_and(|graph| graph.function.is_none())),
         "ui.graph.previousPin" | "ui.graph.nextPin" => Some(app.graph.annotation_target.items(&app.session).is_ok_and(|items| !items.pins.is_empty())),
         "ui.graph.copyInfo" | "ui.graph.view2d" => Some(true),
@@ -166,7 +171,9 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             return true;
         }
         "ui.graph.exportView" => {
-            let exportable = target == EditorTarget::Material && app.graph.extent.area() > 0.0;
+            // A graph the canvas has not framed yet is exported once it has been
+            let framed = app.graph.extent_graph == Some((app.session.document_id, app.session.graph));
+            let exportable = target == EditorTarget::Material && app.session.graph().is_ok() && (!framed || app.graph.extent.area() > 0.0);
             let path = params.get("path").and_then(Value::as_str).map(str::to_string);
             // The desktop asks where the image goes before the export runs; the browser downloads it after
             #[cfg(not(target_arch = "wasm32"))]
@@ -176,7 +183,7 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
                 crate::native_dialogs::ask(app, super::view_export::save_request(&name), then);
                 return true;
             }
-            if !exportable || !super::view_export::start(app, path) {
+            if !exportable || !super::view_export::request(app, path) {
                 app.toast(crate::i18n::tr("The open graph has no view to export"), true);
             }
             return true;

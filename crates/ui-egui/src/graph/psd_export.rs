@@ -35,18 +35,24 @@ enum Entry {
 /// A row of the list: an entry, and the layer inside it when the entry is a folder.
 type RowKey = (usize, Option<usize>);
 
-/// The panel: the file to write, the list's entries, the selected row, and the package and graph whose nodes the
-/// layers are.
+/// The panel: the file to write, the list's entries, the selected row, and the package, graph and graph path whose
+/// nodes the layers are (node ids are per graph, and a removed graph's index passes to the next one).
 pub(crate) struct PsdExporter {
     file: String,
     entries: Vec<Entry>,
     selected: Option<RowKey>,
-    graph: (u64, usize),
+    graph: (u64, usize, String),
+}
+
+/// The open graph as the panel names it: its package, index and path.
+fn open_graph(app: &MaterialCraftApp) -> (u64, usize, String) {
+    let path = app.session.graph().map(|graph| graph.sbs_path()).unwrap_or_default();
+    (app.session.document_id, app.session.graph, path)
 }
 
 /// Opens the panel for the open graph; it keeps its layers while it stays on that graph.
 pub(crate) fn open(app: &mut MaterialCraftApp) {
-    let graph = (app.session.document_id, app.session.graph);
+    let graph = open_graph(app);
     if app.graph.psd_export.as_ref().is_none_or(|panel| panel.graph != graph) {
         app.graph.psd_export = Some(PsdExporter { file: String::new(), entries: Vec::new(), selected: None, graph });
     }
@@ -63,7 +69,7 @@ pub(crate) fn picked_file(app: &mut MaterialCraftApp, path: String) {
 /// Draws the panel while it is open on the open graph; another graph closes it.
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let Some(mut panel) = app.graph.psd_export.take() else { return };
-    if panel.graph != (app.session.document_id, app.session.graph) {
+    if panel.graph != open_graph(app) {
         return;
     }
     let mut open = true;
@@ -210,10 +216,12 @@ fn add_selection(app: &MaterialCraftApp, panel: &mut PsdExporter) {
     let Ok(graph) = app.session.graph() else { return };
     let layers: Vec<Layer> =
         app.session.selection.iter().filter_map(|id| graph.node(*id).ok()).map(|node| Layer { node: node.id, name: layer_name(node) }).collect();
-    match panel.selected.and_then(|(at, _)| panel.entries.get_mut(at)) {
-        Some(Entry::Group { layers: inside, .. }) => {
-            let below = std::mem::replace(inside, layers);
-            inside.extend(below);
+    match panel.selected.map(|(at, _)| at) {
+        Some(at) if matches!(panel.entries.get(at), Some(Entry::Group { .. })) => {
+            if let Some(Entry::Group { layers: inside, .. }) = panel.entries.get_mut(at) {
+                let below = std::mem::replace(inside, layers);
+                inside.extend(below);
+            }
         }
         _ => {
             let below = std::mem::take(&mut panel.entries);

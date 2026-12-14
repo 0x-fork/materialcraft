@@ -96,10 +96,13 @@ fn close(session: &mut Session, parameters: &Value) -> Result<Value> {
     let target = GraphTarget::resolve(session, parameters)?;
     let at = session.graph_tabs.tabs.iter().position(|tab| tab.target == target).ok_or_else(|| bad("graph.tab.close", "no tab shows that graph"))?;
     session.graph_tabs.tabs.remove(at);
-    if session.active_graph() == Some(target)
-        && let Some(next) = session.graph_tabs.tabs.get(at).or_else(|| session.graph_tabs.tabs.last()).map(|tab| tab.target)
-    {
-        session.show_graph(next)?;
+    if session.active_graph() == Some(target) {
+        // The nearest tab of the same package after the closed one, then before it; another package's only when none is left
+        let tabs = &session.graph_tabs.tabs;
+        let same = tabs[at..].iter().chain(tabs[..at].iter().rev()).find(|tab| tab.target.document == target.document);
+        if let Some(next) = same.or_else(|| tabs.get(at)).or_else(|| tabs.last()).map(|tab| tab.target) {
+            session.show_graph(next)?;
+        }
     }
     session.graph_tabs.shown = session.active_graph();
     Ok(json!({"tabs": session.graph_tabs.tabs.len()}))

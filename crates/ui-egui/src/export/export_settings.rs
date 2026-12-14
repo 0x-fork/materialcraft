@@ -58,6 +58,8 @@ pub struct ExportSettings {
     pub automatic: bool,
     pub batch: BatchExportSettings,
     pub material: MaterialExportSettings,
+    /// Save settings or an export kept these settings: Reexport outputs exports with them
+    pub saved: bool,
 }
 
 impl Default for ExportSettings {
@@ -72,6 +74,7 @@ impl Default for ExportSettings {
             automatic: false,
             batch: BatchExportSettings::default(),
             material: MaterialExportSettings::default(),
+            saved: false,
         }
     }
 }

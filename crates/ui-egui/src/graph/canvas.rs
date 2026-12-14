@@ -73,10 +73,6 @@ const LAYERS_MARGIN: f64 = 20.0;
 /// How far above a frame its title reaches, in graph units: the fit keeps the title in view.
 const FRAME_TITLE: f32 = 32.0;
 
-/// The room a pin's marker and its name take, in graph units, from `PIN_MARGIN` above and before the pin.
-const PIN_ROOM: egui::Vec2 = vec2(160.0, 32.0);
-const PIN_MARGIN: f32 = 16.0;
-
 /// The minor lines per major step of the drawn grid: the minor lines lie on the snap grid (`graph.grid.size`), the major
 /// ones every `GRID_SUBDIVISIONS` of them.
 const GRID_SUBDIVISIONS: u32 = 8;
@@ -98,8 +94,6 @@ struct NodeList {
     bypassed: Vec<bool>,
     /// Every node and every frame with its title: what Fit on Screen shows.
     extent: DocRect,
-    /// The extent with the comments and pins besides: what the graph view export draws.
-    drawn: DocRect,
 }
 
 /// The material graph's nodes and wires for this pass, or nothing when no graph is open.
@@ -120,7 +114,6 @@ fn node_list(app: &mut MaterialCraftApp, layers: &AnnotationLayers, moving: Opti
         failed: Vec::with_capacity(count),
         bypassed: Vec::with_capacity(count),
         extent: DocRect::ZERO,
-        drawn: DocRect::ZERO,
     };
     let mut bounds = Rect::NOTHING;
     for (node, (ins, outs)) in graph.nodes.iter().zip(&list.topology.ports) {
@@ -144,14 +137,6 @@ fn node_list(app: &mut MaterialCraftApp, layers: &AnnotationLayers, moving: Opti
         bounds = bounds.union(Rect::from_min_size(pos2(x, y - FRAME_TITLE), vec2(w, h + FRAME_TITLE)));
     }
     list.extent = if bounds.is_positive() { doc_rect(bounds) } else { DocRect::ZERO };
-    let mut drawn = bounds;
-    for comment in &graph.comments {
-        drawn = drawn.union(Rect::from_min_size(pos2(comment.pos[0], comment.pos[1]), vec2(comment.size[0], comment.size[1])));
-    }
-    for pin in &graph.pins {
-        drawn = drawn.union(Rect::from_min_size(pos2(pin.pos[0] - PIN_MARGIN, pin.pos[1] - PIN_MARGIN), PIN_ROOM));
-    }
-    list.drawn = if drawn.is_positive() { doc_rect(drawn) } else { DocRect::ZERO };
 
     Some(list)
 }
@@ -216,7 +201,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // pass: a resize or a newly placed camera keeps the top left, as the canvas would keep the centre of a stale rect.
     // Fitting frames the nodes with 40 graph units around them and no screen margin, as 0.4.1's camera fit did
     let framed = if list.extent.area() > 0.0 { list.extent.inflate(FIT_PAD, FIT_PAD) } else { list.extent };
-    app.graph.extent = if list.drawn.area() > 0.0 { list.drawn.inflate(FIT_PAD, FIT_PAD) } else { list.drawn };
+    // The view export's extent: this, with the comments and pins as the node graph laid them out this pass
+    app.graph.extent = framed;
     app.graph.extent_graph = Some((app.session.document_id, app.session.graph));
     let target = ViewTarget::unbounded(framed).fit_ceiling(FIT_CAP * f64::from(pixels_per_point)).fit_margin(0.0);
     // Fit Layers (F) shows the selected nodes, else the whole graph.
@@ -300,6 +286,12 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     app.ui.graph_camera = GraphCamera::from_view(&shown.output.view.unwrap_or(given));
     app.graph.camera_rect = shown.output.view.map_or(given.rect, |view| view.rect);
     if let Some((response, view)) = shown.inner.flatten() {
+        // Notes grow to their text and markers carry their names, so their measured parts bound the export
+        let annotations = response.annotation_rects.iter().fold(Rect::NOTHING, |all, part| all.union(part.graph));
+        if annotations.is_positive() {
+            let annotations = doc_rect(annotations).inflate(FIT_PAD, FIT_PAD);
+            app.graph.extent = if app.graph.extent.area() > 0.0 { app.graph.extent.union(annotations) } else { annotations };
+        }
         app.graph.pending_views.clear();
         let swept = app.graph.screen_marquee(&ctx, view.zoom, app.session.selection.iter().copied(), None);
         app.graph.selected_wires = wire_selection;
@@ -314,6 +306,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
     }
 
+    super::view_export::start_pending(app);
     super::search::show(app, ui, SearchEditor::Material);
     if !exporting {
         footer(app, ui, canvas_rect);

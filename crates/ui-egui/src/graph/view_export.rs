@@ -44,8 +44,33 @@ pub(crate) struct ViewExport {
     path: Option<String>,
     #[cfg(target_arch = "wasm32")]
     name: String,
-    /// The package and graph exported: opening another graph stops the export
+    /// The package and graph exported, its revision and the node selection at the start: opening another graph, an
+    /// edit or another selection stops the export, as its tiles' two captures must show the same scene
     graph: (u64, usize),
+    revision: u64,
+    selection: Vec<materialcraft_engine::core::NodeId>,
+}
+
+/// Exports the open material graph's whole view to `path`: now when the canvas has framed it, else once the canvas
+/// frames it (a graph an automation request opened in the same pass); false when there is nothing to export.
+pub(crate) fn request(app: &mut MaterialCraftApp, path: Option<String>) -> bool {
+    let graph = (app.session.document_id, app.session.graph);
+    if app.graph.extent_graph == Some(graph) {
+        return start(app, path);
+    }
+    app.graph.export_pending = Some((graph, path));
+    true
+}
+
+/// Starts an export the canvas waited to frame its graph for, after the pass that framed it.
+pub(crate) fn start_pending(app: &mut MaterialCraftApp) {
+    let Some((graph, path)) = app.graph.export_pending.take() else { return };
+    if graph != (app.session.document_id, app.session.graph) {
+        return app.toast(tr("The graph view export stopped: another graph was opened"), true);
+    }
+    if !start(app, path) {
+        app.toast(tr("The open graph has no view to export"), true);
+    }
 }
 
 /// Starts the export of the open material graph's whole view to `path`; false when there is nothing to export.
@@ -80,6 +105,8 @@ pub(crate) fn start(app: &mut MaterialCraftApp, path: Option<String>) -> bool {
         #[cfg(target_arch = "wasm32")]
         name: app.session.graph().map(|graph| graph.name.clone()).unwrap_or_default(),
         graph,
+        revision: app.session.revision(),
+        selection: app.session.selection.clone(),
     });
     true
 }
@@ -106,6 +133,12 @@ pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         // Another graph opened: its captures would not belong to this image, and the camera is now that graph's
         app.graph.view_export = None;
         return app.toast(tr("The graph view export stopped: another graph was opened"), true);
+    }
+    if export.revision != app.session.revision() || export.selection != app.session.selection {
+        let camera = export.camera;
+        app.graph.view_export = None;
+        app.ui.graph_camera = camera;
+        return app.toast(tr("The graph view export stopped: the graph changed while it was captured"), true);
     }
     if !export.tiles.is_empty() && (export.view != app.graph.view || export.pixels_per_point != ppp) {
         if export.next == 0 && export.dark.is_none() && export.capture.is_none() {

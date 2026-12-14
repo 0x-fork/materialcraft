@@ -63,7 +63,7 @@ pub(crate) fn open(app: &mut MaterialCraftApp, tab: ExportTab) {
 /// its first tab while none are saved.
 pub(crate) fn reexport(app: &mut MaterialCraftApp) {
     let settings = app.ui.export.clone();
-    let unsaved = settings == ExportSettings::default() || (!cfg!(target_arch = "wasm32") && settings.destination.trim().is_empty());
+    let unsaved = !settings.saved || (!cfg!(target_arch = "wasm32") && settings.destination.trim().is_empty());
     if unsaved {
         open(app, ExportTab::FromGraph);
         return;
@@ -107,10 +107,12 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut close = false;
     match shown.output.picked {
         Some(EXPORT_BUTTON) => {
+            draft.saved = true;
             app.ui.export = draft.clone();
             close = export(app, &draft);
         }
         Some(SAVE_BUTTON) => {
+            draft.saved = true;
             app.ui.export = draft.clone();
             app.toast(tr("Export settings saved"), false);
         }

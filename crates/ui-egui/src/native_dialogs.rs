@@ -389,7 +389,7 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
         Then::ExportView(target) => {
             if GraphRef::active(app) != target {
                 not_applied(app);
-            } else if !crate::graph::view_export::start(app, Some(picked)) {
+            } else if !crate::graph::view_export::request(app, Some(picked)) {
                 app.toast(tr("The open graph has no view to export"), true);
             }
         }

@@ -61,6 +61,9 @@ fn items<'a>(graph: &materialcraft_core::Graph, cooked: &'a materialcraft_eval::
             let id = layer.get("node").and_then(J::as_u64).ok_or_else(|| bad(CMD, "a layer needs a `node` or a `group`"))?;
             let port = layer.get("port").and_then(J::as_u64).unwrap_or(0) as usize;
             let node = graph.node(NodeId(id)).map_err(|_| bad(CMD, format!("no node {id}")))?;
+            if let Some(error) = cooked.nodes.get(&NodeId(id)).and_then(|result| result.error.as_ref()) {
+                return Err(bad(CMD, format!("node {id} failed: {error}")));
+            }
             let image = cooked.image(NodeId(id), port).ok_or_else(|| bad(CMD, format!("node {id} has no image at output {port}")))?;
             let name = crate::commands::strp(layer, "name").map_or_else(|| crate::graph_search_commands::node_name(node), str::to_string);
             Ok(PsdItem::Layer { name, image })
