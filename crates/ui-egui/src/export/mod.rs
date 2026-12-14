@@ -85,7 +85,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let export_label = match app.ui.export_tab {
         ExportTab::FromGraph => "Export outputs",
         ExportTab::Batch => "Start export",
-        ExportTab::MaterialX | ExportTab::Mcmat => "Export",
+        ExportTab::MaterialX => "Export MaterialX",
+        ExportTab::Mcmat => "Export",
     };
     // Export and Save settings keep the window open: Export closes it only when the export went through
     let buttons = [
@@ -93,7 +94,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         FooterButton::new(tr("Save settings"), DialogRole::Other).stays_open(true),
         FooterButton::new(tr("Close"), DialogRole::Cancel),
     ];
-    let shown = Dialog::new(tr("Export")).id_salt("export").opened(Bind::bound(&mut open)).buttons(buttons).show(ui, |ui, _| {
+    let shown = Dialog::new(tr("Export outputs")).id_salt("export").opened(Bind::bound(&mut open)).buttons(buttons).show(ui, |ui, _| {
         tabs(ui, &mut app.ui.export_tab);
         let tab = app.ui.export_tab;
         match tab {
@@ -182,7 +183,7 @@ fn batch(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSettings)
     let size = &mut settings.batch;
     let (mut width, mut height, mut linked) = (size.width, size.height, size.linked);
     Row::new().show(ui, |ui, _| {
-        Text::new(format!("{}:", tr("Output size"))).shade(Shade::Muted).show(ui);
+        Text::new(format!("{}:", tr("Output Size"))).shade(Shade::Muted).show(ui);
         let _ = Select::new(tr("Output width"), Bind::bound(&mut width), &sizes).show(ui);
         let _ = link_toggle(tr("Link width and height"), Bind::bound(&mut linked)).show(ui);
         let _ = Select::new(tr("Output height"), Bind::bound(&mut height), &sizes).show(ui);

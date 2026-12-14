@@ -25,8 +25,8 @@ impl ExportTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            ExportTab::FromGraph => "From graph",
-            ExportTab::Batch => "Batch",
+            ExportTab::FromGraph => "Textures",
+            ExportTab::Batch => "Batch textures",
             ExportTab::MaterialX => "MaterialX",
             ExportTab::Mcmat => "MCMAT",
         }
