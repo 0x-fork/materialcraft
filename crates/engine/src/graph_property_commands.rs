@@ -17,7 +17,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Graph attributes",
             [],
             None,
-            "{graph?, document?, label?, category?, description?, author?, authorUrl?, tags?, group?, userData?, type? (a graph type id from materialcraft_core::GRAPH_TYPES, material graphs only)}",
+            "{graph?, document?, label?, category?, description?, author?, authorUrl?, tags?, group?, userData?, hideInLibrary?, type? (a graph type id from materialcraft_core::GRAPH_TYPES, material graphs only)}",
             always,
             attributes
         ),
@@ -44,6 +44,9 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
         let attributes = &mut package.graph_mut(target.graph)?.attributes;
         if let Some(graph_type) = graph_type {
             attributes.graph_type = graph_type;
+        }
+        if let Some(hidden) = parameters.get("hideInLibrary") {
+            attributes.hide_in_library = hidden.as_bool().ok_or_else(|| bad("graph.attributes", "`hideInLibrary` must be true or false"))?;
         }
         for (key, slot) in [
             ("label", &mut attributes.label),

@@ -1,6 +1,7 @@
 use super::section;
 use crate::edit_commit::commit_only;
 use crate::{MaterialCraftApp, i18n::tr};
+use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::Field;
 use craft_ui::pickers::Select;
@@ -9,7 +10,8 @@ use materialcraft_engine::GraphTarget;
 use materialcraft_engine::core::GRAPH_TYPES;
 use serde_json::json;
 
-/// The attribute fields of a graph: a function graph shows all nine, a material graph its identifier and label.
+/// The attribute fields of a graph: identifier, the descriptive texts and whether the Library lists it; a material
+/// graph also shows its type.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget) {
     let Ok(graph) = target.get(&app.session) else { return };
     let function = graph.function.is_some();
@@ -25,11 +27,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
         ("userData", "User Data", &graph.attributes.user_data),
     ]
     .into_iter()
-    .filter(|(key, ..)| function || matches!(*key, "name" | "label"))
     .map(|(key, label, current)| (key, label, current.clone()))
     .collect();
 
     let graph_type = (!function).then(|| graph.attributes.graph_type.clone());
+    let listed = !graph.attributes.hide_in_library;
 
     section(ui, "graph-attributes", tr("Attributes"), |ui| {
         if let Some(current) = &graph_type {
@@ -47,6 +49,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
                 let _ = commit_only(app, &events, command, |text| json!({"document": target.document, "graph": target.graph, key: text}));
             });
         }
+        let events = Checkbox::new(Bind::given(listed)).label(tr("Show in Library")).show(ui).events;
+        let _ = crate::edit_commit::send(
+            app,
+            &events,
+            "graph.attributes",
+            |listed| json!({"document": target.document, "graph": target.graph, "hideInLibrary": !listed}),
+        );
     });
 }
 
