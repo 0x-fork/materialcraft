@@ -152,8 +152,16 @@ fn rename(s: &mut Session, p: &J) -> Result<J> {
     })
 }
 
+/// The node a Levels command acts on: the given `id`, which must be a node id, or the last selected node.
+fn levels_node(s: &Session, command: &str, p: &J) -> Result<NodeId> {
+    if p.get("id").is_some_and(|id| !id.is_null() && id.as_u64().is_none()) {
+        return Err(bad(command, "`id` must be a node id"));
+    }
+    node_param(s, command, p, "id")
+}
+
 fn invert_levels(s: &mut Session, p: &J) -> Result<J> {
-    let id = node_param(s, "graph.node.levels.invert", p, "id")?;
+    let id = levels_node(s, "graph.node.levels.invert", p)?;
     let node = s.graph()?.node(id)?;
     if node.def != "levels" {
         return Err(bad("graph.node.levels.invert", "the node is not a Levels node"));
@@ -365,6 +373,8 @@ mod levels_invert_tests {
         assert!(low.is_some() && high.is_some() && low != high, "both ends are set and differ");
         assert_eq!(low.and_then(|value| value.as_vec4()).map(|v| v[0]), Some(1.0), "the low end takes the old high");
 
+        crate::commands::execute(&mut session, "graph.select", &json!({"ids": [id]})).unwrap();
+        assert!(crate::commands::execute(&mut session, "graph.node.levels.invert", &json!({"id": "invalid"})).is_err(), "a bad id is refused");
         crate::commands::execute(&mut session, "edit.undo", &json!({})).unwrap();
 
         assert_eq!(out(&session, "out_low"), None, "one undo restores the untouched node");
