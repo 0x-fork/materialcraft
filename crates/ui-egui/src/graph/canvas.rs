@@ -171,6 +171,7 @@ fn to_screen(view: &CanvasView, at: Pos2) -> Pos2 {
 /// body runs twice when the canvas measures first; only the run with a canvas space (the real one) returns the
 /// graph's response, so the events, the publish and the queue drop happen once per pass.
 fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    super::view_export::step(app, ui.ctx());
     if app.ui.frame_all || app.graph.framed_graph != Some(app.session.graph) {
         app.ui.frame_all = false;
         app.graph.framed_graph = Some(app.session.graph);
@@ -200,6 +201,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // pass: a resize or a newly placed camera keeps the top left, as the canvas would keep the centre of a stale rect.
     // Fitting frames the nodes with 40 graph units around them and no screen margin, as 0.4.1's camera fit did
     let framed = if list.extent.area() > 0.0 { list.extent.inflate(FIT_PAD, FIT_PAD) } else { list.extent };
+    app.graph.extent = framed;
     let target = ViewTarget::unbounded(framed).fit_ceiling(FIT_CAP * f64::from(pixels_per_point)).fit_margin(0.0);
     // Fit Layers (F) shows the selected nodes, else the whole graph.
     let picked = selection.items.iter().filter_map(|id| list.positions.get(id.0 as usize)).copied().fold(Rect::NOTHING, Rect::union);

@@ -63,6 +63,7 @@ pub(crate) mod selection_commands;
 pub(crate) mod tabs;
 pub(crate) mod toolbar;
 pub(crate) mod value_text;
+pub(crate) mod view_export;
 pub(crate) mod wire_actions;
 
 #[cfg(test)]

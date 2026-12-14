@@ -31,6 +31,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
         "graph.align" => Some(selected > 1),
         "ui.graph.quickAdd" => Some(params.get("def").and_then(Value::as_str).is_some()),
         "ui.graph.nodeSearch" | "ui.graph.frame" => Some(true),
+        "ui.graph.exportView" => Some(target == super::editor_target::EditorTarget::Material && app.session.graph().is_ok() && app.graph.view_export.is_none()),
         "ui.graph.viewOutputs" | "ui.graph.resetViewOutputs" => Some(app.session.graph().is_ok_and(|graph| graph.function.is_none())),
         "ui.graph.previousPin" | "ui.graph.nextPin" => Some(app.graph.annotation_target.items(&app.session).is_ok_and(|items| !items.pins.is_empty())),
         "ui.graph.copyInfo" | "ui.graph.view2d" => Some(true),
@@ -155,6 +156,13 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
         }
         "ui.graph.frame" => {
             request_view(app, ViewRequest::Command(ViewCommands::FitLayers));
+            return true;
+        }
+        "ui.graph.exportView" => {
+            let path = params.get("path").and_then(Value::as_str).map(str::to_string);
+            if target != EditorTarget::Material || !super::view_export::start(app, ctx, path) {
+                app.toast(crate::i18n::tr("The open graph has no view to export"), true);
+            }
             return true;
         }
         "ui.graph.copyInfo" => {

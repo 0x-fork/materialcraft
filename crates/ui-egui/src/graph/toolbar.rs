@@ -191,7 +191,8 @@ fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     if IconButton::new(icon("scaling")).label(zoom).tooltip(zoom).show(ui).clicked() {
         super::actions::request_view(app, ViewRequest::Command(ViewCommands::ActualPixels));
     }
-    unavailable(ui, ("Export the full graph view at 1:1 resolution", "camera"));
+    let export = tr("Export the full graph view at 1:1 resolution");
+    IconButton::command(icon("camera"), "ui.graph.exportView").label(export).tooltip(export).show(ui);
     information_menu(app, ui);
     unavailable(ui, ("Highlight flow", "route_straight"));
     let node_toolbar = tr("Node toolbar");

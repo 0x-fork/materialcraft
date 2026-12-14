@@ -57,6 +57,9 @@ pub struct GraphView {
     /// The graph search field's last searched text and its Node type filter (a node definition id)
     pub(crate) search_text: String,
     pub(crate) search_type: Option<String>,
+    /// The graph's extent the canvas framed last pass, in graph units, and the graph view export under way
+    pub(crate) extent: craft_behavior::kurbo::Rect,
+    pub(crate) view_export: Option<super::view_export::ViewExport>,
 }
 
 /// The frames', comments' and pins' ids and rects on screen, in that order.
@@ -272,6 +275,8 @@ impl Default for GraphView {
             import_menu: None,
             search_text: String::new(),
             search_type: None,
+            extent: craft_behavior::kurbo::Rect::ZERO,
+            view_export: None,
         }
     }
 }

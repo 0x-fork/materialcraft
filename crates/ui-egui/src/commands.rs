@@ -223,6 +223,7 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
     for (id, label, icon) in ANNOTATIONS {
         defs.push(def(CommandRef::new(*id), label, &app, None).with_icon(*icon));
     }
+    defs.push(def(CommandRef::new("ui.graph.exportView"), "Export the full graph view at 1:1 resolution", &app, None).with_icon("camera"));
     for (id, label) in EXPLORER_ONLY {
         defs.push(def(CommandRef::new(*id), label, &app, None));
     }

@@ -61,8 +61,8 @@ pub(crate) enum Then {
         /// The package the bytes were made from: a later edit is not in the download.
         saved: Box<materialcraft_engine::core::Package>,
     },
-    /// A download with no follow-up beyond its toast (the browser build's exports).
-    #[cfg(any(target_arch = "wasm32", test))]
+    /// A save of bytes made in advance with no follow-up beyond its toast (the browser build's exports, the graph view
+    /// export).
     Download,
 }
 
@@ -382,7 +382,6 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
         }
         then @ Then::DownloadPackage { .. } => downloaded(app, then),
         // The host wrote the bytes where the user picked
-        #[cfg(any(target_arch = "wasm32", test))]
         Then::Download => app.toast(format!("{} {picked}", tr("Saved")), false),
     }
 }
