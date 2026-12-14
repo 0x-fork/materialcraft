@@ -432,6 +432,23 @@ fn publish(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
     }
 }
 
+/// The layered PSD panel's export: `file.exportPsd` on a copy of the session, off the UI thread, reported as the
+/// image exports are; false when another export still runs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn export_psd(app: &mut MaterialCraftApp, request: Value) -> bool {
+    if app.material_export.busy() {
+        app.toast(tr("An export is running"), true);
+        return false;
+    }
+    app.material_export.submit(&app.session, move |session| {
+        let done = materialcraft_engine::execute(session, "file.exportPsd", &request).map_err(|error| error.to_string())?;
+        let count = done["layers"].as_u64().unwrap_or(0);
+        let path = done["path"].as_str().unwrap_or_default().to_string();
+        Ok(crate::i18n::trf("Exported a layered PSD with {count} layer(s) to {path}", &[("count", &count), ("path", &path)]))
+    });
+    true
+}
+
 /// Report each export that finished since the last pass
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn poll(app: &mut MaterialCraftApp) {

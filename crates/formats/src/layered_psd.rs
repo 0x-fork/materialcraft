@@ -82,7 +82,7 @@ fn over(merged: &mut [[f32; 4]], stride: usize, pixels: &[u8], width: usize) {
     for (index, pixel) in pixels.chunks_exact(4).enumerate() {
         let (x, y) = (index % width, index / width);
         let Some(below) = merged.get_mut(y * stride + x) else { continue };
-        let [r, g, b, a] = pixel.map(|value| f32::from(value) / 255.0);
+        let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]].map(|value| f32::from(value) / 255.0);
         let alpha = a + below[3] * (1.0 - a);
         if alpha <= 0.0 {
             continue;

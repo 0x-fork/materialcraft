@@ -14,7 +14,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         "Export layered PSD",
         [],
         None,
-        "{path, layers: [{node, port?, name?} | {group, layers}]} writes the open graph's node images, computed at full size, as the layers of an 8-bit RGB PSD file, the first layer on top; a group is a folder of layers; a layer's name defaults to its node's",
+        "{path, layers: [{node, port?, name?} | {group, layers}]} writes the open graph's node images, computed at full size (the listed nodes and what they read only), as the layers of an 8-bit RGB PSD file, the first layer on top; a group is a folder of layers; a layer's name defaults to its node's",
         has_graph,
         export_psd
     )]
@@ -26,7 +26,11 @@ fn export_psd(session: &mut Session, parameters: &J) -> Result<J> {
     let layers = parameters.get("layers").and_then(J::as_array).ok_or_else(|| bad(CMD, "`layers` is required"))?;
     let count = {
         let graph = session.graph()?;
-        let cooked = session.cook_full(session.graph);
+        // Only the listed nodes and what they read are computed, at full size; a full cook keeps every node's image
+        let decoder = session.resource_decoder();
+        let mut options = session.evaluation_options(&decoder);
+        options.only = Some(nodes(layers));
+        let cooked = materialcraft_eval::cook(&session.pkg, session.graph, &options, &session.cache);
         let items = items(graph, &cooked, layers)?;
         let bytes = materialcraft_formats::encode_layered_psd(&items)?;
         materialcraft_formats::write_atomic(std::path::Path::new(&path), &bytes)?;
@@ -60,6 +64,18 @@ fn items<'a>(graph: &materialcraft_core::Graph, cooked: &'a materialcraft_eval::
             let image = cooked.image(NodeId(id), port).ok_or_else(|| bad(CMD, format!("node {id} has no image at output {port}")))?;
             let name = crate::commands::strp(layer, "name").map_or_else(|| crate::graph_search_commands::node_name(node), str::to_string);
             Ok(PsdItem::Layer { name, image })
+        })
+        .collect()
+}
+
+/// The nodes `layers` name, folders' layers included.
+#[cfg(not(target_arch = "wasm32"))]
+fn nodes(layers: &[J]) -> Vec<materialcraft_core::NodeId> {
+    layers
+        .iter()
+        .flat_map(|layer| match layer.get("layers").and_then(J::as_array) {
+            Some(inner) => nodes(inner),
+            None => layer.get("node").and_then(J::as_u64).map(materialcraft_core::NodeId).into_iter().collect(),
         })
         .collect()
 }

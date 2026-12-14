@@ -3,9 +3,9 @@
 
 use craft_behavior::{IconId, SelectionChange, keyed};
 use craft_ui::buttons::{Button, IconButton};
-use craft_ui::contract::{Bind, CollectionEvent, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, Trigger, clicked};
+use craft_ui::contract::{Bind, CollectionEvent, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Trigger, clicked};
 use craft_ui::dialog::Dialog;
-use craft_ui::display::{Shade, Text};
+use craft_ui::display::{Shade, Spinner, Text};
 use craft_ui::layout_components::Row;
 use craft_ui::list::{List, ListRow};
 use craft_ui::menu::{Menu, MenuItem};
@@ -68,8 +68,13 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
     let mut open = true;
     let mut action = None;
+    // The panel's export, or another, runs on a worker: Export waits for it
+    #[cfg(not(target_arch = "wasm32"))]
+    let busy = app.material_export.busy();
+    #[cfg(target_arch = "wasm32")]
+    let busy = false;
     let _ = Dialog::new(tr("PSD EXPORTER")).id_salt("psd-export").modeless().resizable(true).opened(Bind::bound(&mut open)).show(ui, |ui, _| {
-        action = body(ui, &mut panel);
+        action = body(ui, &mut panel, busy);
     });
     match action {
         Some(Action::AddGroup) => {
@@ -110,7 +115,7 @@ enum Action {
 }
 
 /// The file row, the layer tools, the layer list and the Export button.
-fn body(ui: &mut Ui, panel: &mut PsdExporter) -> Option<Action> {
+fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<Action> {
     let mut action = None;
     Row::new().show(ui, |ui, _| {
         Text::new(tr("File:")).shade(Shade::Muted).show(ui);
@@ -160,10 +165,16 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter) -> Option<Action> {
         }
     }
 
-    let ready = !cfg!(target_arch = "wasm32") && !panel.file.trim().is_empty() && layer_count(&panel.entries) > 0;
-    if clicked(&Button::new(tr("Export")).enabled(ready).show(ui)) {
-        action = Some(Action::Export);
-    }
+    let ready = !busy && !cfg!(target_arch = "wasm32") && !panel.file.trim().is_empty() && layer_count(&panel.entries) > 0;
+    Row::new().show(ui, |ui, _| {
+        if clicked(&Button::new(tr("Export")).enabled(ready).show(ui)) {
+            action = Some(Action::Export);
+        }
+        if busy {
+            Spinner::new().show(ui);
+            Text::new(tr("Exporting...")).shade(Shade::Muted).show(ui);
+        }
+    });
     action
 }
 
@@ -239,7 +250,8 @@ fn remove_selected(panel: &mut PsdExporter) {
     }
 }
 
-/// Writes the file with `file.exportPsd`, the layers' nodes computed at full size.
+/// Writes the file with `file.exportPsd` off the UI thread: the layers' nodes are computed at full size on a copy of
+/// the session, and the finished export reports in a toast and the Console.
 fn export(app: &mut MaterialCraftApp, panel: &PsdExporter) {
     // As the Export window: the file may lie outside the folders an agent may write to
     if app.agent_driven() {
@@ -255,7 +267,10 @@ fn export(app: &mut MaterialCraftApp, panel: &PsdExporter) {
             Entry::Group { name, layers } => json!({"group": name, "layers": layers.iter().map(layer).collect::<Vec<_>>()}),
         })
         .collect();
-    if let Some(done) = app.run("file.exportPsd", json!({"path": panel.file.trim(), "layers": layers})) {
-        app.toast(format!("{} {}", tr("Saved"), done["path"].as_str().unwrap_or_default()), false);
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::export::export_psd(app, json!({"path": panel.file.trim(), "layers": layers})) {
+        app.toast(tr("Exporting the layered PSD"), false);
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = layers;
 }

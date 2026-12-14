@@ -99,9 +99,7 @@ pub(crate) fn cleanup_specs() -> Vec<CommandSpec> {
 /// Drops the cooked results and the cache behind them, and asks for a new cook of the open graph.
 fn reset_computed(session: &mut Session, _: &J) -> Result<J> {
     session.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
-    session.cooked = Default::default();
-    session.material_cooked.clear();
-    session.cooked_graph = None;
+    session.clear_preview_results();
     session.dirty = true;
     // Results a running cook still delivers belong to the old epoch and are dropped
     session.cook_epoch = session.cook_epoch.wrapping_add(1);
