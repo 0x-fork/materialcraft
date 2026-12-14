@@ -39,8 +39,12 @@ pub struct Prefs {
     pub view_outputs_on_open: bool,
     /// Windows ▸ Main toolbar
     pub show_toolbar: bool,
-    /// The graph toolbar's second row: quick nodes, annotations, parent size and alignment tools (Node toolbar)
+    /// The quick-node, annotation and Dot Node buttons of the graph toolbar's second row (Node toolbar)
     pub show_node_toolbar: bool,
+    /// The parent size group of the graph toolbar's second row (Parent toolbar)
+    pub show_parent_toolbar: bool,
+    /// The node image cache checkbox at the end of the graph toolbar's second row (Thumbs toolbar)
+    pub show_thumbs_toolbar: bool,
     /// The alignment tools at the end of the graph toolbar's second row (Node alignment tools)
     pub show_align_tools: bool,
     /// Information ▸ Display connector name: port names beside a node's ports while the pointer is over it
@@ -92,6 +96,8 @@ impl Default for Prefs {
             view_outputs_on_open: true,
             show_toolbar: true,
             show_node_toolbar: true,
+            show_parent_toolbar: true,
+            show_thumbs_toolbar: false,
             show_align_tools: true,
             display_connector_names: true,
             display_node_format: true,

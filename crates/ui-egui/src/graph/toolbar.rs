@@ -22,8 +22,7 @@ const ALIGN_MODES: [&str; 8] = ["left", "hcenter", "right", "top", "vcenter", "b
 
 /// Row 1 tools MaterialCraft has no feature for yet, by place: (tooltip, icon). Each shows disabled, its tooltip saying
 /// so.
-const UNAVAILABLE_MIDDLE: &[(&str, &str)] = &[("Parent toolbar", "layers"), ("Link creation mode", "link"), ("Rectangle links", "route_elbow")];
-const UNAVAILABLE_LAST: (&str, &str) = ("Thumbs toolbar", "image");
+const UNAVAILABLE_MIDDLE: &[(&str, &str)] = &[("Link creation mode", "link"), ("Rectangle links", "route_elbow")];
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let function = app.function_editor.is_some();
@@ -42,7 +41,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 Row::new().show(ui, |ui, _| graph_tools(&mut shared.borrow_mut(), ui));
             });
     }
-    if !app.ui.prefs.show_node_toolbar {
+    let prefs = &app.ui.prefs;
+    if !prefs.show_node_toolbar && !prefs.show_parent_toolbar && !prefs.show_align_tools && !prefs.show_thumbs_toolbar {
         return;
     }
 
@@ -66,6 +66,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     // The annotation buttons lead the bar's end group: they are used most, so they stay on the row while the quick
     // nodes before them scroll in a narrow panel
     let _ = bar.trailing(|ui, _| node_tools(&mut shared.borrow_mut(), ui, function || pattern, &annotations)).show(ui, |ui, _| {
+        if !shared.borrow().ui.prefs.show_node_toolbar {
+            return;
+        }
         let items = groups.iter().enumerate().flat_map(|(section, group)| {
             group.iter().map(move |(def, text)| {
                 let item = BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16);
@@ -195,15 +198,21 @@ fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     IconButton::command(icon("camera"), "ui.graph.exportView").label(export).tooltip(export).show(ui);
     information_menu(app, ui);
     unavailable(ui, ("Highlight flow", "route_straight"));
-    let node_toolbar = tr("Node toolbar");
-    ToggleButton::new(node_toolbar, Bind::bound(&mut app.ui.prefs.show_node_toolbar)).icon(icon("panels_top_left")).icon_only().tooltip(node_toolbar).show(ui);
+    let prefs = &mut app.ui.prefs;
+    toolbar_toggle(ui, "Node toolbar", "panels_top_left", &mut prefs.show_node_toolbar);
+    toolbar_toggle(ui, "Parent toolbar", "layers", &mut prefs.show_parent_toolbar);
     UNAVAILABLE_MIDDLE.iter().for_each(|tool| unavailable(ui, *tool));
     reset_menu(ui);
     tools_menu(app, ui);
-    unavailable(ui, UNAVAILABLE_LAST);
+    toolbar_toggle(ui, "Thumbs toolbar", "image", &mut app.ui.prefs.show_thumbs_toolbar);
     remove_unused_menu(app, ui);
-    let align = tr("Node alignment tools");
-    ToggleButton::new(align, Bind::bound(&mut app.ui.prefs.show_align_tools)).icon(icon("frame_placeholder")).icon_only().tooltip(align).show(ui);
+    toolbar_toggle(ui, "Node alignment tools", "frame_placeholder", &mut app.ui.prefs.show_align_tools);
+}
+
+/// A row-1 toggle that shows or hides a group of row 2, named and tooltipped `label`.
+fn toolbar_toggle(ui: &mut egui::Ui, label: &'static str, icon: &'static str, shown: &mut bool) {
+    let label = tr(label);
+    ToggleButton::new(label, Bind::bound(shown)).icon(craft_ui::primitives::IconSpec::svg(IconId::new(icon))).icon_only().tooltip(label).show(ui);
 }
 
 /// A row-1 button that opens its menu: `icon`, named and tooltipped `label`.
@@ -290,31 +299,41 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     });
 }
 
-/// The end of row 2: the annotation and Dot Node buttons, the parent size of a material graph, then the alignment
-/// tools when they are shown.
+/// The end of row 2, each group while its row-1 toggle shows it: the annotation and Dot Node buttons (Node toolbar),
+/// the parent size of a material graph (Parent toolbar), the alignment tools (Node alignment tools), then the node
+/// image cache (Thumbs toolbar).
 fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui, editor: bool, annotations: &[(&'static str, CommandRef, &'static str)]) {
     Row::new().show(ui, |ui, _| {
-        for (icon, command, label) in annotations {
-            IconButton::command(craft_ui::primitives::IconSpec::svg(IconId::new(icon)), command.clone())
-                .label(tr(label))
-                .tooltip(tr(label))
-                .glyphs(craft_ui::style::GlyphRole::Tool)
-                .show(ui);
+        if app.ui.prefs.show_node_toolbar {
+            for (icon, command, label) in annotations {
+                IconButton::command(craft_ui::primitives::IconSpec::svg(IconId::new(icon)), command.clone())
+                    .label(tr(label))
+                    .tooltip(tr(label))
+                    .glyphs(craft_ui::style::GlyphRole::Tool)
+                    .show(ui);
+            }
         }
-        if !editor {
+        if !editor && app.ui.prefs.show_parent_toolbar {
             parent_size(app, ui);
         }
-        if !app.ui.prefs.show_align_tools {
-            return;
+        if app.ui.prefs.show_align_tools {
+            // What Stack changes in the alignment is not known yet: it shows ticked, as it starts, and stays disabled
+            let stack = tr("When enabled, nodes that would overlap when aligned will neatly stack.");
+            let _ = Checkbox::new(Bind::given(true))
+                .label(tr("Stack"))
+                .tooltip(TooltipSpec::new(stack).disabled_text(tr("Not available yet")))
+                .enabled(false)
+                .show(ui);
+            let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
+            let snap = std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).label(tr("Snap to the grid")).section(1));
+            BarItems::new(align.chain(snap).collect()).show(ui);
         }
-        let _ = Checkbox::new(Bind::given(false))
-            .label(tr("Stack"))
-            .tooltip(TooltipSpec::new(tr("Stack")).disabled_text(tr("Not available yet")))
-            .enabled(false)
-            .show(ui);
-        let align = ALIGN_MODES.iter().map(|mode| BarItem::new(CommandRef::with_params("graph.align", json!({"mode": mode}))));
-        let snap = std::iter::once(BarItem::new(CommandRef::new("ui.graph.snapToGrid")).label(tr("Snap to the grid")).section(1));
-        BarItems::new(align.chain(snap).collect()).show(ui);
+        if app.ui.prefs.show_thumbs_toolbar {
+            // What the cache setting changes is not known yet: it shows ticked, as it starts, and stays disabled
+            let cache = tr("Enable node image cache");
+            let _ =
+                Checkbox::new(Bind::given(true)).label(cache).tooltip(TooltipSpec::new(cache).disabled_text(tr("Not available yet"))).enabled(false).show(ui);
+        }
     });
 }
 
