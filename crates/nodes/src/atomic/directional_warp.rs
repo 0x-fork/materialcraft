@@ -39,6 +39,8 @@ pub(super) fn definition() -> NodeDefinition {
         .gray_in("intensity_input", "Intensity input")
         .float("intensity", "Intensity", 10.0, 0.0, 64.0)
         .angle("angle", "Warp angle", 0.0)
+        .boolean("nearest", "Nearest filtering", false)
+        .float("map_offset", "Intensity map offset", 0.0, 0.0, 1.0)
         .any_out()
         .cook(directional_warp)
 }
@@ -55,23 +57,36 @@ pub fn directional_warp_with(context: &CookContext, dispatch: &mut WarpDispatch<
     let map = map.to_gray();
     let same_size = [map.width(), map.height()] == target;
     let sampling = WarpSampling::new(target[0], target[1], context.f("intensity"), context.f("angle"), tiling, context.format);
-    if same_size && let Some(output) = dispatch(&image, &map, sampling)? {
+    let (nearest, offset) = (context.b("nearest"), context.f("map_offset"));
+    // The device warps and the gray sampler filter bilinearly without an offset
+    let plain = !nearest && offset == 0.0;
+    if plain
+        && same_size
+        && let Some(output) = dispatch(&image, &map, sampling)?
+    {
         return Ok(vec![output]);
     }
-    let source_uv = |x, y| warped_uv(x, y, target, &map, map_format, sampling);
-    if let Some(source) = crate::texture_sampler::NormalizedGray::new(&image, [context.w, context.h]) {
+    let source_uv = |x, y| warped_uv(x, y, target, &map, map_format, sampling, offset);
+    if nearest {
+        return Ok(vec![Image::generate(context.w, context.h, image.kind(), |x, y| {
+            let uv = source_uv(x, y);
+            image.sample_nearest_axes(uv[0], uv[1], tiling)
+        })]);
+    }
+    if plain && let Some(source) = crate::texture_sampler::NormalizedGray::new(&image, [context.w, context.h]) {
         return Ok(vec![Image::gray(context.w, context.h, |x, y| source.sample(source_uv(x, y), tiling))]);
     }
     Ok(vec![Image::generate(context.w, context.h, image.kind(), |x, y| crate::texture_sampler::sample(&image, source_uv(x, y), tiling, format, None))])
 }
 
-fn warped_uv(x: u32, y: u32, target: [u32; 2], map: &Image, format: OutputFormat, sampling: WarpSampling) -> [f32; 2] {
+/// The source position of output pixel `(x, y)`: shifted along the warp direction by the map value less `offset`.
+fn warped_uv(x: u32, y: u32, target: [u32; 2], map: &Image, format: OutputFormat, sampling: WarpSampling, offset: f32) -> [f32; 2] {
     let (u, v) = ((x as f32 + 0.5) / target[0] as f32, (y as f32 + 0.5) / target[1] as f32);
     let amount = if [map.width(), map.height()] == target {
         map.get_gray(i64::from(x), i64::from(y), false)
     } else {
         crate::texture_sampler::sample(map, [u, v], sampling.tiling, format, None)[0]
-    };
+    } - offset;
     [sampling.step[0].mul_add(amount, u), sampling.step[1].mul_add(amount, v)]
 }
 
@@ -142,14 +157,67 @@ pub async fn directional_warp_sliced<F: Future<Output = bool>>(context: &CookCon
     };
     let tiling = context.tiling_axes();
     let sampling = WarpSampling::new(target.0, target.1, context.f("intensity"), context.f("angle"), tiling, context.format);
-    let packed = crate::texture_sampler::NormalizedGray::new_sliced(&image, [target.0, target.1], &mut proceed).await?;
+    let (nearest, offset) = (context.b("nearest"), context.f("map_offset"));
+    let packed =
+        if nearest || offset != 0.0 { None } else { crate::texture_sampler::NormalizedGray::new_sliced(&image, [target.0, target.1], &mut proceed).await? };
     let output = sliced_image(target, image.kind(), Some(context.format), &mut proceed, |x, y| {
-        let uv = warped_uv(x, y, [target.0, target.1], &map, map_format, sampling);
+        let uv = warped_uv(x, y, [target.0, target.1], &map, map_format, sampling, offset);
         match &packed {
             Some(gray) => [gray.sample(uv, tiling); 4],
+            None if nearest => image.sample_nearest_axes(uv[0], uv[1], tiling),
             None => crate::texture_sampler::sample(&image, uv, tiling, format, None),
         }
     })
     .await?;
     Ok(vec![output])
+}
+
+#[cfg(test)]
+mod offset_tests {
+    use super::*;
+    use crate::resolve_params;
+    use materialcraft_core::Value;
+    use std::collections::BTreeMap;
+
+    fn warped(map: f32, offset: f32, nearest: bool) -> Image {
+        // A ramp so any shift changes the pixels
+        let inputs = [Some(Image::gray(16, 1, |x, _| x as f32 / 15.0)), Some(Image::gray(16, 1, |_, _| map))];
+        let params = resolve_params(
+            &definition(),
+            &BTreeMap::from([("intensity".into(), Value::Float(10.0)), ("map_offset".into(), Value::Float(offset)), ("nearest".into(), Value::Bool(nearest))]),
+        );
+        let vars = BTreeMap::new();
+        let context = CookContext {
+            input_formats: &[OutputFormat::F32, OutputFormat::F32],
+            format: OutputFormat::F32,
+            w: 16,
+            h: 1,
+            seed: 0,
+            tile: true,
+            inputs: &inputs,
+            params: &params,
+            resource: &|_| None,
+            vars: &vars,
+        };
+        directional_warp(&context).unwrap().remove(0)
+    }
+
+    #[test]
+    fn the_map_offset_is_subtracted_before_the_shift() {
+        let still = warped(0.0, 0.0, false);
+        let shifted = warped(0.5, 0.0, false);
+        let cancelled = warped(0.5, 0.5, false);
+        let row = |image: &Image| (0..16).map(|x| image.get_gray(x, 0, false)).collect::<Vec<_>>();
+
+        assert_ne!(row(&shifted), row(&still), "a map value shifts the input");
+        assert_eq!(row(&cancelled), row(&still), "an equal offset cancels the shift");
+    }
+
+    #[test]
+    fn nearest_filtering_returns_only_source_values() {
+        let source: Vec<f32> = (0..16).map(|x| x as f32 / 15.0).collect();
+        let image = warped(0.3, 0.0, true);
+
+        assert!((0..16).all(|x| source.contains(&image.get_gray(x, 0, false))), "no blended values");
+    }
 }

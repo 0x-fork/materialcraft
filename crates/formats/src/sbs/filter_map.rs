@@ -26,7 +26,7 @@ pub(super) const FILTERS: &[FilterMap] = &[
         sbs: "directionalwarp",
         def: "directional_warp",
         inputs: &[("input1", "input"), ("inputintensity", "intensity_input")],
-        params: &[("intensity", "intensity"), ("warpangle", "angle")],
+        params: &[("intensity", "intensity"), ("warpangle", "angle"), ("warpfilter", "nearest"), ("intensityoffset", "map_offset")],
     },
     FilterMap {
         sbs: "distance",

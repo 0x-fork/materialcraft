@@ -129,7 +129,7 @@ impl MaterialPass {
     ) -> Option<(Kind, Arc<dyn MaterialPlane>, BlurExecution)> {
         let size = [context.w, context.h];
         let source = |i: usize| inputs.get(i).copied().flatten();
-        if !normalized(context.format) {
+        if !normalized(context.format) || definition == "directional_warp" && (context.b("nearest") || context.f("map_offset") != 0.0) {
             return None;
         }
 
@@ -377,6 +377,10 @@ impl MaterialPass {
 
     /// Resolve a pass from the same parameters used by the CPU implementation.
     pub fn prepare(definition: &str, context: &CookContext<'_>, inputs: &[Option<MaterialInput<'_>>]) -> Option<(Self, Kind)> {
+        // The device warp samples bilinearly without an offset; other settings cook on the host
+        if definition == "directional_warp" && (context.b("nearest") || context.f("map_offset") != 0.0) {
+            return None;
+        }
         if !matches!(context.format, OutputFormat::U8 | OutputFormat::U16 | OutputFormat::Inherit)
             || inputs.iter().enumerate().any(|(index, input)| {
                 let Some(input) = input else { return false };
