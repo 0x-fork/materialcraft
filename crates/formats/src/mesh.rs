@@ -67,9 +67,45 @@ fn finish(positions: Vec<Vec3>, normals: Option<Vec<Vec3>>, uvs: Vec<Vec2>, indi
 
 /// `mesh` as Wavefront OBJ text: positions, texture coordinates, normals and triangles
 pub fn obj_text(mesh: &Mesh) -> Result<String> {
+    let parts = vec![craft_mesh::Part { corners: corners(mesh, &mesh.indices), ..craft_mesh::Part::default() }];
+    let scene = craft_mesh::Scene::from_meshes(vec![shared_mesh(mesh, parts)], Vec::new());
+    craft_mesh::obj::write(&scene, None, &limits()).map_err(|e| read_error("OBJ", e))
+}
+
+/// `mesh` as Wavefront OBJ text with one group per part, each using its material, and the MTL
+/// library those materials live in, which the OBJ names `mtllib` (`(obj, mtl)`)
+pub fn obj_with_materials(mesh: &Mesh, mtllib: &str) -> Result<(String, String)> {
+    let names = if mesh.materials.is_empty() { vec!["material".to_string()] } else { mesh.materials.clone() };
+    let whole = [materialcraft_geom::SubMesh { name: String::new(), material: 0, start: 0, count: mesh.indices.len() as u32 }];
+    let submeshes = if mesh.submeshes.is_empty() { &whole[..] } else { &mesh.submeshes[..] };
+    let parts = submeshes
+        .iter()
+        .enumerate()
+        .map(|(index, submesh)| {
+            let start = (submesh.start as usize).min(mesh.indices.len());
+            let end = (start + submesh.count as usize).min(mesh.indices.len());
+            let name = if submesh.name.is_empty() { format!("part_{}", index + 1) } else { submesh.name.clone() };
+            craft_mesh::Part {
+                name,
+                material: Some(submesh.material.min(names.len() - 1)),
+                corners: corners(mesh, &mesh.indices[start..end]),
+                ..craft_mesh::Part::default()
+            }
+        })
+        .collect();
+    // Plain matte materials: the look comes from the graph's textures, not from the file
+    let materials = names
+        .into_iter()
+        .map(|name| craft_mesh::Material { name, base_color: [1.0; 4], metallic: 0.0, roughness: 0.5, ..craft_mesh::Material::default() })
+        .collect();
+    let scene = craft_mesh::Scene::from_meshes(vec![shared_mesh(mesh, parts)], materials);
+    craft_mesh::obj::write_with_mtl(&scene, mtllib, &limits()).map_err(|e| read_error("OBJ", e))
+}
+
+/// The corners of the whole triangles in `indices`, each naming its vertex's UV and normal when the mesh has them
+fn corners(mesh: &Mesh, indices: &[u32]) -> Vec<craft_mesh::Corner> {
     let (textured, shaded) = (mesh.uvs.len() == mesh.positions.len(), mesh.normals.len() == mesh.positions.len());
-    let corners = mesh
-        .indices
+    indices
         .as_chunks::<3>()
         .0
         .iter()
@@ -79,16 +115,19 @@ pub fn obj_text(mesh: &Mesh) -> Result<String> {
             uv: if textured { index } else { craft_mesh::NONE },
             normal: if shaded { index } else { craft_mesh::NONE },
         })
-        .collect();
-    let shared = craft_mesh::Mesh {
+        .collect()
+}
+
+/// `mesh`'s vertex pools with `parts` as its faces
+fn shared_mesh(mesh: &Mesh, parts: Vec<craft_mesh::Part>) -> craft_mesh::Mesh {
+    let (textured, shaded) = (mesh.uvs.len() == mesh.positions.len(), mesh.normals.len() == mesh.positions.len());
+    craft_mesh::Mesh {
         positions: mesh.positions.iter().map(|p| [f64::from(p.x), f64::from(p.y), f64::from(p.z)]).collect(),
         normals: if shaded { mesh.normals.iter().map(|n| [f64::from(n.x), f64::from(n.y), f64::from(n.z)]).collect() } else { Vec::new() },
         uv_sets: if textured { vec![mesh.uvs.iter().map(|u| [u.x, u.y]).collect()] } else { Vec::new() },
-        parts: vec![craft_mesh::Part { corners, ..craft_mesh::Part::default() }],
+        parts,
         ..craft_mesh::Mesh::default()
-    };
-    let scene = craft_mesh::Scene::from_meshes(vec![shared], Vec::new());
-    craft_mesh::obj::write(&scene, None, &limits()).map_err(|e| read_error("OBJ", e))
+    }
 }
 
 /// Parse a mesh file by extension.

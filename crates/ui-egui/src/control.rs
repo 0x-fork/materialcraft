@@ -683,7 +683,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             let params = p.get("params").cloned().unwrap_or(Value::Null);
             // As for the window's own commands: held field text reaches its target before the agent's command moves it
             crate::edit_commit::flush_pending_text(app);
-            if matches!(id, "view.3d.saveRender" | "view.3d.exportGeometry" | "view.3d.createResource" | "view.2d.copyImage") {
+            if matches!(id, "view.3d.saveRender" | "view.3d.exportGeometry" | "view.3d.exportLayers" | "view.3d.createResource" | "view.2d.copyImage") {
                 return Some(displayed_command(app, ctx, id, &params));
             }
 
@@ -886,7 +886,7 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
             Ok(frame) => frame.map(|(width, height, pixels)| DisplaySnapshot::render(width, height, pixels)),
             Err(message) => return err(message),
         },
-        "view.3d.exportGeometry" => {
+        "view.3d.exportGeometry" | "view.3d.exportLayers" => {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 crate::view3d::displayed_mesh(app).map(DisplaySnapshot::geometry)

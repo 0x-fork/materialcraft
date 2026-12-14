@@ -133,6 +133,19 @@ pub(super) fn export_geometry(app: &mut MaterialCraftApp) {
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::ExportGeometry(mesh));
 }
 
+/// Ask where to save the mesh the view shows as an OBJ file with one group per part and its material, the MTL library
+/// beside it
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn export_layers(app: &mut MaterialCraftApp) {
+    let Some(mesh) = displayed_mesh(app) else {
+        app.toast(tr("The 3D view has not drawn a mesh yet"), true);
+        return;
+    };
+    let name = format!("{}.obj", materialcraft_engine::formats::safe_file_name(&super::frame::shown_label(app)));
+    let dialog = craft_host::PickRequest::save("export").file_name(name).filter("Wavefront OBJ", &["obj"]);
+    crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::ExportLayers(mesh));
+}
+
 /// Keep the mesh the view shows, raised by the height output when it is, as an OBJ resource of the open package
 pub(super) fn create_resource(app: &mut MaterialCraftApp) {
     let Some(mesh) = displayed_mesh(app) else {

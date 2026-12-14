@@ -20,6 +20,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("view.3d.exportGeometry", "Export displayed geometry", [], None, "{path} writes the captured displayed mesh as OBJ", always, export_geometry),
         cmd!(
+            "view.3d.exportLayers",
+            "Export scene with layers...",
+            [],
+            None,
+            "{path} writes the captured displayed mesh as OBJ with one group per part and its material, and the MTL library beside it",
+            always,
+            export_layers
+        ),
+        cmd!(
             "view.3d.createResource",
             "Create 3D Resource From Current Scene...",
             [],
@@ -153,6 +162,30 @@ fn export_geometry(session: &mut Session, parameters: &J) -> Result<J> {
     let text = materialcraft_formats::mesh::obj_text(&mesh)?;
     materialcraft_formats::write_atomic(&path, text.as_bytes())?;
     Ok(json!({"path": path.display().to_string(), "triangles": mesh.triangle_count()}))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn export_layers(session: &mut Session, parameters: &J) -> Result<J> {
+    const COMMAND: &str = "view.3d.exportLayers";
+    let snapshot = take(session, COMMAND)?;
+    let DisplaySnapshot::Geometry { mesh, path } = snapshot else { return Err(bad(COMMAND, "a displayed 3D mesh is required")) };
+    let path = path
+        .or_else(|| strp(parameters, "path").filter(|path| !path.is_empty()).map(std::path::PathBuf::from))
+        .ok_or_else(|| bad(COMMAND, "`path` is required"))?;
+    DisplaySnapshot::valid_geometry(COMMAND, &mesh)?;
+
+    let library = path.with_extension("mtl");
+    let name = library.file_name().and_then(|name| name.to_str()).ok_or_else(|| bad(COMMAND, "the path needs a file name"))?;
+    let (obj, mtl) = materialcraft_formats::mesh::obj_with_materials(&mesh, name)?;
+    materialcraft_formats::write_atomic(&library, mtl.as_bytes())?;
+    materialcraft_formats::write_atomic(&path, obj.as_bytes())?;
+    let parts = mesh.submeshes.len().max(1);
+    Ok(json!({"path": path.display().to_string(), "materials": library.display().to_string(), "parts": parts, "triangles": mesh.triangle_count()}))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn export_layers(_: &mut Session, _: &J) -> Result<J> {
+    Err(bad("view.3d.exportLayers", "exporting geometry by path needs the desktop app"))
 }
 
 /// Store the displayed mesh as an OBJ resource, in one undo step; returns the resource name

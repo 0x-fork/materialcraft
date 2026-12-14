@@ -139,7 +139,10 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
         if MenuItem::new(tr("Export scene...")).show(ui).ran {
             super::output::export_geometry(app);
         }
-        unavailable(ui, "Export scene with layers...");
+        // The same, with one OBJ group per mesh part and its material in an MTL library beside it
+        if MenuItem::new(tr("Export scene with layers...")).show(ui).ran {
+            super::output::export_layers(app);
+        }
     }
 
     Divider::horizontal().show(ui);
