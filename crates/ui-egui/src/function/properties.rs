@@ -56,7 +56,13 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
         if !labelled && !matches!(value, Value::Bool(_)) {
             crate::properties::caption::caption(ui, if getter { tr("Variable name") } else { tr("Value") }, false);
         }
-        let scope = target.scope(&app.session);
+        // A standalone function can run inside a processor, so its samplers keep their addressing choice
+        let scope = match (&target, target.scope(&app.session)) {
+            (materialcraft_engine::FunctionGraphTarget::Graph, materialcraft_engine::nodes::function::FunctionScope::Node) => {
+                materialcraft_engine::nodes::function::FunctionScope::PixelProcessor
+            }
+            (_, scope) => scope,
+        };
         let events = if let Some(events) = super::node_setting::show(ui, &op, value, scope) {
             events
         } else if getter && let Value::Text(name) = value {

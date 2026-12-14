@@ -40,10 +40,15 @@ pub(crate) fn handles(op: &str) -> bool {
     setting(op).is_some()
 }
 
-/// A sampler's mode as the filtering and addressing it stands for: bit 0 filters bilinearly, bit 1 clamps at the edge.
-/// Mode 0, the default, is nearest filtering with repeat.
+/// A sampler's mode as the filtering and addressing the evaluator reads from it (`operation.rs`): 0 is nearest with
+/// repeat, 2 nearest with clamp, 3 bilinear with clamp, and every other value bilinear with repeat.
 pub(crate) fn sample_mode_parts(mode: i32) -> (bool, bool) {
-    (mode & 1 != 0, mode & 2 != 0)
+    match mode {
+        0 => (false, false),
+        2 => (false, true),
+        3 => (true, true),
+        _ => (true, false),
+    }
 }
 
 /// The sampler's mode for bilinear or nearest filtering and clamped or repeated addressing.
@@ -199,6 +204,7 @@ mod tests {
         distinct.dedup();
         assert_eq!(distinct.len(), pairs.len(), "modes {modes:?}");
         assert_eq!(sample_mode_parts(0), (false, false), "an untouched sampler stays nearest with repeat");
+        assert_eq!(sample_mode_parts(4), (true, false), "other stored modes read as the evaluator reads them: bilinear with repeat");
     }
 
     /// Changing a sampler's mode keeps its image input and the other way round; a swizzle edit moves one component.
