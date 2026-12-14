@@ -328,6 +328,13 @@ impl Dock {
     /// Open `p` (where it was when closed, else where it lives by default), bring it to the
     /// front and give its group key focus on the next pass.
     pub fn focus(&mut self, p: Panel) {
+        if self.reveal(p) {
+            self.focus = Some(p);
+        }
+    }
+
+    /// Show and raise a panel without transferring keyboard focus from the control that opened it.
+    pub(crate) fn reveal(&mut self, p: Panel) -> bool {
         if self.maximized.as_ref().is_some_and(|(shown, _)| *shown != p) {
             self.maximized = None;
         }
@@ -336,11 +343,13 @@ impl Dock {
             Ok(()) if validate(&next).is_ok() => {
                 self.workspace = Arc::new(next);
                 self.raise = Some(p);
-                self.focus = Some(p);
+                return true;
             }
             Ok(()) => log::warn!("panel {p:?} was not opened: it would break the graph's rules"),
             Err(error) => log::warn!("panel {p:?} was not opened: {error}"),
         }
+
+        false
     }
 
     /// One change from the dock area. A change that is rejected, or that would break the graph's

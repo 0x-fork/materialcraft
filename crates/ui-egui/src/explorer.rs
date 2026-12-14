@@ -28,14 +28,14 @@ use crate::i18n::tr;
 fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::GraphTarget) {
     app.inspected_graph = Some(target);
     app.inspected_folder = None;
-    app.ui.dock.focus(crate::docking::Panel::Properties);
+    app.ui.dock.reveal(crate::docking::Panel::Properties);
 }
 
 /// Inspects the folder in the Properties panel.
 fn inspect_folder(app: &mut MaterialCraftApp, target: (u64, String)) {
     app.inspected_folder = Some(target);
     app.inspected_graph = None;
-    app.ui.dock.focus(crate::docking::Panel::Properties);
+    app.ui.dock.reveal(crate::docking::Panel::Properties);
 }
 
 /// Selects the row as a click does.
