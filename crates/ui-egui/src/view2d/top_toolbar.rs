@@ -4,9 +4,8 @@ use std::sync::Arc;
 
 use craft_behavior::IconId;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{Button, IconButton, PopupMark};
+use craft_ui::buttons::{IconButton, PopupMark, ToggleButton};
 use craft_ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
-use craft_ui::controls::disclosure::DisclosureGlyph;
 use craft_ui::display::Divider;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
@@ -69,9 +68,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
 
         // Greyed until the 3D view's Scene menu turns Display UVs in 2D View on; then it shows the mesh's UVs and a
         // press turns them off again
-        let uv = Button::new("UV").trailing_icon(DisclosureGlyph::menu_button()).tooltip("UV").selected(view.uv).enabled(view.uv).show(ui);
-        if uv.clicked() {
-            acts.push(Act::View(json!({"uv": false})));
+        let mut uv = view.uv;
+        ToggleButton::new("UV", Bind::bound(&mut uv)).trailing_icon(icon("chevron_down")).tooltip("UV").enabled(view.uv).show(ui);
+        if uv != view.uv {
+            acts.push(Act::View(json!({"uv": uv})));
         }
         for (glyph, name, parameter, on) in
             [("info", "Image Information", "information", view.information), ("chart_line", "Display Histogram", "histogram", view.histogram)]
