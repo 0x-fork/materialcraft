@@ -202,3 +202,21 @@ fn selecting_a_node_ends_the_graph_inspection_started_in_the_explorer() {
     assert_eq!(f.app.session.selection, vec![checker]);
     assert!(f.app.inspected_graph.is_none() && f.app.inspected_folder.is_none());
 }
+
+#[test]
+fn an_inspection_an_explorer_action_requests_after_activating_a_package_is_kept() {
+    let (mut f, [noise, ..]) = three_nodes();
+    let source = f.app.session.document_id;
+    f.app.run("graph.select", json!({"ids": [noise.0]}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    // The other package, with no selection, is the active one; the source keeps its selected node
+    f.app.run("file.newPackage", json!({"name": "Other"}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    assert!(f.app.session.document_id != source && f.app.session.selection.is_empty());
+
+    crate::explorer::invoke(&mut f.app, crate::explorer::ExplorerTarget::Package { document: source }, "folder.create").unwrap();
+    f.run(Vec::new(), egui::Modifiers::NONE);
+
+    assert!(!f.app.session.selection.is_empty(), "the activated package keeps its selection");
+    assert!(f.app.inspected_folder.is_some(), "the new folder stays inspected");
+}

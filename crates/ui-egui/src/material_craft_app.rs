@@ -126,7 +126,7 @@ pub struct MaterialCraftApp {
     pub(crate) inspected_graph: Option<materialcraft_engine::GraphTarget>,
     pub(crate) inspected_folder: Option<(u64, String)>,
     /// The selection the last frame saw, so a change to it can end an Explorer inspection
-    seen_selection: Vec<materialcraft_engine::core::NodeId>,
+    pub(crate) seen_selection: Vec<materialcraft_engine::core::NodeId>,
     pub(crate) expose_parameter_dialog: Option<crate::properties::ExposeParameterDialog>,
     pub(crate) graph_parents: Vec<graph::graph_parent::GraphParent>,
     pub fps: f32,
