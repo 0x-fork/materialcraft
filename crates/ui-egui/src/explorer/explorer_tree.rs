@@ -1,4 +1,4 @@
-use super::{ExplorerState, ExplorerTarget, context_menu};
+use super::{ExplorerState, ExplorerTarget, context_menu, read_only_package::ReadOnlyPackage};
 use crate::{MaterialCraftApp, graph_drag_payload::GraphDragPayload, i18n::tr};
 use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft_theme::variant::Tone;
@@ -103,14 +103,20 @@ impl ExplorerRows {
         ExplorerRows { rows, index, graph_paths: Arc::new(graph_paths) }
     }
 
-    fn row(&self, key: &ExplorerTarget) -> ListRow<'static> {
+    fn row(&self, key: &ExplorerTarget, ctx: &egui::Context) -> ListRow<'static> {
         let Some(row) = self.index.get(key).and_then(|at| self.rows.get(*at)) else { return ListRow::spacer() };
+
         let line = ListRow::new(row.name.clone()).depth(row.depth).icon(IconSpec::svg(IconId::new(row.icon)));
         let line = if row.has_children { line.group(row.open) } else { line };
         let line = match &row.path {
+            Some(path) if ReadOnlyPackage::for_path(ctx, path) => {
+                let hint = tr("Read-only. Use Save as to save a copy.");
+                line.icon(IconSpec::glyph(&ReadOnlyPackage)).description(hint).tooltip(format!("{path}\n{hint}"))
+            }
             Some(path) => line.tooltip(path.clone()),
             None => line,
         };
+
         if row.warning.is_empty() { line } else { line.trailing_icon(IconSpec::svg(IconId::new("warning")), row.warning.clone()).trailing_tone(Tone::Warn) }
     }
 }
@@ -263,22 +269,26 @@ fn takes_drops(target: &ExplorerTarget) -> bool {
 /// Shows the open packages as one tree list and reports what the user did.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
     let mut out = Output::default();
-    // The List reads Backspace as Delete too; only Delete removes an Explorer row, so Backspace is withdrawn before it.
+
+    // Filter Backspace because the shared list treats it as Delete
     let mut intents = craft_ui::runtime::keys::intents_of(ui.ctx(), Some(list_id()), false);
     if intents.take_exact(&craft_ui::runtime::keys::Intent::delete(false, craft_behavior::Granularity::Unit)) {
         craft_ui::runtime::keys::settle(ui.ctx(), Some(list_id()), &intents);
     }
+
     let list = {
         let session = &app.session;
         let state = &app.ui.explorer;
         let rows = ExplorerRows::new(session, &state.closed);
-        // The shown selection is derived each pass: the picked row, else the open graph.
+
+        // Highlight the open graph until the user picks a row
         let selected = state.selected.clone().or_else(|| {
             let open = ExplorerTarget::Graph { document: session.document_id, index: session.graph };
             rows.index.contains_key(&open).then_some(open)
         });
         let mut selection = selected.map_or_else(Selection::default, Selection::single);
         let paths = Arc::clone(&rows.graph_paths);
+        let ctx = ui.ctx().clone();
         List::<ExplorerTarget>::new(tr("Explorer"))
             .id(list_id())
             .select(SelectMode::Single)
@@ -307,7 +317,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 matches!(at, DropAt::Onto(target) if takes_drops(target) && target.document() == payload.document())
             }))
             .selection(Bind::bound(&mut selection))
-            .show_items(ui, &rows, &mut |key, _| rows.row(key))
+            .show_items(ui, &rows, &mut |key, _| rows.row(key, &ctx))
     };
 
     let (session, state) = (&app.session, &mut app.ui.explorer);
@@ -348,7 +358,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 }
             }
             CollectionEvent::Delete(keys) => {
-                // The open graph's highlight stands in for no picked row; only a picked row is deleted.
+                // Require an explicit row selection before deleting a graph
                 let deletion = keys.into_iter().filter(|key| state.selected.as_ref() == Some(key)).find_map(|key| match &key {
                     ExplorerTarget::Graph { .. } => Some((key, "graph.delete")),
                     ExplorerTarget::Folder { .. } if !key.is_resources_root() => Some((key, "folder.remove")),
@@ -377,7 +387,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
         }
     }
 
-    // The menu shows in every pass the list reports its request, as `Menu::context` asks.
+    // Menu::context needs the request on every pass while the menu is open
     if let Some(request) = &list.menu {
         match &request.key {
             ExplorerTarget::Node { document, graph, node } => {
@@ -389,6 +399,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
             target => context_menu::show(ui, &list.response, target, super::graph_path(app, target).as_deref()),
         }
     }
+
     out
 }
 

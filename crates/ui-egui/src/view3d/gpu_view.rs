@@ -57,21 +57,16 @@ fn deadline_reached(retry: Option<(u64, Instant)>, key: u64, ctx: &egui::Context
 
 impl GpuView {
     pub fn new(display: &RenderState) -> Option<Self> {
-        GpuViewport::available(&display.device, &display.adapter).then(|| {
-            let health = materialcraft_render::DeviceHealth::new();
-            let on_loss = health.clone();
-            display.set_device_lost_callback(move |reason, message| on_loss.record_device_loss(format!("{reason:?}: {message}")));
-            Self {
-                display: display.clone(),
-                health,
-                viewport: None,
-                pending: None,
-                shown: None,
-                texture: None,
-                declined: None,
-                retry: None,
-                memory_wait: MemoryWait::default(),
-            }
+        GpuViewport::available(&display.device, &display.adapter).then(|| Self {
+            display: display.clone(),
+            health: materialcraft_render::DeviceHealth::new(),
+            viewport: None,
+            pending: None,
+            shown: None,
+            texture: None,
+            declined: None,
+            retry: None,
+            memory_wait: MemoryWait::default(),
         })
     }
 
