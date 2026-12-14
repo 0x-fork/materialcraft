@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{AmbientLight, Background, ColorSpace, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PointLight, Projection, Shader, ViewChannels};
+use super::{
+    AmbientLight, Background, ColorSpace, DiagnosticMode, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PointLight, Projection, Shader,
+    ViewChannels,
+};
 
 /// Scene units per mesh unit: the built-in meshes are 2 across and count as 100 units, one meter
 pub const UNITS_PER_MESH_UNIT: f32 = 50.0;
@@ -95,6 +98,8 @@ pub struct View3d {
     pub ambient_occlusion: u32,
     /// How strongly ambient occlusion darkens the surface, 0 (not at all) to 1
     pub ambient_occlusion_opacity: f32,
+    /// What the renderer shows in place of the lit material (`None` = the material)
+    pub diagnostic_mode: DiagnosticMode,
     /// The point lights cast shadows
     pub shadows: bool,
     /// Shadow rays toward each point light per shaded point: more give softer, smoother shadow edges
@@ -355,6 +360,7 @@ impl Default for View3d {
             samples: 8,
             ambient_occlusion: 0,
             ambient_occlusion_opacity: 0.8,
+            diagnostic_mode: DiagnosticMode::None,
             shadows: true,
             shadow_samples: 4,
             shadow_opacity: 0.75,

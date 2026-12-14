@@ -75,6 +75,8 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     for (row, value) in p[17..26].iter_mut().zip(light.sh) {
         *row = [value[0], value[1], value[2], 0.0];
     }
+    // The diagnostic mode shares the first irradiance row
+    p[17][3] = s.diagnostic.index() as f32;
     for (index, lamp) in s.lights.iter().enumerate() {
         if let Some(lamp) = lamp {
             let position = scene.center + materialcraft_geom::glam::Vec3::from(lamp.position) * scene.radius;

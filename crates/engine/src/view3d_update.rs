@@ -2,7 +2,8 @@
 //! anything changes, so a rejected parameter leaves the view as it was.
 
 use materialcraft_geom::view::{
-    AmbientLight, Background, ColorSpace, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PointLight, Projection, Shader, View3d, ViewChannels,
+    AmbientLight, Background, ColorSpace, DiagnosticMode, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PointLight, Projection, Shader, View3d,
+    ViewChannels,
 };
 use serde_json::Value as J;
 
@@ -175,6 +176,7 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     view.shader = choice(parameters, "shader", Shader::from_id)?.unwrap_or(view.shader);
     view.technique = choice(parameters, "technique", HeightTechnique::from_id)?.unwrap_or(view.technique);
     view.mesh_info = choice(parameters, "meshInfo", MeshInfo::from_id)?.unwrap_or(view.mesh_info);
+    view.diagnostic_mode = choice(parameters, "diagnosticMode", DiagnosticMode::from_id)?.unwrap_or(view.diagnostic_mode);
     view.view_channels = choice(parameters, "viewChannels", ViewChannels::from_id)?.unwrap_or(view.view_channels);
     view.color_space = choice(parameters, "colorSpace", ColorSpace::from_id)?.unwrap_or(view.color_space);
 

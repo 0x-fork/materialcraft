@@ -20,7 +20,7 @@ use craft_ui::text::NumberField;
 use egui::Ui;
 use materialcraft_engine::View3d;
 use materialcraft_engine::geom::view::{
-    Background, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PARAMETERS, ParameterKind, PointLight, Projection, Shader,
+    Background, DiagnosticMode, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PARAMETERS, ParameterKind, PointLight, Projection, Shader,
 };
 use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 use materialcraft_engine::view_cmds::ENVIRONMENTS;
@@ -260,6 +260,8 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "ambientOcclusionOpacity", &opacity);
         set(app, "displacement", &checkbox(ui, "Enable displacement", view.displacement, true));
         set(app, "backfaceCulling", &checkbox(ui, "Enable backface culling", view.backface_culling, true));
+        let modes = DiagnosticMode::ALL.iter().map(|&mode| Entry::new(mode, tr(mode.label()))).collect();
+        set(app, "diagnosticMode", &choice(ui, "Diagnostic mode", &view.diagnostic_mode, modes, None, true).map(|mode| mode.id()));
         // The point lights' shadows: off, or traced toward each light on the GPU (the CPU fallback traces the same)
         let shadows = view.shadows;
         let modes = [("none", "No shadows"), ("rayTraced", "Ray traced")].into_iter().map(|(id, label)| Entry::new(id.to_string(), tr(label))).collect();

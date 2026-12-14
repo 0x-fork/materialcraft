@@ -151,6 +151,27 @@ fn parallax(uv: vec2<f32>, view: vec3<f32>) -> vec2<f32> {
     return shifted;
 }
 
+/// The shading normal: the normal map (or the material's constant normal) in the tangent frame, or the interpolated
+/// normal where the result faces away from the viewer
+fn shading_normal(uv: vec2<f32>, nrm: vec3<f32>, tan: vec3<f32>, bit: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+    var stored = p[10].rgb;
+    if (has_map(1u)) { stored = textureSampleLevel(normal_map, map_sampler, uv, 0.0).rgb; }
+    let t = stored * 2.0 - 1.0;
+    let n = norm(tan * t.x - bit * t.y * p[30].w + nrm * max(t.z, 0.05));
+    return select(n, nrm, dot(n, v) < 0.0);
+}
+
+/// A color per triangle (`index` as the mesh stores it), so neighbouring triangles differ; matches the CPU's hash
+fn primitive_color(index: u32) -> vec3<f32> {
+    // 0x25AA2643 is the CPU's second hash term, 0x5BD1E995 * 0x85EBCA77 wrapped to 32 bits
+    var h = (index * 0x9E3779B1u) ^ 0x25AA2643u;
+    h ^= h >> 15u;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12u;
+    let hash = vec2(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
+    return 0.2 + 0.8 * vec3(hash.x, hash.y, 1.0 - hash.x * hash.y);
+}
+
 fn shade(hit: Hit, ray: Ray) -> Shaded {
     let indices = triangles[hit.triangle].xyz;
     let a = vertices[indices.x];
@@ -160,12 +181,14 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     if (flag(1u) && dot(outward, ray.direction) > 0.0) { return Shaded(vec3(0.0), 0.0, vec3(1.0)); }
     let w = hit.weights;
     var nrm = norm(a.normal.xyz * w.x + b.normal.xyz * w.y + c.normal.xyz * w.z);
+    let interpolated = nrm;
     if (dot(nrm, ray.direction) > 0.0) { nrm = -nrm; }
     let tangent = norm(a.tangent.xyz * w.x + b.tangent.xyz * w.y + c.tangent.xyz * w.z);
     let tan = norm(tangent - nrm * dot(nrm, tangent));
     let bit = cross(nrm, tan) * select(1.0, -1.0, a.tangent.w < 0.0);
     let v = -ray.direction;
-    var uv = (a.uv.xy * w.x + b.uv.xy * w.y + c.uv.xy * w.z) * p[6].xy;
+    let mesh_uv = a.uv.xy * w.x + b.uv.xy * w.y + c.uv.xy * w.z;
+    var uv = mesh_uv * p[6].xy;
     if (flag(7u) && has_map(7u)) { uv = parallax(uv, vec3(dot(v, tan), dot(v, bit), dot(v, nrm))); }
     var base = vec4(p[8].rgb, 1.0);
     if (has_map(0u)) { base = textureSampleLevel(base_map, map_sampler, uv, 0.0); }
@@ -179,6 +202,29 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
         emission = textureSampleLevel(emissive_map, map_sampler, uv, 0.0).rgb * select(1.0, p[12].w, p[12].w > 0.0);
     }
     let base_weighted = base.rgb * p[8].w;
+    let inspected = u32(p[17].w);
+    if (inspected != 0u) {
+        var shown = emission;
+        if (inspected == 2u) {
+            let colors = mat3x3(unpack4x8unorm(bitcast<u32>(a.uv.z)).rgb, unpack4x8unorm(bitcast<u32>(b.uv.z)).rgb, unpack4x8unorm(bitcast<u32>(c.uv.z)).rgb);
+            shown = colors * w;
+        } else if (inspected == 3u) {
+            shown = vec3(fract(mesh_uv), 0.0);
+        } else if (inspected == 4u) {
+            shown = norm(outward) * 0.5 + 0.5;
+        } else if (inspected == 5u) {
+            shown = interpolated * 0.5 + 0.5;
+        } else if (inspected == 6u) {
+            shown = shading_normal(uv, nrm, tan, bit, v) * 0.5 + 0.5;
+        } else if (inspected == 7u) {
+            shown = tan * 0.5 + 0.5;
+        } else if (inspected == 8u) {
+            shown = bit * 0.5 + 0.5;
+        } else if (inspected == 9u) {
+            shown = primitive_color(triangles[hit.triangle].w);
+        }
+        return Shaded(shown, 1.0, vec3(0.0));
+    }
     if (p[16].w == 1.0) { return Shaded(base_weighted + emission, opacity, vec3(1.0 - opacity)); }
     var roughness = select(p[9].x, 1.0 - p[14].w, p[16].w == 3.0 || p[16].w == 4.0);
     var metalness = p[9].y;
@@ -188,11 +234,7 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     if (has_map(4u)) { ao = gray(textureSampleLevel(ao_map, map_sampler, uv, 0.0)); }
     // The renderer's occlusion opacity weakens the darkening
     ao = 1.0 - p[38].w * (1.0 - clamp(ao, 0.0, 1.0));
-    var stored = p[10].rgb;
-    if (has_map(1u)) { stored = textureSampleLevel(normal_map, map_sampler, uv, 0.0).rgb; }
-    let t = stored * 2.0 - 1.0;
-    var n = norm(tan * t.x - bit * t.y * p[30].w + nrm * max(t.z, 0.05));
-    if (dot(n, v) < 0.0) { n = nrm; }
+    let n = shading_normal(uv, nrm, tan, bit, v);
     var face = norm(outward);
     if (dot(face, nrm) < 0.0) { face = -face; }
     var scattering = p[32].w;

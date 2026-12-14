@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::{Displacement, Light, Look, Relief};
 use craft_texture::{Image, linear_to_srgb};
 use materialcraft_geom::glam::{Vec2, Vec3};
-use materialcraft_geom::view::{Background, ColorSpace, MeshInfo, Shader, View3d, ViewChannels};
+use materialcraft_geom::view::{Background, ColorSpace, DiagnosticMode, MeshInfo, Shader, View3d, ViewChannels};
 use materialcraft_geom::{Bvh, Mesh, OrbitCamera};
 use rayon::prelude::*;
 
@@ -275,6 +275,8 @@ pub struct Settings {
     /// Linear RGB of light that reaches every surface
     pub ambient: [f32; 3],
     pub lights: [Option<Light>; 2],
+    /// What shows in place of the lit material
+    pub diagnostic: DiagnosticMode,
     /// The point lights cast shadows
     pub shadows: bool,
     /// Shadow rays toward each point light per shaded point, spread over the light's disc
@@ -683,6 +685,31 @@ fn tile_color(tile: Vec2) -> Vec3 {
     Vec3::new(0.25 + 0.75 * hash.x, 0.25 + 0.75 * hash.y, 0.25 + 0.75 * (1.0 - hash.x * hash.y))
 }
 
+/// A color per triangle (`index` as the mesh stores it), so neighbouring triangles differ
+fn primitive_color(index: u32) -> Vec3 {
+    let hash = jitter(index, 0x5BD1_E995);
+    Vec3::new(0.2 + 0.8 * hash.x, 0.2 + 0.8 * hash.y, 0.2 + 0.8 * (1.0 - hash.x * hash.y))
+}
+
+/// The shading normal: the normal map (or the material's constant normal) in the tangent frame, or the
+/// interpolated normal where there is none or the result faces away from the viewer
+fn shading_normal(maps: &Maps, s: &Settings, uv: Vec2, nrm: Vec3, tan: Vec3, bit: Vec3, v: Vec3) -> Vec3 {
+    let look = &s.look;
+    let normal_map = if look.normal_map { tex(&maps.normal, uv) } else { None };
+    let stored = normal_map.map_or(look.normal, |c| Vec3::new(c[0], c[1], c[2]));
+    let n = if normal_map.is_some() || (stored - Vec3::new(0.5, 0.5, 1.0)).length_squared() > 1e-6 {
+        let mut t = stored * 2.0 - 1.0;
+        if s.normal_y_flip {
+            t.y = -t.y;
+        }
+        // Top-left UVs make OpenGL's +v green point against the bitangent
+        (tan * t.x - bit * t.y + nrm * t.z.max(0.05)).normalize_or_zero()
+    } else {
+        nrm
+    };
+    if n.dot(v) < 0.0 { nrm } else { n }
+}
+
 /// The texture coordinate where the view ray meets the height field under `uv`: the march steps
 /// down from the top of the relief until it is below the surface
 fn parallax(height: &Image, uv: Vec2, view_in_tangent: Vec3, depth: Vec2, level: f32) -> Vec2 {
@@ -734,6 +761,7 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
     }
 
     let nrm = lerp3(*m.normals.get(i0)?, *m.normals.get(i1)?, *m.normals.get(i2)?).normalize_or_zero();
+    let interpolated = nrm;
 
     // A back face (seen through a transparent front, or under an open mesh) faces the viewer
     let nrm = if nrm.dot(dir) > 0.0 { -nrm } else { nrm };
@@ -781,6 +809,24 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         Some(e) => Vec3::new(e[0], e[1], e[2]) * if look.emission_luminance > 0.0 { look.emission_luminance } else { 1.0 },
         None => look.emission_color * look.emission_luminance,
     };
+    if s.diagnostic != DiagnosticMode::None {
+        let shown = |direction: Vec3| direction * 0.5 + 0.5;
+        let color = match s.diagnostic {
+            DiagnosticMode::None | DiagnosticMode::Emission => emission,
+            DiagnosticMode::VertexColors => match (m.colors.get(i0), m.colors.get(i1), m.colors.get(i2)) {
+                (Some(c0), Some(c1), Some(c2)) => lerp3(c0.truncate(), c1.truncate(), c2.truncate()),
+                _ => Vec3::ONE,
+            },
+            DiagnosticMode::Uvs => Vec3::new(uv0.x.rem_euclid(1.0), uv0.y.rem_euclid(1.0), 0.0),
+            DiagnosticMode::GeometricNormals => shown(outward.normalize_or_zero()),
+            DiagnosticMode::InterpolatedNormals => shown(interpolated),
+            DiagnosticMode::ShadingNormals => shown(shading_normal(maps, s, uv, nrm, tan, bit, v)),
+            DiagnosticMode::ShadingTangents => shown(tan),
+            DiagnosticMode::ShadingBitangents => shown(bit),
+            DiagnosticMode::Primitives => primitive_color(hit.tri),
+        };
+        return Some(Shaded::solid(color, hit.t));
+    }
     if look.shader == Shader::Unlit {
         return Some(Shaded { color: base + emission, opacity, pass: Vec3::splat(1.0 - opacity), t: hit.t });
     }
@@ -791,19 +837,7 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
     let metal = if look.metalness_map { tex_gray(&maps.metallic, uv, look.metalness) } else { look.metalness }.clamp(0.0, 1.0);
     let ao = if look.ambient_occlusion_map { tex_gray(&maps.ao, uv, look.ambient_occlusion) } else { look.ambient_occlusion }.clamp(0.0, 1.0);
     let ao = occlusion(ao, s.ao_opacity);
-    let normal_map = if look.normal_map { tex(&maps.normal, uv) } else { None };
-    let stored = normal_map.map_or(look.normal, |c| Vec3::new(c[0], c[1], c[2]));
-    let n = if normal_map.is_some() || (stored - Vec3::new(0.5, 0.5, 1.0)).length_squared() > 1e-6 {
-        let mut t = stored * 2.0 - 1.0;
-        if s.normal_y_flip {
-            t.y = -t.y;
-        }
-        // Top-left UVs make OpenGL's +v green point against the bitangent
-        (tan * t.x - bit * t.y + nrm * t.z.max(0.05)).normalize_or_zero()
-    } else {
-        nrm
-    };
-    let n = if n.dot(v) < 0.0 { nrm } else { n };
+    let n = shading_normal(maps, s, uv, nrm, tan, bit, v);
 
     // The true surface (a displaced scene's facets), offset to avoid self-hits
     let face = outward.normalize_or_zero();

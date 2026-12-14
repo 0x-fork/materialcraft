@@ -12,6 +12,12 @@ pub(super) struct Geometry {
     pub node_count: u32,
 }
 
+/// The vertex's RGBA color packed as RGBA8 with red in the low byte, or opaque white when the mesh has no colors
+fn vertex_color(mesh: &materialcraft_geom::Mesh, index: usize) -> u32 {
+    let Some(color) = mesh.colors.get(index).filter(|_| mesh.colors.len() == mesh.positions.len()) else { return u32::MAX };
+    color.to_array().iter().enumerate().fold(0, |packed, (channel, value)| packed | (((value.clamp(0.0, 1.0) * 255.0).round() as u32) << (8 * channel)))
+}
+
 impl Geometry {
     pub fn matches(&self, scene: &Arc<Scene>) -> bool {
         self.scene.ptr_eq(&Arc::downgrade(scene))
@@ -43,7 +49,8 @@ impl Geometry {
                     position.extend(0.0).to_array(),
                     mesh.normals[index].extend(0.0).to_array(),
                     mesh.tangents[index].to_array(),
-                    [mesh.uvs[index].x, mesh.uvs[index].y, 0.0, 0.0],
+                    // The vertex color packed as RGBA8 (white without colors), for the diagnostic mode
+                    [mesh.uvs[index].x, mesh.uvs[index].y, f32::from_bits(vertex_color(mesh, index)), 0.0],
                 ]
             })
             .collect();
@@ -51,7 +58,8 @@ impl Geometry {
             .iter()
             .map(|&index| {
                 let [a, b, c] = mesh.tri(index as usize)?;
-                Some([u32::try_from(a).ok()?, u32::try_from(b).ok()?, u32::try_from(c).ok()?, 0])
+                // The triangle's index as the mesh stores it, for the diagnostic mode's colors per triangle
+                Some([u32::try_from(a).ok()?, u32::try_from(b).ok()?, u32::try_from(c).ok()?, index])
             })
             .collect();
         let triangles = triangles?;
