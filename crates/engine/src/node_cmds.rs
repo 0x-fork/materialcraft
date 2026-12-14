@@ -39,7 +39,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             [],
             None,
             "{id?} sets a Levels node's input low and high to the darkest and brightest luminance of its input image",
-            has_selection,
+            has_graph,
             auto_levels
         ),
         cmd!(
@@ -223,8 +223,8 @@ fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     let connection = s.graph()?.input_of(id, "input").cloned().ok_or_else(|| bad(NAME, "connect an input image first"))?;
     let port =
         s.output_ports(connection.from).iter().position(|port| *port == connection.from_port).ok_or_else(|| bad(NAME, "the input port was not found"))?;
-    s.cook_if_dirty();
-    let image = s.cooked.image(connection.from, port).ok_or_else(|| bad(NAME, "the input has no cooked image"))?;
+    // Cook here: a background cook may have cleared `dirty` before it published the current image
+    let image = s.cook().image(connection.from, port).ok_or_else(|| bad(NAME, "the input has no cooked image"))?;
     let (darkest, brightest) = luminance_range(image).ok_or_else(|| bad(NAME, "the input image has no finite pixel"))?;
     // Red, green and blue take the luminance range; alpha keeps its own ends.
     let low = Value::Float4([darkest, darkest, darkest, low[3]]);
@@ -445,6 +445,7 @@ mod levels_invert_tests {
         let levels = run(&mut session, "graph.node.add", json!({"def": "levels"}))["id"].as_u64().unwrap();
         run(&mut session, "graph.connect", json!({"from": source["id"], "to": levels, "toPort": "input"}));
 
+        run(&mut session, "edit.selectNone", json!({}));
         run(&mut session, "graph.node.levels.auto", json!({"id": levels}));
         let get = |session: &crate::Session, name: &str| {
             session.graph().unwrap().node(materialcraft_core::NodeId(levels)).unwrap().params.get(name).and_then(|value| value.as_vec4())
