@@ -68,9 +68,11 @@ pub fn directional_warp_with(context: &CookContext, dispatch: &mut WarpDispatch<
     }
     let source_uv = |x, y| warped_uv(x, y, target, &map, map_format, sampling, offset);
     if nearest {
-        return Ok(vec![Image::generate(context.w, context.h, image.kind(), |x, y| {
+        // Nearest lookups read the source as connected: a resized copy would already hold blended values
+        let source = context.input(0).unwrap_or(&image);
+        return Ok(vec![Image::generate(context.w, context.h, source.kind(), |x, y| {
             let uv = source_uv(x, y);
-            image.sample_nearest_axes(uv[0], uv[1], tiling)
+            source.sample_nearest_axes(uv[0], uv[1], tiling)
         })]);
     }
     if plain && let Some(source) = crate::texture_sampler::NormalizedGray::new(&image, [context.w, context.h]) {
@@ -164,7 +166,7 @@ pub async fn directional_warp_sliced<F: Future<Output = bool>>(context: &CookCon
         let uv = warped_uv(x, y, [target.0, target.1], &map, map_format, sampling, offset);
         match &packed {
             Some(gray) => [gray.sample(uv, tiling); 4],
-            None if nearest => image.sample_nearest_axes(uv[0], uv[1], tiling),
+            None if nearest => context.input(0).unwrap_or(&image).sample_nearest_axes(uv[0], uv[1], tiling),
             None => crate::texture_sampler::sample(&image, uv, tiling, format, None),
         }
     })
@@ -219,5 +221,27 @@ mod offset_tests {
         let image = warped(0.3, 0.0, true);
 
         assert!((0..16).all(|x| source.contains(&image.get_gray(x, 0, false))), "no blended values");
+    }
+
+    #[test]
+    fn nearest_filtering_reads_a_smaller_source_unblended() {
+        let inputs = [Some(Image::gray(2, 1, |x, _| x as f32)), Some(Image::gray(4, 1, |_, _| 0.0))];
+        let params = resolve_params(&definition(), &BTreeMap::from([("nearest".into(), Value::Bool(true))]));
+        let vars = BTreeMap::new();
+        let context = CookContext {
+            input_formats: &[OutputFormat::F32, OutputFormat::F32],
+            format: OutputFormat::F32,
+            w: 4,
+            h: 1,
+            seed: 0,
+            tile: false,
+            inputs: &inputs,
+            params: &params,
+            resource: &|_| None,
+            vars: &vars,
+        };
+        let image = directional_warp(&context).unwrap().remove(0);
+
+        assert!((0..4).all(|x| [0.0, 1.0].contains(&image.get_gray(x, 0, false))), "only the source's own values");
     }
 }
