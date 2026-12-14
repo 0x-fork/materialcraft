@@ -66,7 +66,7 @@ fn bound<'n>(node: &'n Node, id: &str, base: Option<BaseParameter>, graph: Optio
 }
 
 /// The cooked value of a parameter, when the preview is current and the node cooked without error.
-fn evaluated(app: &MaterialCraftApp, node: NodeId, id: &str, base: Option<BaseParameter>) -> Option<Value> {
+pub(super) fn evaluated(app: &MaterialCraftApp, node: NodeId, id: &str, base: Option<BaseParameter>) -> Option<Value> {
     crate::cook::preview_ready(app)
         .then(|| app.session.cooked.nodes.get(&node))
         .flatten()

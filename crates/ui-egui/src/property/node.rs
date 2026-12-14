@@ -183,6 +183,16 @@ fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_en
     }
 }
 
+/// An input's value as a visibility condition reads it: integers exactly, and a float as its shortest decimal, which is
+/// how the condition's own literals are read, so `input.amount == 0.1` holds for a stored 0.1.
+fn condition_number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Int(value) => Some(f64::from(*value)),
+        Value::Enum(value) => Some(f64::from(*value)),
+        other => other.as_f32()?.to_string().parse().ok(),
+    }
+}
+
 fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
     let Some((_, subgraph)) = materialcraft_engine::eval::instance_graph(&app.session.pkg, node) else {
         let _ = Text::new(tr("The instanced graph is missing")).tone(Tone::Bad).show(ui);
@@ -193,8 +203,12 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     // An input whose visibility condition is false for the current values is not drawn
     let value = |id: &str| {
         let entry = subgraph.exposed.iter().find(|entry| entry.id == id)?;
+        // A driven input holds a stale literal: it reads its cooked value, and none while that is not current
+        if node.functions.contains_key(id) || node.bindings.contains_key(id) {
+            return super::parameter_control::evaluated(app, node.id, id, None).as_ref().and_then(condition_number);
+        }
         let current = node.params.get(id).or_else(|| subgraph.input_value(id)).unwrap_or(&entry.default);
-        current.as_f32().map(f64::from)
+        condition_number(current)
     };
     let exposed: Vec<ExposedParameter> =
         subgraph.exposed.iter().filter(|entry| materialcraft_engine::core::visibility::visible(&entry.visible_if, value)).cloned().collect();
@@ -440,6 +454,51 @@ mod tests {
         harness.run();
 
         assert!(shown(&harness), "shown once mode is 1");
+    }
+
+    /// Guards the review of #453: a condition reads an integer exactly and a float as the decimal it was typed as.
+    #[test]
+    fn visibility_conditions_compare_stored_numbers_exactly() {
+        let shown = |condition: &str, value: Value| materialcraft_engine::core::visibility::visible(condition, |_| condition_number(&value));
+
+        assert!(shown("input.x == 16777217", Value::Int(16777217)));
+        assert!(shown("input.x == 0.1", Value::Float(0.1)));
+        assert!(!shown("input.x == 0.1", Value::Float(0.2)));
+    }
+
+    /// Guards the review of #453: an input a function drives is not judged by its stale literal, so it stays shown while
+    /// no cooked value is current.
+    #[test]
+    fn a_driven_input_stays_shown_while_it_has_no_cooked_value() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mode", "label": "Mode", "default": 0})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "amount", "label": "Amount", "default": 0.5})).unwrap();
+        let graph = app.session.graph_mut().unwrap();
+        if let Some(amount) = graph.exposed.iter_mut().find(|entry| entry.id == "amount") {
+            amount.visible_if = "input[\"mode\"] == 1".into();
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        if let Some(node) = app.session.graph_mut().unwrap().nodes.iter_mut().find(|node| node.id == instance) {
+            node.functions.insert("mode".into(), Default::default());
+        }
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+
+        assert!(harness.query_all(By::new().label("Amount")).count() > 0);
     }
 
     /// The node properties of a fresh Blur in a harness.
