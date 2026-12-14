@@ -27,6 +27,13 @@ pub(super) fn bitmap(
 ) -> Result<(NodeOutput, Option<BlurExecution>), String> {
     let name = context.text("resource");
     let source = context.bitmap_resource(name);
+    // Placed, padded or nearest-sampled bitmaps draw on the host
+    if let Some(placement) = materialcraft_nodes::atomic::Placement::of(context)
+        && let Some(image) = source.as_ref()
+    {
+        let image = placement.image(image, [context.w, context.h], context.b("color_mode"));
+        return Ok((NodeOutput::Image(crate::output_precision::apply(image, context.format)), None));
+    }
     if let Some(output) = source.as_ref().and_then(|image| resize_bitmap(context, package, image)) {
         return Ok((output, None));
     }

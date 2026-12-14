@@ -12,14 +12,76 @@ pub(super) fn definition() -> NodeDefinition {
         .resource("resource", "Bitmap resource")
         .choice("colour_space", "Color space", &["sRGB", "Linear", "From file"], 2)
         .boolean("color_mode", "Color output", true)
+        .choice("resize_mode", "Resize mode", &["Stretch", "Keep aspect ratio", "No resize"], 0)
+        .choice("resize_method", "Resize method", &["Smooth", "Nearest"], 0)
+        .choice("alignment", "Alignment", &["Centered", "Top left"], 0)
+        .color("padding", "Padding color", [0.0, 0.0, 0.0, 0.0])
         .any_out()
         .cook(bitmap)
 }
 
 fn bitmap(context: &CookContext) -> CookResult {
     let name = context.text("resource");
-    let image = bitmap_image(context.bitmap_resource(name), name, [context.w, context.h], context.b("color_mode"), context.tile, context.format)?;
+    let source = context.bitmap_resource(name);
+    if let Some(placement) = Placement::of(context)
+        && let Some(source) = source.as_ref()
+    {
+        return Ok(vec![placement.image(source, [context.w, context.h], context.b("color_mode"))]);
+    }
+    let image = bitmap_image(source, name, [context.w, context.h], context.b("color_mode"), context.tile, context.format)?;
     Ok(vec![image])
+}
+
+/// How a bitmap sits in the node when it is not simply stretched over it with smooth filtering.
+#[derive(Clone, Copy, Debug)]
+pub struct Placement {
+    /// 0 stretch, 1 keep aspect ratio, 2 no resize
+    mode: i32,
+    nearest: bool,
+    top_left: bool,
+    padding: [f32; 4],
+}
+
+impl Placement {
+    /// The node's placement, or `None` for a smooth stretch, which the resize and device paths draw.
+    pub fn of(context: &CookContext) -> Option<Placement> {
+        let placement = Placement {
+            mode: context.i("resize_mode"),
+            nearest: context.i("resize_method") == 1,
+            top_left: context.i("alignment") == 1,
+            padding: context.v4("padding"),
+        };
+        (placement.mode != 0 || placement.nearest).then_some(placement)
+    }
+
+    /// The source drawn into a `w` × `h` node. Pixels the source does not cover take the padding colour.
+    pub fn image(self, source: &Image, [w, h]: [u32; 2], color: bool) -> Image {
+        let (sw, sh) = (source.width().max(1) as f32, source.height().max(1) as f32);
+        let (fw, fh) = (w as f32, h as f32);
+        // The drawn size of the source in node pixels
+        let (dw, dh) = match self.mode {
+            1 => {
+                let scale = (fw / sw).min(fh / sh);
+                (sw * scale, sh * scale)
+            }
+            2 => (sw, sh),
+            _ => (fw, fh),
+        };
+        let (ox, oy) = if self.top_left { (0.0, 0.0) } else { ((fw - dw) * 0.5, (fh - dh) * 0.5) };
+        let kind = if color { source.kind() } else { Kind::Gray };
+        let image = Image::generate(w, h, kind, |x, y| {
+            let (u, v) = ((x as f32 + 0.5 - ox) / dw, (y as f32 + 0.5 - oy) / dh);
+            if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+                return self.padding;
+            }
+            if self.nearest {
+                source.sample_nearest_axes(u, v, [false; 2])
+            } else {
+                crate::texture_sampler::sample(source, [u, v], [false; 2], OutputFormat::F32, None)
+            }
+        });
+        if color { image.to_color() } else { image.to_gray() }
+    }
 }
 
 /// Cook an already decoded resource, including recovery after a failed device submission.
@@ -102,5 +164,59 @@ pub(super) fn gpu_bitmap(
         }
 
         previous = Some(MaterialImage::new([x, y], stored, context.format, plane, || None));
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+    use crate::resolve_params;
+    use materialcraft_core::Value;
+    use std::collections::BTreeMap;
+
+    fn placed(mode: u32, top_left: bool) -> Image {
+        // A 2:1 white source in a square node with a red padding
+        let source = Image::filled(8, 4, Kind::Color, [1.0; 4]);
+        let params = resolve_params(
+            &definition(),
+            &BTreeMap::from([
+                ("resize_mode".into(), Value::Enum(mode)),
+                ("alignment".into(), Value::Enum(u32::from(top_left))),
+                ("padding".into(), Value::Color([1.0, 0.0, 0.0, 1.0])),
+            ]),
+        );
+        let vars = BTreeMap::new();
+        let context = CookContext {
+            input_formats: &[],
+            format: OutputFormat::F32,
+            w: 8,
+            h: 8,
+            seed: 0,
+            tile: false,
+            inputs: &[],
+            params: &params,
+            resource: &|_| None,
+            vars: &vars,
+        };
+        Placement::of(&context).expect("placed").image(&source, [8, 8], true)
+    }
+
+    #[test]
+    fn kept_aspect_fits_the_width_and_pads_the_rest() {
+        let padded = |image: &Image, y| image.get(4, y, false)[1] == 0.0;
+        let centered = placed(1, false);
+        let top = placed(1, true);
+
+        assert!(padded(&centered, 0) && !padded(&centered, 3) && padded(&centered, 7), "centred: padding above and below");
+        assert!(!padded(&top, 0) && padded(&top, 7), "top left: padding only below");
+    }
+
+    #[test]
+    fn no_resize_keeps_the_source_size() {
+        // The 8 × 4 source covers half the rows of the 8 × 8 node
+        let image = placed(2, true);
+        let covered = (0..8).filter(|&y| image.get(0, y, false)[1] > 0.0).count();
+
+        assert_eq!(covered, 4);
     }
 }
