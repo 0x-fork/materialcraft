@@ -64,7 +64,9 @@ fn rgba8(image: &Image) -> Vec<u8> {
     let data = image.data();
     match image.kind() {
         Kind::Color => data
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|pixel| [quantize(linear_to_srgb(pixel[0])), quantize(linear_to_srgb(pixel[1])), quantize(linear_to_srgb(pixel[2])), quantize(pixel[3])])
             .collect(),
         Kind::Gray => data
@@ -79,10 +81,10 @@ fn rgba8(image: &Image) -> Vec<u8> {
 
 /// Lays the straight RGBA `pixels`, `width` wide, over the top left of `merged` (straight colour, 0..=1).
 fn over(merged: &mut [[f32; 4]], stride: usize, pixels: &[u8], width: usize) {
-    for (index, pixel) in pixels.chunks_exact(4).enumerate() {
+    for (index, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (index % width, index / width);
         let Some(below) = merged.get_mut(y * stride + x) else { continue };
-        let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]].map(|value| f32::from(value) / 255.0);
+        let [r, g, b, a] = pixel.map(|value| f32::from(value) / 255.0);
         let alpha = a + below[3] * (1.0 - a);
         if alpha <= 0.0 {
             continue;
