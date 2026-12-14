@@ -35,6 +35,9 @@ const LIGHT_SIZE = 0.1;
 var<private> shadow_seed: vec2<f32>;
 
 fn flag(bit: u32) -> bool { return (u32(p[7].w) & (1u << bit)) != 0u; }
+/// The frame shows numbers as they are, without exposure, tone curve or display encoding: the alpha view, or a
+/// diagnostic mode that shows data (its number is 100 more)
+fn raw() -> bool { return flag(0u) || p[17].w >= 100.0; }
 fn has_map(bit: u32) -> bool { return (u32(p[10].w) & (1u << bit)) != 0u; }
 fn norm(value: vec3<f32>) -> vec3<f32> {
     let square = dot(value, value);
@@ -221,7 +224,7 @@ fn background(ndc: vec2<f32>, ray: Ray) -> vec3<f32> {
     } else if (flag(6u)) {
         color = environment(ray.direction, 0.0) * p[4].w;
     }
-    if (flag(0u)) { return srgb(tone(color)); }
+    if (raw()) { return srgb(tone(color)); }
     if (p[16].w == 1.0) { return tone(color); }
     return color;
 }
@@ -275,7 +278,7 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
     shadow_seed = fract(ndc * vec2(12.9898, 78.233) * 43.758);
     var ray = camera_ray(ndc);
     let miss = background(ndc, ray);
-    let exposure = select(p[4].w, 1.0, flag(0u) || p[16].w == 1.0);
+    let exposure = select(p[4].w, 1.0, raw() || p[16].w == 1.0);
     var reach = 3.4e38;
     if (flag(4u)) {
         let near = max(0.0, p[6].z);
@@ -333,7 +336,7 @@ fn render_viewport(@builtin(global_invocation_id) id: vec3<u32>) {
         accumulated += trace(ndc);
     }
     var color = accumulated / f32(samples);
-    if (!flag(0u)) {
+    if (!raw()) {
         if (p[16].w != 1.0) { color = tone(color); }
         color = srgb(color);
     }

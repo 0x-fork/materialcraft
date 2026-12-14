@@ -1,4 +1,4 @@
-use materialcraft_geom::view::Shader;
+use materialcraft_geom::view::{DiagnosticMode, Shader};
 
 use super::Settings;
 
@@ -17,6 +17,9 @@ impl Output {
     pub(super) fn of(settings: &Settings) -> Output {
         match settings.look.shader {
             _ if settings.alpha_view => Output::Data,
+            // A diagnostic mode skips the exposure and the tone curve: numbers show as they are, colors only encoded
+            _ if settings.diagnostic.shows_data() => Output::Data,
+            _ if settings.diagnostic != DiagnosticMode::None => Output::Color,
             Shader::MeshInfo => Output::Data,
             Shader::Unlit => Output::Color,
             _ => Output::Lit,

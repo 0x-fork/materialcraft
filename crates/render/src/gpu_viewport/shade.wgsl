@@ -161,6 +161,12 @@ fn shading_normal(uv: vec2<f32>, nrm: vec3<f32>, tan: vec3<f32>, bit: vec3<f32>,
     return select(n, nrm, dot(n, v) < 0.0);
 }
 
+/// A vertex color stored as red + 256 green + 65536 blue in 8 bits each, an exact float
+fn vertex_color(stored: f32) -> vec3<f32> {
+    let packed = u32(stored);
+    return vec3(f32(packed & 255u), f32((packed >> 8u) & 255u), f32(packed >> 16u)) / 255.0;
+}
+
 /// A color per triangle (`index` as the mesh stores it), so neighbouring triangles differ; matches the CPU's hash
 fn primitive_color(index: u32) -> vec3<f32> {
     // 0x25AA2643 is the CPU's second hash term, 0x5BD1E995 * 0x85EBCA77 wrapped to 32 bits
@@ -202,12 +208,11 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
         emission = textureSampleLevel(emissive_map, map_sampler, uv, 0.0).rgb * select(1.0, p[12].w, p[12].w > 0.0);
     }
     let base_weighted = base.rgb * p[8].w;
-    let inspected = u32(p[17].w);
+    let inspected = u32(p[17].w) % 100u;
     if (inspected != 0u) {
         var shown = emission;
         if (inspected == 2u) {
-            let colors = mat3x3(unpack4x8unorm(bitcast<u32>(a.uv.z)).rgb, unpack4x8unorm(bitcast<u32>(b.uv.z)).rgb, unpack4x8unorm(bitcast<u32>(c.uv.z)).rgb);
-            shown = colors * w;
+            shown = mat3x3(vertex_color(a.uv.z), vertex_color(b.uv.z), vertex_color(c.uv.z)) * w;
         } else if (inspected == 3u) {
             shown = vec3(fract(mesh_uv), 0.0);
         } else if (inspected == 4u) {

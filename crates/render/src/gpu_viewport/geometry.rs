@@ -12,10 +12,12 @@ pub(super) struct Geometry {
     pub node_count: u32,
 }
 
-/// The vertex's RGBA color packed as RGBA8 with red in the low byte, or opaque white when the mesh has no colors
-fn vertex_color(mesh: &materialcraft_geom::Mesh, index: usize) -> u32 {
-    let Some(color) = mesh.colors.get(index).filter(|_| mesh.colors.len() == mesh.positions.len()) else { return u32::MAX };
-    color.to_array().iter().enumerate().fold(0, |packed, (channel, value)| packed | (((value.clamp(0.0, 1.0) * 255.0).round() as u32) << (8 * channel)))
+/// The vertex's RGB color as red + 256 green + 65536 blue in 8 bits each, a whole number a float holds exactly; white
+/// when the mesh has no colors
+fn vertex_color(mesh: &materialcraft_geom::Mesh, index: usize) -> f32 {
+    let Some(color) = mesh.colors.get(index).filter(|_| mesh.colors.len() == mesh.positions.len()) else { return 16_777_215.0 };
+    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (byte(color.x) | (byte(color.y) << 8) | (byte(color.z) << 16)) as f32
 }
 
 impl Geometry {
@@ -49,8 +51,8 @@ impl Geometry {
                     position.extend(0.0).to_array(),
                     mesh.normals[index].extend(0.0).to_array(),
                     mesh.tangents[index].to_array(),
-                    // The vertex color packed as RGBA8 (white without colors), for the diagnostic mode
-                    [mesh.uvs[index].x, mesh.uvs[index].y, f32::from_bits(vertex_color(mesh, index)), 0.0],
+                    // The vertex color packed in one number (white without colors), for the diagnostic mode
+                    [mesh.uvs[index].x, mesh.uvs[index].y, vertex_color(mesh, index), 0.0],
                 ]
             })
             .collect();

@@ -1,4 +1,4 @@
-use materialcraft_geom::view::{Background, ColorSpace, Shader, View3d, ViewChannels};
+use materialcraft_geom::view::{Background, ColorSpace, DiagnosticMode, Shader, View3d, ViewChannels};
 
 use crate::{Lighting, Scene, Settings, camera};
 
@@ -46,18 +46,21 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
         Background::Color => 1.0,
         Background::Environment => 2.0,
     };
+    // A diagnostic mode shows numbers as they are (like the alpha view) or colors encoded only (like the unlit shader)
+    let data = s.diagnostic.shows_data();
     let model = match look.shader {
+        _ if s.diagnostic != DiagnosticMode::None && !data => 1.0,
         Shader::Unlit => 1.0,
         Shader::Lambert => 2.0,
         Shader::Blinn => 3.0,
         Shader::SpecularGlossiness => 4.0,
         _ => 0.0,
     };
-    let lit = !s.alpha_view && model != 1.0;
+    let lit = !s.alpha_view && !data && model != 1.0;
     let background_color = s.background_color.map(|x| {
         if lit && aces {
             inverse_aces(x)
-        } else if s.alpha_view {
+        } else if s.alpha_view || data {
             craft_texture::linear_to_srgb(x)
         } else {
             x
@@ -75,8 +78,9 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     for (row, value) in p[17..26].iter_mut().zip(light.sh) {
         *row = [value[0], value[1], value[2], 0.0];
     }
-    // The diagnostic mode shares the first irradiance row
-    p[17][3] = s.diagnostic.index() as f32;
+    // The diagnostic mode shares the first irradiance row; one that shows numbers is 100 more, which makes them reach the
+    // screen as they are
+    p[17][3] = (s.diagnostic.index() + if data { 100 } else { 0 }) as f32;
     for (index, lamp) in s.lights.iter().enumerate() {
         if let Some(lamp) = lamp {
             let position = scene.center + materialcraft_geom::glam::Vec3::from(lamp.position) * scene.radius;

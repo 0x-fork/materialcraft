@@ -19,4 +19,10 @@ impl DiagnosticMode {
     pub fn index(self) -> u32 {
         DiagnosticMode::ALL.iter().position(|&mode| mode == self).unwrap_or(0) as u32
     }
+
+    /// The mode shows numbers (normals, UVs, triangle colors) that reach the screen as they are: 0.5 is mid gray. The
+    /// colors (emission, vertex colors) and the lit material are encoded for display instead
+    pub fn shows_data(self) -> bool {
+        !matches!(self, DiagnosticMode::None | DiagnosticMode::Emission | DiagnosticMode::VertexColors)
+    }
 }
