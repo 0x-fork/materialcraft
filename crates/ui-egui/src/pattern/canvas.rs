@@ -12,7 +12,7 @@ use craft_behavior::canvas::CanvasView;
 use craft_behavior::kurbo::{Point, Rect as DocRect, Vec2 as DocVec};
 use craft_behavior::value::EditEvent;
 use craft_behavior::{Selection, SelectionModel as _};
-use craft_ui::canvas::{Canvas, NavigationOptions, ViewCommands, ViewRequest, ViewTarget, WheelScheme, canvas_space};
+use craft_ui::canvas::{Canvas, ViewCommands, ViewRequest, ViewTarget, canvas_space};
 use craft_ui::canvas_controls::CanvasGrid;
 use craft_ui::contract::{Bind, CollectionEvent, DropAt, DropKind, DropPayload, DropPlace, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
 use craft_ui::graph::{
@@ -79,7 +79,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
     let moving = app.graph.drag_offset(ui.ctx(), &editor.view);
     // Borrowed until the nodes' rects, kinds and wires are built; the pass's events edit the session after that.
     let Some(graph) = editor.current(app) else { return };
-    let snap = app.ui.prefs.snap_to_grid;
+    let snap = app.ui.prefs.snap_to_grid && !app.graph.free_move;
     // The drawn grid is the one nodes snap to
     let step = f64::from(app.session.grid_size);
     let viewport = ui.available_rect_before_wrap();
@@ -153,10 +153,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
 
     let given = given_selection(&editor.selection, &positions);
     let queued = std::mem::take(&mut editor.queued);
-    let mut navigation = NavigationOptions::default();
-    navigation.wheel = WheelScheme::Zoom;
-    navigation.pinch_zooms = true;
-    navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
+    let navigation = crate::canvas_navigation::graph_navigation(ui.ctx(), app.ui.prefs.invert_zoom);
     // Information > Display connector name, as in the material graph
     let port_labels = if app.ui.prefs.display_connector_names { PortLabels::Outside } else { PortLabels::Hidden };
     let source = crate::graph::CanvasNodes(ids.len());
@@ -190,7 +187,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                         let space = canvas_space(&body.env)?;
                         let mut nodes = NodeGraph::new(&rects, &kind_refs, &graph_wires)
                             .label(tr("FX-Map nodes"))
-                            .command_scope(crate::commands::GRAPH_SCOPE)
+                            .command_scope(crate::graph::editor_target::EditorTarget::Pattern.node_scope())
                             .space(craft_ui::contract::SpaceAction::None)
                             .keeps_tab(tab_search)
                             .allow_empty(true)
@@ -235,13 +232,19 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
                     editor.edit(app, PatternEdit::Connect { parent, slot, child }, false);
                 }
                 // Alt-click on a port empties it: a slot loses its child, the input leaves every parent.
-                NodeEvent::Clicked { port: Some(port), mods, .. } if mods.alt => {
+                NodeEvent::Clicked { port: Some(port), mods, .. }
+                    if crate::gesture::Gesture::Disconnect.matches(
+                        &app.ui.prefs,
+                        craft_ui::runtime::windows::os_of(ui.ctx()),
+                        app.pointer_press.graph_input(*mods),
+                    ) =>
+                {
                     let (Some(&node), Some(kind)) = (ids.get(key.0 as usize), kinds.get(key.0 as usize)) else { continue };
                     editor.edit(app, PatternEdit::Disconnect { node, slot: kind.port_slot(*port) }, false);
                 }
                 _ => {}
             },
-            CollectionEvent::Dropped { at: DropAt::Spot { at, .. }, payload, .. } => dropped(app, editor, payload, *at, snap),
+            CollectionEvent::Dropped { at: DropAt::Spot { at, .. }, payload, .. } => dropped(app, editor, payload, *at, app.ui.prefs.snap_to_grid),
             CollectionEvent::EmptyContextMenu { at, .. } => editor.open_menu(to_graph(&view, *at)),
             CollectionEvent::ContextMenu(request) => editor.open_menu(to_graph(&view, request.at)),
             _ => {}

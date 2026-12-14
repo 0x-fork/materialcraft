@@ -73,7 +73,8 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "graph.tab.close",
             "Close graph tab",
             [],
-            desktop("Ctrl+W"),
+            // On a Mac, Command+W closes the selected package (`ui.explorer.close`), so the tab's key is left to the keymap
+            if cfg!(target_os = "macos") { None } else { desktop("Ctrl+W") },
             "{document?, graph?} closes a graph's tab (default: the open graph's) and leaves its package open; closing the open graph's tab opens the tab beside it; the last tab stays open",
             has_other_tabs,
             close

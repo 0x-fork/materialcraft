@@ -6,6 +6,7 @@ pub(crate) mod canvas;
 mod canvas_events;
 mod canvas_topology;
 mod context_menu;
+mod find;
 #[cfg(test)]
 mod frames;
 #[cfg(test)]

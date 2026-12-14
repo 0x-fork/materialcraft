@@ -4325,6 +4325,7 @@ dependencies = [
  "tempfile",
  "wasm-bindgen-futures",
  "web-sys",
+ "wgpu",
  "zip",
 ]
 

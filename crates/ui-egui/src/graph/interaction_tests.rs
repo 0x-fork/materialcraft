@@ -6,12 +6,16 @@ use super::frames::Frames;
 use crate::{MaterialCraftApp, UiState, menus};
 
 fn drag(frames: &mut Frames, from: Pos2, to: Pos2) {
-    frames.run(vec![Event::PointerMoved(from)], Modifiers::NONE);
-    frames.run(vec![Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    drag_with(frames, from, to, Modifiers::NONE);
+}
+
+fn drag_with(frames: &mut Frames, from: Pos2, to: Pos2, modifiers: Modifiers) {
+    frames.run(vec![Event::PointerMoved(from)], modifiers);
+    frames.run(vec![Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers }], modifiers);
     for step in 1..=8 {
-        frames.run(vec![Event::PointerMoved(from.lerp(to, step as f32 / 8.0))], Modifiers::NONE);
+        frames.run(vec![Event::PointerMoved(from.lerp(to, step as f32 / 8.0))], modifiers);
     }
-    frames.run(vec![Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    frames.run(vec![Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers }], modifiers);
     // The first frame resolves the target; the next delivers, then the source and canvas publish the committed graph.
     frames.run(Vec::new(), Modifiers::NONE);
     frames.run(Vec::new(), Modifiers::NONE);
@@ -1450,4 +1454,96 @@ fn tiny_zoom_marquee_picks_nodes_where_they_are_drawn() {
     assert!(frames.app.ui.graph_camera.zoom < f32::EPSILON);
     frames.run(vec![Event::PointerMoved(target)], Modifiers::SHIFT);
     assert!(frames.app.session.selection.is_empty(), "a held marquee cannot restore the previous graph's selection");
+}
+
+#[test]
+fn a_command_drag_branches_a_link_and_option_click_disconnects_the_port_in_one_edit() {
+    let mut frames = Frames::new(new_session());
+    let mut ids = Vec::new();
+    for (def, at) in [("uniform", [0, 0]), ("blur", [320, 0]), ("blur", [320, 224])] {
+        ids.push(NodeId(frames.app.run("graph.node.add", json!({"def": def, "at": at})).unwrap()["id"].as_u64().unwrap()));
+    }
+    frames.app.run("graph.connect", json!({"from":ids[0],"to":ids[1]})).unwrap();
+    frames.app.ui.frame_all = true;
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let port = |frames: &Frames, index: usize| frames.app.graph.ports.iter().find(|p| p.node == ids[index] && p.output == (index == 0)).unwrap().pos;
+    let (from, to) = (port(&frames, 1), port(&frames, 2));
+    drag_with(&mut frames, from, to, Modifiers::MAC_CMD | Modifiers::COMMAND);
+    assert_eq!(frames.app.session.graph().unwrap().connections.len(), 2);
+    frames.click(port(&frames, 0), Modifiers::ALT);
+    assert!(frames.app.session.graph().unwrap().connections.is_empty());
+    frames.app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(frames.app.session.graph().unwrap().connections.len(), 2);
+}
+
+#[test]
+fn shift_box_removes_nodes_and_option_click_splits_a_wire() {
+    let mut frames = Frames::new(new_session());
+    let a = NodeId(frames.app.run("graph.node.add", json!({"def":"uniform","at":[0,0]})).unwrap()["id"].as_u64().unwrap());
+    let b = NodeId(frames.app.run("graph.node.add", json!({"def":"blur","at":[512,256]})).unwrap()["id"].as_u64().unwrap());
+    frames.app.run("graph.connect", json!({"from":a,"to":b})).unwrap();
+    frames.app.run("graph.select", json!({"ids":[a,b]})).unwrap();
+    frames.app.ui.frame_all = true;
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let rect = frames.app.graph.rects.iter().find(|(id, _)| *id == a).unwrap().1;
+    drag_with(&mut frames, rect.left_top() - vec2(24.0, 24.0), rect.center(), Modifiers::SHIFT);
+    assert_eq!(frames.app.session.selection, [b]);
+    let point = Frames::wire_midpoint(&frames.app.graph.wires[0].1);
+    frames.click(point, Modifiers::ALT);
+    assert_eq!(frames.app.session.graph().unwrap().connections.len(), 2);
+}
+
+#[test]
+fn mac_trackpad_scroll_pans_the_graph_while_pinching_and_wheeling_zoom() {
+    use egui::{MouseWheelSource, MouseWheelUnit, TouchPhase};
+
+    for kind in ["material", "function", "pixel_processor", "value_processor", "parameter", "fx_map"] {
+        let mut session = new_session();
+        if kind == "function" {
+            materialcraft_engine::execute(&mut session, "file.new", &json!({"kind": "function"})).unwrap();
+        }
+        let mut frames = Frames::new(session);
+        craft_ui::testing::windows::set_os(&frames.ctx, craft_host::target::Os::Mac);
+        if !matches!(kind, "material" | "function") {
+            let def = if kind == "parameter" { "blur" } else { kind };
+            let owner = NodeId(frames.app.run("graph.node.add", json!({"def": def})).unwrap()["id"].as_u64().unwrap());
+            if kind == "parameter" {
+                frames.app.run("graph.node.function", json!({"id": owner, "param": "intensity"})).unwrap();
+                super::subgraph_navigation::open_function(&mut frames.app, owner, crate::function::FunctionTarget::Dynamic("intensity".into()));
+            } else {
+                menus::invoke(&mut frames.app, &frames.ctx, "graph.node.edit");
+            }
+        }
+        for _ in 0..3 {
+            frames.run(Vec::new(), Modifiers::NONE);
+        }
+        let view = |app: &MaterialCraftApp| match kind {
+            "material" => app.ui.graph_camera.view(app.graph.view),
+            "fx_map" => app.pattern_editor.as_ref().unwrap().view,
+            _ => app.function_editor.as_ref().unwrap().view,
+        };
+        frames.run(vec![Event::PointerMoved(view(&frames.app).rect.center())], Modifiers::NONE);
+        let scroll = |source, phase, delta| Event::MouseWheel { unit: MouseWheelUnit::Point, delta, phase, modifiers: Modifiers::NONE, source };
+        for source in [MouseWheelSource::Trackpad, MouseWheelSource::Momentum] {
+            let before = view(&frames.app);
+            for (phase, delta) in [(TouchPhase::Start, vec2(0.0, 0.0)), (TouchPhase::Move, vec2(20.0, -45.0)), (TouchPhase::End, vec2(0.0, 0.0))] {
+                frames.run(vec![scroll(source, phase, delta)], Modifiers::NONE);
+            }
+            frames.run(Vec::new(), Modifiers::NONE);
+            let after = view(&frames.app);
+            assert_eq!(after.zoom, before.zoom, "{kind}: {source:?} must not zoom the graph");
+            assert!(after.center.x < before.center.x && after.center.y > before.center.y, "{kind}: the graph follows both axes of {source:?}");
+        }
+
+        for event in [Event::Zoom(1.2), scroll(MouseWheelSource::Wheel, TouchPhase::Move, vec2(0.0, 120.0))] {
+            let before = view(&frames.app).zoom;
+            frames.run(vec![event], Modifiers::NONE);
+            frames.run(Vec::new(), Modifiers::NONE);
+            assert!(view(&frames.app).zoom > before, "{kind}: pinch and a physical wheel still zoom");
+        }
+    }
 }

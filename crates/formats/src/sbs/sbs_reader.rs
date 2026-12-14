@@ -603,7 +603,10 @@ impl<'text> SbsReader<'text, '_> {
             || params.into_iter().flat_map(|p| children_named(p, "parameter")).filter(|p| !BASE_PARAMS.contains(&child_value(*p, "name").unwrap_or("")));
 
         let own_graph = dependency.as_deref().is_none_or(|d| d == SELF_DEPENDENCY).then(|| self.graph_names.get(&path).cloned()).flatten();
-        let external = dependency.as_deref().filter(|file| *file != SELF_DEPENDENCY && file.to_ascii_lowercase().ends_with(".sbs"));
+        let external = dependency.as_deref().filter(|file| {
+            *file != SELF_DEPENDENCY
+                && file.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("sbs") || ext.eq_ignore_ascii_case(crate::project::EXT))
+        });
         if own_graph.is_some() || external.is_some() {
             let (id, index, node) = push_node(graph, "graph_instance", pos);
             if let Some(node) = node {

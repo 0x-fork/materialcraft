@@ -16,6 +16,8 @@ type DisplayPixels = (u32, u32, Arc<Vec<u8>>);
 
 /// What the 2D view keeps between frames
 pub struct View2dState {
+    /// Last image viewport, for the modified right drag gestures
+    pub(crate) viewport: egui::Rect,
     /// Longest side of the last painted 2D viewport, in physical screen pixels
     pub(crate) viewport_side: Option<u32>,
     /// RGBA8 backing pixels at the native size of the last displayed source; none while the device draws it
@@ -107,6 +109,7 @@ impl View2dState {
 impl Default for View2dState {
     fn default() -> Self {
         View2dState {
+            viewport: egui::Rect::NOTHING,
             viewport_side: None,
             shown: None,
             device_shown: None,
