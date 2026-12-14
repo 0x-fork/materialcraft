@@ -10,11 +10,11 @@ use egui::{Color32, ColorImage};
 use materialcraft_engine::image::Image;
 
 /// What lies under the image's transparent pixels in the texels themselves.
-pub(super) enum Backdrop<'a> {
+pub(super) enum Backdrop {
     /// Nothing: the texels keep their alpha, and the canvas (or the display's checkerboard) shows through.
     Clear,
-    /// Opaque black, with the background image stretched over the image's own rect on it when there is one.
-    Black(Option<&'a Image>),
+    /// Opaque black.
+    Black,
 }
 
 /// The shown image's display pixels (8-bit RGBA, as the view's settings show them) of a `width` by `height` image.
@@ -25,7 +25,10 @@ pub(super) struct ImageSource<'a> {
     pixels: &'a [u8],
     /// The pixels already carry their colour multiplied by their alpha.
     premultiplied: bool,
-    backdrop: Backdrop<'a>,
+    backdrop: Backdrop,
+    /// A background image stretched over the image's own rect and how much of it replaces the picture, in
+    /// thousandths.
+    mixed: Option<(&'a Image, u32)>,
     revision: Revision,
     /// The background image's display pixels, decoded on the first read of the pass that needs them.
     background: OnceCell<Vec<u8>>,
@@ -33,8 +36,14 @@ pub(super) struct ImageSource<'a> {
 
 impl<'a> ImageSource<'a> {
     /// The source of `pixels` with `backdrop` under them, at `revision`.
-    pub(super) fn new(size: [u32; 2], pixels: &'a [u8], premultiplied: bool, backdrop: Backdrop<'a>, revision: Revision) -> Self {
-        ImageSource { source: size, width: size[0], height: size[1], pixels, premultiplied, backdrop, revision, background: OnceCell::new() }
+    pub(super) fn new(size: [u32; 2], pixels: &'a [u8], premultiplied: bool, backdrop: Backdrop, revision: Revision) -> Self {
+        ImageSource { source: size, width: size[0], height: size[1], pixels, premultiplied, backdrop, mixed: None, revision, background: OnceCell::new() }
+    }
+
+    /// The image cross-faded with `background`, which is `share` thousandths of what shows.
+    pub(super) fn mixed_with(mut self, background: Option<&'a Image>, share: u32) -> Self {
+        self.mixed = background.filter(|_| share > 0).map(|background| (background, share.min(1000)));
+        self
     }
 
     /// A different sampling grid changes the contents of detail tiles at the same coordinates
@@ -46,8 +55,17 @@ impl<'a> ImageSource<'a> {
         self
     }
 
-    /// The premultiplied colour of the image pixel `(x, y)` over the backdrop.
+    /// The premultiplied colour of the image pixel `(x, y)` over the backdrop, cross-faded with the background.
     fn texel(&self, x: u32, y: u32) -> [u32; 4] {
+        let picture = self.picture_texel(x, y);
+        let Some((background, share)) = self.mixed else { return picture };
+        let [r, g, b] = self.background_at(background, x, y);
+        let under = [r, g, b, 255];
+        std::array::from_fn(|channel| (picture[channel] * (1000 - share) + under[channel] * share + 500) / 1000)
+    }
+
+    /// The premultiplied colour of the image pixel `(x, y)` over the backdrop.
+    fn picture_texel(&self, x: u32, y: u32) -> [u32; 4] {
         let [sx, sy] = if self.source == [self.width, self.height] {
             [x, y]
         } else {
@@ -62,12 +80,7 @@ impl<'a> ImageSource<'a> {
         let alpha = u32::from(a);
         match &self.backdrop {
             Backdrop::Clear => [r, g, b, alpha],
-            Backdrop::Black(background) => {
-                let under = background.map_or([0; 3], |background| self.background_at(background, x, y));
-                let cover = 255 - alpha;
-                let over = |top: u32, bottom: u32| (top + (bottom * cover + 127) / 255).min(255);
-                [over(r, under[0]), over(g, under[1]), over(b, under[2]), 255]
-            }
+            Backdrop::Black => [r, g, b, 255],
         }
     }
 
@@ -176,8 +189,9 @@ mod tests {
     fn full_resolution_uploads_match_the_clipped_read_on_the_same_source_pixels() {
         let pixels = [255, 0, 0, 255, 90, 60, 20, 128, 30, 90, 80, 255, 10, 20, 30, 0];
         let background = Image::filled(1, 1, materialcraft_engine::image::Kind::Color, [0.3, 0.6, 0.8, 0.5]);
-        for backdrop in [Backdrop::Clear, Backdrop::Black(None), Backdrop::Black(Some(&background))] {
-            let source = ImageSource::new([2, 2], &pixels, false, backdrop, Revision::new(1));
+        for (backdrop, mixed) in [(Backdrop::Clear, None), (Backdrop::Black, None), (Backdrop::Black, Some(&background)), (Backdrop::Clear, Some(&background))]
+        {
+            let source = ImageSource::new([2, 2], &pixels, false, backdrop, Revision::new(1)).mixed_with(mixed, 500);
             let mut tile = ColorImage::filled([1, 2], Color32::WHITE);
             let mut clipped = ColorImage::filled([2, 2], Color32::WHITE);
             source.read(PixelRect::new(1, 0, 2, 2), 1, &mut tile);

@@ -128,8 +128,8 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
 /// sets each group off from the next.
 fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engine::View2d, image: Option<(craft_behavior::CanvasView, Size)>, fit: bool) {
     let has_image = image.is_some();
-    setting(ui, acts, "grid", "Repeat the image to check its tiling", "tiled", settings.tiled, true);
-    setting(ui, acts, "person-simple", "Show the image in the proportions of the graph's physical size", "physicalSize", settings.physical_size, true);
+    setting(ui, acts, "grid", "Toggle repeated tiling on or off", "tiled", settings.tiled, true);
+    setting(ui, acts, "person-simple", "Use the physical size to display the image", "physicalSize", settings.physical_size, true);
 
     if IconButton::new(icon("corners-out"))
         .label(tr("Make the image fit in the view"))
@@ -141,7 +141,13 @@ fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engi
     {
         acts.push(Act::Fit);
     }
-    if IconButton::new(icon("arrows-out-cardinal")).label("1:1").tooltip(tr("Actual pixels")).enabled(has_image).show(ui).clicked() {
+    if IconButton::new(icon("arrows-out-cardinal"))
+        .label("1:1")
+        .tooltip(tr("Reset the zoom by setting a 1:1 ratio between the image and the view."))
+        .enabled(has_image)
+        .show(ui)
+        .clicked()
+    {
         acts.push(Act::Zoom(ViewCommands::ActualPixels));
     }
     Divider::vertical().show(ui);

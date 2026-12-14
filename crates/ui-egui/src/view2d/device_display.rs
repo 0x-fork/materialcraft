@@ -208,14 +208,15 @@ mod tests {
                         srgb: view.srgb,
                         premultiplied: view.premultiplied,
                         black_backdrop,
+                        background_mix: 500,
                         factor,
                     };
-                    let drawn = display.draw(image, settings, black_backdrop.then_some(&background)).unwrap();
+                    let drawn = display.draw(image, settings, Some(&background)).unwrap();
                     assert_eq!(drawn.factor, factor);
                     let (texels, size) = display.read_rgba8().unwrap();
 
-                    let backdrop = if black_backdrop { Backdrop::Black(Some(&background)) } else { Backdrop::Clear };
-                    let source = ImageSource::new(image.size, &pixels, view.premultiplied, backdrop, Revision::new(1));
+                    let backdrop = if black_backdrop { Backdrop::Black } else { Backdrop::Clear };
+                    let source = ImageSource::new(image.size, &pixels, view.premultiplied, backdrop, Revision::new(1)).mixed_with(Some(&background), 500);
                     let mut expected = ColorImage::filled([size[0] as usize, size[1] as usize], Color32::TRANSPARENT);
                     source.read(PixelRect::of_size(source.size()), factor, &mut expected);
                     let worst = expected.pixels.iter().flat_map(|pixel| pixel.to_array()).zip(&texels).map(|(host, device)| host.abs_diff(*device)).max();
@@ -296,7 +297,7 @@ mod tests {
 
         let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(([gray, _], _, mut window)) = resident() else { return };
-        let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, factor: 1 };
+        let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, background_mix: 0, factor: 1 };
         window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false).unwrap();
         let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         app.view2d.gpu = Some(window);
@@ -355,7 +356,7 @@ mod tests {
     fn the_window_samples_the_same_texture_until_the_picture_changes() {
         let _adapter_test = NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(([gray, color], _, mut window)) = resident() else { return };
-        let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, factor: 1 };
+        let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, background_mix: 0, factor: 1 };
         assert!(window.shows(&gray));
 
         let first = window.picture(&gray, gray.size, settings, None, [512.0, 512.0], false).unwrap();

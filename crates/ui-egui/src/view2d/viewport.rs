@@ -61,7 +61,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut camera = zoom_lock(app, size, parent_changed);
     let all_channels = !shown.image.is_gray() && settings.channel == "rgba";
     let original_size = shown.image.size();
-    let background = if all_channels && !settings.checkerboard { background(app) } else { None };
+    // The background image cross-fades with the picture whenever the colors show, as a share in thousandths
+    let background = if settings.channel == "rgba" { background(app) } else { None };
+    let share = background_share(&settings);
+    let mixing = background.is_some() && share > 0;
     let revision = revision(shown, &settings);
     let pixels = display_source(app, shown, revision);
     let premultiplied = app.view2d.shown_premultiplied;
@@ -70,10 +73,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let compact = pixels.is_some()
         && app.view2d.viewport_side.is_some_and(|screen| original_size[0].max(original_size[1]) < screen && size[0].max(size[1]) > screen)
         && (0..2).all(|axis| size[axis].is_multiple_of(original_size[axis]))
-        && (!all_channels || settings.checkerboard || settings.background.is_none());
+        && !mixing;
     let raster_size = if compact { original_size } else { size };
-    let backdrop = if all_channels && !settings.checkerboard { Backdrop::Black(background.as_deref()) } else { Backdrop::Clear };
-    let host_source = pixels.as_deref().map(|pixels| ImageSource::new(original_size, pixels, premultiplied, backdrop, revision).resized(raster_size));
+    let backdrop = if all_channels && !settings.checkerboard { Backdrop::Black } else { Backdrop::Clear };
+    let host_source = pixels
+        .as_deref()
+        .map(|pixels| ImageSource::new(original_size, pixels, premultiplied, backdrop, revision).resized(raster_size).mixed_with(background.as_deref(), share));
     let edges = settings.uv.then(|| super::uv_overlay::edges(app));
     let sampler_mark = settings.sampler.filter(|_| settings.information);
 
@@ -95,7 +100,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut sampler = SamplerTool { size, tiled: settings.tiled, picked: None, hover: None };
     app.view2d.hand.options = navigation;
     #[cfg(not(target_arch = "wasm32"))]
-    let mut device = device_picture(ui.ctx(), app.view2d.gpu.as_mut(), shown, &settings, all_channels, background.as_deref());
+    let mut device = device_picture(ui.ctx(), app.view2d.gpu.as_mut(), shown, &settings, all_channels, background.as_deref().filter(|_| mixing));
     #[cfg(target_arch = "wasm32")]
     let mut device: Option<()> = None;
     let hand = &mut app.view2d.hand;
@@ -231,7 +236,7 @@ fn zoom_lock(app: &MaterialCraftApp, size: [u32; 2], parent_changed: bool) -> Im
 /// The revision of the picture: the cooked image and every setting that changes its texels.
 pub(super) fn revision(shown: &Shown, view: &View2d) -> Revision {
     let mut hasher = DefaultHasher::new();
-    (shown.key, &view.channel, view.srgb, view.premultiplied, view.checkerboard, &view.background).hash(&mut hasher);
+    (shown.key, &view.channel, view.srgb, view.premultiplied, view.checkerboard, &view.background, background_share(view)).hash(&mut hasher);
     Revision::new(hasher.finish())
 }
 
@@ -291,15 +296,16 @@ fn device_picture<'a>(
         srgb: settings.srgb,
         premultiplied: settings.premultiplied,
         black_backdrop,
+        background_mix: background.map_or(0, |_| background_share(settings)),
         factor: 1,
     };
     Some(super::device_picture::DevicePicture {
-        extent: if background.is_some() && black_backdrop { shown.size } else { image.size },
+        extent: if background.is_some() { shown.size } else { image.size },
         ctx: ctx.clone(),
         gpu,
         image: Arc::clone(image),
         settings,
-        background: background.filter(|_| black_backdrop),
+        background,
     })
 }
 
@@ -560,6 +566,11 @@ fn fraction_under(pointer: Pos2, tile: Rect, tiled: bool) -> Option<[f32; 2]> {
     } else {
         fraction.iter().all(|coordinate| (0.0..1.0).contains(coordinate)).then_some(fraction)
     }
+}
+
+/// The share of the background image in what shows, in thousandths
+fn background_share(view: &View2d) -> u32 {
+    (view.background_mix.clamp(0.0, 1.0) * 1000.0).round() as u32
 }
 
 /// The decoded background image, read again only when another file is chosen

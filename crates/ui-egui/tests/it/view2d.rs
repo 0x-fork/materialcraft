@@ -377,8 +377,8 @@ fn the_zoom_controls_come_in_groups_in_reading_order() {
     let harness = harness(app(false));
     let at = |label: &str| harness.get_by_label(label).rect();
     let controls = [
-        at("Repeat the image to check its tiling"),
-        at("Show the image in the proportions of the graph's physical size"),
+        at("Toggle repeated tiling on or off"),
+        at("Use the physical size to display the image"),
         at("Make the image fit in the view"),
         at("1:1"),
         at("Zoom out"),

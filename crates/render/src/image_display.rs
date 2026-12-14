@@ -16,6 +16,9 @@ pub use displayed_picture::DisplayedPicture;
 use picture::Picture;
 
 const PICTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// The mix of a background shown alone, and the flag bit its value starts at
+pub const MIX_ONE: u32 = 1000;
+const MIX_SHIFT: u32 = 8;
 /// The shader's workgroup side
 const WORKGROUP_SIDE: u32 = 8;
 /// The widest block one picture texel averages: a farther zoom lets the window's sampler shrink the picture instead,
@@ -70,7 +73,7 @@ impl ImageDisplay {
         self.health.is_ok() && resident_plane(image, &self.device).is_some()
     }
 
-    /// Draws `image` as `settings` show it, over `background` with a black backdrop, unless the held picture already
+    /// Draws `image` as `settings` show it, mixed with `background` as `settings.background_mix` says, unless the held picture already
     /// shows exactly that. The work is submitted on the device's queue and nothing waits for it: the window's frame,
     /// submitted later on the same queue, samples the finished picture. `None` when the image is not resident on this
     /// device, the device failed, or the background does not fit a storage buffer.
@@ -99,7 +102,7 @@ impl ImageDisplay {
             return None;
         }
 
-        let background = background.filter(|_| settings.black_backdrop);
+        let background = background.filter(|_| settings.background_mix > 0);
         if self.picture.as_ref().is_some_and(|picture| picture.extent == extent && picture.shows(image, &settings, background)) {
             let picture = self.picture.as_ref()?;
             return Some(DisplayedPicture { view: &picture.view, size: picture.size, factor: picture.factor, reallocated: false });
@@ -112,7 +115,10 @@ impl ImageDisplay {
             }
             None => ([0; 2], self.empty.clone()),
         };
-        let flags = u32::from(settings.srgb) | (u32::from(settings.premultiplied) << 1) | (u32::from(settings.black_backdrop) << 2);
+        let flags = u32::from(settings.srgb)
+            | (u32::from(settings.premultiplied) << 1)
+            | (u32::from(settings.black_backdrop) << 2)
+            | (settings.background_mix.min(MIX_ONE) << MIX_SHIFT);
         let channel = settings.channel.filter(|channel| *channel < 4 && image.kind == craft_texture::Kind::Color).unwrap_or(4);
         let uniforms = [
             [image.size[0], image.size[1], layout, channel],
@@ -282,7 +288,7 @@ mod tests {
         let mut display = ImageDisplay::new(&opened.device, &opened.queue, opened.health.clone()).expect("a compute adapter writes storage textures");
 
         for srgb in [true, false] {
-            let settings = DisplaySettings { channel: None, srgb, premultiplied: false, black_backdrop: false, factor: 1 };
+            let settings = DisplaySettings { channel: None, srgb, premultiplied: false, black_backdrop: false, background_mix: 0, factor: 1 };
             display.draw(&image, settings, None).expect("the plane is resident on this device");
             let (texels, _) = display.read_rgba8().expect("the picture reads back");
             let (pixels, _) = texels.as_chunks::<4>();

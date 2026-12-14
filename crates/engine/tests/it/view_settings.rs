@@ -64,6 +64,7 @@ fn the_2d_view_starts_showing_srgb_values_of_all_channels_with_the_zoom_kept() {
     assert_eq!(view["maintainZoom"], true);
     assert_eq!(view["histogramChannel"], "luminance");
     assert_eq!(view["histogramBits"], 0);
+    assert_eq!(view["backgroundMix"], 0.5);
     for off in ["tiled", "histogram", "information", "checkerboard", "premultiplied", "physicalSize", "uv", "histogramSqrt"] {
         assert_eq!(view[off], false, "{off}");
     }
@@ -91,6 +92,7 @@ fn every_2d_display_setting_applies_and_shows_in_inspect() {
         "histogramSqrt": true,
         "histogramSelection": [0.75, 0.25],
         "background": "backdrop.png",
+        "backgroundMix": 0.25,
     });
 
     let result = execute(&mut session, "view.2d", &settings).unwrap();
