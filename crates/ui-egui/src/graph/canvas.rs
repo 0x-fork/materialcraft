@@ -312,6 +312,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
             canvas_events::apply(app, ui, &response, &list.topology.ids, &list.topology.rows);
         }
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
+        mark_inspected(app, ui, canvas_rect);
     }
 
     super::search::show(app, ui, SearchEditor::Material);
@@ -320,6 +321,20 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
 /// Stores what the canvas showed this pass in screen points, for `ui.inspect`, scripted input and the event mapping:
 /// the node cards, each node's ports in its kind's order, the wires' control points and the annotations' rects.
+/// With several nodes selected, a small ringed dot on the top-right corner marks the node the Properties panel edits.
+fn mark_inspected(app: &MaterialCraftApp, ui: &Ui, canvas_rect: Rect) {
+    if app.session.selection.len() < 2 {
+        return;
+    }
+    let Some(id) = app.graph.inspected_node else { return };
+    let Some((_, rect)) = app.graph.rects.iter().find(|(node, _)| *node == id) else { return };
+    let tokens = crate::theme::Tokens::get(ui.ctx());
+    let radius = (rect.height() * 0.08).clamp(3.0, 7.0);
+    let center = rect.right_top() + vec2(-radius * 1.6, radius * 1.6);
+    let painter = ui.painter_at(canvas_rect);
+    painter.circle(center, radius, tokens.accent, egui::Stroke::new(1.5, tokens.text_strong));
+}
+
 fn publish(app: &mut MaterialCraftApp, list: &mut NodeList, view: &CanvasView, annotation_rects: &[AnnotationRect]) {
     let graph = &mut app.graph;
     let same_topology = graph.material_view.is_some();
