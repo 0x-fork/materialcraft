@@ -30,7 +30,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             [],
             None,
             "{id?} swaps a Levels node's output low and high in one step",
-            has_selection,
+            has_graph,
             invert_levels
         ),
         cmd!(
@@ -357,6 +357,8 @@ mod levels_invert_tests {
         let id = crate::commands::execute(&mut session, "graph.node.add", &json!({"def": "levels"})).unwrap()["id"].as_u64().unwrap();
         let out = |session: &crate::Session, name: &str| session.graph().unwrap().node(materialcraft_core::NodeId(id)).unwrap().params.get(name).cloned();
 
+        // The Properties panel keeps a node after it is deselected; its id alone is enough
+        crate::commands::execute(&mut session, "edit.selectNone", &json!({})).unwrap();
         crate::commands::execute(&mut session, "graph.node.levels.invert", &json!({"id": id})).unwrap();
         let (low, high) = (out(&session, "out_low"), out(&session, "out_high"));
 
