@@ -88,7 +88,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             let changed = unsaved(parameter.id);
             let value = |id: &str| node.params.get(id).or_else(|| definition.params.iter().find(|other| other.id == id).map(|other| &other.default));
             // A row that has no effect in the node's current state stays visible but disabled
-            ui.add_enabled_ui(applies(&node.def, parameter.id, value), |ui| {
+            let connected = |port: &str| app.session.graph().ok().and_then(|graph| graph.input_of(node.id, port)).is_some();
+            ui.add_enabled_ui(applies(&node.def, parameter.id, value, connected), |ui| {
                 if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
                     && descriptor.supports_function
                 {
@@ -226,8 +227,10 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
 
 /// Whether parameter `id` of a `def` node affects the result, given the node's other values. Rows that do not are
 /// shown disabled, as the cook functions ignore them.
-fn applies<'a>(def: &str, id: &str, value: impl Fn(&str) -> Option<&'a Value>) -> bool {
+fn applies<'a>(def: &str, id: &str, value: impl Fn(&str) -> Option<&'a Value>, connected: impl Fn(&str) -> bool) -> bool {
     match (def, id) {
+        // Combining needs a source image to combine with
+        ("distance", "combine") => connected("source"),
         // The matte level only fills transparent pixels when alpha is flattened
         ("grayscale_conversion", "matte") => value("flatten_alpha").and_then(Value::as_bool).unwrap_or(false),
         // The fixed mip level applies only in manual mip mode
