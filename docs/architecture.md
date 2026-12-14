@@ -159,21 +159,31 @@ Empty folders also persist as native SBS groups. Explorer renders these groups a
 tree, including resources in their original folders. Folder creation, rename, removal, copying
 and moving use engine commands with snapshot undo. Renames and moves update local instance paths;
 copies retarget references between copied graphs. The Explorer clipboard survives document changes.
-Single clicks select Explorer rows; double clicks open their graph or input/output preview.
+Single clicks select Explorer rows. Double clicks open their graph or input/output preview.
+Double-clicking an output or pressing Enter on it also selects its node and centers it at
+the current graph zoom. Asking whether to save the active package keeps its camera in place.
 The Explorer New submenu creates items immediately with numbered default names, advancing past
 name conflicts in the destination folder. Rename remains an explicit context-menu action.
 
-`sbs://` resolves beneath `assets/sbs/`. Native installations can place that directory beside the
-executable or set `MATERIALCRAFT_SBS_DIR`; packaged and browser builds also embed the standard
-library. Alias paths cannot escape that root; saves outside the library retain the alias. The Function
+`sbs://` resolves beneath `assets/sbs/`. A link such as `sbs://materials/pbr/bricks_001.sbs`
+selects `assets/sbs/materials/pbr/bricks_001.mcraft`. The resolver tries the same relative
+path with the `.sbs` extension only when the archive is absent. Both formats share one catalog
+entry. Saved links keep the `.sbs` spelling for interoperability. The bundled archives contain
+`package.sbs` and refer to other packages and shared resources by alias to avoid duplicating them.
+Native installations can place the library beside the executable or set `MATERIALCRAFT_SBS_DIR`.
+Installed and browser builds also embed the standard library. Alias paths cannot escape that root. The Function
 Library lists these source graphs and inserts references into Function and processor canvases.
-Library aliases are read-only save destinations; an edited library can be saved to a local path.
+Library aliases and packages under the app's `assets/` directory (in the source tree or beside
+the executable) are read-only on disk. The Explorer marks them with a lock on the package icon.
+You can edit a graph in memory. Save asks for a new
+destination and Save all lists the package as needing Save as. A separate user library configured
+with `MATERIALCRAFT_SBS_DIR` remains writable by its filesystem path.
 Resource paths resolve beside their owning package: `resources/tile.png` in
 `sbs://functions.sbs` reads `assets/sbs/resources/tile.png`, also addressable as
 `sbs://resources/tile.png`. Nested library packages can use `../resources/` paths within
 the library root. Filesystem resolution checks the canonical target to prevent escaping that root.
-Native saves inside the library retain loaded resource links and write ordinary relative paths;
-ordinary project saves copy resource bytes alongside the package, and byte-only saves embed them.
+Native SBS saves inside a user library retain loaded resource links and write ordinary relative paths.
+Ordinary project saves copy resource bytes alongside the package, and byte-only saves embed them.
 Unavailable resources retain their reference and missing state. Font resources first load their
 embedded data or their file relative to the SBS package, including user-supplied `cour.ttf`.
 Only a missing font uses `sbs://resources/LiberationMono-Regular.ttf`. The same precedence applies
@@ -289,8 +299,8 @@ Only Specific Parameters offer exposure: a modal drafts the identifier, label, g
 editor, default, limits, clamp and step before one undoable command creates the input and function.
 Inheritance buttons show distinct icons for input, parent and absolute modes.
 
-The local `assets/sbs/functions.sbs` is converted from a user-supplied package with
-`cargo run -p materialcraft-formats --release --example standard_function_library -- <source.sbs> assets/sbs/functions.sbs`.
+The local `assets/sbs/functions.mcraft` is converted from a user-supplied package with
+`cargo run -p materialcraft-formats --release --example standard_function_library -- <source.sbs> assets/sbs/functions.mcraft`.
 The converter preserves all 171 function bodies (2,334 nodes), folder paths, identifiers, inputs,
 defaults and internal references. It writes new interface-based descriptions, generates node
 positions and omits source parameter descriptions, annotations and icons. It rejects import warnings and functions that

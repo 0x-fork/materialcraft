@@ -54,7 +54,7 @@ The final 2048² MCP export held peak RSS at the preceding cook’s high-water m
 
 ## Reproduction
 
-Use frozen before and after release executables on the same machine. The Python replay uses temporary directories. The edit and Bricks cases read `/proc`, and the bitmap case uses Linux peak RSS reporting. Both synthetic XML workloads were generated for this review. Bricks and the mixed graph use the project's own material and atomic sample. UI timings were obtained on Linux using Xvfb, AT-SPI, software Vulkan for the native window and Brave with software WebGL2 for the browser. Headless Bricks automatic compute used the local Vulkan GPU. [Backend inventory and original CPU measurements](README.md) · [Bricks fixture](../../assets/sbs/materials/pbr/bricks_001.sbs)
+Use frozen before and after release executables on the same machine. The Python replay uses temporary directories. The edit and Bricks cases read `/proc`, and the bitmap case uses Linux peak RSS reporting. Both synthetic XML workloads were generated for this review. Bricks and the mixed graph use the project's own material and atomic sample. UI timings were obtained on Linux using Xvfb, AT-SPI, software Vulkan for the native window and Brave with software WebGL2 for the browser. Headless Bricks automatic compute used the local Vulkan GPU. [Backend inventory and original CPU measurements](README.md) · [Bricks fixture](../../assets/sbs/materials/pbr/bricks_001.mcraft)
 
 ```sh
 export RAYON_NUM_THREADS=8 MATERIALCRAFT_NO_PREFS=1
