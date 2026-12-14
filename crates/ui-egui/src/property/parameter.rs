@@ -17,6 +17,7 @@ use craft_ui::display::Text;
 use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::pickers::Select;
 use craft_ui::text::TextField;
+use craft_ui::value_drag::AngleDial;
 use egui::Ui;
 use materialcraft_engine::core::{Curve, CurvePoint, Gradient, GradientKey, NodeId, Value};
 use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
@@ -99,6 +100,40 @@ fn gesture_start(ctx: &egui::Context, key: egui::Id, current: &Curve, events: &E
         _ => {}
     });
     start
+}
+
+/// The dial's reading of an angle of `degrees`: the dial draws 0 pointing left and positive angles turning clockwise,
+/// while its own zero points right and grows counter-clockwise. Only the direction shows, so the reading is one turn wide.
+fn dial_reading(degrees: f64) -> f64 {
+    let reading = (180.0 - degrees).rem_euclid(360.0);
+    if reading > 180.0 { reading - 360.0 } else { reading }
+}
+
+/// The angle in turns after the dial was pointed at `reading`: the direction the dial shows, reached from `turns` by
+/// the shorter way, so the whole turns already stored stay.
+fn turns_after_dial(turns: f64, reading: f64) -> f64 {
+    let degrees = turns * 360.0;
+    let change = (180.0 - reading - degrees + 180.0).rem_euclid(360.0) - 180.0;
+    (degrees + change) / 360.0
+}
+
+/// An angle row: a dial for its direction beside two sliders, turns and degrees, of the same value. The value is
+/// stored in turns and never wrapped, so more than one turn stays as it was typed.
+fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &str, turns: f64) {
+    ui.horizontal(|ui| {
+        let degrees = turns * 360.0;
+        let dial =
+            AngleDial::new(Bind::given(dial_reading(degrees))).label(label.to_owned()).range(-180.0..=180.0).value_text(format!("{degrees:.1}°")).show(ui);
+        send(app, &mut *out, &dial.events, |reading| json!(turns_after_dial(turns, *reading) as f32));
+        ui.vertical(|ui| {
+            let range = turns.min(-1.0)..=turns.max(1.0);
+            let events = slider(tr("Turns"), turns, range, 3).show(ui).edit.events;
+            send(app, &mut *out, &events, |shown| json!(*shown as f32));
+            let range = degrees.min(-360.0)..=degrees.max(360.0);
+            let events = slider(tr("Degrees"), degrees, range, 1).show(ui).edit.events;
+            send(app, &mut *out, &events, |shown| json!((shown / 360.0) as f32));
+        });
+    });
 }
 
 /// A colour of the engine (linear RGBA) as the picker shows it (encoded sRGB).
@@ -186,13 +221,12 @@ pub(crate) fn param_row_with(
         }
     }
     match current {
+        Value::Float(value) if parameter.angle => angle_row(app, ui, out, label, f64::from(value)),
         Value::Float(value) => {
-            // An angle shows degrees and is stored in turns.
-            let per_unit = if parameter.angle { 360.0 } else { 1.0 };
-            let range = if parameter.angle { -360.0..=360.0 } else { f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value)) };
+            let range = f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value));
             let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
-            let events = slider(label, f64::from(value) * per_unit, range, decimals).show(ui).edit.events;
-            send(app, out, &events, |shown| json!((shown / per_unit) as f32));
+            let events = slider(label, f64::from(value), range, decimals).show(ui).edit.events;
+            send(app, out, &events, |shown| json!(*shown as f32));
         }
         Value::Int(integer) => {
             let range = f64::from(parameter.min).min(f64::from(integer))..=f64::from(parameter.max).max(f64::from(integer));
@@ -314,6 +348,21 @@ pub(crate) fn param_row_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Guards the dial against losing whole turns or turning the wrong way: pointing it where it already points keeps
+    /// the stored value, and a quarter turn up from the left adds a quarter turn.
+    #[test]
+    fn the_dial_keeps_whole_turns_and_turns_clockwise() {
+        for turns in [0.0, 0.4, 1.5, -0.25, 400.0] {
+            let kept = turns_after_dial(turns, dial_reading(turns * 360.0));
+            assert!((kept - turns).abs() < 1e-9, "{turns} turns became {kept}");
+        }
+        // The dial's own zero points right and grows counter-clockwise; straight up is a quarter turn of it.
+        let up = turns_after_dial(0.0, 90.0);
+        assert!(up > 0.0 && up < 0.5, "pointing up from the left is a positive quarter turn, not {up}");
+        let down = turns_after_dial(0.0, -90.0);
+        assert!(down < 0.0, "pointing down from the left is negative, not {down}");
+    }
 
     /// Guards against an edit sending bare positions: the file's handles and broken-handle flags would be lost on
     /// every point, changing the curve's shape on save.
