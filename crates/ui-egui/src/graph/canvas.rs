@@ -334,12 +334,14 @@ fn mark_inspected(app: &MaterialCraftApp, ui: &Ui, canvas_rect: Rect) {
     if radius < 1.0 {
         return;
     }
-    let center = rect.right_top() + vec2(-radius, radius);
+    // The outline is drawn outside the radius, so the inset holds it too
+    let stroke = (radius * 0.3).min(1.5);
+    let center = rect.right_top() + vec2(-(radius + stroke), radius + stroke);
     // A sublayer of the canvas registered after the node cards' body: above the cards, below popovers
     let layer = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("inspected-marker"));
     ui.ctx().set_sublayer(ui.layer_id(), layer);
     let painter = ui.ctx().layer_painter(layer).with_clip_rect(canvas_rect);
-    painter.circle(center, radius, tokens.accent, egui::Stroke::new((radius * 0.3).min(1.5), tokens.text_strong));
+    painter.circle(center, radius, tokens.accent, egui::Stroke::new(stroke, tokens.text_strong));
 }
 
 fn publish(app: &mut MaterialCraftApp, list: &mut NodeList, view: &CanvasView, annotation_rects: &[AnnotationRect]) {
