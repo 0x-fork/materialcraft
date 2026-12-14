@@ -55,14 +55,22 @@ fn select_node(app: &mut MaterialCraftApp, document: u64, index: usize, node: ma
         return false;
     }
 
-    if index != app.session.graph && app.run("graph.open", json!({"graph": index})).is_none() {
-        return false;
+    if index != app.session.graph {
+        if app.run("graph.open", json!({"graph": index})).is_none() {
+            return false;
+        }
+        // Picking a port row keeps the camera: no fit of the newly opened graph. Activating it centres the port.
+        app.graph.keep_camera(index);
     }
 
     app.pattern_editor = None;
     app.clear_inspection();
+    // Picking the same port again also ends a 3D inspection (renderer settings), which no selection change would end
+    crate::view3d::uninspect(app);
     app.function_editor = None;
     app.run("graph.annotation.select", json!({}));
+    // The pick replaces the whole selection, wires included, so a later Delete removes only the picked node
+    app.graph.selected_wires = Default::default();
     app.run("graph.select", json!({"ids": [node.0]}));
     app.graph.inspected_node = Some(node);
     app.ui.dock.focus(crate::docking::Panel::Properties);

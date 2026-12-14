@@ -230,6 +230,11 @@ impl GraphView {
         self.menu_wire = None;
     }
 
+    /// Shows `graph` with the current camera instead of fitting it when it opens.
+    pub(crate) fn keep_camera(&mut self, graph: usize) {
+        self.framed_graph = Some(graph);
+    }
+
     pub(crate) fn cancel_gesture(&mut self) {
         self.cancel_drag();
         self.framed_graph = None;
