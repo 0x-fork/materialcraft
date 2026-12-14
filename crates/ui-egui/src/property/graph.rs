@@ -175,7 +175,11 @@ fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui) {
             super::caption::caption(ui, label, false);
             let name = format!("{label} {}", tr("physical size"));
             // The track steps in hundredths; a typed size keeps its own precision, so a small size is not rounded to none
-            let field = super::parameter::slider(&name, value, 0.0..=value.max(100.0), 2).typed_range(0.0..=f64::from(f32::MAX)).typed_decimals(6);
+            let field = super::parameter::slider(&name, value, 0.0..=value.max(100.0), 2)
+                .typed_range(0.0..=f64::from(f32::MAX))
+                .typed_decimals(6)
+                // The number shows what typing kept, up to those six decimals, not the track step's two
+                .field_decimals(craft_ui::form::FieldDecimals::Look);
             let events = field.show(ui).edit.events;
             let _ = edit_commit::send(app, &events, "graph.context", |shown| {
                 let mut edited = size;
