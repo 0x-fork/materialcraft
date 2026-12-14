@@ -52,6 +52,8 @@ craft-zip = { version = "0.1.0", git = "https://github.com/storytold/craft-libs"
 craft-svg = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "9a911790dd5b763e9f44b8998cc0332eb25446c4", features = ["tree-render"] }
 # Shared raster image codecs
 craft-image-codecs = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "9a911790dd5b763e9f44b8998cc0332eb25446c4" }
+# Layered PSD writing for the graph toolbar's layered PSD export
+craft-psd = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "9a911790dd5b763e9f44b8998cc0332eb25446c4" }
 # internal
 materialcraft-core = { path = "crates/core" }
 materialcraft-geom = { path = "crates/geom" }
