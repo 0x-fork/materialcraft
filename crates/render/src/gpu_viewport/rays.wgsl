@@ -21,6 +21,9 @@ struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
 @group(0) @binding(15) var height_map: texture_2d<f32>;
 @group(0) @binding(16) var scattering_map: texture_2d<f32>;
 @group(0) @binding(17) var scattering_color_map: texture_2d<f32>;
+// Header [slots, first table row, table groups, 0], LOOK_ROWS rows per material slot, then the slot of each material
+// group of the mesh, four to a row (uniform.rs `materials`)
+@group(0) @binding(18) var<storage, read> materials: array<vec4<f32>>;
 
 const PI = 3.141592653589793;
 // Must match GROUND_RAYS, GROUND_FADE and GROUND_REACH in preview.rs
@@ -28,6 +31,14 @@ const GROUND_RAYS = 8u;
 const GROUND_FADE = vec2(1.5, 4.0);
 const GROUND_REACH = 1.5;
 const MISSED = 0xffffffffu;
+// Must match LOOK_ROWS in uniform.rs and PRIMITIVE_BITS in geometry.rs
+const LOOK_ROWS = 14u;
+const PRIMITIVE_BITS = 22u;
+const PRIMITIVE_MASK = 0x3FFFFFu;
+
+/// The look of the material that paints the surface being shaded (`load_look`), row for row as uniform.rs
+/// `look_rows` writes it
+var<private> q: array<vec4<f32>, 14>;
 // Must match LIGHT_SIZE in preview.rs
 const LIGHT_SIZE = 0.1;
 
@@ -38,7 +49,21 @@ fn flag(bit: u32) -> bool { return (u32(p[7].w) & (1u << bit)) != 0u; }
 /// The frame shows numbers as they are, without exposure, tone curve or display encoding: the alpha view, or a
 /// diagnostic mode that shows data (its number is 100 more)
 fn raw() -> bool { return flag(0u) || p[17].w >= 100.0; }
-fn has_map(bit: u32) -> bool { return (u32(p[10].w) & (1u << bit)) != 0u; }
+fn has_map(bit: u32) -> bool { return (u32(q[2].w) & (1u << bit)) != 0u; }
+
+/// Make `q` the look of the material that paints `triangle`: the slot its material group is given, else the default
+fn load_look(triangle: u32) {
+    let group = triangles[triangle].w >> PRIMITIVE_BITS;
+    let header = materials[0];
+    var slot = 0u;
+    if (group < u32(header.z)) {
+        slot = u32(materials[u32(header.y) + group / 4u][group % 4u]);
+    }
+    slot = min(slot, u32(header.x) - 1u);
+    for (var row = 0u; row < LOOK_ROWS; row++) {
+        q[row] = materials[1u + slot * LOOK_ROWS + row];
+    }
+}
 fn norm(value: vec3<f32>) -> vec3<f32> {
     let square = dot(value, value);
     if (square > 1e-20) { return value * inverseSqrt(square); }

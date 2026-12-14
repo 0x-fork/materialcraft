@@ -20,6 +20,12 @@ fn vertex_color(mesh: &materialcraft_geom::Mesh, index: usize) -> f32 {
     (byte(color.x) | (byte(color.y) << 8) | (byte(color.z) << 16)) as f32
 }
 
+/// Bits of a triangle's fourth word that hold its index; must match PRIMITIVE_BITS in rays.wgsl
+const PRIMITIVE_BITS: u32 = 22;
+const PRIMITIVE_MASK: u32 = (1 << PRIMITIVE_BITS) - 1;
+/// The last material group the remaining bits can name; later groups share it
+const MAX_GROUP: usize = (1 << (32 - PRIMITIVE_BITS)) - 1;
+
 impl Geometry {
     pub fn matches(&self, scene: &Arc<Scene>) -> bool {
         self.scene.ptr_eq(&Arc::downgrade(scene))
@@ -56,12 +62,24 @@ impl Geometry {
                 ]
             })
             .collect();
+        // Each triangle's material group, read once from the mesh's ranges; the first range that holds it wins, as in
+        // Mesh::material_of
+        let mut groups = vec![0_u32; mesh.triangle_count()];
+        for part in mesh.submeshes.iter().rev() {
+            let first = (part.start / 3) as usize;
+            let end = ((part.start.saturating_add(part.count)) / 3) as usize;
+            if let Some(triangles) = groups.get_mut(first..end.min(mesh.triangle_count())) {
+                triangles.fill(part.material.min(MAX_GROUP) as u32);
+            }
+        }
         let triangles: Option<Vec<[u32; 4]>> = order
             .iter()
             .map(|&index| {
                 let [a, b, c] = mesh.tri(index as usize)?;
-                // The triangle's index as the mesh stores it, for the diagnostic mode's colors per triangle
-                Some([u32::try_from(a).ok()?, u32::try_from(b).ok()?, u32::try_from(c).ok()?, index])
+                // The triangle's index as the mesh stores it (the diagnostic mode's colors per triangle) in the low
+                // PRIMITIVE_BITS, its material group (which material paints it) above
+                let group = groups.get(index as usize).copied().unwrap_or(0);
+                Some([u32::try_from(a).ok()?, u32::try_from(b).ok()?, u32::try_from(c).ok()?, (index & PRIMITIVE_MASK) | (group << PRIMITIVE_BITS)])
             })
             .collect();
         let triangles = triangles?;

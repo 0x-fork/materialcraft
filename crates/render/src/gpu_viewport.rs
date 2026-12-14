@@ -100,7 +100,11 @@ impl GpuViewport {
     /// Features that still need the exact CPU renderer.
     pub fn supports(settings: &Settings) -> bool {
         use materialcraft_geom::view::Shader;
-        !settings.wireframe && settings.ao_rays == 0 && settings.key_light == 0.0 && settings.look.shader != Shader::MeshInfo
+        !settings.wireframe
+            && settings.ao_rays == 0
+            && settings.key_light == 0.0
+            && settings.look.shader != Shader::MeshInfo
+            && settings.materials.added().all(|look| look.shader != Shader::MeshInfo)
     }
 
     /// Uses resident cook buffers directly. Only CPU-generated maps need an upload.
@@ -188,6 +192,13 @@ impl GpuViewport {
             contents: bytemuck::cast_slice(&uniforms),
             usage: wgpu::BufferUsages::UNIFORM,
         });
+        // Binding 18, after the maps: each material's look and the material of each mesh part
+        let material_rows = uniform::materials(settings, map_flags);
+        let materials = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Viewport materials"),
+            contents: bytemuck::cast_slice(&material_rows),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
         let frame = self.frames[frame_slot].get_or_insert_with(|| ViewportFrame::new(&self.device, &self.queue, &self.health, size));
         if frame.size != size {
             *frame = ViewportFrame::new(&self.device, &self.queue, &self.health, size);
@@ -208,6 +219,7 @@ impl GpuViewport {
                 let selected = new.as_ref().or(old.as_ref());
                 wgpu::BindingResource::TextureView(selected.map_or(&self.empty, |map| &map.view))
             }))
+            .chain(std::iter::once(materials.as_entire_binding()))
             .enumerate()
             .map(|(index, resource)| wgpu::BindGroupEntry { binding: index as u32, resource })
             .collect();

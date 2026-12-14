@@ -48,6 +48,10 @@ pub struct View3dState {
     /// What the Properties panel shows of the 3D view, with what else was inspected when it was
     /// chosen: picking a node or a graph afterwards takes the panel back
     pub(super) inspected: Option<(Subject, u64)>,
+    /// The material the Material page edits: 0 the default, 1 onward the added ones
+    pub(super) material_index: usize,
+    /// Materials ▸ Add's name dialog, while it is open
+    pub(super) naming_material: Option<super::material_name_dialog::MaterialNameDialog>,
     /// The scene browser is open beside the view
     pub scene_browser: bool,
     /// The display buttons of the tool strip are folded away

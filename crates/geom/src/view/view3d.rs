@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AmbientLight, Background, ColorSpace, DiagnosticMode, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PointLight, Projection, Shader,
-    ViewChannels,
+    AmbientLight, Background, ColorSpace, DiagnosticMode, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PointLight, Projection, SceneMaterial,
+    Shader, ViewChannels,
 };
 
 /// Scene units per mesh unit: the built-in meshes are 2 across and count as 100 units, one meter
@@ -88,6 +88,8 @@ pub struct View3d {
     pub material: BTreeMap<String, MaterialValue>,
     /// Ids of material parameters switched off: the shader reads them as absent
     pub disabled: BTreeSet<String>,
+    /// Materials added besides the default one (whose shader and values are the fields above), each on its mesh parts
+    pub materials: Vec<SceneMaterial>,
     /// How finely the displaced mesh is subdivided, 1 (coarse) to 8
     pub tessellation: f32,
 
@@ -137,6 +139,8 @@ impl View3d {
     pub const MAX_SAMPLES: u32 = 16;
     /// Most shadow rays toward one light per shaded point
     pub const MAX_SHADOW_SAMPLES: u32 = 16;
+    /// Most materials added besides the default one
+    pub const MAX_MATERIALS: usize = 7;
     /// Scene units the ground plane may move from the mesh's lowest point
     pub const GROUND_HEIGHT: std::ops::RangeInclusive<f32> = -1000.0..=1000.0;
     pub const MAX_AMBIENT_OCCLUSION: u32 = 32;
@@ -233,17 +237,44 @@ impl View3d {
         self.ambient_occlusion_opacity = held(self.ambient_occlusion_opacity, fresh.ambient_occlusion_opacity, 0.0..=1.0);
 
         // A stored value stays only if its parameter exists, takes it and it is not the default
-        let material = std::mem::take(&mut self.material);
-        self.material = material
-            .into_iter()
-            .filter_map(|(id, value)| {
-                let parameter = MaterialParameter::of(&id)?;
-                let value = parameter.kind.accepted(value)?;
-                (value != parameter.kind.default()).then_some((id, value))
-            })
-            .collect();
+        let held_values = |material: BTreeMap<String, MaterialValue>| {
+            material
+                .into_iter()
+                .filter_map(|(id, value)| {
+                    let parameter = MaterialParameter::of(&id)?;
+                    let value = parameter.kind.accepted(value)?;
+                    (value != parameter.kind.default()).then_some((id, value))
+                })
+                .collect()
+        };
+        self.material = held_values(std::mem::take(&mut self.material));
         self.disabled.retain(|id| MaterialParameter::of(id).is_some());
+        self.materials.truncate(View3d::MAX_MATERIALS);
+        for added in &mut self.materials {
+            added.material = held_values(std::mem::take(&mut added.material));
+            added.disabled.retain(|id| MaterialParameter::of(id).is_some());
+        }
         self
+    }
+
+    /// Exchange the default material's shader and values with those of material `index` (1 is the first added one; 0
+    /// changes nothing): the fields that describe the default material then describe that one. A second call undoes
+    /// it. False when there is no such material
+    pub fn swap_material(&mut self, index: usize) -> bool {
+        if index == 0 {
+            return true;
+        }
+        let Some(added) = self.materials.get_mut(index - 1) else { return false };
+        std::mem::swap(&mut self.shader, &mut added.shader);
+        std::mem::swap(&mut self.material, &mut added.material);
+        std::mem::swap(&mut self.disabled, &mut added.disabled);
+        true
+    }
+
+    /// This view as material `index` sees it (see [`View3d::swap_material`]), or `None` when there is no such material
+    pub fn as_material(&self, index: usize) -> Option<View3d> {
+        let mut view = self.clone();
+        view.swap_material(index).then_some(view)
     }
 
     /// Camera position and lens of a new view; the scene and everything else stay
@@ -356,6 +387,7 @@ impl Default for View3d {
             physical_size: false,
             material: BTreeMap::new(),
             disabled: BTreeSet::new(),
+            materials: Vec::new(),
             tessellation: 4.0,
             samples: 8,
             ambient_occlusion: 0,

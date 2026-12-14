@@ -11,7 +11,7 @@ use materialcraft_engine::geom::view::{HeightTechnique, MeshInfo, Shader};
 use materialcraft_engine::view_cmds::SCENES;
 use serde_json::json;
 
-use super::Subject;
+use super::{Subject, for_material};
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
@@ -150,34 +150,85 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn materials(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    // The one material shows that it no longer has its default values
+    // Each material shows that it no longer has its default values, and an added one that no part of the mesh uses
+    let parts = super::mesh_parts(app);
     let view = &app.session.view3d;
     let label = if view.material.is_empty() && view.disabled.is_empty() { tr("Default").to_string() } else { tr("Default (overridden)").to_string() };
-    Menu::submenu_row(ui, label, |ui, _| {
-        edit_properties(app, ui, Subject::Material);
-        Divider::horizontal().show(ui);
-        for &shader in Shader::ALL {
-            shader_item(app, ui, shader);
+    Menu::submenu_row(ui, label, |ui, _| material_menu(app, ui, 0, &parts));
+    for index in 1..=app.session.view3d.materials.len() {
+        let added = &app.session.view3d.materials[index - 1];
+        let mut label = added.name.clone();
+        if !added.parts.iter().any(|part| parts.contains(part)) {
+            label = format!("{label} ({})", tr("unused"));
         }
-
-        Divider::horizontal().show(ui);
-        if MenuItem::new(tr("Reset Common Parameters")).show(ui).ran {
-            app.run("view.3d.resetMaterial", json!({"common": true}));
+        if added.overridden() {
+            label = format!("{label} ({})", tr("overridden"));
         }
-        if MenuItem::new(tr("Reset Material")).show(ui).ran {
-            app.run("view.3d.resetMaterial", json!({}));
-            app.run("view.3d.clear", json!({}));
-        }
-        command(app, ui, "Clear material assignments", "view.3d.clear");
-    });
-    // A mesh has one material for now
-    unavailable(ui, "Add");
+        Menu::submenu_row(ui, label, |ui, _| material_menu(app, ui, index, &parts));
+    }
+    if MenuItem::new(tr("Add")).show(ui).ran {
+        super::material_name_dialog::open(app);
+    }
 }
 
-/// A shader in the Materials menu: one with height opens its techniques, the mesh information
+/// The submenu of material `index` (0 the default, 1 onward the added ones): its properties, shader and resets; an added
+/// one also lists the mesh's parts to give it and removes it
+fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &[String]) {
+    if MenuItem::new(tr("Edit properties")).show(ui).ran {
+        app.view3d.material_index = index;
+        super::inspect(app, Subject::Material);
+    }
+    Divider::horizontal().show(ui);
+    for &shader in Shader::ALL {
+        shader_item(app, ui, shader, index);
+    }
+
+    Divider::horizontal().show(ui);
+    if MenuItem::new(tr("Reset Common Parameters")).show(ui).ran {
+        app.run("view.3d.resetMaterial", for_material(index, json!({"common": true})));
+    }
+    if MenuItem::new(tr("Reset Material")).show(ui).ran {
+        app.run("view.3d.resetMaterial", for_material(index, json!({})));
+        // The assignments are the graph's outputs, which every material shares: only the default's reset clears them
+        if index == 0 {
+            app.run("view.3d.clear", json!({}));
+        }
+    }
+    unavailable(ui, "Create graph from texture inputs");
+    if index == 0 {
+        command(app, ui, "Clear material assignments", "view.3d.clear");
+        return;
+    }
+
+    Divider::horizontal().show(ui);
+    MenuItem::heading(tr("Mesh parts")).show(ui);
+    let given = app.session.view3d.materials.get(index - 1).map(|added| added.parts.clone()).unwrap_or_default();
+    if parts.is_empty() {
+        MenuItem::new(tr("The mesh has no parts")).enabled(false).show(ui);
+    }
+    for part in parts {
+        let on = given.contains(part);
+        if MenuItem::new(part.clone()).check(on).keep_open(true).show(ui).ran {
+            let mut chosen: Vec<&String> = given.iter().filter(|other| *other != part).collect();
+            if !on {
+                chosen.push(part);
+            }
+            app.run("view.3d", json!({"materialIndex": index, "parts": chosen}));
+        }
+    }
+    Divider::horizontal().show(ui);
+    if MenuItem::new(tr("Remove material")).show(ui).ran && app.run("view.3d.material.remove", json!({"materialIndex": index})).is_some() {
+        // The Material page goes back to the default once the material it shows is gone or has moved
+        if app.view3d.material_index >= index {
+            app.view3d.material_index = 0;
+        }
+    }
+}
+
+/// A shader in a material's submenu: one with height opens its techniques, the mesh information
 /// shader opens what it can show
-fn shader_item(app: &mut MaterialCraftApp, ui: &mut Ui, shader: Shader) {
-    let view = &app.session.view3d;
+fn shader_item(app: &mut MaterialCraftApp, ui: &mut Ui, shader: Shader, index: usize) {
+    let Some(view) = app.session.view3d.as_material(index) else { return };
     let (current, technique, mesh_info) = (view.shader == shader, view.technique, view.mesh_info);
     let label = if shader == Shader::default() { format!("{} [{}]", tr(shader.label()), tr("Default")) } else { tr(shader.label()).to_string() };
 
@@ -185,7 +236,7 @@ fn shader_item(app: &mut MaterialCraftApp, ui: &mut Ui, shader: Shader) {
         Menu::submenu_row(ui, label, |ui, _| {
             for &shown in MeshInfo::ALL {
                 if MenuItem::new(tr(shown.label())).radio_mark(current && mesh_info == shown).show(ui).ran {
-                    app.run("view.3d", json!({"shader": shader.id(), "meshInfo": shown.id()}));
+                    app.run("view.3d", for_material(index, json!({"shader": shader.id(), "meshInfo": shown.id()})));
                 }
             }
         });
@@ -193,12 +244,12 @@ fn shader_item(app: &mut MaterialCraftApp, ui: &mut Ui, shader: Shader) {
         Menu::submenu_row(ui, label, |ui, _| {
             for &choice in HeightTechnique::ALL {
                 if MenuItem::new(tr(choice.label())).radio_mark(current && technique == choice).show(ui).ran {
-                    app.run("view.3d", json!({"shader": shader.id(), "technique": choice.id()}));
+                    app.run("view.3d", for_material(index, json!({"shader": shader.id(), "technique": choice.id()})));
                 }
             }
         });
     } else if MenuItem::new(label).radio_mark(current).show(ui).ran {
-        app.run("view.3d", json!({"shader": shader.id()}));
+        app.run("view.3d", for_material(index, json!({"shader": shader.id()})));
     }
 }
 

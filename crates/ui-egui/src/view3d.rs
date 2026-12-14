@@ -13,6 +13,8 @@ mod frame_job;
 mod frame_scene;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_view;
+mod material_name_dialog;
+pub(crate) use material_name_dialog::show as show_material_name_dialog;
 mod menus;
 mod navigation;
 mod output;
@@ -101,6 +103,20 @@ pub(crate) fn picture_rect(app: &MaterialCraftApp, area: Rect) -> Rect {
 pub(crate) use navigation::fired;
 
 /// Show a part of the 3D view in the Properties panel, until something else is selected
+/// The material groups of the mesh the view shows: the parts an added material can be given
+fn mesh_parts(app: &MaterialCraftApp) -> Vec<String> {
+    app.view3d.shown_scene.as_ref().map(|frame| frame.scene.mesh.materials.clone()).unwrap_or_default()
+}
+
+/// `view.3d` parameters `params` for material `index`: the default (0) takes them as they are, an added one (1 onward)
+/// with its index
+fn for_material(index: usize, mut params: serde_json::Value) -> serde_json::Value {
+    if index > 0 {
+        params["materialIndex"] = serde_json::json!(index);
+    }
+    params
+}
+
 pub(crate) fn inspect(app: &mut MaterialCraftApp, subject: Subject) {
     app.view3d.inspected = Some((subject, panel_context(app)));
     app.ui.dock.focus(crate::docking::Panel::Properties);

@@ -1,6 +1,6 @@
 use materialcraft_geom::view::{Background, ColorSpace, DiagnosticMode, Shader, View3d, ViewChannels};
 
-use crate::{Lighting, Scene, Settings, camera};
+use crate::{Lighting, Look, MATERIAL_GROUPS, Scene, Settings, camera};
 
 // Parameter rows shared with the viewport ray and shading shaders
 const SETTINGS_ROWS: usize = 41;
@@ -20,22 +20,7 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     let look = &s.look;
     p[8] = look.base_color.extend(look.base_weight).to_array();
     p[9] = [look.roughness, look.metalness, look.opacity, look.ambient_occlusion];
-    let use_maps = [
-        look.base_color_map,
-        look.normal_map,
-        look.roughness_map,
-        look.metalness_map,
-        look.ambient_occlusion_map,
-        look.emission_map,
-        look.opacity_map,
-        true,
-        look.scattering_map,
-        look.scattering_color_map,
-    ]
-    .into_iter()
-    .enumerate()
-    .fold(0, |f, (i, flag)| f | (u32::from(flag) << i));
-    p[10] = look.normal.extend((maps & use_maps) as f32).to_array();
+    p[10] = look.normal.extend((maps & used_maps(look)) as f32).to_array();
     p[11] = look.specular_color.extend(look.specular_weight).to_array();
     p[12] = look.emission_color.extend(look.emission_luminance).to_array();
     let (sin, cos) = (-s.env_rotation).to_radians().sin_cos();
@@ -48,14 +33,7 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     };
     // A diagnostic mode shows numbers as they are (like the alpha view) or colors encoded only (like the unlit shader)
     let data = s.diagnostic.shows_data();
-    let model = match look.shader {
-        _ if s.diagnostic != DiagnosticMode::None && !data => 1.0,
-        Shader::Unlit => 1.0,
-        Shader::Lambert => 2.0,
-        Shader::Blinn => 3.0,
-        Shader::SpecularGlossiness => 4.0,
-        _ => 0.0,
-    };
+    let model = model(look, s);
     let lit = !s.alpha_view && !data && model != 1.0;
     let background_color = s.background_color.map(|x| {
         if lit && aces {
@@ -106,6 +84,77 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     }
     p[38] = [look.thin_film_weight, look.thin_film_thickness, look.thin_film_ior, s.ao_opacity.clamp(0.0, 1.0)];
     p
+}
+
+/// Rows per material in the viewport's material buffer; must match LOOK_ROWS in rays.wgsl
+pub(super) const LOOK_ROWS: usize = 14;
+
+/// The map channels `look` reads, one bit each in the viewport's binding order (the height bit always set)
+fn used_maps(look: &Look) -> u32 {
+    [
+        look.base_color_map,
+        look.normal_map,
+        look.roughness_map,
+        look.metalness_map,
+        look.ambient_occlusion_map,
+        look.emission_map,
+        look.opacity_map,
+        true,
+        look.scattering_map,
+        look.scattering_color_map,
+    ]
+    .into_iter()
+    .enumerate()
+    .fold(0, |f, (i, flag)| f | (u32::from(flag) << i))
+}
+
+/// The shading model the shader reads: 0 physical, 1 unlit (also a diagnostic mode that shows colors), 2 Lambert,
+/// 3 Blinn, 4 specular-glossiness
+fn model(look: &Look, s: &Settings) -> f32 {
+    match look.shader {
+        _ if s.diagnostic != DiagnosticMode::None && !s.diagnostic.shows_data() => 1.0,
+        Shader::Unlit => 1.0,
+        Shader::Lambert => 2.0,
+        Shader::Blinn => 3.0,
+        Shader::SpecularGlossiness => 4.0,
+        _ => 0.0,
+    }
+}
+
+/// One material's rows, the uniform rows the shader once read for it: 8, 9, 10, 11, 12, then [13.z, 13.w, 14.w, 16.w],
+/// then 30, 32 to 37 and 38
+fn look_rows(look: &Look, s: &Settings, maps: u32) -> [[f32; 4]; LOOK_ROWS] {
+    [
+        look.base_color.extend(look.base_weight).to_array(),
+        [look.roughness, look.metalness, look.opacity, look.ambient_occlusion],
+        look.normal.extend((maps & used_maps(look)) as f32).to_array(),
+        look.specular_color.extend(look.specular_weight).to_array(),
+        look.emission_color.extend(look.emission_luminance).to_array(),
+        [look.ior, look.diffuse_roughness, look.glossiness, model(look, s)],
+        look.glossy_specular.extend(if s.normal_y_flip { -1.0 } else { 1.0 }).to_array(),
+        look.subsurface_color.extend(look.subsurface_weight).to_array(),
+        look.subsurface_tint.extend(look.anisotropy).to_array(),
+        look.fuzz_color.extend(look.fuzz_weight).to_array(),
+        look.coat_color.extend(look.coat_weight).to_array(),
+        [look.coat_ior, look.coat_roughness, look.coat_darkening, look.fuzz_roughness],
+        look.transmission_color.extend(look.transmission_weight).to_array(),
+        [look.thin_film_weight, look.thin_film_thickness, look.thin_film_ior, s.ao_opacity.clamp(0.0, 1.0)],
+    ]
+}
+
+/// The viewport's material buffer: a header [slots, first table row, table groups, 0]; the look rows of every slot (the
+/// default material first, then the added ones; a slot without a material repeats the default); then the slot that
+/// paints each of the mesh's first MATERIAL_GROUPS material groups, four to a row
+pub(super) fn materials(s: &Settings, maps: u32) -> Vec<[f32; 4]> {
+    let slots = 1 + View3d::MAX_MATERIALS;
+    let mut rows = vec![[0.0; 4]];
+    for slot in 0..slots {
+        rows.extend(look_rows(s.materials.look(slot, &s.look), s, maps));
+    }
+    let table = rows.len();
+    rows.extend((0..MATERIAL_GROUPS / 4).map(|row| std::array::from_fn::<f32, 4, _>(|cell| s.materials.slot(row * 4 + cell) as f32)));
+    rows[0] = [slots as f32, table as f32, MATERIAL_GROUPS as f32, 0.0];
+    rows
 }
 
 fn inverse_aces(display: f32) -> f32 {

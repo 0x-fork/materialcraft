@@ -84,6 +84,38 @@ fn known(id: &str) -> Result<&'static MaterialParameter> {
 pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     let mut view = session.view3d.clone();
 
+    // `shader`, `material`, `channels`, `parts` and `materialName` edit the material `materialIndex` names (0, the
+    // default, when absent): its values stand in the default's fields while they are read
+    let mut index = match parameters.get("materialIndex") {
+        None => 0,
+        Some(given) => {
+            given.as_u64().filter(|&index| index as usize <= view.materials.len()).ok_or_else(|| rejected("`materialIndex` names no material"))? as usize
+        }
+    };
+    view.swap_material(index);
+    if index > 0 {
+        if let Some(name) = strp(parameters, "materialName") {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(rejected("`materialName` is empty"));
+            }
+            view.materials[index - 1].name = name.into();
+        }
+        if let Some(given) = parameters.get("parts") {
+            let parts: Vec<String> = given
+                .as_array()
+                .and_then(|parts| parts.iter().map(|part| part.as_str().map(str::to_string)).collect())
+                .ok_or_else(|| rejected("`parts` is a list of mesh part names"))?;
+            // A part shows one material: the one it is given last
+            for (other, added) in view.materials.iter_mut().enumerate() {
+                if other != index - 1 {
+                    added.parts.retain(|part| !parts.contains(part));
+                }
+            }
+            view.materials[index - 1].parts = parts;
+        }
+    }
+
     if let Some(scene) = strp(parameters, "scene") {
         if scene == "custom" && session.custom_mesh.is_none() {
             return Err(rejected("no mesh is loaded: use view.3d.loadMesh"));
@@ -91,6 +123,12 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
 
         if scene != "custom" && !SCENES.iter().any(|(id, _)| *id == scene) {
             return Err(rejected(format!("unknown scene `{scene}`")));
+        }
+        // The added materials belong to the mesh's parts: another mesh starts with the default material only
+        if view.scene != scene {
+            view.swap_material(index);
+            view.materials.clear();
+            index = 0;
         }
         view.scene = scene.into();
     }
@@ -216,5 +254,6 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
         };
     }
 
+    view.swap_material(index);
     Ok(view)
 }

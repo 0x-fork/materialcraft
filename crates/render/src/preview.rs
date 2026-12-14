@@ -277,6 +277,8 @@ pub struct Settings {
     pub lights: [Option<Light>; 2],
     /// What shows in place of the lit material
     pub diagnostic: DiagnosticMode,
+    /// The materials added besides the default one ([`Settings::look`]) and the mesh parts they paint
+    pub materials: crate::MeshMaterials,
     /// The point lights cast shadows
     pub shadows: bool,
     /// Shadow rays toward each point light per shaded point, spread over the light's disc
@@ -588,8 +590,7 @@ fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Ite
 /// The physically based models: metal and dielectric base, with the coat, fuzz, subsurface,
 /// thin film and transmission of the models that have them (their weights are 0 elsewhere).
 /// Returns the light toward the viewer and the share of what lies behind that passes through
-fn physical(scene: &Scene, light: &Lighting, s: &Settings, px: &Px, surface: &Surface) -> (Vec3, Vec3) {
-    let look = &s.look;
+fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px, surface: &Surface) -> (Vec3, Vec3) {
     let Surface { n, v, base, rough, metal, ao, .. } = *surface;
     let ndv = n.dot(v).clamp(1e-4, 1.0);
     let rotated = |direction: Vec3| rotate_y(direction, -s.env_rotation);
@@ -656,8 +657,7 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, px: &Px, surface: &Su
 }
 
 /// Blinn: diffuse light plus a highlight whose tightness is the glossiness. Lambert is its diffuse part
-fn classic(scene: &Scene, light: &Lighting, s: &Settings, px: &Px, surface: &Surface) -> Vec3 {
-    let look = &s.look;
+fn classic(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px, surface: &Surface) -> Vec3 {
     let Surface { n, v, base, ao, .. } = *surface;
     let highlights = look.shader == Shader::Blinn;
     let environment = if s.env_light { 1.0 } else { 0.0 };
@@ -693,8 +693,7 @@ fn primitive_color(index: u32) -> Vec3 {
 
 /// The shading normal: the normal map (or the material's constant normal) in the tangent frame, or the
 /// interpolated normal where there is none or the result faces away from the viewer
-fn shading_normal(maps: &Maps, s: &Settings, uv: Vec2, nrm: Vec3, tan: Vec3, bit: Vec3, v: Vec3) -> Vec3 {
-    let look = &s.look;
+fn shading_normal(maps: &Maps, s: &Settings, look: &Look, uv: Vec2, nrm: Vec3, tan: Vec3, bit: Vec3, v: Vec3) -> Vec3 {
     let normal_map = if look.normal_map { tex(&maps.normal, uv) } else { None };
     let stored = normal_map.map_or(look.normal, |c| Vec3::new(c[0], c[1], c[2]));
     let n = if normal_map.is_some() || (stored - Vec3::new(0.5, 0.5, 1.0)).length_squared() > 1e-6 {
@@ -736,7 +735,8 @@ fn parallax(height: &Image, uv: Vec2, view_in_tangent: Vec3, depth: Vec2, level:
 fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec3, dir: Vec3, reach: f32, px: &Px) -> Option<Shaded> {
     let hit = scene.bvh.closest(origin, dir, reach)?;
     let m = &scene.mesh;
-    let look = &s.look;
+    // The material that paints the triangle's part: the default one, or an added one given that part
+    let look = s.materials.look(m.material_of(hit.tri as usize).map_or(0, |group| s.materials.slot(group)), &s.look);
     let [i0, i1, i2] = m.tri(hit.tri as usize)?;
     let (w1, w2) = (hit.u, hit.v);
     let w0 = 1.0 - w1 - w2;
@@ -820,7 +820,7 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
             DiagnosticMode::Uvs => Vec3::new(uv0.x.rem_euclid(1.0), uv0.y.rem_euclid(1.0), 0.0),
             DiagnosticMode::GeometricNormals => shown(outward.normalize_or_zero()),
             DiagnosticMode::InterpolatedNormals => shown(interpolated),
-            DiagnosticMode::ShadingNormals => shown(shading_normal(maps, s, uv, nrm, tan, bit, v)),
+            DiagnosticMode::ShadingNormals => shown(shading_normal(maps, s, look, uv, nrm, tan, bit, v)),
             DiagnosticMode::ShadingTangents => shown(tan),
             DiagnosticMode::ShadingBitangents => shown(bit),
             DiagnosticMode::Primitives => primitive_color(hit.tri),
@@ -837,7 +837,7 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
     let metal = if look.metalness_map { tex_gray(&maps.metallic, uv, look.metalness) } else { look.metalness }.clamp(0.0, 1.0);
     let ao = if look.ambient_occlusion_map { tex_gray(&maps.ao, uv, look.ambient_occlusion) } else { look.ambient_occlusion }.clamp(0.0, 1.0);
     let ao = occlusion(ao, s.ao_opacity);
-    let n = shading_normal(maps, s, uv, nrm, tan, bit, v);
+    let n = shading_normal(maps, s, look, uv, nrm, tan, bit, v);
 
     // The true surface (a displaced scene's facets), offset to avoid self-hits
     let face = outward.normalize_or_zero();
@@ -849,8 +849,8 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
     let surface = Surface { n, v, bitangent: bit, p, face, base, rough, metal, ao, scattering, scattering_color };
 
     let (mut color, transmitted) = match look.shader {
-        Shader::Blinn | Shader::Lambert => (classic(scene, light, s, px, &surface), Vec3::ZERO),
-        _ => physical(scene, light, s, px, &surface),
+        Shader::Blinn | Shader::Lambert => (classic(scene, light, s, look, px, &surface), Vec3::ZERO),
+        _ => physical(scene, light, s, look, px, &surface),
     };
     if s.ao_rays > 0 {
         color *= occlusion(ambient_occlusion(scene, p, face, s.ao_rays, px.jitter), s.ao_opacity);

@@ -33,6 +33,8 @@ impl Settings {
             ambient: if view.ambient.enabled { view.ambient.color } else { [0.0; 3] },
             lights: [Light::of(&view.lights[0]), Light::of(&view.lights[1])],
             diagnostic: view.diagnostic_mode,
+            // The mesh's parts are known where the frame's scene is: the caller fills these in
+            materials: crate::MeshMaterials::default(),
             shadows: view.shadows,
             shadow_samples: view.shadow_samples.clamp(1, View3d::MAX_SHADOW_SAMPLES),
             shadow_opacity: view.shadow_opacity.clamp(0.0, 1.0),

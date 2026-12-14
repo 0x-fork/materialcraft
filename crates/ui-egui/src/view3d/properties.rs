@@ -26,7 +26,7 @@ use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 use materialcraft_engine::view_cmds::ENVIRONMENTS;
 use serde_json::{Value, json};
 
-use super::Subject;
+use super::{Subject, for_material};
 use crate::MaterialCraftApp;
 use crate::i18n::{tr, trf};
 use crate::properties::section;
@@ -287,10 +287,17 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let view = app.session.view3d.clone();
+    // The page edits the material picked in the Materials menu: the default one, or an added one with its shader and
+    // values standing in the default's fields
+    let index = app.view3d.material_index.min(app.session.view3d.materials.len());
+    let Some(view) = app.session.view3d.as_material(index) else { return };
+    if let Some(added) = index.checked_sub(1).and_then(|added| app.session.view3d.materials.get(added)) {
+        let _ = Text::new(added.name.clone()).role(TypeRole::BodyStrong).show(ui);
+    }
 
     let shaders = Shader::ALL.iter().map(|&shader| Entry::new(shader, tr(shader.label()))).collect();
-    set(app, "shader", &choice(ui, "Shader", &view.shader, shaders, None, true).map(|shader| shader.id()));
+    let shader = choice(ui, "Shader", &view.shader, shaders, None, true);
+    send(app, &shader, |shader| for_material(index, json!({"shader": shader.id()})));
     if view.shader == Shader::MeshInfo {
         let shown = MeshInfo::ALL.iter().map(|&shown| Entry::new(shown, tr(shown.label()))).collect();
         set(app, "meshInfo", &choice(ui, "Shown on the mesh", &view.mesh_info, shown, None, true).map(|shown| shown.id()));
@@ -325,7 +332,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
         section(ui, &format!("view3d-material-{name}"), tr(name), |ui| {
             for parameter in listed.iter().filter(|parameter| parameter.group == name) {
                 let from_graph = parameter.usage.is_some_and(|usage| assigned.contains(&usage));
-                parameter_row(app, ui, &view, parameter, from_graph);
+                parameter_row(app, ui, &view, index, parameter, from_graph);
             }
             if name == "Height" {
                 set(app, "heightScale", &slider(ui, "Height scale", view.height_scale, View3d::HEIGHT_SCALE, None, 3, true));
@@ -340,18 +347,21 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
     Row::new().show(ui, |ui, _| {
         if Button::new(tr("Reset Common Parameters")).show(ui).clicked() {
-            app.run("view.3d.resetMaterial", json!({"common": true}));
+            app.run("view.3d.resetMaterial", for_material(index, json!({"common": true})));
         }
         if Button::new(tr("Reset Material")).show(ui).clicked() {
-            app.run("view.3d.resetMaterial", json!({}));
-            app.run("view.3d.clear", json!({}));
+            app.run("view.3d.resetMaterial", for_material(index, json!({})));
+            // Every material shares the assigned outputs: only the default's reset clears them
+            if index == 0 {
+                app.run("view.3d.clear", json!({}));
+            }
         }
     });
 }
 
 /// One material parameter: a check box that switches it on and its control. One fed by a graph
 /// output shows that in place of the control, since the image replaces the value
-fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, parameter: &MaterialParameter, from_graph: bool) {
+fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: usize, parameter: &MaterialParameter, from_graph: bool) {
     let enabled = !view.disabled.contains(parameter.id);
     let value = view.value(parameter.id).unwrap_or_else(|| parameter.kind.default());
     let name = trf("Use {group} {label}", &[("group", &tr(parameter.group)), ("label", &tr(parameter.label))]);
@@ -377,8 +387,8 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, paramet
             }
         });
     });
-    send(app, &switched, |on| json!({"channels": {parameter.id: on}}));
-    send(app, &changed, |value| json!({"material": {parameter.id: value}}));
+    send(app, &switched, |on| for_material(index, json!({"channels": {parameter.id: on}})));
+    send(app, &changed, |value| for_material(index, json!({"material": {parameter.id: value}})));
 }
 
 /// The control of a material parameter, and its edits

@@ -4,8 +4,9 @@ use serde_json::Value as J;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
 
-use crate::commands::{CommandSpec, always, bad, boolp, f32p, strp};
+use crate::commands::{CommandSpec, always, bad, boolp, f32p, strp, u64p};
 use crate::{Result, Session, Viewpoint, cmd};
+use materialcraft_geom::view::{SceneMaterial, View3d};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -65,12 +66,27 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Reset Material",
             [],
             None,
-            "{common? (only the parameters several shaders share; the shader stays)} puts the material model back to its defaults; the assigned images stay",
+            "{common? (only the parameters several shaders share; the shader stays), materialIndex? (an added material, 1 onward; the default when absent)} puts the material model back to its defaults; the assigned images stay",
             always,
-            |session, parameters| {
-                session.view3d = session.view3d.with_default_material(boolp(parameters, "common").unwrap_or(false));
-                Ok(view(session))
-            }
+            reset_material
+        ),
+        cmd!(
+            "view.3d.material.add",
+            "Add",
+            [],
+            None,
+            "{name? (default `Material`)} adds a material to the scene, on no mesh part yet: give it parts with `view.3d` {materialIndex, parts}",
+            always,
+            add_material
+        ),
+        cmd!(
+            "view.3d.material.remove",
+            "Remove material",
+            [],
+            None,
+            "{materialIndex (1 onward)} removes an added material; its mesh parts show the default material again",
+            always,
+            remove_material
         ),
         cmd!(
             "view.3d.saveDefault",
@@ -99,6 +115,50 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 
 fn view(session: &Session) -> J {
     serde_json::to_value(&session.view3d).unwrap_or(J::Null)
+}
+
+/// The added material `materialIndex` names (1 onward), or the default (0) when the parameter is absent
+fn material_index(session: &Session, command: &str, parameters: &J, default: Option<usize>) -> Result<usize> {
+    match (u64p(parameters, "materialIndex"), default) {
+        (Some(index), _) if index as usize <= session.view3d.materials.len() && (index > 0 || default.is_some()) => Ok(index as usize),
+        (None, Some(index)) => Ok(index),
+        _ => Err(bad(command, "`materialIndex` names no added material")),
+    }
+}
+
+fn reset_material(session: &mut Session, parameters: &J) -> Result<J> {
+    let index = material_index(session, "view.3d.resetMaterial", parameters, Some(0))?;
+    let common = boolp(parameters, "common").unwrap_or(false);
+    let mut current = session.view3d.clone();
+    current.swap_material(index);
+    let mut edited = if index == 0 {
+        current.with_default_material(common)
+    } else {
+        // An added material resets its own shader and values only: the mesh and its relief belong to the whole view
+        let fresh = current.with_default_material(common);
+        View3d { shader: fresh.shader, material: fresh.material, disabled: fresh.disabled, ..current }
+    };
+    edited.swap_material(index);
+    session.view3d = edited;
+    Ok(view(session))
+}
+
+fn add_material(session: &mut Session, parameters: &J) -> Result<J> {
+    const COMMAND: &str = "view.3d.material.add";
+    if session.view3d.materials.len() >= View3d::MAX_MATERIALS {
+        return Err(bad(COMMAND, format!("a scene holds at most {} added materials", View3d::MAX_MATERIALS)));
+    }
+    let name = strp(parameters, "name").map(str::trim).filter(|name| !name.is_empty()).unwrap_or("Material");
+    session.view3d.materials.push(SceneMaterial { name: name.into(), ..SceneMaterial::default() });
+    let mut result = view(session);
+    result["materialIndex"] = J::from(session.view3d.materials.len());
+    Ok(result)
+}
+
+fn remove_material(session: &mut Session, parameters: &J) -> Result<J> {
+    let index = material_index(session, "view.3d.material.remove", parameters, None)?;
+    session.view3d.materials.remove(index - 1);
+    Ok(view(session))
 }
 
 fn viewpoint(session: &mut Session, parameters: &J) -> Result<J> {

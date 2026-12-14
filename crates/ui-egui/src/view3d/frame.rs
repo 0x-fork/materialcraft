@@ -416,7 +416,8 @@ fn scene_inputs(app: &mut MaterialCraftApp, supersample: u32, resting: bool) -> 
         app.view3d.light = Some(Arc::new(Lighting::new(&view.environment)));
     }
 
-    let settings = frame_settings(&view, supersample, resting);
+    let mut settings = frame_settings(&view, supersample, resting);
+    settings.materials = materialcraft_render::MeshMaterials::of(&view, &scene.mesh);
     let light = app.view3d.light.clone()?;
     // The frame keeps the rays per pixel it renders with: a moving frame takes fewer than the view's resting count
     let view = View3d { samples: settings.supersample, ..view };
@@ -434,8 +435,17 @@ pub(super) fn frame_settings(view: &View3d, supersample: u32, resting: bool) -> 
 // Keep channel order in sync with the GPU viewport bindings
 // Displacement uses height separately in update_relief
 fn frame_maps(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> [(&'static str, bool); 10] {
+    // Every material reads the same outputs: a channel is uploaded when any of them uses it
+    settings.materials.added().fold(look_maps(settings, &settings.look, outputs), |maps, look| {
+        let more = look_maps(settings, look, outputs);
+        std::array::from_fn(|channel| (maps[channel].0, maps[channel].1 || more[channel].1))
+    })
+}
+
+/// The map channels one material's look reads, in the GPU viewport's binding order
+fn look_maps(settings: &Settings, look: &materialcraft_render::Look, outputs: &[(&str, &NodeOutput)]) -> [(&'static str, bool); 10] {
     use materialcraft_engine::geom::view::Shader;
-    let look = settings.look;
+    let look = *look;
     let surface = !settings.alpha_view && look.shader != Shader::MeshInfo;
     let lit = surface && look.shader != Shader::Unlit;
     let alpha = settings.alpha_view || (surface && settings.transparency);
