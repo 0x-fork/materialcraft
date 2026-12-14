@@ -125,7 +125,15 @@ impl MaterialKind {
         let image = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::image_info);
         let graph = app.session.graph().ok();
         let bits = result.map_or_else(|| graph.as_ref().map_or("16", |g| g.format.bits()), |r| r.base.format.bits());
-        let footer = image.map(|([w, h], kind)| format!("{w}x{h} - {}{bits}", if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" }));
+        let format = image
+            .filter(|_| app.ui.prefs.display_node_format)
+            .map(|([w, h], kind)| format!("{w}x{h} - {}{bits}", if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" }));
+        // Information ▸ Display timings: the node's last compute time leads the caption, so a narrow card still shows it
+        let timing = result.filter(|_| app.ui.prefs.display_timings).map(|r| format!("{:.1} ms", r.ms));
+        let footer = match (format, timing) {
+            (Some(format), Some(timing)) => Some(format!("{timing} · {format}")),
+            (format, timing) => format.or(timing),
+        };
         let value = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::ready_value).map(super::value_text::value_text);
         let status = result
             .map(|r| if r.error.is_some() { "warning".to_string() } else { "".to_string() })

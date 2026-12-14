@@ -22,11 +22,8 @@ const ALIGN_MODES: [&str; 8] = ["left", "hcenter", "right", "top", "vcenter", "b
 
 /// Row 1 tools MaterialCraft has no feature for yet, by place: (tooltip, icon). Each shows disabled, its tooltip saying
 /// so.
-const UNAVAILABLE_FIRST: &[(&str, &str)] =
-    &[("Export the full graph view at 1:1 resolution", "camera"), ("Information", "info"), ("Highlight flow", "route_straight")];
-const UNAVAILABLE_MIDDLE: &[(&str, &str)] =
-    &[("Parent toolbar", "layers"), ("Link creation mode", "link"), ("Rectangle links", "route_elbow"), ("Reset", "stopwatch")];
-const UNAVAILABLE_LAST: &[(&str, &str)] = &[("Thumbs toolbar", "image"), ("Remove unused nodes", "brush_cleaning")];
+const UNAVAILABLE_MIDDLE: &[(&str, &str)] = &[("Parent toolbar", "layers"), ("Link creation mode", "link"), ("Rectangle links", "route_elbow")];
+const UNAVAILABLE_LAST: (&str, &str) = ("Thumbs toolbar", "image");
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let function = app.function_editor.is_some();
@@ -194,30 +191,101 @@ fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     if IconButton::new(icon("scaling")).label(zoom).tooltip(zoom).show(ui).clicked() {
         super::actions::request_view(app, ViewRequest::Command(ViewCommands::ActualPixels));
     }
-    UNAVAILABLE_FIRST.iter().for_each(|tool| unavailable(ui, *tool));
+    unavailable(ui, ("Export the full graph view at 1:1 resolution", "camera"));
+    information_menu(app, ui);
+    unavailable(ui, ("Highlight flow", "route_straight"));
     let node_toolbar = tr("Node toolbar");
     ToggleButton::new(node_toolbar, Bind::bound(&mut app.ui.prefs.show_node_toolbar)).icon(icon("panels_top_left")).icon_only().tooltip(node_toolbar).show(ui);
     UNAVAILABLE_MIDDLE.iter().for_each(|tool| unavailable(ui, *tool));
+    reset_menu(ui);
     tools_menu(app, ui);
-    UNAVAILABLE_LAST.iter().for_each(|tool| unavailable(ui, *tool));
+    unavailable(ui, UNAVAILABLE_LAST);
+    remove_unused_menu(app, ui);
     let align = tr("Node alignment tools");
     ToggleButton::new(align, Bind::bound(&mut app.ui.prefs.show_align_tools)).icon(icon("frame_placeholder")).icon_only().tooltip(align).show(ui);
+}
+
+/// A row-1 button that opens its menu: `icon`, named and tooltipped `label`.
+fn menu_button(ui: &mut egui::Ui, icon: &'static str, label: &'static str) -> egui::Response {
+    IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new(icon))).label(label).tooltip(label).popup(PopupKind::Menu).show(ui).response
+}
+
+/// A menu entry MaterialCraft has no feature for yet: disabled, its text saying so.
+fn soon(ui: &mut egui::Ui, text: &str) {
+    let _ = MenuItem::new(format!("{} ({})", tr(text), tr("Not available yet"))).enabled(false).show(ui);
+}
+
+/// Information: what the graph's node cards show.
+fn information_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+    let label = tr("Information");
+    let button = menu_button(ui, "info", label);
+    Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
+        let prefs = &mut app.ui.prefs;
+        for (text, on) in [
+            ("Display connector name", &mut prefs.display_connector_names),
+            ("Display node format", &mut prefs.display_node_format),
+            ("Display timings", &mut prefs.display_timings),
+        ] {
+            if MenuItem::new(tr(text)).check(*on).show(ui).ran {
+                *on = !*on;
+            }
+        }
+        soon(ui, "Display node badges");
+        Divider::horizontal().show(ui);
+        let _ = MenuItem::heading(tr("Limit text scaling when zooming out")).show(ui);
+        for text in ["Frames titles", "Pins", "Portals names"] {
+            soon(ui, text);
+        }
+    });
+}
+
+/// Reset: its entries show as not available yet until what they reset is known.
+fn reset_menu(ui: &mut egui::Ui) {
+    let label = tr("Reset");
+    let button = menu_button(ui, "stopwatch", label);
+    Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
+        soon(ui, "Reset all");
+        soon(ui, "Reset timings");
+    });
+}
+
+/// Remove unused nodes: the nodes that feed no output, in this graph only or also in its parameter functions
+/// (`graph.removeUnused`).
+fn remove_unused_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+    let label = tr("Remove unused nodes");
+    let button = menu_button(ui, "brush_cleaning", label);
+    let material = app.function_editor.is_none() && !crate::pattern::active(app) && app.session.graph().is_ok_and(|graph| graph.function.is_none());
+    let mut functions = None;
+    Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
+        let _ = MenuItem::heading(label).show(ui);
+        if MenuItem::new(tr("This graph only")).enabled(material).show(ui).ran {
+            functions = Some(false);
+        }
+        if MenuItem::new(tr("This graph and parameter functions")).enabled(material).show(ui).ran {
+            functions = Some(true);
+        }
+    });
+    if let Some(functions) = functions
+        && let Some(removed) = app.run("graph.removeUnused", json!({"functions": functions}))
+    {
+        let count = removed["nodes"].as_u64().unwrap_or(0) + removed["functionNodes"].as_u64().unwrap_or(0);
+        app.toast(format!("{}: {count}", tr("Unused nodes removed")), false);
+    }
 }
 
 /// Tools: the graph's export and clean-up entries; those MaterialCraft has no feature for yet show disabled.
 fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Tools");
     let button = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("wrench"))).label(label).tooltip(label).popup(PopupKind::Menu).show(ui);
-    let soon = |text: &str| format!("{} ({})", tr(text), tr("Not available yet"));
     Menu::new(label).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
-        let _ = MenuItem::new(soon("Clean")).enabled(false).show(ui);
+        soon(ui, "Clean");
         Divider::horizontal().show(ui);
         if MenuItem::new(tr("Export outputs...")).show(ui).ran {
             crate::menus::invoke(app, &ui.ctx().clone(), "ui.export");
         }
-        let _ = MenuItem::new(soon("Reexport outputs")).shortcut("Ctrl+B").enabled(false).show(ui);
+        let _ = MenuItem::new(format!("{} ({})", tr("Reexport outputs"), tr("Not available yet"))).shortcut("Ctrl+B").enabled(false).show(ui);
         Divider::horizontal().show(ui);
-        let _ = MenuItem::new(soon("PSD exporter")).enabled(false).show(ui);
+        soon(ui, "PSD exporter");
     });
 }
 

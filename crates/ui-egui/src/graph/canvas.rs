@@ -250,7 +250,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             .allow_empty(true)
                             .selection(Bind::given(selection.clone()))
                             .wire_selection(Bind::bound(&mut wire_selection))
-                            .port_labels(PortLabels::Outside)
+                            .port_labels(if app.ui.prefs.display_connector_names { PortLabels::Outside } else { PortLabels::Hidden })
                             .backdrops(&backdrops)
                             .notes(&notes)
                             .markers(&markers)
