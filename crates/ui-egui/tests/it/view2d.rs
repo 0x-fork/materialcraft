@@ -352,7 +352,11 @@ fn the_channel_menu_settles_and_accepts_keyboard_selection() {
     assert_eq!(harness.get_by_label("Channels shown").value().as_deref(), Some("RGB"));
     // Sighted users read the shown channel in the tooltip
     harness.get_by_label("Channels shown").hover();
-    for _ in 0..30 {
+    // The tooltip opens after egui's hover delay, which a fixed number of steps only just covers; wait for it
+    for _ in 0..300 {
+        if harness.query_by_label_contains("Channels shown: RGB").is_some() {
+            break;
+        }
         harness.step();
     }
     assert!(harness.query_by_label_contains("Channels shown: RGB").is_some(), "the tooltip names the shown channel");
