@@ -171,8 +171,13 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             return true;
         }
         "ui.graph.find" => {
-            app.graph.find.get_or_insert_default();
-            app.graph.focus_find = true;
+            // The material graph searches with row 1's search field; the Function and FX-Map editors with the Find bar
+            if target == EditorTarget::Material {
+                app.graph.focus_search = true;
+            } else {
+                app.graph.find.get_or_insert_default();
+                app.graph.focus_find = true;
+            }
             return true;
         }
         "ui.graph.frame" | "ui.graph.resetZoom" => {

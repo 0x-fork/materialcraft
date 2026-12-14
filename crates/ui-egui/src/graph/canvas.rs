@@ -61,7 +61,10 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     super::tabs::show(app, ui);
     crate::annotation::activate(app, crate::annotation::target(app));
     super::toolbar::show(app, ui);
-    super::find::show(app, ui);
+    // The material graph has row 1's search field instead of the Find bar
+    if app.function_editor.is_some() || crate::pattern::active(app) {
+        super::find::show(app, ui);
+    }
     if app.function_editor.is_some() {
         crate::function::show_graph(app, ui);
         return;

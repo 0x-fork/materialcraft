@@ -1,8 +1,10 @@
 use crate::{MaterialCraftApp, i18n::tr};
+use craft_behavior::DocKey;
 use craft_behavior::IconId;
 use craft_theme::ControlSize;
 use craft_ui::dialog::{Alert, HostedAlert};
 use craft_ui::runtime::env::WindowKey;
+use craft_ui::runtime::focus::{self, FocusTarget};
 use craft_ui::shell::WindowDialogs;
 use craft_ui::{
     bars::{Bar, BarItem, BarItems, BarKind, BreadcrumbBar, ItemDisplay},
@@ -18,7 +20,7 @@ use craft_ui::{
     text::TextField,
 };
 use materialcraft_engine::core::{DEFAULT_PARENT_SIZE, MAX_SIZE_LOG2, MIN_SIZE_LOG2};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The align and distribute modes of the alignment tools, in the toolbar's order.
 const ALIGN_MODES: [&str; 8] = ["left", "hcenter", "right", "top", "vcenter", "bottom", "hdistribute", "vdistribute"];
@@ -91,15 +93,23 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     });
 }
 
+/// The material graph's search field, which Find nodes (`ui.graph.find`, Ctrl+F) focuses.
+const SEARCH_FIELD: DocKey = DocKey::new("materialcraft.graph-search");
+
 /// The graph search field at the end of row 1, with its Node type filter and search options: Enter selects the
-/// nodes whose name, a variable they read or UID matches (`graph.find`) and frames them.
+/// nodes whose name, a variable they read or UID matches (`graph.find`) and frames them; Enter again on the same
+/// search steps to the next of those nodes, wrapping, as Find nodes does in the other editors.
 fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let hint = tr("Search in the graph a node name, a variable or a UID");
-    let picked = TextField::search(tr("Search"), Bind::given(app.graph.search_text.clone())).placeholder(tr("Search")).tooltip(hint).show(ui).events;
-    let mut search = None;
-    if let Some(text) = picked.committed() {
-        app.graph.search_text.clone_from(text);
-        search = Some(());
+    let field = TextField::search(tr("Search in the graph"), Bind::bound(&mut app.graph.search_text))
+        .doc_key(SEARCH_FIELD)
+        .placeholder(tr("Search"))
+        .tooltip(hint)
+        .submits()
+        .show(ui);
+    let mut search = field.submitted.then_some(());
+    if app.graph.focus_search && focus::request(ui.ctx(), FocusTarget::Doc(SEARCH_FIELD)) {
+        app.graph.focus_search = false;
     }
 
     let types = node_types(app);
@@ -130,15 +140,31 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         .enabled(false)
         .show(ui);
 
-    if search.is_some() && (!app.graph.search_text.trim().is_empty() || app.graph.search_type.is_some()) {
-        let found = app.run("graph.find", json!({"query": app.graph.search_text, "type": app.graph.search_type}));
-        if found.is_some() {
-            // The search sets the node selection: a wire selected before would otherwise go with it into a Delete
-            app.graph.selected_wires = Default::default();
-        }
-        if found.is_some_and(|found| found["ids"].as_array().is_some_and(|ids| !ids.is_empty())) {
-            super::actions::request_view(app, ViewRequest::Command(ViewCommands::FitLayers));
-        }
+    if search.is_none() || (app.graph.search_text.trim().is_empty() && app.graph.search_type.is_none()) {
+        return;
+    }
+    let query = (app.graph.search_text.trim().to_string(), app.graph.search_type.clone());
+    let selected = if app.graph.search_last.as_ref() == Some(&query) && !app.graph.search_found.is_empty() {
+        // The same search again: the match after the last selected one
+        let found = &app.graph.search_found;
+        let after = app.session.selection.last().and_then(|id| found.iter().position(|match_id| *match_id == id.0));
+        let next = found[after.map_or(0, |at| (at + 1) % found.len())];
+        app.run("graph.select", json!({"ids": [next]})).is_some()
+    } else {
+        let found = app.run("graph.find", json!({"query": query.0, "type": query.1}));
+        app.graph.search_found =
+            found.as_ref().and_then(|found| found["ids"].as_array()).map(|ids| ids.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+        app.graph.search_last = Some(query);
+        found.is_some()
+    };
+    if selected {
+        // The search sets the node selection: a wire selected before would otherwise go with it into a Delete
+        app.graph.selected_wires = Default::default();
+    }
+    if selected && app.graph.search_found.is_empty() {
+        app.toast(tr("No matching nodes"), false);
+    } else if selected {
+        super::actions::request_view(app, ViewRequest::Command(ViewCommands::FitLayers));
     }
 }
 

@@ -449,7 +449,8 @@ fn graph_find_takes_text_focus_and_selects_existing_nodes() {
     let before = nodes(&harness);
 
     press(&mut harness, Modifiers::COMMAND, Key::F);
-    assert!(harness.get_by_label("Find nodes").accesskit_node().is_focused());
+    // The material graph finds with row 1's search field
+    assert!(harness.get_by_label("Search in the graph").accesskit_node().is_focused());
     harness.event(Event::Text("violet".into()));
     harness.run_steps(2);
     press(&mut harness, Modifiers::NONE, Key::Enter);
