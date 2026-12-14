@@ -61,13 +61,14 @@ impl Placement {
         // The drawn size of the source in node pixels
         let (dw, dh) = match self.mode {
             1 => {
+                // Whole pixels, at least one per axis, so a thin source still covers a row or column
                 let scale = (fw / sw).min(fh / sh);
-                (sw * scale, sh * scale)
+                ((sw * scale).round().max(1.0), (sh * scale).round().max(1.0))
             }
             2 => (sw, sh),
             _ => (fw, fh),
         };
-        let (ox, oy) = if self.top_left { (0.0, 0.0) } else { ((fw - dw) * 0.5, (fh - dh) * 0.5) };
+        let (ox, oy) = if self.top_left { (0.0, 0.0) } else { (((fw - dw) * 0.5).floor(), ((fh - dh) * 0.5).floor()) };
         // A smooth reduction filters the source down to the drawn size first: bilinear lookups alone read only a 2×2
         // footprint and would skip detail
         let reduced = (!self.nearest && (dw < sw || dh < sh)).then(|| box_reduced(source, dw.round().max(1.0) as u32, dh.round().max(1.0) as u32));
@@ -263,6 +264,17 @@ mod placement_tests {
         let placed = Placement { mode: 2, ..placement() }.image(&red, [4, 4], false);
         // All channels reach the conversion, so red is darker than white
         assert!(placed.get_gray(1, 1, false) < 1.0);
+    }
+
+    #[test]
+    fn a_thin_fitted_source_stays_visible() {
+        // 16 × 1 fitted into 8 × 8 is half a pixel tall; it still covers one row
+        let line = Image::filled(16, 1, Kind::Color, [1.0; 4]);
+        for nearest in [false, true] {
+            let placed = Placement { mode: 1, nearest, ..placement() }.image(&line, [8, 8], true);
+            let covered = (0..8).filter(|&y| placed.get(4, y, false)[0] > 0.5).count();
+            assert!(covered >= 1, "nearest {nearest}: the line shows");
+        }
     }
 
     #[test]
