@@ -91,6 +91,7 @@ const EXPLORER_ONLY: &[(&str, &str)] = &[
     (menus::EXPLORER_VIEW_OUTPUTS, "View Outputs In 3D View"),
     (menus::EXPLORER_EXPORT_OUTPUTS, "Export outputs..."),
     (menus::EXPLORER_EXPORT_MATERIAL, "Export material..."),
+    (menus::EXPLORER_EXPORT_MATERIALX, "Export as MaterialX..."),
     (menus::EXPLORER_UNAVAILABLE, "Not available yet"),
 ];
 
@@ -280,6 +281,8 @@ struct Now {
     /// Whether the pointer is over the open graph editor's canvas: Tab opens the node search only there, and walks
     /// the focus on elsewhere, as main's canvas did.
     over_canvas: bool,
+    /// For the checks that cache by frame, such as whether a package is read-only.
+    ctx: egui::Context,
 }
 
 impl Now {
@@ -298,6 +301,7 @@ impl Now {
             selected,
             available: crate::function::library::available_operations(app),
             over_canvas,
+            ctx: ctx.clone(),
         }
     }
 }
@@ -314,7 +318,7 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
     }
 
     if let Some(target) = crate::explorer::row_target(&command.params) {
-        return explorer_enabled(app, &target, id);
+        return explorer_enabled(app, now, &target, id);
     }
 
     // The Explorer's own commands run only on the row their menu names
@@ -343,24 +347,26 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
 /// Whether the row `id` of `target`'s Explorer menu can run now: paste needs the Explorer clipboard, reload and
 /// show-in-folder a package file on disk, open-dependencies a linked package file, and the output rows a material
 /// graph (for a package, one of its graphs).
-fn explorer_enabled(app: &MaterialCraftApp, target: &crate::explorer::ExplorerTarget, id: &str) -> bool {
+fn explorer_enabled(app: &MaterialCraftApp, now: &Now, target: &crate::explorer::ExplorerTarget, id: &str) -> bool {
     let session = &app.session;
     let package = session.package(target.document()).ok();
     match id {
         menus::EXPLORER_UNAVAILABLE => false,
         // A bundled package takes no save and no new resources: its menu greys these rows
-        "file.save" | "file.importBitmap" | "file.importVector" if crate::explorer::bundled(app, target.document()) => false,
+        "file.save" | "file.importBitmap" | "file.importVector" if crate::explorer::bundled(app, &now.ctx, target.document()) => false,
         "explorer.paste" => package.is_some() && session.explorer_clipboard.is_some(),
         "file.reload" | menus::EXPLORER_SHOW_IN_FOLDER => {
             session.open_packages().into_iter().any(|(document, _, path, _)| document == target.document() && path.is_some())
         }
         menus::EXPLORER_OPEN_DEPENDENCIES => package.is_some_and(|package| package.dependencies.keys().any(|path| crate::explorer::is_package_file(path))),
-        menus::EXPLORER_COMPUTE | menus::EXPLORER_VIEW_OUTPUTS | menus::EXPLORER_EXPORT_OUTPUTS | menus::EXPLORER_EXPORT_MATERIAL => {
-            package.is_some_and(|package| match target {
-                crate::explorer::ExplorerTarget::Graph { index, .. } => package.graphs.get(*index).is_some_and(|graph| graph.function.is_none()),
-                _ => package.graphs.iter().any(|graph| graph.function.is_none()),
-            })
-        }
+        menus::EXPLORER_COMPUTE
+        | menus::EXPLORER_VIEW_OUTPUTS
+        | menus::EXPLORER_EXPORT_OUTPUTS
+        | menus::EXPLORER_EXPORT_MATERIAL
+        | menus::EXPLORER_EXPORT_MATERIALX => package.is_some_and(|package| match target {
+            crate::explorer::ExplorerTarget::Graph { index, .. } => package.graphs.get(*index).is_some_and(|graph| graph.function.is_none()),
+            _ => package.graphs.iter().any(|graph| graph.function.is_none()),
+        }),
         _ => true,
     }
 }

@@ -823,7 +823,8 @@ fn empty_startup_can_create_a_template() {
         std::fs::create_dir_all(&dir).unwrap();
         save(&mut harness, &dir, "empty-startup");
     }
-    harness.get_by_label("New graph...").click();
+    let context = harness.ctx.clone();
+    materialcraft_ui_egui::menus::invoke(harness.state_mut(), &context, "ui.newGraph");
     settle(&mut harness, 4);
     harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Atomic sample")).click();
     settle(&mut harness, 4);

@@ -76,4 +76,5 @@ pub(super) fn custom_row(app: &mut MaterialCraftApp, ui: &mut Ui, key: &str) -> 
 pub(super) fn reset(prefs: &mut Prefs, defaults: &Prefs) {
     prefs.library_cache = defaults.library_cache;
     prefs.library_list = defaults.library_list;
+    prefs.library_icons = defaults.library_icons;
 }

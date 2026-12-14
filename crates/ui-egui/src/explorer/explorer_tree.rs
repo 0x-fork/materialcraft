@@ -1,4 +1,7 @@
-use super::{ExplorerState, ExplorerTarget, context_menu, read_only_package::ReadOnlyPackage};
+use super::{
+    ExplorerState, ExplorerTarget, context_menu,
+    read_only_package::{READ_ONLY_HINT, ReadOnlyPackage},
+};
 use crate::{MaterialCraftApp, graph_drag_payload::GraphDragPayload, i18n::tr};
 use craft_behavior::{DisplayOrder, EditEvent, IconId, ItemSource, Selection, SelectionChange};
 use craft_theme::variant::Tone;
@@ -114,7 +117,7 @@ impl ExplorerRows {
         let line = if row.has_children { line.group(row.open) } else { line };
         let line = match &row.path {
             Some(path) if ReadOnlyPackage::for_path(ctx, path) => {
-                let hint = tr("Read-only. Use Save as to save a copy.");
+                let hint = tr(READ_ONLY_HINT);
                 line.icon(IconSpec::glyph(&ReadOnlyPackage)).description(hint).tooltip(format!("{path}\n{hint}"))
             }
             Some(path) => line.tooltip(path.clone()),
@@ -399,7 +402,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                     let _ = Menu::context(tr("Port menu"), &list.response).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
                 }
             }
-            target => context_menu::show(ui, &list.response, target, super::graph_path(app, target).as_deref(), super::bundled(app, target.document())),
+            target => {
+                context_menu::show(ui, &list.response, target, super::graph_path(app, target).as_deref(), super::bundled(app, ui.ctx(), target.document()))
+            }
         }
     }
 

@@ -59,7 +59,7 @@ impl Session {
 /// List entries that match the requested text, category and destination canvas.
 fn tree(session: &mut Session, parameters: &Value) -> Result<Value> {
     let filter = strp(parameters, "filter").unwrap_or("").to_lowercase();
-    let category = strp(parameters, "category").unwrap_or("");
+    let category = crate::node_library::current_category(strp(parameters, "category").unwrap_or(""));
     let canvas = match strp(parameters, "canvas") {
         None => None,
         Some("material") => Some(LibraryCanvas::Material),

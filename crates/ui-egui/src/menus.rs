@@ -73,6 +73,7 @@ pub(crate) const EXPLORER_OPEN_DEPENDENCIES: &str = "ui.explorer.openDependencie
 pub(crate) const EXPLORER_VIEW_OUTPUTS: &str = "ui.explorer.viewOutputs";
 pub(crate) const EXPLORER_EXPORT_OUTPUTS: &str = "ui.explorer.exportOutputs";
 pub(crate) const EXPLORER_EXPORT_MATERIAL: &str = "ui.explorer.exportMaterial";
+pub(crate) const EXPLORER_EXPORT_MATERIALX: &str = "ui.explorer.exportMaterialX";
 /// The command of an Explorer row MaterialCraft does not offer yet: shown, never enabled
 pub(crate) const EXPLORER_UNAVAILABLE: &str = "ui.explorer.unavailable";
 const PACKAGE_PARTS: &[&[Row]] = &[
@@ -121,7 +122,7 @@ pub(crate) const EXPLORER_GRAPH: &[Row] = &[
     it(GRAPH, "View Outputs In 3D View", EXPLORER_VIEW_OUTPUTS, None),
     it(GRAPH, "Compute Outputs", EXPLORER_COMPUTE, None),
     it(GRAPH, "Export outputs...", EXPLORER_EXPORT_OUTPUTS, None),
-    it(GRAPH, "Export as MaterialX...", EXPLORER_UNAVAILABLE, None),
+    it(GRAPH, "Export as MaterialX...", EXPLORER_EXPORT_MATERIALX, None),
     it(GRAPH, "Export material...", EXPLORER_EXPORT_MATERIAL, None),
 ];
 

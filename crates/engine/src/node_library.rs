@@ -40,6 +40,12 @@ pub const CATEGORIES: &[(&str, &[&str])] = &[
     ("Values", &["Constant"]),
 ];
 
+/// The current name of a library category that MaterialCraft renamed, for a saved choice or a request that still
+/// uses the old spelling ("FxMap nodes" is now "FX-Map nodes").
+pub fn current_category(name: &str) -> &str {
+    if name == "FxMap nodes" { "FX-Map nodes" } else { name }
+}
+
 /// Older layouts name categories MaterialCraft has renamed: (old, current)
 const RENAMED: &[(&str, &str)] = &[("SDF functions", "MCF functions")];
 

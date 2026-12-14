@@ -18,11 +18,11 @@ fn explorer_can_close_the_last_package_and_all_packages() {
 
     assert!(harness.state().session.open_packages().is_empty());
     assert_eq!(harness.query_all(By::new().role(Role::TreeItem)).count(), 0);
-    assert!(harness.get(By::new().label("Save package")).accesskit_node().is_disabled());
+    assert!(harness.get_all(By::new().role(Role::Button).label("Save")).all(|button| button.accesskit_node().is_disabled()));
 
     save(&mut harness, &directory, "explorer-no-open-projects");
 
-    harness.get_by_label("New graph...").click();
+    harness.get(By::new().role(Role::Button).label("Graph...")).click();
     settle(&mut harness, 3);
     harness.get_by_label("Create").click();
     settle(&mut harness, 5);

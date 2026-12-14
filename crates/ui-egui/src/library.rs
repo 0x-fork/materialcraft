@@ -201,6 +201,11 @@ fn pane_minimums(ui: &Ui, icons: LibraryIcons) -> (f32, f32) {
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let target = Arc::new(LibraryTarget::of(app));
     let all = entries(app);
+    // A category saved under its old name keeps working
+    let current = materialcraft_engine::node_library::current_category(&app.ui.library_category);
+    if current != app.ui.library_category {
+        app.ui.library_category = current.to_owned();
+    }
 
     let (tree_min, tiles_min) = pane_minimums(ui, app.ui.prefs.library_icons);
     let room = ui.available_width();

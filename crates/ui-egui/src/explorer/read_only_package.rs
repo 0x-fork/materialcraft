@@ -12,6 +12,9 @@ use egui::{
     pos2,
 };
 
+/// Why a bundled package takes no save: said on its row and on the menu rows that are greyed for it.
+pub(super) const READ_ONLY_HINT: &str = "Read-only. Use Save as to save a copy.";
+
 #[derive(Default, craft_ui::contract::MemoProps)]
 pub(super) struct ReadOnlyPackage;
 

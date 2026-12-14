@@ -74,13 +74,17 @@ fn command(target: &ExplorerTarget, row: &Row, path: Option<&str>) -> CommandRef
 }
 
 /// The command row of one table row, or a separator.
-fn node(target: &ExplorerTarget, row: &Row, path: Option<&str>) -> Node {
+fn node(target: &ExplorerTarget, row: &Row, path: Option<&str>, bundled: bool) -> Node {
     if row.label == "-" {
         return Node::Separator;
     }
     let mut item = Item::new(command(target, row, path), tr(row.label)).english(row.label);
     if row.id == menus::EXPLORER_UNAVAILABLE {
         item = item.enabled(false).tooltip(tr("Not available yet"));
+    }
+    // A bundled package's Save and Import rows are greyed: the tooltip says why
+    if bundled && matches!(row.id, "file.save" | "file.importBitmap" | "file.importVector") {
+        item = item.tooltip(tr(super::read_only_package::READ_ONLY_HINT));
     }
     if let Some(chord) = row.shortcut.and_then(menus::parse_shortcut) {
         item = item.shortcut(chord);
@@ -97,12 +101,12 @@ fn nodes(target: &ExplorerTarget, path: Option<&str>, bundled: bool) -> Vec<Node
     while at < rows.len() {
         let row = rows[at];
         let Some(label) = row.sub else {
-            nodes.push(node(target, &row, path));
+            nodes.push(node(target, &row, path, bundled));
             at += 1;
             continue;
         };
         let end = rows[at..].iter().position(|entry| entry.sub != Some(label)).map_or(rows.len(), |len| at + len);
-        let children = rows[at..end].iter().map(|entry| node(target, &Row { shortcut: None, ..*entry }, path)).collect();
+        let children = rows[at..end].iter().map(|entry| node(target, &Row { shortcut: None, ..*entry }, path, bundled)).collect();
         // A bundled package takes no new resources, so its Import submenu is greyed as a whole
         nodes.push(Node::submenu(tr(label), children).english(label).enabled(!(bundled && label == "Import")));
         at = end;

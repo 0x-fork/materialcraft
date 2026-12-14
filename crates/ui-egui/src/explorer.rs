@@ -28,11 +28,11 @@ use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
 /// True when the package `document` is one of MaterialCraft's bundled library packages, which cannot be saved over.
-pub(crate) fn bundled(app: &MaterialCraftApp, document: u64) -> bool {
+pub(crate) fn bundled(app: &MaterialCraftApp, ctx: &egui::Context, document: u64) -> bool {
     app.session
         .open_packages()
         .into_iter()
-        .any(|(id, _, path, _)| id == document && path.is_some_and(|path| materialcraft_engine::file_cmds::check_save_path(path).is_err()))
+        .any(|(id, _, path, _)| id == document && path.is_some_and(|path| read_only_package::ReadOnlyPackage::for_path(ctx, path)))
 }
 
 /// Inspects the graph in the Properties panel.
@@ -117,12 +117,9 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, target: Exp
 
 /// A button of a bar whose function MaterialCraft does not have yet: shown as the reference lays it out, never enabled,
 /// and its tooltip says so.
-fn unavailable(ui: &mut Ui, icon: &'static str, name: &'static str, chord: Option<&str>, menu: bool) {
+fn unavailable(ui: &mut Ui, icon: &'static str, name: &'static str, menu: bool) {
     let name = tr(name);
-    let tip = match chord {
-        Some(chord) => format!("{name}  {chord}\n{}", tr("Not available yet")),
-        None => format!("{name}\n{}", tr("Not available yet")),
-    };
+    let tip = format!("{name}\n{}", tr("Not available yet"));
     let button = IconButton::new(IconSpec::svg(IconId::new(icon))).label(name).tooltip(tip).enabled(false);
     if menu {
         button.popup(PopupKind::Menu).popup_mark(PopupMark::Menu).show(ui)
@@ -135,19 +132,20 @@ fn unavailable(ui: &mut Ui, icon: &'static str, name: &'static str, chord: Optio
 /// export rows fire the registered commands the menus run.
 fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
     let has_package = app.session.has_package();
+    let saveable = has_package && !bundled(app, ui.ctx(), app.session.document_id);
     Bar::new(tr("Explorer tools"), BarKind::Tool).compact().show(ui, |ui, _| {
-        IconButton::command(IconSpec::svg(IconId::new("save")), "file.save").tooltip(tr("Save selected element")).enabled(has_package).show(ui);
+        IconButton::command(IconSpec::svg(IconId::new("save")), "file.save").tooltip(tr("Save selected element")).enabled(saveable).show(ui);
         export_menu(ui, has_package);
-        unavailable(ui, "refresh", "Republish .sbsar file", Some("Ctrl+Shift+P"), false);
-        unavailable(ui, "brush_cleaning", "Remove unused nodes", None, true);
+        unavailable(ui, "refresh", "Republish .sbsar file", false);
+        unavailable(ui, "brush_cleaning", "Remove unused nodes", true);
     });
 }
 
 /// The strip under the tree: Dependencies and Information.
 fn strip(ui: &mut Ui) {
     Bar::new(tr("Explorer information"), BarKind::Options).compact().show(ui, |ui, _| {
-        unavailable(ui, "network", "Dependencies", None, false);
-        unavailable(ui, "info", "Information", None, false);
+        unavailable(ui, "network", "Dependencies", false);
+        unavailable(ui, "info", "Information", false);
     });
 }
 
