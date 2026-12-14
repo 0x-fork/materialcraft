@@ -60,9 +60,9 @@ USAGE:
 <input> is an .sbs, .mcraft, .mcmat or `sample` (the built-in atomic sample). Packages save as native SBS. --set gives a graph input a value
 (JSON, e.g. `--set roughness=0.4 --set tint=\"#aa7744\"`) before cooking. See docs/control-protocol.md.
 
-Library graphs (`sbs://` links) load from assets/sbs beside the executable, else from the build's source
-checkout, else from the copy built into the program. Set MATERIALCRAFT_SBS_DIR=<dir> to use another
-library folder instead.
+Library graphs (`sbs://` links) load from one library folder: MATERIALCRAFT_SBS_DIR=<dir> if set, else
+assets/sbs beside the executable if it exists, else the build's source checkout. Only when that folder
+is missing do they load from the copy built into the program; a graph missing from the folder does not.
 
 Single commands cook on the CPU by default. Batches and servers select eligible GPU filters automatically.
 Set MATERIALCRAFT_COMPUTE=auto to enable automatic selection for one command, gpu to prefer eligible GPU
