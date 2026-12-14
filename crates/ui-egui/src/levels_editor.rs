@@ -151,6 +151,12 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
         editor = editor.histogram(data);
     }
     let events = editor.show(ui).edit.events;
+    // Swaps the output ends in one undo step; disabled while either end is driven
+    let driven = ["out_low", "out_high"].iter().any(|id| n.bindings.contains_key(*id) || n.functions.contains_key(*id));
+    let invert = ui.add_enabled_ui(!driven, |ui| craft_ui::buttons::Button::new(tr("Invert output")).show(ui).clicked()).inner;
+    if invert {
+        app.run("graph.node.levels.invert", json!({"id": n.id.0}));
+    }
     if data.is_none() && app.session.graph().ok().and_then(|graph| graph.input_of(n.id, "input")).is_none() {
         let _ = Text::new(tr("Connect an input to see its histogram")).shade(Shade::Muted).show(ui);
     }

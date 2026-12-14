@@ -25,6 +25,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         cmd!("graph.node.rename", "Rename node", [], None, "{id?, label}", has_selection, rename),
         cmd!("graph.node.disable", "Disable selection", [], Some("Shift+D"), "{ids?, disabled? (default: toggle)}", has_selection, disable),
         cmd!(
+            "graph.node.levels.invert",
+            "Invert output levels",
+            [],
+            None,
+            "{id?} swaps a Levels node's output low and high in one step",
+            has_selection,
+            invert_levels
+        ),
+        cmd!(
             "graph.node.param",
             "Set parameter",
             [],
@@ -139,6 +148,28 @@ fn rename(s: &mut Session, p: &J) -> Result<J> {
     let label = strp(p, "label").unwrap_or("").trim().to_string();
     s.edit_merged(&format!("rename:{}", id.0), "Rename node", |s| {
         s.graph_mut()?.node_mut(id)?.label = label;
+        Ok(J::Null)
+    })
+}
+
+fn invert_levels(s: &mut Session, p: &J) -> Result<J> {
+    let id = node_param(s, "graph.node.levels.invert", p, "id")?;
+    let node = s.graph()?.node(id)?;
+    if node.def != "levels" {
+        return Err(bad("graph.node.levels.invert", "the node is not a Levels node"));
+    }
+    if ["out_low", "out_high"].iter().any(|name| node.bindings.contains_key(*name) || node.functions.contains_key(*name)) {
+        return Err(bad("graph.node.levels.invert", "an output level is driven by an input or a function"));
+    }
+    let definition = materialcraft_nodes::find("levels").ok_or_else(|| bad("graph.node.levels.invert", "no Levels definition"))?;
+    let value = |name: &str| node.params.get(name).cloned().or_else(|| definition.param(name).map(|parameter| parameter.default.clone()));
+    let (low, high) = (value("out_low"), value("out_high"));
+    s.edit("Invert output levels", |s| {
+        let node = s.graph_mut()?.node_mut(id)?;
+        if let (Some(low), Some(high)) = (low, high) {
+            node.params.insert("out_low".into(), high);
+            node.params.insert("out_high".into(), low);
+        }
         Ok(J::Null)
     })
 }
@@ -314,4 +345,26 @@ fn base(session: &mut Session, parameters: &J) -> Result<J> {
 
         Ok(J::Null)
     })
+}
+
+#[cfg(test)]
+mod levels_invert_tests {
+    use serde_json::json;
+
+    #[test]
+    fn inverting_swaps_the_output_ends_in_one_undo_step() {
+        let mut session = crate::new_session();
+        let id = crate::commands::execute(&mut session, "graph.node.add", &json!({"def": "levels"})).unwrap()["id"].as_u64().unwrap();
+        let out = |session: &crate::Session, name: &str| session.graph().unwrap().node(materialcraft_core::NodeId(id)).unwrap().params.get(name).cloned();
+
+        crate::commands::execute(&mut session, "graph.node.levels.invert", &json!({"id": id})).unwrap();
+        let (low, high) = (out(&session, "out_low"), out(&session, "out_high"));
+
+        assert!(low.is_some() && high.is_some() && low != high, "both ends are set and differ");
+        assert_eq!(low.and_then(|value| value.as_vec4()).map(|v| v[0]), Some(1.0), "the low end takes the old high");
+
+        crate::commands::execute(&mut session, "edit.undo", &json!({})).unwrap();
+
+        assert_eq!(out(&session, "out_low"), None, "one undo restores the untouched node");
+    }
 }
