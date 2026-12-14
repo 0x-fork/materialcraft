@@ -13,6 +13,7 @@ mod parameter_control;
 #[cfg(test)]
 mod pending_edit_tests;
 mod section;
+mod transform_actions;
 
 pub(crate) use expose_parameter_dialog::ExposeParameterDialog;
 pub(crate) use parameter_control::expose;
