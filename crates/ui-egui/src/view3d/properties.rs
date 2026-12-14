@@ -267,7 +267,7 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let modes = [("none", "No shadows"), ("rayTraced", "Ray traced")].into_iter().map(|(id, label)| Entry::new(id.to_string(), tr(label))).collect();
         let mode = if shadows { "rayTraced" } else { "none" }.to_string();
         set(app, "shadows", &choice(ui, "Shadow mode", &mode, modes, None, true).map(|mode| mode == "rayTraced"));
-        let shadow_rays = slider(ui, "Shadow samples", view.shadow_samples as f32, 1.0..=View3d::MAX_SHADOW_SAMPLES as f32, None, 0, shadows);
+        let shadow_rays = slider(ui, "Shadow sample count", view.shadow_samples as f32, 1.0..=View3d::MAX_SHADOW_SAMPLES as f32, None, 0, shadows);
         set(app, "shadowSamples", &shadow_rays.map(|rays| rays as u32));
         set(app, "shadowOpacity", &slider(ui, "Shadow opacity", view.shadow_opacity, 0.0..=1.0, None, 2, shadows));
         set(app, "sss", &checkbox(ui, "Enable SSS", view.sss, true));
