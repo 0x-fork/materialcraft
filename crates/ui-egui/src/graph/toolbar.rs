@@ -44,6 +44,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 Row::new().show(ui, |ui, _| graph_tools(&mut shared.borrow_mut(), ui));
             });
     }
+    if !app.ui.prefs.show_node_toolbar {
+        // The Bitmap or SVG menu shows over the quick nodes: hidden with them, it does not wait to open later
+        app.graph.import_menu = None;
+    }
     let prefs = &app.ui.prefs;
     if !prefs.show_node_toolbar && !prefs.show_parent_toolbar && !prefs.show_align_tools && !prefs.show_thumbs_toolbar {
         return;
@@ -128,6 +132,10 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 
     if search.is_some() && (!app.graph.search_text.trim().is_empty() || app.graph.search_type.is_some()) {
         let found = app.run("graph.find", json!({"query": app.graph.search_text, "type": app.graph.search_type}));
+        if found.is_some() {
+            // The search sets the node selection: a wire selected before would otherwise go with it into a Delete
+            app.graph.selected_wires = Default::default();
+        }
         if found.is_some_and(|found| found["ids"].as_array().is_some_and(|ids| !ids.is_empty())) {
             super::actions::request_view(app, ViewRequest::Command(ViewCommands::FitLayers));
         }
@@ -141,11 +149,9 @@ fn node_types(app: &MaterialCraftApp) -> Vec<(String, String)> {
         .nodes
         .iter()
         .map(|node| {
-            let name = node
-                .instance
-                .as_ref()
-                .map(|instance| instance.graph.clone())
-                .or_else(|| materialcraft_engine::nodes::find(&node.def).map(|definition| tr(definition.label).to_string()));
+            // The filter keeps a definition's nodes, so its entry carries the definition's name (every graph instance
+            // shares one), not one node's
+            let name = materialcraft_engine::nodes::find(&node.def).map(|definition| tr(definition.label).to_string());
             (node.def.clone(), name.unwrap_or_else(|| node.def.clone()))
         })
         .collect();
@@ -191,7 +197,11 @@ fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let icon = |name: &'static str| craft_ui::primitives::IconSpec::svg(IconId::new(name));
     let frame = tr("Focus the view on the selection or on the whole scene if the selection is empty");
     if IconButton::new(icon("corners-out")).label(frame).tooltip(frame).show(ui).clicked() {
-        super::actions::request_view(app, ViewRequest::Command(ViewCommands::FitLayers));
+        // The whole scene, frames included, without a selection; the selected nodes with one
+        let function = app.function_editor.is_some();
+        let pattern = !function && crate::pattern::active(app);
+        let fit = if selection(app, function, pattern).is_empty() { ViewCommands::FitOnScreen } else { ViewCommands::FitLayers };
+        super::actions::request_view(app, ViewRequest::Command(fit));
     }
     let zoom = tr("Reset zoom to 1");
     if IconButton::new(icon("scaling")).label(zoom).tooltip(zoom).show(ui).clicked() {

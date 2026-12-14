@@ -50,6 +50,17 @@ pub(crate) struct GraphTabs {
     shown: Option<GraphTarget>,
 }
 
+impl GraphTabs {
+    /// The package `document` was replaced as a whole (a reload): its tabs follow their graphs by path alone, since a
+    /// graph at a tab's place now is another graph, not the tab's graph renamed.
+    pub(crate) fn package_replaced(&mut self, document: u64) {
+        for tab in self.tabs.iter_mut().filter(|tab| tab.target.document == document) {
+            // No package holds `usize::MAX` graphs, so `follow` never takes the graph at the tab's index for it
+            tab.graphs = usize::MAX;
+        }
+    }
+}
+
 /// A tab shortcut, where the page receives it: a browser keeps Ctrl+W and Ctrl+PageUp/PageDown for its own tabs, so
 /// the web app leaves these commands to the tabs, the keyboard focus and automation.
 fn desktop(chord: &'static str) -> Option<&'static str> {
@@ -175,8 +186,10 @@ impl Session {
             self.graph_tabs.shown = None;
             return;
         };
+        // The session still at the closed graph's place (its index now holds another graph, which may have a tab of
+        // its own), or at a graph without a tab, opens the tab beside the closed one; a graph a command opened stays
         if let (Some(at), Some(gone)) = (reopen, shown)
-            && !self.graph_tabs.tabs.iter().any(|tab| tab.target == active)
+            && (active == gone || !self.graph_tabs.tabs.iter().any(|tab| tab.target == active))
         {
             let tabs = &self.graph_tabs.tabs;
             let next = if self.package(gone.document).is_ok() {

@@ -147,6 +147,7 @@ pub fn replace_package(session: &mut Session, package: Package, path: Option<Str
 pub(crate) fn reset_package(session: &mut Session, package: Package, path: Option<String>) {
     // Reloaded archive dependencies must replace cached snapshots before links are refreshed
     session.linked_sources.extend(package.dependencies.clone());
+    session.graph_tabs.package_replaced(session.document_id);
     session.pkg = package;
     session.library_installed();
     session.path = path;

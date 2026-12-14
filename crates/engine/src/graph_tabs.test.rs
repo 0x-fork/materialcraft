@@ -117,3 +117,17 @@ fn removing_the_open_graph_keeps_its_package_active() {
     assert_eq!(session.document_id, first, "the removed graph's package stays active, so undo acts on it");
     assert_eq!(session.graph().unwrap().sbs_path(), neighbour, "the nearest tab of the same package opens");
 }
+
+#[test]
+fn removing_the_open_graph_opens_its_neighbour_tab_even_when_another_tab_takes_its_index() {
+    let mut session = four_graphs();
+    run(&mut session, "graph.open", json!({"graph": 3}));
+    run(&mut session, "graph.tab.close", json!({"graph": 0}));
+    run(&mut session, "graph.open", json!({"graph": 0}));
+    run(&mut session, "graph.open", json!({"graph": 2}));
+    assert_eq!(session.graph_tabs().iter().map(|tab| tab.graph).collect::<Vec<_>>(), [3, 0, 2]);
+    let neighbour = session.pkg.graphs[0].sbs_path();
+
+    run(&mut session, "graph.delete", json!({}));
+    assert_eq!(session.pkg.graphs[session.graph].sbs_path(), neighbour, "the tab beside the removed one opens, not the graph moved into its index");
+}

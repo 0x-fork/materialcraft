@@ -554,9 +554,13 @@ impl MaterialCraftApp {
     }
 
     pub(crate) fn close_subgraph_after(&mut self, command: &str) {
+        // A tab command that left the open graph as it was (closing a background tab) keeps its editor and view
+        let shown = (self.session.document_id, self.session.graph);
+        let tab_changed = command.starts_with("graph.tab.") && self.graph.shown_graph != Some(shown);
+        self.graph.shown_graph = Some(shown);
         if command.starts_with("file.new")
             || command.starts_with("package.")
-            || command.starts_with("graph.tab.")
+            || tab_changed
             || matches!(command, "file.open" | "file.reload" | "graph.open" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste")
         {
             self.graph.inspected_node = None;

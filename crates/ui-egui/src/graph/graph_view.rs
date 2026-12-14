@@ -60,6 +60,11 @@ pub struct GraphView {
     /// The graph's extent the canvas framed last pass, in graph units, and the graph view export under way
     pub(crate) extent: craft_behavior::kurbo::Rect,
     pub(crate) view_export: Option<super::view_export::ViewExport>,
+    /// The package and graph open after the last command, which tells a tab command that switched graphs from one that
+    /// closed a background tab
+    pub(crate) shown_graph: Option<(u64, usize)>,
+    /// The package and graph `extent` belongs to
+    pub(crate) extent_graph: Option<(u64, usize)>,
 }
 
 /// The frames', comments' and pins' ids and rects on screen, in that order.
@@ -277,6 +282,8 @@ impl Default for GraphView {
             search_type: None,
             extent: craft_behavior::kurbo::Rect::ZERO,
             view_export: None,
+            shown_graph: None,
+            extent_graph: None,
         }
     }
 }

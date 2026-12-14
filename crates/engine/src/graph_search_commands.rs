@@ -44,20 +44,32 @@ fn matches(node: &Node, query: &str) -> bool {
     has(&node.label)
         || has(&node.def)
         || definition.is_some_and(has)
-        || node.instance.as_ref().is_some_and(|instance| has(&instance.graph))
+        || node.instance.as_ref().is_some_and(|instance| has(&instance.graph) || has(&instance.label))
         || node.bindings.values().any(|input| has(input))
         || variables(node).any(has)
 }
 
-/// The variables the node's functions read: the names their get operations take.
+/// The variables the node's functions read: the names their get operations take, in its own functions, its parameter
+/// functions and the parameter functions of its FX-Map pattern nodes.
 fn variables(node: &Node) -> impl Iterator<Item = &str> {
-    let params = node.params.values().filter_map(|value| if let Value::Function(function) = value { Some(function.as_ref()) } else { None });
+    let params = node.params.values().flat_map(parameter_functions);
     node.base.functions.values().chain(node.functions.values()).chain(params).flat_map(|function: &FunctionGraph| {
         function.nodes.iter().filter(|node| node.op.starts_with("get_")).filter_map(|node| match &node.value {
             Some(Value::Text(name)) => Some(name.as_str()),
             _ => None,
         })
     })
+}
+
+/// The functions a parameter value holds: a function, or the parameter functions of a pattern graph's nodes.
+fn parameter_functions(value: &Value) -> Vec<&FunctionGraph> {
+    fn function(value: &Value) -> Option<&FunctionGraph> {
+        if let Value::Function(function) = value { Some(function.as_ref()) } else { None }
+    }
+    match value {
+        Value::PatternGraph(pattern) => pattern.nodes.iter().flat_map(|node| node.parameters.values()).filter_map(function).collect(),
+        value => function(value).into_iter().collect(),
+    }
 }
 
 /// The clean-up commands of the graph toolbar: Remove unused nodes (and Tools > Clean), and Reset > Reset all.

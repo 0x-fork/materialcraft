@@ -155,6 +155,8 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     let queued = std::mem::take(&mut editor.queued);
     let mut navigation = NavigationOptions::default();
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
+    // Information > Display connector name, as in the material graph
+    let port_labels = if app.ui.prefs.display_connector_names { PortLabels::Outside } else { PortLabels::Hidden };
     navigation.wheel = WheelScheme::Zoom;
     navigation.pinch_zooms = true;
     // Space and, with the preference, Tab open the node search (the graph's commands), as in production.
@@ -195,7 +197,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                             .allow_empty(true)
                             .selection(Bind::given(given.clone()))
                             .wire_selection(Bind::bound(&mut *wire_selection))
-                            .port_labels(PortLabels::Outside)
+                            .port_labels(port_labels)
                             .backdrops(&backdrops)
                             .notes(&notes)
                             .markers(&markers)

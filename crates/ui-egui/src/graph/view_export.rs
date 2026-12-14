@@ -27,9 +27,11 @@ pub(crate) struct ViewExport {
     size: [usize; 2],
     pixels: Vec<u8>,
     /// Each tile's top-left in the image, in pixels, and the tile size the canvas shows; both are laid out on the first
-    /// frame, which knows the screen's pixel density.
+    /// frame, which knows the screen's pixel density, for the canvas rect and the density of that frame.
     tiles: Vec<[usize; 2]>,
     tile: [usize; 2],
+    view: egui::Rect,
+    pixels_per_point: f32,
     next: usize,
     /// Frames left before the next capture, the capture awaited, and the tile's capture over the black ground while
     /// the white one is taken.
@@ -42,12 +44,21 @@ pub(crate) struct ViewExport {
     path: Option<String>,
     #[cfg(target_arch = "wasm32")]
     name: String,
+    /// The package and graph exported: opening another graph stops the export
+    graph: (u64, usize),
 }
 
 /// Starts the export of the open material graph's whole view to `path`; false when there is nothing to export.
 pub(crate) fn start(app: &mut MaterialCraftApp, path: Option<String>) -> bool {
     let extent = app.graph.extent;
-    if app.session.graph().is_err() || app.graph.view_export.is_some() || extent.area() <= 0.0 || !app.graph.view.is_positive() {
+    let graph = (app.session.document_id, app.session.graph);
+    // The extent is the one the canvas framed last: a graph opened since has not been framed yet
+    if app.graph.extent_graph != Some(graph)
+        || app.session.graph().is_err()
+        || app.graph.view_export.is_some()
+        || extent.area() <= 0.0
+        || !app.graph.view.is_positive()
+    {
         return false;
     }
 
@@ -58,6 +69,8 @@ pub(crate) fn start(app: &mut MaterialCraftApp, path: Option<String>) -> bool {
         size,
         tiles: Vec::new(),
         tile: [0; 2],
+        view: egui::Rect::NOTHING,
+        pixels_per_point: 0.0,
         next: 0,
         settle: SETTLE_FRAMES,
         capture: None,
@@ -66,6 +79,7 @@ pub(crate) fn start(app: &mut MaterialCraftApp, path: Option<String>) -> bool {
         path,
         #[cfg(target_arch = "wasm32")]
         name: app.session.graph().map(|graph| graph.name.clone()).unwrap_or_default(),
+        graph,
     });
     true
 }
@@ -88,8 +102,29 @@ pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let Some(export) = app.graph.view_export.as_mut() else { return };
     ctx.request_repaint();
     let ppp = ctx.pixels_per_point();
+    if export.graph != (app.session.document_id, app.session.graph) {
+        // Another graph opened: its captures would not belong to this image, and the camera is now that graph's
+        app.graph.view_export = None;
+        return app.toast(tr("The graph view export stopped: another graph was opened"), true);
+    }
+    if !export.tiles.is_empty() && (export.view != app.graph.view || export.pixels_per_point != ppp) {
+        if export.next == 0 && export.dark.is_none() && export.capture.is_none() {
+            // Nothing captured yet: the tiles are laid out again for the canvas as it is now
+            export.tiles.clear();
+            export.settle = SETTLE_FRAMES;
+        } else {
+            // The tiles were laid out for the canvas as it was: a resized canvas or a new density would mix other
+            // pixels in
+            let camera = export.camera;
+            app.graph.view_export = None;
+            app.ui.graph_camera = camera;
+            return app.toast(tr("The graph view export stopped: the graph view changed size"), true);
+        }
+    }
     if export.tiles.is_empty() {
         let view = app.graph.view;
+        export.view = view;
+        export.pixels_per_point = ppp;
         let [width, height] = export.size;
         let side = |points: f32| ((points * ppp).floor() as usize).saturating_sub(2 * INSET).max(1);
         let tile = [side(view.width()), side(view.height())];

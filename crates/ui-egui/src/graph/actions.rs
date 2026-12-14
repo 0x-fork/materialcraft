@@ -114,8 +114,10 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
         "ui.graph.quickAdd" => {
             let Some(def) = params.get("def").and_then(Value::as_str) else { return false };
             match target {
-                // As in the reference, the Bitmap and SVG buttons ask where the image comes from first
-                EditorTarget::Material if matches!(def, "bitmap" | "svg") => app.graph.import_menu = Some(def == "svg"),
+                // As in the reference, the Bitmap and SVG buttons ask where the image comes from first; with the quick
+                // nodes hidden, where that menu shows, a shortcut asks for the file
+                EditorTarget::Material if matches!(def, "bitmap" | "svg") && app.ui.prefs.show_node_toolbar => app.graph.import_menu = Some(def == "svg"),
+                EditorTarget::Material if matches!(def, "bitmap" | "svg") => crate::windows::import_node(app, def == "svg"),
                 EditorTarget::Material => super::navigation::add_node_near_selection(app, def),
                 EditorTarget::Function => crate::function::library::add_near_selection(app, def),
                 EditorTarget::Pattern => {

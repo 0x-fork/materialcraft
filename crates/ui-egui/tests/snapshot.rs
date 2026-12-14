@@ -1408,9 +1408,15 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
         let mut harness = harness(app, 1600.0, 960.0);
         settle(&mut harness, 4);
         let query = |label| By::new().role(egui::accesskit::Role::Button).label(label);
-        let controls =
-            ["Focus the view on the selection or on the whole scene if the selection is empty", "Align left", "Distribute horizontally", "Snap to the grid"]
-                .map(|label| harness.get(query(label)).rect());
+        let rect = |label| harness.get(query(label)).rect();
+        // The alignment tools follow the material graph's parent size, which the other editors do not show: row 1's
+        // first button stays put, and the tools keep their spacing from Align left
+        let align = rect("Align left");
+        let controls = (
+            rect("Focus the view on the selection or on the whole scene if the selection is empty"),
+            rect("Distribute horizontally").min - align.min,
+            rect("Snap to the grid").min - align.min,
+        );
         if let Some(expected) = common_controls {
             assert_eq!(controls, expected, "{kind} toolbar drift");
         }
