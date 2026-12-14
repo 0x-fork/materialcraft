@@ -277,6 +277,10 @@ pub struct Settings {
     pub lights: [Option<Light>; 2],
     /// The point lights cast shadows
     pub shadows: bool,
+    /// Shadow rays toward each point light per shaded point, spread over the light's disc
+    pub shadow_samples: u32,
+    /// How much light a shadow takes away, 0 to 1
+    pub shadow_opacity: f32,
     /// Faces that point away from the camera are not drawn
     pub backface_culling: bool,
     /// Draw the edges of the triangles only
@@ -307,6 +311,29 @@ pub(crate) const GROUND_RAYS: u32 = 8;
 pub(crate) const GROUND_FADE: [f32; 2] = [1.5, 4.0];
 /// How far an occlusion ray from the floor looks for the mesh, in scene radii
 pub(crate) const GROUND_REACH: f32 = 1.5;
+/// Radius of a point light's disc, in scene radii: its shadows soften with the distance from what casts them
+pub(crate) const LIGHT_SIZE: f32 = 0.1;
+
+/// The share of the point light at `light` that reaches `from` past the mesh, 0 to 1: its shadow rays toward points
+/// spread over the light's disc that nothing blocks. Always 1 with shadows off
+fn light_open(scene: &Scene, s: &Settings, px: &Px, from: Vec3, light: Vec3) -> f32 {
+    if !s.shadows {
+        return 1.0;
+    }
+    let Some(toward) = (light - from).try_normalize() else { return 1.0 };
+    let (side, up) = toward.any_orthonormal_pair();
+    let rays = s.shadow_samples.max(1);
+    let open = (0..rays)
+        .filter(|&i| {
+            let u = (ibl::hammersley(i, rays) + Vec2::new(0.5 / rays as f32, 0.0) + px.jitter).fract();
+            let (r, phi) = (u.x.sqrt() * LIGHT_SIZE * scene.radius, u.y * std::f32::consts::TAU);
+            let to = light + side * (r * phi.cos()) + up * (r * phi.sin()) - from;
+            let distance = to.length();
+            !(distance > 0.0 && scene.bvh.occluded(from, to / distance, distance))
+        })
+        .count();
+    open as f32 / rays as f32
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -544,8 +571,11 @@ fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Ite
         let distance = to_light.length();
         let direction = to_light.try_normalize()?;
 
-        let lit = surface.face.dot(direction) > 0.0 && !(s.shadows && scene.bvh.occluded(surface.p, direction, distance));
-        lit.then_some((direction, Vec3::from(light.color)))
+        if surface.face.dot(direction) <= 0.0 || distance <= 0.0 {
+            return None;
+        }
+        let reaching = 1.0 - s.shadow_opacity * (1.0 - light_open(scene, s, px, surface.p, position));
+        (reaching > 0.0).then_some((direction, Vec3::from(light.color) * reaching))
     });
     let key_light =
         (s.key_light > 0.0 && surface.face.dot(px.key) > 0.0 && !scene.bvh.occluded(surface.p, px.key, f32::MAX)).then_some((px.key, Vec3::splat(s.key_light)));
@@ -878,8 +908,7 @@ fn ground_color(scene: &Scene, light: &Lighting, s: &Settings, point: Vec3, px: 
         if direction.y <= 0.0 {
             continue;
         }
-        let blocked = s.shadows && scene.bvh.occluded(start, direction, to_light.length());
-        let reaching = if blocked { 1.0 - ground.shadow_intensity } else { 1.0 };
+        let reaching = 1.0 - ground.shadow_intensity * (1.0 - light_open(scene, s, px, start, position));
         lit += Vec3::from(point_light.color) * direction.y * reaching;
     }
 

@@ -1,4 +1,4 @@
-use materialcraft_geom::view::{Background, ColorSpace, Shader, ViewChannels};
+use materialcraft_geom::view::{Background, ColorSpace, Shader, View3d, ViewChannels};
 
 use crate::{Lighting, Scene, Settings, camera};
 
@@ -93,6 +93,10 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     if let Some(ground) = s.ground.filter(|_| lit) {
         p[39] = [1.0, scene.floor + ground.height, ground.shadow_intensity.clamp(0.0, 1.0), scene.center.x];
         p[40] = [scene.center.z, crate::preview::GROUND_ALBEDO, 0.0, 0.0];
+    }
+    if s.shadows {
+        p[40][2] = s.shadow_samples.clamp(1, View3d::MAX_SHADOW_SAMPLES) as f32;
+        p[40][3] = s.shadow_opacity.clamp(0.0, 1.0);
     }
     p[38] = [look.thin_film_weight, look.thin_film_thickness, look.thin_film_ior, s.ao_opacity.clamp(0.0, 1.0)];
     p

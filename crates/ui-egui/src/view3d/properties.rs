@@ -260,10 +260,17 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "ambientOcclusionOpacity", &opacity);
         set(app, "displacement", &checkbox(ui, "Enable displacement", view.displacement, true));
         set(app, "backfaceCulling", &checkbox(ui, "Enable backface culling", view.backface_culling, true));
+        // The point lights' shadows: off, or traced toward each light on the GPU (the CPU fallback traces the same)
+        let shadows = view.shadows;
+        let modes = [("none", "No shadows"), ("rayTraced", "Ray traced")].into_iter().map(|(id, label)| Entry::new(id.to_string(), tr(label))).collect();
+        let mode = if shadows { "rayTraced" } else { "none" }.to_string();
+        set(app, "shadows", &choice(ui, "Shadow mode", &mode, modes, None, true).map(|mode| mode == "rayTraced"));
+        let shadow_rays = slider(ui, "Shadow samples", view.shadow_samples as f32, 1.0..=View3d::MAX_SHADOW_SAMPLES as f32, None, 0, shadows);
+        set(app, "shadowSamples", &shadow_rays.map(|rays| rays as u32));
+        set(app, "shadowOpacity", &slider(ui, "Shadow opacity", view.shadow_opacity, 0.0..=1.0, None, 2, shadows));
         set(app, "sss", &checkbox(ui, "Enable SSS", view.sss, true));
         let rays = slider(ui, "Ambient occlusion rays", view.ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true);
         set(app, "ambientOcclusion", &rays.map(|rays| rays as u32));
-        set(app, "shadows", &checkbox(ui, "Shadows", view.shadows, true));
         set(app, "transparency", &checkbox(ui, "Transparency (alpha)", view.transparency, true));
     });
 

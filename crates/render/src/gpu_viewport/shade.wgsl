@@ -60,6 +60,14 @@ fn arrived(surface: Surface, index: u32) -> vec3<f32> {
     return direction;
 }
 
+/// The point light's color as much of it reaches the surface: a shadow takes the shadow opacity's share away
+fn reaching(surface: Surface, index: u32) -> vec3<f32> {
+    let light = p[26u + index * 2u];
+    let color = p[27u + index * 2u].rgb;
+    if (light.w == 0.0 || dot(surface.face, light.xyz - surface.point) <= 0.0) { return color; }
+    return color * (1.0 - p[40].w * (1.0 - light_open(surface.point, surface.face, light.xyz)));
+}
+
 fn classic(surface: Surface) -> vec3<f32> {
     let s = surface;
     let highlights = p[16].w == 3.0;
@@ -71,7 +79,7 @@ fn classic(surface: Surface) -> vec3<f32> {
     }
     for (var index = 0u; index < 2u; index++) {
         let direction = arrived(s, index);
-        let light = p[27u + index * 2u].rgb;
+        let light = reaching(s, index);
         let facing = max(dot(s.n, direction), 0.0);
         color += s.base * light * facing / PI;
         if (highlights) { color += p[30].rgb * light * pow(max(dot(s.n, norm(s.v + direction)), 0.0), 2.0 + gloss * gloss * 256.0) * facing; }
@@ -114,8 +122,9 @@ fn physical(s: Surface) -> vec3<f32> {
             color += ambient * p[34].rgb * p[34].w * edge * s.ao;
         }
     }
+    let lights = array(reaching(s, 0u), reaching(s, 1u));
     for (var index = 0u; index < 2u; index++) {
-        color += direct(s.n, s.v, arrived(s, index), diffuse, f0, rough) * p[27u + index * 2u].rgb;
+        color += direct(s.n, s.v, arrived(s, index), diffuse, f0, rough) * lights[index];
     }
     let coat = p[35].w;
     if (coat > 0.0) {
@@ -125,7 +134,7 @@ fn physical(s: Surface) -> vec3<f32> {
         color *= mix(vec3(1.0), p[35].rgb, coat) * (1.0 - fresnel) * (1.0 - 0.18 * coat * p[36].z);
         if (flag(6u)) { color += environment(reflect(-s.v, s.face), coat_rough) * fresnel * s.ao; }
         for (var index = 0u; index < 2u; index++) {
-            color += direct(s.face, s.v, arrived(s, index), vec3(0.0), vec3(coat_f0), coat_rough) * p[27u + index * 2u].rgb * coat;
+            color += direct(s.face, s.v, arrived(s, index), vec3(0.0), vec3(coat_f0), coat_rough) * lights[index] * coat;
         }
     }
     return color;

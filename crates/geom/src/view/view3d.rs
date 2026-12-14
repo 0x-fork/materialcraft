@@ -97,6 +97,10 @@ pub struct View3d {
     pub ambient_occlusion_opacity: f32,
     /// The point lights cast shadows
     pub shadows: bool,
+    /// Shadow rays toward each point light per shaded point: more give softer, smoother shadow edges
+    pub shadow_samples: u32,
+    /// How much light a shadow takes away, 0 (none) to 1 (all)
+    pub shadow_opacity: f32,
     /// The material's scattering outputs drive its subsurface scattering
     pub sss: bool,
     /// A floor under the mesh that catches its shadow
@@ -126,6 +130,8 @@ impl View3d {
     pub const MIN_RENDER_SIDE: u32 = 16;
     pub const TESSELLATION: std::ops::RangeInclusive<f32> = 1.0..=8.0;
     pub const MAX_SAMPLES: u32 = 16;
+    /// Most shadow rays toward one light per shaded point
+    pub const MAX_SHADOW_SAMPLES: u32 = 16;
     /// Scene units the ground plane may move from the mesh's lowest point
     pub const GROUND_HEIGHT: std::ops::RangeInclusive<f32> = -1000.0..=1000.0;
     pub const MAX_AMBIENT_OCCLUSION: u32 = 32;
@@ -215,6 +221,8 @@ impl View3d {
         self.tessellation = held(self.tessellation, fresh.tessellation, View3d::TESSELLATION);
         self.samples = self.samples.clamp(1, View3d::MAX_SAMPLES);
         self.ambient_occlusion = self.ambient_occlusion.min(View3d::MAX_AMBIENT_OCCLUSION);
+        self.shadow_samples = self.shadow_samples.clamp(1, View3d::MAX_SHADOW_SAMPLES);
+        self.shadow_opacity = held(self.shadow_opacity, fresh.shadow_opacity, 0.0..=1.0);
         self.ground_height = held(self.ground_height, 0.0, View3d::GROUND_HEIGHT);
         self.ground_shadow_intensity = held(self.ground_shadow_intensity, fresh.ground_shadow_intensity, 0.0..=1.0);
         self.ambient_occlusion_opacity = held(self.ambient_occlusion_opacity, fresh.ambient_occlusion_opacity, 0.0..=1.0);
@@ -347,7 +355,9 @@ impl Default for View3d {
             samples: 8,
             ambient_occlusion: 0,
             ambient_occlusion_opacity: 0.8,
-            shadows: false,
+            shadows: true,
+            shadow_samples: 4,
+            shadow_opacity: 0.75,
             sss: true,
             ground_plane: false,
             ground_height: 0.0,

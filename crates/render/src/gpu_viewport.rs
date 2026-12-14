@@ -100,7 +100,7 @@ impl GpuViewport {
     /// Features that still need the exact CPU renderer.
     pub fn supports(settings: &Settings) -> bool {
         use materialcraft_geom::view::Shader;
-        !settings.wireframe && settings.ao_rays == 0 && settings.key_light == 0.0 && !settings.shadows && settings.look.shader != Shader::MeshInfo
+        !settings.wireframe && settings.ao_rays == 0 && settings.key_light == 0.0 && settings.look.shader != Shader::MeshInfo
     }
 
     /// Uses resident cook buffers directly. Only CPU-generated maps need an upload.

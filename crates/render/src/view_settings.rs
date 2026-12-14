@@ -33,6 +33,8 @@ impl Settings {
             ambient: if view.ambient.enabled { view.ambient.color } else { [0.0; 3] },
             lights: [Light::of(&view.lights[0]), Light::of(&view.lights[1])],
             shadows: view.shadows,
+            shadow_samples: view.shadow_samples.clamp(1, View3d::MAX_SHADOW_SAMPLES),
+            shadow_opacity: view.shadow_opacity.clamp(0.0, 1.0),
             backface_culling: view.backface_culling,
             wireframe: view.wireframe,
             channels: view.view_channels,

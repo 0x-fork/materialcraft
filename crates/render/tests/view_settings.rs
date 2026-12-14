@@ -27,7 +27,7 @@ fn brightness(color: [u8; 3]) -> u32 {
 /// A new view in front of one color, so that every pixel beside the mesh is the same, with the
 /// faces that point away hidden
 fn plain() -> View3d {
-    View3d { background: Background::Color, backface_culling: true, ..View3d::default() }
+    View3d { background: Background::Color, backface_culling: true, shadows: false, ..View3d::default() }
 }
 
 /// How many pixels differ from the top-left corner, which always shows the background

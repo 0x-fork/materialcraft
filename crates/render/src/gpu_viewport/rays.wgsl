@@ -28,6 +28,11 @@ const GROUND_RAYS = 8u;
 const GROUND_FADE = vec2(1.5, 4.0);
 const GROUND_REACH = 1.5;
 const MISSED = 0xffffffffu;
+// Must match LIGHT_SIZE in preview.rs
+const LIGHT_SIZE = 0.1;
+
+/// Rotates the shadow ray pattern per pixel
+var<private> shadow_seed: vec2<f32>;
 
 fn flag(bit: u32) -> bool { return (u32(p[7].w) & (1u << bit)) != 0u; }
 fn has_map(bit: u32) -> bool { return (u32(p[10].w) & (1u << bit)) != 0u; }
@@ -156,6 +161,46 @@ fn closest(ray: Ray, reach: f32) -> Hit {
     return hit;
 }
 
+/// Whether anything of the mesh lies on the ray within `reach`: every box in stored order, skipping missed subtrees,
+/// until the first triangle it meets
+fn blocked(ray: Ray, reach: f32) -> bool {
+    let count = u32(p[31].z);
+    let inverse = reciprocal(ray.direction);
+    var i = 0u;
+    while (i < count) {
+        let node = boxes[i];
+        if (enter(node, ray.origin, inverse, reach) < 0.0) {
+            i = node.span.z;
+            continue;
+        }
+        i += 1u;
+        if (node.span.x < node.span.y && leaf(node, ray, Hit(reach, MISSED, vec3(0.0))).triangle != MISSED) { return true; }
+    }
+    return false;
+}
+
+/// The share of the point light at `light` that reaches `point` (raised off its surface along `face`) past the mesh:
+/// its shadow rays toward points spread over the light's disc that nothing blocks. Always 1 with shadows off
+fn light_open(point: vec3<f32>, face: vec3<f32>, light: vec3<f32>) -> f32 {
+    let rays = u32(p[40].z);
+    if (rays == 0u) { return 1.0; }
+    let radius = p[5].w;
+    let start = point + face * radius * 1e-4;
+    let toward = norm(light - start);
+    let side = norm(select(cross(toward, vec3(0.0, 1.0, 0.0)), cross(toward, vec3(1.0, 0.0, 0.0)), abs(toward.y) > 0.9));
+    let up = cross(toward, side);
+    var open = 0.0;
+    for (var i = 0u; i < rays; i++) {
+        let u = fract(vec2((f32(i) + 0.5) / f32(rays), f32(reverseBits(i)) * 2.3283064e-10) + shadow_seed);
+        let r = sqrt(u.x) * LIGHT_SIZE * radius;
+        let phi = u.y * 2.0 * PI;
+        let to = light + side * (r * cos(phi)) + up * (r * sin(phi)) - start;
+        let distance = length(to);
+        if (distance <= 0.0 || !blocked(Ray(start, to / distance), distance)) { open += 1.0; }
+    }
+    return open / f32(rays);
+}
+
 fn tone(x: vec3<f32>) -> vec3<f32> {
     if (!flag(5u)) { return clamp(x, vec3(0.0), vec3(1.0)); }
     let y = x * 0.6;
@@ -214,17 +259,20 @@ fn ground(point: vec3<f32>, miss: vec3<f32>, seed: vec2<f32>) -> vec3<f32> {
     var sky = p[14].rgb;
     if (flag(6u)) { sky += irradiance(vec3(0.0, 1.0, 0.0)); }
     var light = sky * (1.0 - p[39].z * (1.0 - open));
-    // The point lights reach the floor unshadowed here: a view with shadows renders on the CPU
     for (var index = 0u; index < 2u; index++) {
         let lamp = p[26u + index * 2u];
         let direction = norm(lamp.xyz - start);
-        if (lamp.w != 0.0 && direction.y > 0.0) { light += p[27u + index * 2u].rgb * direction.y; }
+        if (lamp.w != 0.0 && direction.y > 0.0) {
+            let reaching = 1.0 - p[39].z * (1.0 - light_open(start, vec3(0.0, 1.0, 0.0), lamp.xyz));
+            light += p[27u + index * 2u].rgb * direction.y * reaching;
+        }
     }
     let lit = light * p[40].y * p[4].w;
     return mix(miss, lit, shown);
 }
 
 fn trace(ndc: vec2<f32>) -> vec3<f32> {
+    shadow_seed = fract(ndc * vec2(12.9898, 78.233) * 43.758);
     var ray = camera_ray(ndc);
     let miss = background(ndc, ray);
     let exposure = select(p[4].w, 1.0, flag(0u) || p[16].w == 1.0);
