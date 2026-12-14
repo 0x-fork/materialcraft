@@ -118,8 +118,8 @@ fn turns_after_dial(turns: f64, reading: f64) -> f64 {
 }
 
 /// An angle row: a dial for its direction beside two sliders, turns and degrees, of the same value. The value is
-/// stored in turns and never wrapped, so more than one turn stays as it was typed.
-fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &str, turns: f64) {
+/// stored in turns and never wrapped, so more than one turn stays as it was typed, up to the parameter's hard limits.
+fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &str, turns: f64, (lowest, highest): (f32, f32)) {
     ui.horizontal(|ui| {
         let degrees = turns * 360.0;
         let dial =
@@ -127,12 +127,13 @@ fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &s
         send(app, &mut *out, &dial.events, |reading| json!(turns_after_dial(turns, *reading) as f32));
         ui.vertical(|ui| {
             let range = turns.min(-1.0)..=turns.max(1.0);
-            // Typing is not held to the track, so more than one turn can be entered; the track then grows to hold it
-            let open = f64::NEG_INFINITY..=f64::INFINITY;
-            let events = slider(tr("Turns"), turns, range, 3).typed_range(open.clone()).show(ui).edit.events;
+            // Typing is held to the parameter's hard limits, which evaluation keeps, not to the track, so more than one turn
+            // can be entered; the track then grows to hold it
+            let typed = f64::from(lowest)..=f64::from(highest);
+            let events = slider(tr("Turns"), turns, range, 3).typed_range(typed.clone()).show(ui).edit.events;
             send(app, &mut *out, &events, |shown| json!(*shown as f32));
             let range = degrees.min(-360.0)..=degrees.max(360.0);
-            let events = slider(tr("Degrees"), degrees, range, 1).typed_range(open).show(ui).edit.events;
+            let events = slider(tr("Degrees"), degrees, range, 1).typed_range(typed.start() * 360.0..=typed.end() * 360.0).show(ui).edit.events;
             send(app, &mut *out, &events, |shown| json!((shown / 360.0) as f32));
         });
     });
@@ -223,7 +224,7 @@ pub(crate) fn param_row_with(
         }
     }
     match current {
-        Value::Float(value) if parameter.angle => angle_row(app, ui, out, label, f64::from(value)),
+        Value::Float(value) if parameter.angle => angle_row(app, ui, out, label, f64::from(value), parameter.hard_limits()),
         Value::Float(value) => {
             let range = f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value));
             let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
