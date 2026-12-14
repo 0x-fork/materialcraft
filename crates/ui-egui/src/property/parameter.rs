@@ -130,7 +130,9 @@ fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &s
         .range(-180.0..=180.0)
         .orientation(AngleOrientation::Clockwise)
         .show(ui);
-    send(app, &mut *out, &dial.events, |reading| json!(turns_after_dial(turns, *reading) as f32));
+    // Held to the hard limits evaluation keeps, as typed values are
+    let (low, high) = (f64::from(lowest), f64::from(highest));
+    send(app, &mut *out, &dial.events, |reading| json!(turns_after_dial(turns, *reading).max(low).min(high) as f32));
     // Both sliders span the panel like every other slider; their numbers name their units. Typing is held to the
     // parameter's hard limits, which evaluation keeps, not to the track, so more than one turn can be entered; the
     // track then grows to hold it.
