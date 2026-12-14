@@ -4,6 +4,7 @@
 use super::shortcut_edit::ShortcutEdit as Edit;
 use super::shortcut_response::ShortcutResponse as Response;
 use super::shortcut_slots::ShortcutSlots as Slots;
+use super::shortcut_tab::ShortcutTab;
 use craft_behavior::ColumnWidth;
 use craft_keymap::{Key, Mods, Platform};
 use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
@@ -20,7 +21,7 @@ pub(super) type Capture = (String, usize);
 
 pub(crate) fn record(app: &mut crate::MaterialCraftApp, ctx: &egui::Context, raw: &mut egui::RawInput) {
     let state = &mut app.ui.preferences;
-    let recording = app.ui.windows.preferences && state.capturing.is_some();
+    let mut recording = app.ui.windows.preferences && state.capturing.is_some();
     if !recording && app.recorded_button.is_none() {
         return;
     }
@@ -44,11 +45,18 @@ pub(crate) fn record(app: &mut crate::MaterialCraftApp, ctx: &egui::Context, raw
                     // Native modifier keys are already counted in the flags
                     let mut keys = held.iter().filter_map(|key| Key::from_egui(*key));
                     let key = keys.next();
-                    state.recorded = Some(if keys.next().is_none() && fits(mods, 1 + usize::from(key.is_some())) {
-                        Edit::Pointer(Pointer { button: input, mods, key })
-                    } else {
-                        Edit::TooMany
-                    });
+                    let pointer = Pointer { button: input, mods, key };
+
+                    // Let a plain click cancel command capture and reach the control under it
+                    if state.shortcut_tab != ShortcutTab::Mouse && pointer == Pointer::plain(Button::Left) {
+                        state.capturing = None;
+                        state.recorded = None;
+                        recording = false;
+                        continue;
+                    }
+
+                    state.recorded =
+                        Some(if keys.next().is_none() && fits(mods, 1 + usize::from(key.is_some())) { Edit::Pointer(pointer) } else { Edit::TooMany });
                     app.recorded_button = Some(*button);
                 }
                 if app.recorded_button == Some(*button) {

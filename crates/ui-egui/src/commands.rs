@@ -338,6 +338,13 @@ pub(crate) fn pointer_shortcut(
     platform: Platform,
 ) -> bool {
     use crate::docking::Panel;
+    use crate::gesture::{Button, Pointer};
+
+    // Older profiles could assign the selection click to a command
+    if input == Pointer::plain(Button::Left) {
+        return false;
+    }
+
     for (id, alternatives) in &app.ui.prefs.pointer_shortcuts {
         if !alternatives.iter().any(|key| key.matches(input, platform)) {
             continue;

@@ -30,7 +30,9 @@ On a graph, two-finger scrolling and pinch appear as alternatives for Pan and Zo
 Removing an alternative leaves the other ways to pan or zoom in place.
 
 You can also record a mouse button for a command. It runs over the canvas for that
-command. Controls outside the workspace keep their ordinary button behavior.
+command. A plain left click cancels command recording and still activates the
+control you clicked. To use the left button for a command, hold a modifier or
+another key while clicking. Mouse gestures can still use the left button alone.
 Reset Section affects only the current category. **Reference** lists wheel controls.
 **Help → Shortcuts list** also lets you edit keyboard shortcuts.
 

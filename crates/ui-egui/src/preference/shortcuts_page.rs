@@ -7,7 +7,7 @@ use super::shortcut_response::ShortcutResponse as Response;
 use super::shortcut_slots::ShortcutSlots as Slots;
 use super::shortcut_tab::ShortcutTab;
 use craft_behavior::{ColumnWidth, IconId, SelectionChange, keyed};
-use craft_keymap::{AssignError, Binding, Chord, CommandRef, Key, Overrides, Platform, Policy};
+use craft_keymap::{AssignError, Binding, Chord, CommandRef, Key, Overrides, Platform, Policy, Trigger};
 use craft_ui::buttons::IconButton;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, CollectionEvent, Lazy, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
@@ -39,11 +39,21 @@ const ICON_SIDE: f32 = 22.0;
 /// The clear-all button's icon.
 const CLEAR_GLYPH: &str = "rotate_ccw";
 
+// Some font stacks lack Mac key symbols. Keep the keymap's names and press count in that case
+fn shortcut_label(ctx: &egui::Context, platform: Platform, trigger: &Trigger) -> String {
+    let text = trigger.display(platform);
+    if platform.is_mac() && !text.is_ascii() && !ctx.fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::default(), &text)) {
+        return text.replace(&trigger.chord.display(platform), &trigger.chord.spoken(platform));
+    }
+
+    text
+}
+
 /// An empty override unbinds the command. A missing one inherits every default.
-fn assigned(overrides: &Overrides, key: &str, defaults: &[Binding], platform: Platform) -> Vec<String> {
+fn assigned(overrides: &Overrides, key: &str, defaults: &[Binding], label: impl Fn(&Binding) -> String) -> Vec<String> {
     match overrides.get(key) {
-        Some(texts) => texts.iter().filter_map(|text| Binding::parse(text).ok()).map(|b| b.trigger.display(platform)).collect::<Vec<_>>(),
-        None => defaults.iter().map(|b| b.trigger.display(platform)).collect(),
+        Some(texts) => texts.iter().filter_map(|text| Binding::parse(text).ok()).map(|b| label(&b)).collect(),
+        None => defaults.iter().map(label).collect(),
     }
 }
 
@@ -206,6 +216,7 @@ pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let overrides = &draft.overrides;
     let (search, key_search) = (state.shortcut_search.to_lowercase(), state.shortcut_key_search.to_lowercase());
     let matches = |label: &str, category: &str| search.is_empty() || label.to_lowercase().contains(&search) || category.to_lowercase().contains(&search);
+    let binding_label = |binding: &Binding| shortcut_label(&ctx, platform, &binding.trigger);
     let keys_match = |keys: &str| key_search.is_empty() || keys.to_lowercase().contains(&key_search);
     header(ui, tab);
     let map = craft_ui::runtime::commands::keymap(&ctx);
@@ -223,9 +234,9 @@ pub(super) fn rows(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
             && overrides.get(&key).is_some()
             && overrides.get(&key) == live.overrides().get(&key)
         {
-            live.bindings(command).iter().map(|b| b.trigger.display(platform)).collect::<Vec<_>>()
+            live.bindings(command).iter().map(binding_label).collect::<Vec<_>>()
         } else {
-            assigned(overrides, &key, defaults, platform)
+            assigned(overrides, &key, defaults, binding_label)
         };
         let buttons = draft.prefs.pointer_shortcuts.get(key.as_ref());
         if let Some(buttons) = buttons {
@@ -365,7 +376,7 @@ fn take_chord(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Command
             creation(&holder.id).is_none() && keymap.bindable(holder).is_some_and(|def| def.scope.is_app() || def.scope.as_str() == GRAPH_SCOPE.name())
         })
     {
-        taken(app, &keymap, &holder, chord.display(keymap.platform()));
+        taken(app, &keymap, &holder, shortcut_label(ctx, keymap.platform(), &chord.into()));
         return false;
     }
 
@@ -418,7 +429,7 @@ fn take_chord(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Command
     if !node && keymap.bindable(command).is_some_and(|def| def.scope.is_app() || def.scope.as_str() == GRAPH_SCOPE.name()) {
         for key in &keys {
             if let Some(holder) = keymap.holders(&key.trigger.chord).into_iter().find(|holder| creation(&holder.id).is_some()) {
-                taken(app, &keymap, &holder, key.trigger.display(keymap.platform()));
+                taken(app, &keymap, &holder, shortcut_label(ctx, keymap.platform(), &key.trigger));
                 return false;
             }
         }
@@ -430,7 +441,7 @@ fn take_chord(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &Command
         if let AssignError::Taken(holders) = &error
             && let Some(holder) = holders.first()
         {
-            taken(app, &keymap, &holder.command, holder.binding.trigger.display(keymap.platform()));
+            taken(app, &keymap, &holder.command, shortcut_label(ctx, keymap.platform(), &holder.binding.trigger));
         } else {
             app.toast(tr(&error.to_string()).to_owned(), true);
         }
@@ -574,7 +585,7 @@ pub(super) fn checked_overrides(draft: &super::preferences_state::Draft, committ
         } else {
             continue;
         };
-        return Err(conflict_message(&map, holder, conflict.chord.display(map.platform())));
+        return Err(conflict_message(&map, holder, shortcut_label(ctx, map.platform(), &conflict.chord)));
     }
 
     Ok(merged)

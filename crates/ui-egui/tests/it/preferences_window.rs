@@ -526,18 +526,54 @@ fn a_recorded_mouse_alternative_pans_without_clicking_through_preferences() {
     assert_eq!(harness.state().ui.graph_camera.zoom, before.zoom);
 }
 
+fn click_primary(harness: &mut Harness<'static, MaterialCraftApp>, pos: egui::Pos2, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers });
+        harness.run_steps(2);
+    }
+}
+
+#[test]
+fn clicking_ok_while_recording_keeps_plain_clicks_and_the_original_shortcut() {
+    let mut harness = open_shortcuts();
+    click(&mut harness, Role::Button, "Shortcut for New graph");
+    let ok = harness.get_by_label("OK").rect().center();
+    click_primary(&mut harness, ok, Modifiers::NONE);
+    assert!(!harness.state().ui.windows.preferences, "OK should work on the first click");
+
+    let canvas = harness.state().graph.view.center();
+    harness.hover_at(canvas);
+    harness.run_steps(2);
+    click_primary(&mut harness, canvas, Modifiers::NONE);
+    assert!(!harness.state().ui.windows.new_graph, "a canvas click must still select");
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run_steps(4);
+    assert!(harness.state().ui.windows.new_graph);
+}
+
+#[test]
+fn a_saved_plain_click_command_does_not_intercept_the_canvas() {
+    let mut harness = app_harness(app());
+    let pointer = serde_json::json!({"button": "Left", "key": null, "mods": {"cmd": false, "ctrl": false, "alt": false, "shift": false}});
+    let patch = serde_json::json!({"prefs": {"pointerShortcuts": {"ui.newGraph": [pointer]}}});
+    let reply = materialcraft_ui_egui::control::handle(harness.state_mut(), &egui::Context::default(), "ui.set", &patch);
+    assert!(reply.get("error").is_none(), "{reply}");
+
+    let canvas = harness.state().graph.view.center();
+    harness.hover_at(canvas);
+    harness.run_steps(2);
+    click_primary(&mut harness, canvas, Modifiers::NONE);
+
+    assert!(!harness.state().ui.windows.new_graph);
+}
+
 #[test]
 fn a_mouse_shortcut_can_replace_an_application_key() {
     let mut harness = open_shortcuts();
     click(&mut harness, Role::Button, "Shortcut for New graph");
     let record = harness.get_by_label("OK").rect().center();
-    let click_with_shift = |harness: &mut Harness<'static, MaterialCraftApp>, pos| {
-        for pressed in [true, false] {
-            harness.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT });
-            harness.run_steps(2);
-        }
-    };
-    click_with_shift(&mut harness, record);
+    click_primary(&mut harness, record, Modifiers::SHIFT);
     assert!(!harness.state().ui.windows.new_graph);
     click(&mut harness, Role::Button, "OK");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
@@ -546,6 +582,6 @@ fn a_mouse_shortcut_can_replace_an_application_key() {
     let canvas = harness.state().graph.view.center();
     harness.hover_at(canvas);
     harness.run_steps(2);
-    click_with_shift(&mut harness, canvas);
+    click_primary(&mut harness, canvas, Modifiers::SHIFT);
     assert!(harness.state().ui.windows.new_graph);
 }

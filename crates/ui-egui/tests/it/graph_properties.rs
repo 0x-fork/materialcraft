@@ -200,6 +200,13 @@ fn close_with_focused_graph_text(native_close: bool) {
     assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_some());
     assert_eq!(harness.state().session.graph().unwrap().attributes.label, "Pending label");
     assert!(harness.state().session.modified);
+
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(3);
+
+    assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_none());
+    assert!(harness.state().session.modified);
+    assert_eq!(harness.state().session.graph().unwrap().attributes.label, "Pending label");
 }
 
 #[test]

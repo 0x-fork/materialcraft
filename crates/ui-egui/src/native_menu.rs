@@ -2,7 +2,10 @@
 
 use craft_keymap::CommandRef;
 use craft_menu::{Gate, Item, ItemRole, ItemState, LanguageChoice, LanguageMenu, LanguageRow, Layout, LayoutOptions, MenuRole, Node};
-use craft_ui::runtime::{commands::keymap_generation, windows::WindowHost};
+use craft_ui::runtime::{
+    commands::keymap_generation,
+    windows::{KeyEquivalent, WindowHost},
+};
 use serde_json::json;
 
 use crate::i18n::{self, tr};
@@ -93,7 +96,13 @@ pub(crate) fn clicks(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         if !Modality::capture(app, ctx).allows(&command.id) {
             continue;
         }
+
+        // Without a standard shortcut the menu driver delivers a click instead of a text editing key
+        let host = WindowHost::of(ctx);
         match command.id.as_str() {
+            "edit.cut" if host.typing() => host.key_equivalent(host.key_window(), KeyEquivalent::Cut),
+            "edit.copy" if host.typing() => host.key_equivalent(host.key_window(), KeyEquivalent::Copy),
+            "edit.paste" if host.typing() => ctx.send_viewport_cmd_to(host.key_window(), egui::ViewportCommand::RequestPaste),
             craft_menu::LANGUAGE_COMMAND => {
                 if let Some(LanguageChoice::Code(code)) = LanguageChoice::from_command(&command) {
                     i18n::set_language(&code);
@@ -150,3 +159,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "native_menu/menu_backend.rs"]
+mod menu_backend;
