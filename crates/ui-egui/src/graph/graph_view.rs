@@ -57,6 +57,8 @@ pub struct GraphView {
     marquee_cancelled: bool,
     /// The backdrop resize preview: the frame and its rect
     pub(crate) resizing: Option<(u64, Rect)>,
+    /// Center an Explorer output in the next live canvas, including when switching graphs.
+    pub(crate) center_output: Option<(materialcraft_engine::GraphTarget, NodeId)>,
     /// View commands for the canvas's next pass
     pub(super) pending_views: Vec<ViewRequest>,
 }
@@ -295,6 +297,7 @@ impl Default for GraphView {
             marquee_seed: None,
             marquee_cancelled: false,
             resizing: None,
+            center_output: None,
             pending_views: Vec::new(),
         }
     }
