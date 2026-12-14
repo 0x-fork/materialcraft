@@ -332,7 +332,7 @@ fn mark_inspected(app: &MaterialCraftApp, ui: &Ui, canvas_rect: Rect) {
     let radius = (rect.height() * 0.08).clamp(3.0, 7.0);
     let center = rect.right_top() + vec2(-radius * 1.6, radius * 1.6);
     // The node cards are drawn on a sublayer of the canvas, so the marker goes on a layer above them, clipped to it
-    let layer = egui::LayerId::new(egui::Order::Foreground, ui.id().with("inspected-marker"));
+    let layer = egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("inspected-marker"));
     let painter = ui.ctx().layer_painter(layer).with_clip_rect(canvas_rect);
     painter.circle(center, radius, tokens.accent, egui::Stroke::new(1.5, tokens.text_strong));
 }
