@@ -128,13 +128,32 @@ fn unavailable(ui: &mut Ui, icon: &'static str, name: &'static str, menu: bool) 
     };
 }
 
+/// The package the toolbar's Save acts on: the selected row's, and the active one while no open package is selected.
+fn save_document(app: &MaterialCraftApp) -> u64 {
+    let selected = app.ui.explorer.selected.as_ref().map(ExplorerTarget::document);
+    selected.filter(|document| app.session.package(*document).is_ok()).unwrap_or(app.session.document_id)
+}
+
+/// The command the toolbar's Save fires: plain `file.save` for the active package, and the Save row of the selected
+/// row's package menu for another, which activates that package before it saves, as the row menu's Save does.
+pub(crate) fn save_command(app: &MaterialCraftApp) -> craft_keymap::CommandRef {
+    let document = save_document(app);
+    if document != app.session.document_id {
+        let package = ExplorerTarget::Package { document };
+        if let Some(save) = row_commands(app, &package).into_iter().find(|command| command.id.as_str() == "file.save") {
+            return save;
+        }
+    }
+    craft_keymap::CommandRef::new("file.save")
+}
+
 /// The toolbar under the header, left to right: Save, the Export menu, Republish and Remove unused nodes. Save and the
 /// export rows fire the registered commands the menus run.
 fn toolbar(app: &MaterialCraftApp, ui: &mut Ui) {
     let has_package = app.session.has_package();
-    let saveable = has_package && !bundled(app, ui.ctx(), app.session.document_id);
+    let saveable = has_package && !bundled(app, ui.ctx(), save_document(app));
     Bar::new(tr("Explorer tools"), BarKind::Tool).compact().show(ui, |ui, _| {
-        IconButton::command(IconSpec::svg(IconId::new("save")), "file.save").tooltip(tr("Save selected element")).enabled(saveable).show(ui);
+        IconButton::command(IconSpec::svg(IconId::new("save")), save_command(app)).tooltip(tr("Save selected element")).enabled(saveable).show(ui);
         export_menu(ui, has_package);
         unavailable(ui, "refresh", "Republish .sbsar file", false);
         unavailable(ui, "brush_cleaning", "Remove unused nodes", true);

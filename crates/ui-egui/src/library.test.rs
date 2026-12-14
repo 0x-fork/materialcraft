@@ -313,3 +313,12 @@ mod panel {
         assert!(h.query_by_label("Blur, Favorite").is_some(), "the icon view badges the favourite");
     }
 }
+
+#[test]
+fn tiny_thumbnails_stay_below_small_ones() {
+    // The small side of the compact appearance and of two roomier ones
+    for small in [18.0, 24.0, 30.0] {
+        let ThumbSize::Custom(tiny) = thumb_size(LibraryIcons::Tiny, small) else { panic!("Tiny is a custom size") };
+        assert!(f32::from(tiny.get()) < small, "Tiny ({}) is not below Small ({small})", tiny.get());
+    }
+}

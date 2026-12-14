@@ -169,30 +169,32 @@ pub(crate) fn entries(app: &mut MaterialCraftApp) -> Arc<Vec<LibraryEntry>> {
     app.session.library_entries()
 }
 
-/// The thumbnail side the tiles take for `icons`.
-fn thumb_size(icons: LibraryIcons) -> ThumbSize {
+/// The thumbnail side the tiles take for `icons`; `small` is the theme's small thumbnail side (`size.thumb.sm`).
+fn thumb_size(icons: LibraryIcons, small: f32) -> ThumbSize {
     match icons {
         LibraryIcons::Large => ThumbSize::Large,
         LibraryIcons::Medium => ThumbSize::Medium,
         LibraryIcons::Small => ThumbSize::Small,
-        LibraryIcons::Tiny => ThumbSize::Custom(ThumbPoints::new(TINY)),
+        LibraryIcons::Tiny => ThumbSize::Custom(ThumbPoints::new((small * TINY_SHARE).round().clamp(0.0, f32::from(ThumbPoints::MAX)) as u16)),
     }
 }
 
-/// The side of the Tiny tiles' thumbnail, in points.
-const TINY: u16 = 24;
+/// The share of the theme's small thumbnail side the Tiny tiles' thumbnail takes, so Tiny stays below Small in every
+/// appearance.
+const TINY_SHARE: f32 = 2.0 / 3.0;
 
 /// The grid of library tiles, before its entries and events: by default large thumbnails (the app's own
 /// `size.thumb.lg`), so a column of tiles stands beside the tree in a docked panel.
-fn tile_grid<'a>(icons: LibraryIcons) -> TileGrid<'a, String> {
-    TileGrid::<String>::new(tr("Library entries")).thumb_size(thumb_size(icons)).name_lines(2)
+fn tile_grid<'a>(ui: &Ui, icons: LibraryIcons) -> TileGrid<'a, String> {
+    let small = StyleCx::of_env(ui.ctx(), &Env::of(ui)).tokens.size.thumb.sm;
+    TileGrid::<String>::new(tr("Library entries")).thumb_size(thumb_size(icons, small)).name_lines(2)
 }
 
 /// The room the library's panes need: the tree one control wide, the tiles one tile column.
 fn pane_minimums(ui: &Ui, icons: LibraryIcons) -> (f32, f32) {
     let env = Env::of(ui);
     let control = StyleCx::of_env(ui.ctx(), &env).control().height;
-    (control, tile_grid(icons).column_width(ui))
+    (control, tile_grid(ui, icons).column_width(ui))
 }
 
 /// Draw the shared library tree and search results for the active editor.
@@ -713,7 +715,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let env = Env::of(ui);
     let cx = StyleCx::of_env(&ctx, &env);
     let (nodes, categories) = (cx.token_group::<NodeColors>(), cx.token_group::<CategoryColors>());
-    let request = ThumbRequest::for_cell(tile_grid(app.ui.prefs.library_icons).cell_picture_side(ui), ctx.pixels_per_point());
+    let request = ThumbRequest::for_cell(tile_grid(ui, app.ui.prefs.library_icons).cell_picture_side(ui), ctx.pixels_per_point());
     let pictures = Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library), request };
     let selection =
         app.ui.library_selected.as_ref().filter(|id| rows.index_of(id).is_some()).map_or_else(Selection::default, |id| Selection::single(id.clone()));
@@ -761,7 +763,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
         let (add, favorite) = entry_menu(app, ui, &out.response, menu_key.as_deref(), &rows, target);
         (picked.or(add), favorite)
     } else {
-        let out = tile_grid(app.ui.prefs.library_icons)
+        let out = tile_grid(ui, app.ui.prefs.library_icons)
             .select(SelectMode::Single)
             .selection(Bind::given(selection))
             .empty(empty)

@@ -82,9 +82,9 @@ fn node(target: &ExplorerTarget, row: &Row, path: Option<&str>, bundled: bool) -
     if row.id == menus::EXPLORER_UNAVAILABLE {
         item = item.enabled(false).tooltip(tr("Not available yet"));
     }
-    // A bundled package's Save and Import rows are greyed: the tooltip says why
+    // A bundled package's Save and Import rows are greyed: the row says why while it is disabled
     if bundled && matches!(row.id, "file.save" | "file.importBitmap" | "file.importVector") {
-        item = item.tooltip(tr(super::read_only_package::READ_ONLY_HINT));
+        item = item.disabled_reason(tr(super::read_only_package::READ_ONLY_HINT));
     }
     if let Some(chord) = row.shortcut.and_then(menus::parse_shortcut) {
         item = item.shortcut(chord);
@@ -107,8 +107,9 @@ fn nodes(target: &ExplorerTarget, path: Option<&str>, bundled: bool) -> Vec<Node
         };
         let end = rows[at..].iter().position(|entry| entry.sub != Some(label)).map_or(rows.len(), |len| at + len);
         let children = rows[at..end].iter().map(|entry| node(target, &Row { shortcut: None, ..*entry }, path, bundled)).collect();
-        // A bundled package takes no new resources, so its Import submenu is greyed as a whole
-        nodes.push(Node::submenu(tr(label), children).english(label).enabled(!(bundled && label == "Import")));
+        // A bundled package takes no new resources: its Import rows are greyed, and the submenu still opens to show them
+        // with the reason, which a disabled opener could not
+        nodes.push(Node::submenu(tr(label), children).english(label).open_with_disabled_children(bundled && label == "Import"));
         at = end;
     }
     nodes

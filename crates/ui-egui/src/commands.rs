@@ -388,7 +388,9 @@ fn checked(app: &MaterialCraftApp, id: &str) -> Option<bool> {
 pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tracked<CommandStates>) {
     let modality = Modality::capture(app, ctx);
     let now = Now::of(app, ctx);
-    let explorer = app.ui.explorer.selected.as_ref().map_or_else(Vec::new, |target| crate::explorer::row_commands(app, target));
+    let mut explorer = app.ui.explorer.selected.as_ref().map_or_else(Vec::new, |target| crate::explorer::row_commands(app, target));
+    // The Explorer toolbar's Save acts on the selected row's package, which is not the active one
+    explorer.push(crate::explorer::save_command(app));
     let wanted: Vec<(CommandRef, CommandState)> = app
         .catalog
         .defs()
