@@ -5,7 +5,7 @@ use materialcraft_nodes::function::{FunctionScope, SystemVariable, node_types};
 
 use crate::{FunctionGraphTarget, FunctionVariable, Result, Session, commands::bad};
 
-fn variable_scope(target: &FunctionGraphTarget, session: &Session) -> FunctionScope {
+pub(crate) fn variable_scope(target: &FunctionGraphTarget, session: &Session) -> FunctionScope {
     match target {
         FunctionGraphTarget::Pattern { .. } => FunctionScope::FxMap,
         FunctionGraphTarget::Parameter { node, parameter } if parameter == "function" => {

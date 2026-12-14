@@ -9,6 +9,7 @@ use craft_ui::pickers::Select;
 use craft_ui::text::NumberField;
 use egui::Ui;
 use materialcraft_engine::core::Value;
+use materialcraft_engine::nodes::function::FunctionScope;
 
 use crate::i18n::tr;
 use crate::value_editor::with_component;
@@ -55,40 +56,76 @@ pub(crate) fn with_sample_mode(value: &Value, mode: i32) -> Value {
     crate::value_editor::with_component(value, 1, f64::from(mode))
 }
 
-/// Draw the controls for node operation `op` holding `value`; `None` when the operation has no labelled controls.
-pub(crate) fn show(ui: &mut Ui, op: &str, value: &Value) -> Option<EditEvents<Value>> {
+/// Draw the controls for node operation `op` holding `value` in a function of `scope`; `None` when the operation has
+/// no labelled controls.
+pub(crate) fn show(ui: &mut Ui, op: &str, value: &Value, scope: FunctionScope) -> Option<EditEvents<Value>> {
     Some(match (setting(op)?, value) {
-        (Setting::Swizzle, _) => swizzle(ui, value),
-        (Setting::Sampler, Value::Int2([image, mode])) => sampler(ui, value, *image, *mode),
+        (Setting::Swizzle, _) => swizzle(ui, op, value),
+        (Setting::Sampler, Value::Int2([image, mode])) => sampler(ui, value, *image, *mode, scope),
         (Setting::LoopLimit, Value::Int(limit)) => loop_limit(ui, *limit),
         _ => return None,
     })
 }
 
-/// One source component per result component. The source's width is not known to the panel, so all four are offered.
-fn swizzle(ui: &mut Ui, value: &Value) -> EditEvents<Value> {
-    let sources: Vec<Entry<i32>> = AXES.iter().zip(0..).map(|(axis, index)| Entry::new(index, tr(axis))).collect();
-    let current: Vec<i32> = match value {
-        Value::Int(a) => vec![*a],
-        Value::Int2(v) => v.to_vec(),
-        Value::Int3(v) => v.to_vec(),
-        Value::Int4(v) => v.to_vec(),
-        _ => Vec::new(),
+/// The number of components a swizzle's result has: the digit its operation id ends in.
+fn swizzle_width(op: &str) -> usize {
+    op.chars().last().and_then(|digit| digit.to_digit(10)).map_or(1, |digit| digit.clamp(1, 4) as usize)
+}
+
+/// The source selectors of a swizzle with `width` result components, read from the stored value as the evaluator
+/// reads it: a single number selects the same source for every component and a shorter vector is padded with 0.
+/// `None` for a value that is no integer selector.
+fn swizzle_selectors(value: &Value, width: usize) -> Option<Vec<i32>> {
+    let lanes = match value {
+        Value::Int(a) => [*a; 4],
+        Value::Int2([a, b]) => [*a, *b, 0, 0],
+        Value::Int3([a, b, c]) => [*a, *b, *c, 0],
+        Value::Int4(lanes) => *lanes,
+        _ => return None,
     };
+    Some(lanes.into_iter().take(width).collect())
+}
+
+/// The stored value of a swizzle with these selectors, one per result component.
+fn swizzle_value(selectors: &[i32]) -> Value {
+    match *selectors {
+        [a] => Value::Int(a),
+        [a, b] => Value::Int2([a, b]),
+        [a, b, c] => Value::Int3([a, b, c]),
+        _ => Value::Int4(std::array::from_fn(|index| selectors.get(index).copied().unwrap_or(0))),
+    }
+}
+
+/// One source component per result component of the swizzle `op`. The source's width is not known to the panel, so
+/// all four sources are offered.
+fn swizzle(ui: &mut Ui, op: &str, value: &Value) -> EditEvents<Value> {
+    let sources: Vec<Entry<i32>> = AXES.iter().zip(0..).map(|(axis, index)| Entry::new(index, tr(axis))).collect();
+    let selectors = swizzle_selectors(value, swizzle_width(op)).unwrap_or_default();
     let mut events = EditEvents::new();
-    for (index, (source, axis)) in current.into_iter().zip(AXES).enumerate() {
+    for (index, (source, axis)) in selectors.iter().copied().zip(AXES).enumerate() {
         let picked = Field::new(tr(axis))
             .show(ui, |ui, _| Select::new(tr(axis), Bind::given(source), &sources).sizing(Sizing::FillWidth).show(ui).events)
             .inner
             .unwrap_or_default();
-        events.extend(picked.map(|source| with_component(value, index, f64::from(source))));
+        events.extend(picked.map(|source| {
+            let mut changed = selectors.clone();
+            changed[index] = source;
+            swizzle_value(&changed)
+        }));
     }
     events
 }
 
-/// The image input's index, the filtering and the addressing of a sampler.
-fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32) -> EditEvents<Value> {
-    let (bilinear, clamp) = sample_mode_parts(mode);
+/// Whether a sampler of `scope` reads its mode as plain filtering: any nonzero mode is bilinear and the addressing
+/// comes from the node's tiling, so the mode holds no addressing choice.
+fn filtering_only(scope: FunctionScope) -> bool {
+    matches!(scope, FunctionScope::Node | FunctionScope::RandomSeed)
+}
+
+/// The image input's index and the filtering of a sampler, and its addressing where the scope has that choice.
+fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32, scope: FunctionScope) -> EditEvents<Value> {
+    let filtering_only = filtering_only(scope);
+    let (bilinear, clamp) = if filtering_only { (mode != 0, false) } else { sample_mode_parts(mode) };
     let filtering = [Entry::new(false, tr("Nearest")), Entry::new(true, tr("Bilinear"))];
     let addressing = [Entry::new(false, tr("Repeat")), Entry::new(true, tr("Clamp"))];
     let mut events = EditEvents::new();
@@ -116,6 +153,10 @@ fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32) -> EditEvents<Valu
         .unwrap_or_default();
     events.extend(picked.map(|bilinear| with_sample_mode(value, sample_mode(bilinear, clamp))));
 
+    if filtering_only {
+        return events;
+    }
+
     let picked = Field::new(tr("Addressing"))
         .show(ui, |ui, _| Select::new(tr("Addressing"), Bind::given(clamp), &addressing).sizing(Sizing::FillWidth).show(ui).events)
         .inner
@@ -124,13 +165,13 @@ fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32) -> EditEvents<Valu
     events
 }
 
-/// A while loop's maximum iteration count.
+/// A while loop's maximum iteration count; a negative limit means no limit.
 fn loop_limit(ui: &mut Ui, limit: i32) -> EditEvents<Value> {
     SliderField::new(tr("Maximum iterations"), Bind::given(f64::from(limit)), LOOP_LIMIT_TRACK)
         .layout(SliderFieldLayout::Inline)
         .step(1.0)
         .field_decimals(FieldDecimals::Step)
-        .typed_range(0.0..=f64::from(i32::MAX))
+        .typed_range(f64::from(i32::MIN)..=f64::from(i32::MAX))
         .show(ui)
         .edit
         .events
@@ -139,9 +180,10 @@ fn loop_limit(ui: &mut Ui, limit: i32) -> EditEvents<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{sample_mode, sample_mode_parts, with_sample_mode};
+    use super::{filtering_only, sample_mode, sample_mode_parts, swizzle_selectors, swizzle_value, swizzle_width, with_sample_mode};
     use crate::value_editor::with_component;
     use materialcraft_engine::core::Value;
+    use materialcraft_engine::nodes::function::FunctionScope;
 
     /// Guards the sampler's stored mode (the engine reads the same encoding): every filtering and addressing pair
     /// survives a round trip, no two pairs share a mode, and the default mode 0 stays nearest with repeat.
@@ -170,5 +212,28 @@ mod tests {
 
         let swizzle = Value::Int4([0, 1, 2, 3]);
         assert_eq!(with_component(&swizzle, 2, 0.0), Value::Int4([0, 1, 0, 3]));
+    }
+
+    /// A swizzle has as many selectors as its result has components, however wide its stored value is: a single
+    /// number repeats, a shorter vector is padded with 0 and a wider one is cut, and an edit stores the result's width.
+    #[test]
+    fn a_swizzle_shows_one_selector_per_result_component() {
+        assert_eq!(swizzle_width("swizzle3"), 3);
+        assert_eq!(swizzle_width("iswizzle1"), 1);
+        assert_eq!(swizzle_selectors(&Value::Int(1), 2), Some(vec![1, 1]));
+        assert_eq!(swizzle_selectors(&Value::Int2([2, 3]), 4), Some(vec![2, 3, 0, 0]));
+        assert_eq!(swizzle_selectors(&Value::Int4([3, 2, 1, 0]), 1), Some(vec![3]));
+        assert_eq!(swizzle_selectors(&Value::Float(1.0), 2), None);
+        assert_eq!(swizzle_value(&[1, 0]), Value::Int2([1, 0]));
+        assert_eq!(swizzle_value(&[2]), Value::Int(2));
+    }
+
+    /// Only a function that runs on a processor's images has an addressing choice; elsewhere the mode is plain filtering.
+    #[test]
+    fn a_node_function_sampler_has_no_addressing_choice() {
+        assert!(filtering_only(FunctionScope::Node));
+        assert!(filtering_only(FunctionScope::RandomSeed));
+        assert!(!filtering_only(FunctionScope::PixelProcessor));
+        assert!(!filtering_only(FunctionScope::FxMap));
     }
 }

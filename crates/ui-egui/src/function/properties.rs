@@ -56,7 +56,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
         if !labelled && !matches!(value, Value::Bool(_)) {
             crate::properties::caption::caption(ui, if getter { tr("Variable name") } else { tr("Value") }, false);
         }
-        let events = if let Some(events) = super::node_setting::show(ui, &op, value) {
+        let scope = target.scope(&app.session);
+        let events = if let Some(events) = super::node_setting::show(ui, &op, value, scope) {
             events
         } else if getter && let Value::Text(name) = value {
             let entries: Vec<_> = target
@@ -133,7 +134,7 @@ mod tests {
     fn encoded_settings_show_their_names() {
         let cases: [(&str, Value, &[&str]); 3] = [
             ("iswizzle2", Value::Int2([0, 1]), &["X", "Y"]),
-            ("samplecol", Value::Int2([0, 0]), &["Image input", "Filtering", "Addressing"]),
+            ("samplecol", Value::Int2([0, 0]), &["Image input", "Filtering"]),
             ("while", Value::Int(32), &["Maximum iterations"]),
         ];
         for (op, value, names) in cases {
@@ -159,6 +160,9 @@ mod tests {
             harness.run();
             for name in names {
                 assert!(harness.get_all(By::new().label(name)).next().is_some(), "{op} shows {name}");
+            }
+            if op == "samplecol" {
+                assert!(harness.query_all(By::new().label("Addressing")).next().is_none(), "a node function reads its addressing from the node's tiling");
             }
         }
     }

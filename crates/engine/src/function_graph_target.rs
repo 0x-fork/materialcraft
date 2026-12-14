@@ -31,6 +31,11 @@ impl FunctionGraphTarget {
         crate::function_variables::suggestions(self, session, id)
     }
 
+    /// The scope this target's functions run in.
+    pub fn scope(&self, session: &Session) -> materialcraft_nodes::function::FunctionScope {
+        crate::function_variables::variable_scope(self, session)
+    }
+
     /// All function targets accept the native catalog, including samplers for processor image inputs.
     pub fn available_operations(&self, _session: &Session) -> impl Iterator<Item = &'static materialcraft_nodes::function::FunctionDefinition> + use<> {
         materialcraft_nodes::function::FUNCTIONS.iter()
