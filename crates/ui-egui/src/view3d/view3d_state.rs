@@ -50,6 +50,8 @@ pub struct View3dState {
     pub(super) inspected: Option<(Subject, u64)>,
     /// The material the Material page edits: 0 the default, 1 onward the added ones
     pub(super) material_index: usize,
+    /// The GPU path tracer's frame so far: its view's key, the rays per pixel summed and the time all its passes took
+    pub(super) path_progress: Option<(u64, u32, f32)>,
     /// Materials ▸ Add's name dialog, while it is open
     pub(super) naming_material: Option<super::material_name_dialog::MaterialNameDialog>,
     /// The scene browser is open beside the view

@@ -277,6 +277,9 @@ pub struct Settings {
     pub lights: [Option<Light>; 2],
     /// What shows in place of the lit material
     pub diagnostic: DiagnosticMode,
+    /// A pass of the GPU path tracer, which adds its rays to the frame's running sum; `None` renders a whole frame. The
+    /// CPU renderer ignores it
+    pub path: Option<PathPass>,
     /// The materials added besides the default one ([`Settings::look`]) and the mesh parts they paint
     pub materials: crate::MeshMaterials,
     /// The point lights cast shadows
@@ -296,6 +299,19 @@ pub struct Settings {
     pub relief: Relief,
     /// A ground plane under the mesh, if the view shows one
     pub ground: Option<Ground>,
+}
+
+/// One pass of the GPU path tracer
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PathPass {
+    /// Rays per pixel already summed for this view (0 starts the sum over)
+    pub done: u32,
+    /// Rays per pixel the frame gathers in all
+    pub target: u32,
+    /// How much of the mirrored scene the ground plane shows (0 = no reflections)
+    pub reflections: f32,
+    /// How blurred those reflections are, 0 to 1
+    pub roughness: f32,
 }
 
 /// A matte floor under the mesh that catches its shadow and fades into the background

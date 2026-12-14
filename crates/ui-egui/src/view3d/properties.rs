@@ -85,6 +85,11 @@ fn set<T: serde::Serialize>(app: &mut MaterialCraftApp, parameter: &str, events:
     send(app, events, |value| json!({parameter: value}));
 }
 
+/// A row for a setting the view does not have yet: a check box switched off, with a tooltip that says so
+fn unavailable(ui: &mut Ui, label: &'static str) {
+    let _ = Checkbox::new(Bind::given(false)).label(tr(label)).enabled(false).tooltip(tr("Not available yet")).show(ui);
+}
+
 /// A check box and its edits
 fn checkbox(ui: &mut Ui, label: &'static str, on: bool, enabled: bool) -> EditEvents<bool> {
     Checkbox::new(Bind::given(on)).label(tr(label)).enabled(enabled).show(ui).events
@@ -283,7 +288,25 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "groundHeight", &height);
         let shadow = slider(ui, "Shadow intensity", view.ground_shadow_intensity, 0.0..=1.0, None, 2, on);
         set(app, "groundShadowIntensity", &shadow);
+        // The path tracer's ground also mirrors the scene
+        if view.path_tracer {
+            unavailable(ui, "Enable local lights");
+            let mirrors = view.ground_reflections;
+            set(app, "groundReflections", &checkbox(ui, "Enable reflections", mirrors, on));
+            set(app, "reflectionsOpacity", &slider(ui, "Reflections opacity", view.reflections_opacity, 0.0..=1.0, None, 2, on && mirrors));
+            set(app, "reflectionsRoughness", &slider(ui, "Reflections roughness", view.reflections_roughness, 0.0..=1.0, None, 2, on && mirrors));
+        }
     });
+
+    if view.path_tracer {
+        section(ui, "view3d-path-tracer", tr("GPU path tracer"), |ui| {
+            let samples = slider(ui, "Samples", view.path_samples as f32, 1.0..=1024.0, Some(1.0..=View3d::MAX_PATH_SAMPLES as f32), 0, true);
+            set(app, "pathSamples", &samples.map(|samples| samples as u32));
+            let cycling = vec![Entry::new("blueNoise".to_string(), tr("Blue noise"))];
+            let _ = choice(ui, "Pixel cycling type", &"blueNoise".to_string(), cycling, None, false);
+            unavailable(ui, "View background through transmission");
+        });
+    }
 }
 
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {

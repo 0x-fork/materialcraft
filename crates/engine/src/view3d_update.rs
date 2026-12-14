@@ -162,6 +162,9 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     view.tessellation = number("tessellation", view.tessellation, View3d::TESSELLATION);
     view.ground_height = number("groundHeight", view.ground_height, View3d::GROUND_HEIGHT);
     view.ground_shadow_intensity = number("groundShadowIntensity", view.ground_shadow_intensity, 0.0..=1.0);
+    view.reflections_opacity = number("reflectionsOpacity", view.reflections_opacity, 0.0..=1.0);
+    view.reflections_roughness = number("reflectionsRoughness", view.reflections_roughness, 0.0..=1.0);
+    view.path_samples = u64p(parameters, "pathSamples").map_or(view.path_samples, |samples| samples.clamp(1, u64::from(View3d::MAX_PATH_SAMPLES)) as u32);
     view.ambient_occlusion_opacity = number("ambientOcclusionOpacity", view.ambient_occlusion_opacity, 0.0..=1.0);
     view.near_clip = number("nearClip", view.near_clip, View3d::CLIP);
     view.far_clip = number("farClip", view.far_clip, View3d::CLIP).max(view.near_clip);
@@ -208,6 +211,8 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
         ("physicalSize", &mut view.physical_size),
         ("shadows", &mut view.shadows),
         ("groundPlane", &mut view.ground_plane),
+        ("pathTracer", &mut view.path_tracer),
+        ("groundReflections", &mut view.ground_reflections),
         ("sss", &mut view.sss),
         ("displacement", &mut view.displacement),
     ] {

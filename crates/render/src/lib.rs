@@ -22,7 +22,7 @@ pub use mesh_materials::{MATERIAL_GROUPS, MeshMaterials};
 pub use relief::Relief;
 pub use view_settings::{raised, raised_height, relief_of, relief_triangles, uv_repeats};
 
-pub use preview::{Ground, Lighting, Maps, Scene, Settings, VIEW_TRIANGLES, builtin_mesh, camera, pan, render, render_cancellable};
+pub use preview::{Ground, Lighting, Maps, PathPass, Scene, Settings, VIEW_TRIANGLES, builtin_mesh, camera, pan, render, render_cancellable};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod compute;

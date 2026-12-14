@@ -35,6 +35,10 @@ pub struct GpuViewport {
     environment_sampler: wgpu::Sampler,
     environment: Option<(std::sync::Weak<Lighting>, wgpu::TextureView)>,
     frames: [Option<ViewportFrame>; 2],
+    /// The path tracer's running sum per pixel (RGB and the ray count) and the frame size it is for
+    accumulation: Option<(wgpu::Buffer, [u32; 2])>,
+    /// What binding 19 holds when no path tracer pass runs
+    no_accumulation: wgpu::Buffer,
 }
 
 impl GpuViewport {
@@ -48,7 +52,7 @@ impl GpuViewport {
             && (info.device_type != wgpu::DeviceType::Cpu || std::env::var_os("MATERIALCRAFT_COMPUTE").is_some_and(|mode| mode == "gpu"))
             && !std::env::var_os("MATERIALCRAFT_COMPUTE").is_some_and(|mode| mode == "cpu")
             && adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
-            && limits.max_storage_buffers_per_shader_stage >= 4
+            && limits.max_storage_buffers_per_shader_stage >= 5
             && limits.max_storage_textures_per_shader_stage >= 1
             && limits.max_sampled_textures_per_shader_stage >= (CHANNELS + 1) as u32
             && limits.max_samplers_per_shader_stage >= 2
@@ -94,6 +98,13 @@ impl GpuViewport {
             environment_sampler: sampler(wgpu::AddressMode::ClampToEdge),
             environment: None,
             frames: [None, None],
+            accumulation: None,
+            no_accumulation: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("No path tracer sums"),
+                size: 16,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }),
         }
     }
 
@@ -186,6 +197,22 @@ impl GpuViewport {
             self.environment = Some((lighting, texture.create_view(&Default::default())));
         }
         let (_, environment) = self.environment.as_ref().ok_or(RenderError::Unsupported)?;
+        // A path tracer pass sums into a buffer as large as the frame; a frame too large for one renders whole instead
+        let sums = u64::from(size[0]) * u64::from(size[1]) * 16;
+        let limits = self.device.limits();
+        let fits = sums <= limits.max_storage_buffer_binding_size.min(limits.max_buffer_size);
+        let settings = &Settings { path: settings.path.filter(|_| fits), ..*settings };
+        if settings.path.is_none() {
+            self.accumulation = None;
+        } else if self.accumulation.as_ref().is_none_or(|(_, summed)| *summed != size) {
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Path tracer sums"),
+                size: sums,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
+            self.accumulation = Some((buffer, size));
+        }
         let uniforms = uniform::make(scene, light, settings, size, map_flags, geometry.node_count);
         let params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Viewport camera and material"),
@@ -220,6 +247,7 @@ impl GpuViewport {
                 wgpu::BindingResource::TextureView(selected.map_or(&self.empty, |map| &map.view))
             }))
             .chain(std::iter::once(materials.as_entire_binding()))
+            .chain(std::iter::once(self.accumulation.as_ref().map_or(&self.no_accumulation, |(buffer, _)| buffer).as_entire_binding()))
             .enumerate()
             .map(|(index, resource)| wgpu::BindGroupEntry { binding: index as u32, resource })
             .collect();

@@ -116,6 +116,17 @@ pub struct View3d {
     pub ground_height: f32,
     /// How dark the mesh's shadow on the floor is, 0 to 1
     pub ground_shadow_intensity: f32,
+    /// Render with the GPU path tracer: a resting frame keeps adding rays, with one diffuse bounce, until it has
+    /// `path_samples` per pixel; a moving camera shows the ray tracer
+    pub path_tracer: bool,
+    /// Rays per pixel the path tracer gathers before it stops
+    pub path_samples: u32,
+    /// The path tracer's ground plane mirrors the scene
+    pub ground_reflections: bool,
+    /// How much of the mirrored scene shows on the ground plane, 0 to 1
+    pub reflections_opacity: f32,
+    /// How blurred the ground plane's reflections are, 0 (sharp) to 1
+    pub reflections_roughness: f32,
     /// Raise the mesh by the height output
     pub displacement: bool,
 
@@ -139,6 +150,8 @@ impl View3d {
     pub const MAX_SAMPLES: u32 = 16;
     /// Most shadow rays toward one light per shaded point
     pub const MAX_SHADOW_SAMPLES: u32 = 16;
+    /// Most rays per pixel the path tracer can be asked to gather
+    pub const MAX_PATH_SAMPLES: u32 = 4096;
     /// Most materials added besides the default one
     pub const MAX_MATERIALS: usize = 7;
     /// Scene units the ground plane may move from the mesh's lowest point
@@ -234,6 +247,9 @@ impl View3d {
         self.shadow_opacity = held(self.shadow_opacity, fresh.shadow_opacity, 0.0..=1.0);
         self.ground_height = held(self.ground_height, 0.0, View3d::GROUND_HEIGHT);
         self.ground_shadow_intensity = held(self.ground_shadow_intensity, fresh.ground_shadow_intensity, 0.0..=1.0);
+        self.path_samples = self.path_samples.clamp(1, View3d::MAX_PATH_SAMPLES);
+        self.reflections_opacity = held(self.reflections_opacity, fresh.reflections_opacity, 0.0..=1.0);
+        self.reflections_roughness = held(self.reflections_roughness, fresh.reflections_roughness, 0.0..=1.0);
         self.ambient_occlusion_opacity = held(self.ambient_occlusion_opacity, fresh.ambient_occlusion_opacity, 0.0..=1.0);
 
         // A stored value stays only if its parameter exists, takes it and it is not the default
@@ -400,6 +416,11 @@ impl Default for View3d {
             ground_plane: false,
             ground_height: 0.0,
             ground_shadow_intensity: 1.0,
+            path_tracer: false,
+            path_samples: 256,
+            ground_reflections: false,
+            reflections_opacity: 1.0,
+            reflections_roughness: 0.0,
             displacement: true,
             view_channels: ViewChannels::Rgb,
             color_space: ColorSpace::Srgb,

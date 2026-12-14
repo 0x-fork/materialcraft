@@ -75,11 +75,15 @@ pub fn scene_label(app: &MaterialCraftApp) -> String {
 }
 
 /// The renderers the 3D view picks between, in menu order: (backend, English label)
-pub(crate) const RENDERERS: [(&str, &str); 2] = [("gpu", "GPU ray tracer"), ("cpu", "CPU ray tracer")];
+pub(crate) const RENDERERS: [(&str, &str); 3] = [("gpu", "GPU ray tracer"), ("gpuPath", "GPU path tracer"), ("cpu", "CPU ray tracer")];
 
 /// The English label of the renderer that drew the shown frame, `None` before the first frame
 pub fn renderer_label(app: &MaterialCraftApp) -> Option<&'static str> {
-    let backend = app.view3d.backend();
+    // A path tracer pass drew the shown GPU frame; a moving camera's frames come from the ray tracer
+    let backend = match app.view3d.backend() {
+        "gpu" if app.view3d.path_progress.is_some() => "gpuPath",
+        backend => backend,
+    };
     RENDERERS.iter().find(|(id, _)| *id == backend).map(|(_, label)| *label)
 }
 

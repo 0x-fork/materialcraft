@@ -59,6 +59,15 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     // The diagnostic mode shares the first irradiance row; one that shows numbers is 100 more, which makes them reach the
     // screen as they are
     p[17][3] = (s.diagnostic.index() + if data { 100 } else { 0 }) as f32;
+    // A path tracer pass uses the next irradiance rows' fourth numbers: on, rays already summed, rays in all, and the
+    // ground plane's reflections
+    if let Some(pass) = s.path {
+        p[18][3] = 1.0;
+        p[19][3] = pass.done as f32;
+        p[20][3] = pass.target.max(1) as f32;
+        p[21][3] = pass.reflections.clamp(0.0, 1.0);
+        p[22][3] = pass.roughness.clamp(0.0, 1.0);
+    }
     for (index, lamp) in s.lights.iter().enumerate() {
         if let Some(lamp) = lamp {
             let position = scene.center + materialcraft_geom::glam::Vec3::from(lamp.position) * scene.radius;

@@ -24,6 +24,8 @@ struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
 // Header [slots, first table row, table groups, 0], LOOK_ROWS rows per material slot, then the slot of each material
 // group of the mesh, four to a row (uniform.rs `materials`)
 @group(0) @binding(18) var<storage, read> materials: array<vec4<f32>>;
+// The path tracer's running sum per pixel: RGB and the rays in it (a tiny stand-in outside a path tracer pass)
+@group(0) @binding(19) var<storage, read_write> accumulation: array<vec4<f32>>;
 
 const PI = 3.141592653589793;
 // Must match GROUND_RAYS, GROUND_FADE and GROUND_REACH in preview.rs
@@ -46,6 +48,8 @@ const LIGHT_SIZE = 0.1;
 var<private> shadow_seed: vec2<f32>;
 
 fn flag(bit: u32) -> bool { return (u32(p[7].w) & (1u << bit)) != 0u; }
+/// A pass of the path tracer: rays add to the frame's running sum, with one diffuse bounce and the ground's reflections
+fn path_mode() -> bool { return p[18].w > 0.5; }
 /// The frame shows numbers as they are, without exposure, tone curve or display encoding: the alpha view, or a
 /// diagnostic mode that shows data (its number is 100 more)
 fn raw() -> bool { return flag(0u) || p[17].w >= 100.0; }
@@ -271,7 +275,7 @@ fn ease(low: f32, high: f32, value: f32) -> f32 {
 
 /// The ground plane at `point` over `miss`: matte, lit by the environment and the ambient light,
 /// darkened where the mesh blocks the sky above it, fading into `miss` away from the mesh
-fn ground(point: vec3<f32>, miss: vec3<f32>, seed: vec2<f32>) -> vec3<f32> {
+fn ground(point: vec3<f32>, miss: vec3<f32>, seed: vec2<f32>, incoming: vec3<f32>) -> vec3<f32> {
     let radius = p[5].w;
     let distance = length(vec2(point.x - p[39].w, point.z - p[40].x)) / radius;
     let shown = 1.0 - ease(GROUND_FADE.x, GROUND_FADE.y, distance);
@@ -298,7 +302,30 @@ fn ground(point: vec3<f32>, miss: vec3<f32>, seed: vec2<f32>) -> vec3<f32> {
             light += p[27u + index * 2u].rgb * direction.y * reaching;
         }
     }
-    let lit = light * p[40].y * p[4].w;
+    var lit = light * p[40].y * p[4].w;
+
+    // The path tracer's ground mirrors the scene, blurred by the roughness, as much as the opacity says
+    let reflections = p[21].w;
+    if (path_mode() && reflections > 0.0) {
+        let roughness = p[22].w;
+        var mirror = reflect(incoming, vec3(0.0, 1.0, 0.0));
+        if (roughness > 0.0) {
+            let u = fract(seed + vec2(0.7548777, 0.5698403));
+            let r = sqrt(u.x) * roughness;
+            let phi = u.y * 2.0 * PI;
+            mirror = norm(mirror + vec3(r * cos(phi), (u.x - 0.5) * roughness, r * sin(phi)));
+            mirror.y = max(mirror.y, 1e-3);
+        }
+        let ray = Ray(start, mirror);
+        let hit = closest(ray, 3.4e38);
+        var seen = lit;
+        if (hit.triangle != MISSED) {
+            seen = shade(hit, ray).color * p[4].w;
+        } else if (flag(6u)) {
+            seen = environment(mirror, roughness) * p[4].w;
+        }
+        lit = mix(lit, seen, reflections);
+    }
     return mix(miss, lit, shown);
 }
 
@@ -345,7 +372,7 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
         reach -= hit.distance + step;
     }
     var behind = miss;
-    if (floor_t > 0.0) { behind = ground(floor_point, miss, fract(ndc * vec2(12.9898, 78.233) * 43.758)); }
+    if (floor_t > 0.0) { behind = ground(floor_point, miss, fract(ndc * vec2(12.9898, 78.233) * 43.758), ray.direction); }
     return accumulated + behind * through;
 }
 
@@ -357,14 +384,30 @@ fn render_viewport(@builtin(global_invocation_id) id: vec3<u32>) {
     let samples = max(u32(p[7].z), 1u);
     let side = u32(round(sqrt(f32(samples))));
     let grid = side * side == samples;
+    // A path tracer pass takes the next rays of one Hammersley set over all the rays the frame gathers
+    let path = path_mode();
+    let done = u32(p[19].w);
+    let total = max(u32(p[20].w), 1u);
     var accumulated = vec3(0.0);
     for (var sample = 0u; sample < samples; sample++) {
         var subpixel = vec2((f32(sample) + 0.5) / f32(samples), f32(reverseBits(sample)) * 2.3283064e-10);
         if (grid) { subpixel = (vec2<f32>(f32(sample % side), f32(sample / side)) + 0.5) / f32(side); }
+        if (path) {
+            let index = done + sample;
+            subpixel = vec2((f32(index % total) + 0.5) / f32(total), f32(reverseBits(index)) * 2.3283064e-10);
+        }
         let ndc = ((vec2<f32>(id.xy) + subpixel) / size * 2.0 - 1.0) * vec2(1.0, -1.0);
         accumulated += trace(ndc);
     }
     var color = accumulated / f32(samples);
+    if (path) {
+        // The running sum: the first pass of a view starts it over
+        let at = id.y * u32(size.x) + id.x;
+        var sum = vec4(accumulated, f32(samples));
+        if (done > 0u) { sum += accumulation[at]; }
+        accumulation[at] = sum;
+        color = sum.rgb / max(sum.w, 1.0);
+    }
     if (!raw()) {
         if (p[16].w != 1.0) { color = tone(color); }
         color = srgb(color);

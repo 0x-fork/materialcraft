@@ -41,7 +41,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         if button(ui, "adjustments", "Edit the Renderer properties", false).1 {
             super::inspect(app, Subject::Renderer);
         }
-        unavailable(ui, "sphere", "Enable path tracer");
+        setting(app, ui, "sphere", "Enable path tracer", "pathTracer", view.path_tracer);
         setting(app, ui, "sun-horizon", "Enable shadows", "shadows", view.shadows);
         setting(app, ui, "rows", "Enable ground plane", "groundPlane", view.ground_plane);
         displacement(app, ui, body, &view);
@@ -68,12 +68,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 fn button(ui: &mut Ui, icon: &'static str, tooltip: &'static str, on: bool) -> (egui::Response, bool) {
     let output = IconButton::new(IconId::new(icon)).label(tr(tooltip)).tooltip(tr(tooltip)).selected(on).show(ui);
     (output.response, output.clicks > 0)
-}
-
-/// A button for a feature the view does not have yet: shown switched off, with its name and why
-fn unavailable(ui: &mut Ui, icon: &'static str, tooltip: &'static str) {
-    let why = format!("{}: {}", tr(tooltip), tr("Not available yet"));
-    let _ = IconButton::new(IconId::new(icon)).label(tr(tooltip)).tooltip(why).enabled(false).show(ui);
 }
 
 /// A button that makes `tool` the one dragging uses

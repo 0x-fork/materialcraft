@@ -198,6 +198,10 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     #[cfg(target_arch = "wasm32")]
     let retry = false;
     if !retry && (app.view3d.key == Some((key, true)) || (moving && app.view3d.key == Some((key, false)))) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !moving {
+            continue_path(app, ctx, rect, (key, content), size);
+        }
         return;
     }
 
@@ -546,9 +550,25 @@ fn start_gpu(
         return false;
     }
 
-    let Some((scene, light, settings)) = scene_inputs(app, samples, full) else { return false };
+    let Some((mut scene, light, mut settings)) = scene_inputs(app, samples, full) else { return false };
     if !materialcraft_render::gpu_viewport::GpuViewport::supports(&settings) {
         return false;
+    }
+
+    // The path tracer's resting frame comes in passes, each adding `samples` rays per pixel to what its view has
+    let mut summed = None;
+    let view = &app.session.view3d;
+    if full && view.path_tracer {
+        let done = app.view3d.path_progress.filter(|(shown, ..)| *shown == key).map_or(0, |(_, summed, _)| summed);
+        settings.path = Some(materialcraft_render::PathPass {
+            done,
+            target: view.path_samples,
+            reflections: if view.ground_reflections { view.reflections_opacity } else { 0.0 },
+            roughness: view.reflections_roughness,
+        });
+        summed = Some(done + samples);
+        // The Samples overlay counts the rays summed so far
+        scene.view.samples = done + samples;
     }
 
     let outputs = app.session.material_outputs();
@@ -560,12 +580,25 @@ fn start_gpu(
         outputs.iter().find(|(usage, _)| *usage == channel).map(|(_, output)| (*output).clone())
     });
     let executor = app.session.blur_executor.clone();
-    let job = super::viewport_job::ViewportJob { key, content, full, area, pixels: [pixels.0, pixels.1], scene, light, settings, maps, executor };
+    let job = super::viewport_job::ViewportJob { key, content, full, area, summed, pixels: [pixels.0, pixels.1], scene, light, settings, maps, executor };
     let started = app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.start(ctx, job));
     if started {
         app.view3d.map_error = false;
     }
     started
+}
+
+/// While the camera rests on a path tracer frame that has fewer rays than it gathers, start its next pass
+#[cfg(not(target_arch = "wasm32"))]
+fn continue_path(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, (key, content): (u64, u64), size: (u32, u32)) {
+    let view = &app.session.view3d;
+    let Some((_, done, _)) = app.view3d.path_progress.filter(|(shown, ..)| *shown == key) else { return };
+    if !view.path_tracer || done >= view.path_samples || app.view3d.gpu.as_ref().is_none_or(|gpu| gpu.busy()) {
+        return;
+    }
+    let pixels = frame_pixels(view, rect, ctx.pixels_per_point());
+    let samples = resting_samples(view);
+    start_gpu(app, ctx, pixels, samples, (key, content), size, true);
 }
 
 /// The pixels of a frame drawn while the camera moves: `scale` of the view's pixels on screen, in

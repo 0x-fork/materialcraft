@@ -183,6 +183,12 @@ impl GpuView {
                     app.view3d.tex = None;
                     app.view3d.shown = None;
                     app.view3d.render_ms = finished.milliseconds;
+                    // A path tracer pass adds to the frame its view has so far: the time counts all its passes
+                    let before = app.view3d.path_progress.filter(|(key, ..)| *key == pending.key).map_or(0.0, |(.., milliseconds)| milliseconds);
+                    if pending.summed.is_some() {
+                        app.view3d.render_ms += before;
+                    }
+                    app.view3d.path_progress = pending.summed.map(|summed| (pending.key, summed, app.view3d.render_ms));
                     app.view3d.renders += 1;
                     app.view3d.gpu_renders += 1;
                     app.view3d.shown_scene = Some(finished.scene);
@@ -212,7 +218,7 @@ impl GpuView {
         let health = self.health.clone();
         let viewport = self.viewport.take();
         let (repaint, viewport_id) = (ctx.clone(), ctx.viewport_id());
-        let (key, area, full, content) = (job.key, job.area, job.full, job.content);
+        let (key, area, full, content, summed) = (job.key, job.area, job.full, job.content, job.summed);
         let worker = std::thread::Builder::new().name("materialcraft-view3d-gpu".into()).spawn(move || {
             let start = std::time::Instant::now();
             let mut viewport = viewport.unwrap_or_else(|| GpuViewport::new(&device, &queue, health));
@@ -232,7 +238,7 @@ impl GpuView {
             return false;
         }
 
-        self.pending = Some(Pending { key, full, area, content, result });
+        self.pending = Some(Pending { key, full, area, content, summed, result });
         true
     }
 }

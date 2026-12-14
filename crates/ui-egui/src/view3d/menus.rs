@@ -39,11 +39,16 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 super::inspect(&mut app.borrow_mut(), Subject::Renderer);
             }
             Divider::horizontal().show(ui);
-            // The view picks the renderer itself: the GPU one where the device can run it
-            let shown = super::renderer_label(&app.borrow());
-            for (_, label) in super::RENDERERS {
-                MenuItem::new(tr(label)).radio_mark(shown == Some(label)).enabled(false).show(ui);
+            // The GPU renderers are the choice; the CPU ray tracer stands in where the view cannot render on the GPU
+            let app = &mut app.borrow_mut();
+            let tracing = app.session.view3d.path_tracer;
+            for (label, path) in [("GPU ray tracer", false), ("GPU path tracer", true)] {
+                if MenuItem::new(tr(label)).radio_mark(tracing == path).show(ui).ran {
+                    app.run("view.3d", json!({"pathTracer": path}));
+                }
             }
+            let cpu = super::renderer_label(app) == Some("CPU ray tracer");
+            MenuItem::new(tr("CPU ray tracer")).radio_mark(cpu).enabled(false).tooltip(tr("Draws the view where it cannot render on the GPU")).show(ui);
         }),
     ];
     MenuBar::new(tr("3D view menu"), titles).in_view(true).keyboard(false).show(ui);
