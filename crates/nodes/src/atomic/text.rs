@@ -143,7 +143,8 @@ fn layout(context: &CookContext, text: &str) -> Vec<CapsuleSegment> {
     let (advance, line_height) = (6.0, 10.0);
     let (alignment, position) = (context.i("alignment"), context.v2("position"));
     let matrix = drawing_matrix(context.v4("matrix"));
-    let anchor = [(0.5 + position[0]) * context.w as f32, (0.5 + position[1]) * context.h as f32];
+    let (width_px, height_px) = (context.w.max(1) as f32, context.h.max(1) as f32);
+    let anchor = [(0.5 + position[0]) * width_px, (0.5 + position[1]) * height_px];
     let lines: Vec<&str> = text.split('\n').collect();
 
     // The block is centered vertically on the anchor (cap height of the first line to baseline of the last)
@@ -166,8 +167,10 @@ fn layout(context: &CookContext, text: &str) -> Vec<CapsuleSegment> {
                     .iter()
                     .map(|p| {
                         let (x, y) = ((glyph_x + p[0]) * unit, (y0 + p[1]) * unit);
-                        // Column-wise, as Transformation 2D reads the stored order: x' = a·x + c·y, y' = b·x + d·y
-                        [anchor[0] + x * matrix[0] + y * matrix[2], anchor[1] + x * matrix[1] + y * matrix[3]]
+                        // In the canvas's unit square, as the package font applies it, then back to pixels; column-wise,
+                        // as Transformation 2D reads the stored order: x' = a·x + c·y, y' = b·x + d·y
+                        let (u, v) = (x / width_px, y / height_px);
+                        [anchor[0] + width_px * (u * matrix[0] + v * matrix[2]), anchor[1] + height_px * (u * matrix[1] + v * matrix[3])]
                     })
                     .collect();
                 match points.as_slice() {
