@@ -144,6 +144,7 @@ fn the_value_input_shows_its_default_in_a_group_without_an_image_usage() {
     assert!(harness.query_all_by_label("Value").count() > 0, "the default value sits in a Value group");
     assert!(harness.query_all_by_label("Default value").count() > 0, "the default value row is shown");
     assert!(harness.query_all_by_label("Component Usage").count() == 0, "an image usage does not apply to a value");
+    assert!(harness.query_all_by_label("Specific parameters").count() == 0, "the identifier sits in the Value group, not in a second one");
 }
 
 #[test]

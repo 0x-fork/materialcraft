@@ -55,18 +55,25 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         section(ui, "base", &title, |ui| base_params(app, ui, node));
     }
     crate::value_input_editor::show(app, ui, node);
-    if node.def == "input_value"
-        && let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default")
-    {
-        section(ui, "value", tr("Value"), |ui| {
-            super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
-                super::caption::line(ui, |ui| super::caption::caption(ui, tr("Default value"), false), actions);
-                crate::value_input_editor::default_value(app, ui, node);
-            });
-        });
-    }
     // A parameter has unsaved changes while its value differs from the one the saved package holds.
     let unsaved = |id: &str| saved.as_ref().is_some_and(|saved| saved.params.get(id) != node.params.get(id));
+    if node.def == "input_value" {
+        // The value input's settings share one group; its image usage does not apply to a value.
+        let title = marked(tr("Value"), unsaved("identifier") || unsaved("default"));
+        section(ui, "value", &title, |ui| {
+            if let Some(parameter) = definition.and_then(|definition| definition.param("identifier")) {
+                specific_row(app, ui, node, parameter, unsaved(parameter.id));
+            }
+            if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default") {
+                let changed = unsaved("default");
+                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
+                    super::caption::line(ui, |ui| super::caption::caption(ui, tr("Default value"), changed), actions);
+                    crate::value_input_editor::default_value(app, ui, node);
+                });
+            }
+        });
+        return;
+    }
     if node.def == "graph_instance" {
         let any = saved.as_ref().is_some_and(|saved| saved.params != node.params);
         section(ui, "instance", &marked(tr("Instance parameters"), any), |ui| instance_params(app, ui, node));
@@ -85,24 +92,29 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             crate::levels_editor::show(app, ui, node);
         }
         for parameter in &definition.params {
-            // The value input's default has its own group; its image usage does not apply to a value.
-            if node.def == "input_value" && matches!(parameter.id, "default" | "usage") {
-                continue;
-            }
-
-            let current = node.params.get(parameter.id).cloned().unwrap_or_else(|| parameter.default.clone());
-            let changed = unsaved(parameter.id);
-            if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
-                && descriptor.supports_function
-            {
-                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
-                    param_row(app, ui, node.id, parameter, current.clone(), changed, actions)
-                });
-            } else {
-                param_row(app, ui, node.id, parameter, current, changed, &mut |_| {});
-            }
+            specific_row(app, ui, node, parameter, unsaved(parameter.id));
         }
     });
+}
+
+/// One node parameter's row; a parameter that accepts a function is drawn with its function control.
+fn specific_row(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    node: &materialcraft_engine::core::Node,
+    parameter: &materialcraft_engine::nodes::ParameterDefinition,
+    changed: bool,
+) {
+    let current = node.params.get(parameter.id).cloned().unwrap_or_else(|| parameter.default.clone());
+    if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
+        && descriptor.supports_function
+    {
+        super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
+            param_row(app, ui, node.id, parameter, current.clone(), changed, actions)
+        });
+    } else {
+        param_row(app, ui, node.id, parameter, current, changed, &mut |_| {});
+    }
 }
 
 /// Whether the node's base parameters (size, format, tiling, seed) apply: a value input outputs a value, not an image.
