@@ -70,7 +70,7 @@ impl Placement {
         let (ox, oy) = if self.top_left { (0.0, 0.0) } else { ((fw - dw) * 0.5, (fh - dh) * 0.5) };
         // A smooth reduction filters the source down to the drawn size first: bilinear lookups alone read only a 2×2
         // footprint and would skip detail
-        let reduced = (!self.nearest && (dw < sw || dh < sh)).then(|| source.resize(dw.round().max(1.0) as u32, dh.round().max(1.0) as u32, false));
+        let reduced = (!self.nearest && (dw < sw || dh < sh)).then(|| box_reduced(source, dw.round().max(1.0) as u32, dh.round().max(1.0) as u32));
         let source = reduced.as_ref().unwrap_or(source);
         // Placement keeps every channel, padding alpha included; the output conversion comes last
         let image = Image::generate(w, h, Kind::Color, |x, y| {
@@ -86,6 +86,34 @@ impl Placement {
         });
         if color { image.to_color() } else { image.to_gray() }
     }
+}
+
+/// `source` reduced to `w` × `h` (each no larger than the source's) by averaging every texel each output pixel covers, for
+/// any ratio: a texel on a footprint's edge counts for its share.
+fn box_reduced(source: &Image, w: u32, h: u32) -> Image {
+    let (sw, sh) = (source.width().max(1), source.height().max(1));
+    let (w, h) = (w.clamp(1, sw), h.clamp(1, sh));
+    let (step_x, step_y) = (sw as f32 / w as f32, sh as f32 / h as f32);
+    // The share of texel `t` inside the span `[start, end)`
+    let share = |t: u32, start: f32, end: f32| (end.min(t as f32 + 1.0) - start.max(t as f32)).max(0.0);
+    Image::generate(w, h, Kind::Color, |x, y| {
+        let (left, top) = (x as f32 * step_x, y as f32 * step_y);
+        let (right, bottom) = (left + step_x, top + step_y);
+        let mut sum = [0.0f32; 4];
+        let mut weight = 0.0;
+        for ty in top as u32..(bottom.ceil() as u32).min(sh) {
+            let wy = share(ty, top, bottom);
+            for tx in left as u32..(right.ceil() as u32).min(sw) {
+                let texel_weight = wy * share(tx, left, right);
+                let texel = source.get(i64::from(tx), i64::from(ty), false);
+                for (total, value) in sum.iter_mut().zip(texel) {
+                    *total += value * texel_weight;
+                }
+                weight += texel_weight;
+            }
+        }
+        if weight > 0.0 { sum.map(|total| total / weight) } else { sum }
+    })
 }
 
 /// Cook an already decoded resource, including recovery after a failed device submission.
@@ -238,8 +266,8 @@ mod placement_tests {
 
     #[test]
     fn a_smooth_reduction_keeps_thin_lines_in_proportion() {
-        // White columns cover a quarter of the source
-        let lines = Image::generate(64, 64, Kind::Gray, |x, _| if x % 8 == 3 || x % 8 == 4 { [1.0; 4] } else { [0.0; 4] });
+        // White columns cover a quarter of the source; 63 is no whole multiple of the drawn 8
+        let lines = Image::generate(63, 63, Kind::Gray, |x, _| if x % 8 == 3 || x % 8 == 4 { [1.0; 4] } else { [0.0; 4] });
         let placed = Placement { mode: 1, ..placement() }.image(&lines, [8, 8], false);
         let mean = (0..8).map(|x| placed.get_gray(x, 4, false)).sum::<f32>() / 8.0;
         assert!(mean > 0.05 && mean < 0.75, "the reduction averages the lines, mean {mean}");
