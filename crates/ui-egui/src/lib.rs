@@ -18,6 +18,10 @@ pub mod cook;
 mod cook_progress;
 mod data_colors; // P3(views-w9): vw.A1
 pub mod data_root;
+#[cfg(not(target_arch = "wasm32"))]
+mod display_loss_recovery;
+#[cfg(not(target_arch = "wasm32"))]
+mod display_recovery_app;
 pub mod docking;
 mod edit_commit;
 pub mod explorer;
