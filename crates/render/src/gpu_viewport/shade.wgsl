@@ -2,6 +2,7 @@ struct Shaded { color: vec3<f32>, opacity: f32, through: vec3<f32> }
 struct Surface {
     n: vec3<f32>, v: vec3<f32>, bitangent: vec3<f32>, point: vec3<f32>, face: vec3<f32>,
     base: vec3<f32>, roughness: f32, metalness: f32, ao: f32,
+    scattering: f32, scattering_color: vec3<f32>,
 }
 
 fn env_direction(d: vec3<f32>) -> vec3<f32> {
@@ -91,7 +92,7 @@ fn physical(s: Surface) -> vec3<f32> {
         f0 *= mix(vec3(1.0), 1.0 + cos(path / vec3(0.65, 0.53, 0.46)), p[38].x);
     }
     let transmitted = p[37].w * (1.0 - metallic);
-    let scattering = mix(s.base, p[32].rgb, p[32].w);
+    let scattering = mix(s.base, s.scattering_color, s.scattering);
     let flattening = 1.0 + p[13].w * (0.5 * (1.0 - ndv) - 0.25);
     let diffuse = scattering * (1.0 - metallic) * (1.0 - transmitted) * flattening * select(1.0, 1.0 - max_channel(f0), glossy);
     var color = p[14].rgb * diffuse * s.ao;
@@ -105,8 +106,8 @@ fn physical(s: Surface) -> vec3<f32> {
         let specular = environment(mirror, rough) * (f0 * scale_bias.x + scale_bias.y * select(max(p[11].w, metallic), 1.0, glossy));
         let ambient = irradiance(s.n);
         color += (ambient * diffuse + specular) * s.ao;
-        if (p[32].w > 0.0) {
-            color += irradiance(-s.n) * p[32].rgb * p[33].rgb * p[32].w * 0.35 * (1.0 - metallic) * s.ao;
+        if (s.scattering > 0.0) {
+            color += irradiance(-s.n) * s.scattering_color * p[33].rgb * s.scattering * 0.35 * (1.0 - metallic) * s.ao;
         }
         if (p[34].w > 0.0) {
             let edge = pow(1.0 - ndv, 1.0 + 4.0 * (1.0 - p[36].w));
@@ -185,8 +186,12 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     if (dot(n, v) < 0.0) { n = nrm; }
     var face = norm(outward);
     if (dot(face, nrm) < 0.0) { face = -face; }
+    var scattering = p[32].w;
+    var scattering_color = p[32].rgb;
+    if (has_map(8u)) { scattering = gray(textureSampleLevel(scattering_map, map_sampler, uv, 0.0)); }
+    if (has_map(9u)) { scattering_color = textureSampleLevel(scattering_color_map, map_sampler, uv, 0.0).rgb; }
     let surface = Surface(n, v, bit, ray.origin + ray.direction * hit.distance, face, base_weighted,
-        clamp(roughness, 0.02, 1.0), clamp(metalness, 0.0, 1.0), clamp(ao, 0.0, 1.0));
+        clamp(roughness, 0.02, 1.0), clamp(metalness, 0.0, 1.0), clamp(ao, 0.0, 1.0), clamp(scattering, 0.0, 1.0), scattering_color);
     if (p[16].w == 2.0 || p[16].w == 3.0) {
         return Shaded(classic(surface) + emission, opacity, vec3(1.0 - opacity));
     }

@@ -18,7 +18,7 @@ use map_texture::MapTexture;
 pub use render_error::RenderError;
 pub use viewport_frame::ViewportFrame;
 
-const CHANNELS: usize = 8;
+const CHANNELS: usize = 10;
 const WORKGROUP_SIDE: u32 = 8;
 const FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 

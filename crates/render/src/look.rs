@@ -53,6 +53,10 @@ pub struct Look {
     pub opacity_map: bool,
     pub normal_map: bool,
     pub ambient_occlusion_map: bool,
+    /// The scattering and scattering color outputs drive the subsurface weight and color (the
+    /// view's Enable SSS)
+    pub scattering_map: bool,
+    pub scattering_color_map: bool,
 }
 
 impl Look {
@@ -111,6 +115,8 @@ impl Look {
             opacity_map: map("geometryOpacity"),
             normal_map: map("geometryNormal"),
             ambient_occlusion_map: map("ambientOcclusion"),
+            scattering_map: view.sss && map("subsurfaceWeight"),
+            scattering_color_map: view.sss && map("subsurfaceColor"),
         }
     }
 }

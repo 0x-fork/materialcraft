@@ -19,6 +19,8 @@ struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
 @group(0) @binding(13) var emissive_map: texture_2d<f32>;
 @group(0) @binding(14) var opacity_map: texture_2d<f32>;
 @group(0) @binding(15) var height_map: texture_2d<f32>;
+@group(0) @binding(16) var scattering_map: texture_2d<f32>;
+@group(0) @binding(17) var scattering_color_map: texture_2d<f32>;
 
 const PI = 3.141592653589793;
 // Must match GROUND_RAYS, GROUND_FADE and GROUND_REACH in preview.rs

@@ -161,6 +161,7 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
         ("physicalSize", &mut view.physical_size),
         ("shadows", &mut view.shadows),
         ("groundPlane", &mut view.ground_plane),
+        ("sss", &mut view.sss),
         ("displacement", &mut view.displacement),
     ] {
         *flag = boolp(parameters, key).unwrap_or(*flag);

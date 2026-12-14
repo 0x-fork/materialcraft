@@ -33,6 +33,8 @@ pub struct Maps {
     pub ao: Option<Image>,
     pub emissive: Option<Image>,
     pub opacity: Option<Image>,
+    pub scattering: Option<Image>,
+    pub scattering_color: Option<Image>,
 }
 
 impl Maps {
@@ -52,6 +54,8 @@ impl Maps {
                 MaterialChannel::AmbientOcclusion => &mut m.ao,
                 MaterialChannel::Emissive => &mut m.emissive,
                 MaterialChannel::Opacity => &mut m.opacity,
+                MaterialChannel::Scattering => &mut m.scattering,
+                MaterialChannel::ScatteringColor => &mut m.scattering_color,
             };
             if slot.is_none() {
                 *slot = Some(img.clone());
@@ -568,7 +572,7 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, px: &Px, surface: &Su
     }
 
     let transmitted = look.transmission_weight * (1.0 - metal);
-    let scattering = base.lerp(look.subsurface_color, look.subsurface_weight);
+    let scattering = base.lerp(surface.scattering_color, surface.scattering);
 
     // A rough diffuse surface is flatter: dimmer straight on, brighter toward its edges
     let flattening = 1.0 + look.diffuse_roughness * (0.5 * (1.0 - ndv) - 0.25);
@@ -587,11 +591,11 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, px: &Px, surface: &Su
     let irradiance = light.diffuse(rotated(n));
 
     let mut color = (irradiance * diffuse + specular) * environment * ao + Vec3::from(s.ambient) * diffuse * ao;
-    if look.subsurface_weight > 0.0 {
+    if surface.scattering > 0.0 {
         color += light.diffuse(rotated(-n))
-            * look.subsurface_color
+            * surface.scattering_color
             * look.subsurface_tint
-            * (look.subsurface_weight * BACK_SCATTER * (1.0 - metal) * environment * ao);
+            * (surface.scattering * BACK_SCATTER * (1.0 - metal) * environment * ao);
     }
     if look.fuzz_weight > 0.0 {
         // Fibers catch light toward the edges; rougher fuzz spreads further in
@@ -775,7 +779,10 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
     let face = outward.normalize_or_zero();
     let face = if face.dot(nrm) < 0.0 { -face } else { face };
     let p = origin + dir * hit.t + face * scene.radius * 2e-4;
-    let surface = Surface { n, v, bitangent: bit, p, face, base, rough, metal, ao };
+    let scattering = if look.scattering_map { tex_gray(&maps.scattering, uv, look.subsurface_weight) } else { look.subsurface_weight }.clamp(0.0, 1.0);
+    let scattering_color =
+        if look.scattering_color_map { tex(&maps.scattering_color, uv).map(|c| Vec3::new(c[0], c[1], c[2])) } else { None }.unwrap_or(look.subsurface_color);
+    let surface = Surface { n, v, bitangent: bit, p, face, base, rough, metal, ao, scattering, scattering_color };
 
     let (mut color, transmitted) = match look.shader {
         Shader::Blinn | Shader::Lambert => (classic(scene, light, s, px, &surface), Vec3::ZERO),

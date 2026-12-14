@@ -97,6 +97,8 @@ pub struct View3d {
     pub ambient_occlusion_opacity: f32,
     /// The point lights cast shadows
     pub shadows: bool,
+    /// The material's scattering outputs drive its subsurface scattering
+    pub sss: bool,
     /// A floor under the mesh that catches its shadow
     pub ground_plane: bool,
     /// How far above the mesh's lowest point the floor lies, in scene units
@@ -346,6 +348,7 @@ impl Default for View3d {
             ambient_occlusion: 0,
             ambient_occlusion_opacity: 0.8,
             shadows: false,
+            sss: true,
             ground_plane: false,
             ground_height: 0.0,
             ground_shadow_intensity: 1.0,

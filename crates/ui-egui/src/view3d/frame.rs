@@ -431,7 +431,7 @@ pub(super) fn frame_settings(view: &View3d, supersample: u32, resting: bool) -> 
 
 // Keep channel order in sync with the GPU viewport bindings
 // Displacement uses height separately in update_relief
-fn frame_maps(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> [(&'static str, bool); 8] {
+fn frame_maps(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> [(&'static str, bool); 10] {
     use materialcraft_engine::geom::view::Shader;
     let look = settings.look;
     let surface = !settings.alpha_view && look.shader != Shader::MeshInfo;
@@ -457,6 +457,8 @@ fn frame_maps(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> [(&'stati
         ("emissive", look.emission_map && surface),
         ("opacity", opacity),
         ("height", shift),
+        ("scattering", look.scattering_map && lit),
+        ("scatteringColor", look.scattering_color_map && lit),
     ]
 }
 

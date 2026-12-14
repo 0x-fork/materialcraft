@@ -260,6 +260,7 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "ambientOcclusionOpacity", &opacity);
         set(app, "displacement", &checkbox(ui, "Enable displacement", view.displacement, true));
         set(app, "backfaceCulling", &checkbox(ui, "Enable backface culling", view.backface_culling, true));
+        set(app, "sss", &checkbox(ui, "Enable SSS", view.sss, true));
         let rays = slider(ui, "Ambient occlusion rays", view.ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true);
         set(app, "ambientOcclusion", &rays.map(|rays| rays as u32));
         set(app, "shadows", &checkbox(ui, "Shadows", view.shadows, true));

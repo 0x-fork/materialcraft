@@ -20,11 +20,21 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     let look = &s.look;
     p[8] = look.base_color.extend(look.base_weight).to_array();
     p[9] = [look.roughness, look.metalness, look.opacity, look.ambient_occlusion];
-    let use_maps =
-        [look.base_color_map, look.normal_map, look.roughness_map, look.metalness_map, look.ambient_occlusion_map, look.emission_map, look.opacity_map, true]
-            .into_iter()
-            .enumerate()
-            .fold(0, |f, (i, flag)| f | (u32::from(flag) << i));
+    let use_maps = [
+        look.base_color_map,
+        look.normal_map,
+        look.roughness_map,
+        look.metalness_map,
+        look.ambient_occlusion_map,
+        look.emission_map,
+        look.opacity_map,
+        true,
+        look.scattering_map,
+        look.scattering_color_map,
+    ]
+    .into_iter()
+    .enumerate()
+    .fold(0, |f, (i, flag)| f | (u32::from(flag) << i));
     p[10] = look.normal.extend((maps & use_maps) as f32).to_array();
     p[11] = look.specular_color.extend(look.specular_weight).to_array();
     p[12] = look.emission_color.extend(look.emission_luminance).to_array();

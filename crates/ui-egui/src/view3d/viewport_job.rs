@@ -14,6 +14,6 @@ pub(super) struct ViewportJob {
     pub scene: FrameScene,
     pub light: Arc<Lighting>,
     pub settings: Settings,
-    pub maps: [Option<NodeOutput>; 8],
+    pub maps: [Option<NodeOutput>; 10],
     pub executor: Option<Arc<dyn BlurExecutor>>,
 }
