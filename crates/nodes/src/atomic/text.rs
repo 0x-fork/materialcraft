@@ -131,9 +131,11 @@ pub(super) fn definition() -> NodeDefinition {
 /// The matrix glyphs are drawn through, in the stored order. Files store a Text node's matrix as Transformation 2D's,
 /// mapping output positions to the drawing (a stored `0.5 0 0 0.5` draws twice as large), so glyphs are drawn through
 /// its inverse, as the package-font renderer does. A singular matrix draws untransformed, as there.
-fn drawing_matrix([a, b, c, d]: [f32; 4]) -> [f32; 4] {
+fn drawing_matrix(matrix: [f32; 4]) -> [f32; 4] {
+    // In f64, as the package font computes it, so a nearly singular but invertible matrix keeps its inverse
+    let [a, b, c, d] = matrix.map(f64::from);
     let determinant = a * d - b * c;
-    let inverse = [d / determinant, -b / determinant, -c / determinant, a / determinant];
+    let inverse = [d / determinant, -b / determinant, -c / determinant, a / determinant].map(|value| value as f32);
     if determinant == 0.0 || !inverse.iter().all(|value| value.is_finite()) { [1.0, 0.0, 0.0, 1.0] } else { inverse }
 }
 
