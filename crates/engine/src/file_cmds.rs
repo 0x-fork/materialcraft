@@ -32,12 +32,12 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             open
         ),
         cmd!("file.save", "Save", ["File"], Some("Ctrl+S"), "{path?} saves .sbs with adjacent resources or an independent .mcraft archive", has_package, save),
-        cmd!("file.saveAs", "Save as...", ["File"], Some("Ctrl+Shift+S"), "{path} saves the package under a new name", has_package, save),
+        cmd!("file.saveAs", "Save as...", ["File"], None, "{path} saves the package under a new name", has_package, save),
         cmd!(
             "file.export",
             "Export outputs...",
             ["File"],
-            Some("Ctrl+Shift+E"),
+            None,
             "{dir, format? (png|jpg|tga|bmp|webp|exr|hdr), pattern? ($(graph)_$(identifier)), depth? (8|16|32), size? (px of the larger side, or [width, height]; rounded down to powers of two, 16..8192; default the graph's size, keeping its proportions), outputs? ([identifier]: default every connected output), colorSpaces? ({identifier: srgb|linear|raw}: default sRGB for color usages, raw for data; linear and raw write values unchanged), graph?, profile? (maps|materialx), preset?, values? {parameter: value}, inputs? {identifier: image path}, normalFormat? (opengl|directx), displacementScale?} cooks the selected outputs and writes the requested export",
             has_graph,
             export
@@ -233,7 +233,7 @@ fn open_resolved(
 }
 
 pub(crate) fn read_package_bytes(bytes: &[u8], name: &str, linked: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<materialcraft_formats::sbs::SbsRead> {
-    // Linked-material cooks can pass SBS XML under a .mcraft name.
+    // Linked-material cooks can pass SBS XML under a .mcraft name
     if materialcraft_formats::project::is_archive(bytes) {
         return Ok(materialcraft_formats::project::read(bytes, name)?);
     }
@@ -273,10 +273,11 @@ fn package_for_save(session: &Session, path: Option<&str>) -> Package {
         let in_place = session.path.as_deref().is_some_and(|current| current == path || current == crate::document_path::normalize(path));
         let mut packages = std::collections::BTreeMap::new();
         for instance in package.graphs.iter_mut().flat_map(|graph| graph.instances_mut()) {
-            // Catalog links follow the selected library even when the caller is saved inside it.
+            // Catalog links follow the selected library even when the caller is saved inside it
             if instance.package.is_empty() || (in_place && instance.package.starts_with("sbs://")) {
                 continue;
             }
+
             let source = std::mem::take(&mut instance.package);
             let reference = packages
                 .entry(source)
@@ -284,6 +285,7 @@ fn package_for_save(session: &Session, path: Option<&str>) -> Package {
             instance.package.clone_from(reference);
         }
     }
+
     package
 }
 
@@ -317,14 +319,13 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
         if package.graphs.is_empty() || !package.resources.is_empty() {
             return None;
         }
+
         let package_uri = names.get(&key)?;
         let mut reference = match session.library.packages.get(package_uri) {
             Some(known) => (**known).clone(),
             None => {
                 let bytes = library::read(package_uri).ok()?;
-                let mut read = materialcraft_formats::sbs::read_sbs(&bytes, package_uri, &linked_files(package_uri)).ok()?;
-                crate::linked_files::normalize_references(&mut read.pkg, package_uri);
-                read.pkg
+                read_package_bytes(&bytes, package_uri, &linked_files(package_uri)).ok()?.pkg
             }
         };
 
@@ -334,8 +335,9 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
                 instance.package.clone_from(uri);
                 continue;
             }
+
             let path = if instance.package.starts_with("sbs://") {
-                root.join(library::relative_path(&instance.package).ok()?)
+                library::disk_path(root, &instance.package).ok()?
             } else {
                 Path::new(&instance.package).to_path_buf()
             };
@@ -345,14 +347,14 @@ fn verified_library_reference(session: &Session, root: &std::path::Path, source:
             pending.push(key);
         }
 
-        // Loaded calls carry resolved argument types and bodies. Compare both copies
-        // against the same interfaces so that authored edits remain distinguishable.
+        // Resolve both sides against the same interfaces so authored edits remain visible
         crate::linked_packages::interfaces(&mut reference, &session.library.packages);
         crate::linked_packages::interfaces(&mut normalized, &session.library.packages);
         if normalized.graphs != reference.graphs {
             return None;
         }
     }
+
     Some(uri)
 }
 
@@ -372,9 +374,25 @@ pub fn save_files_at(session: &Session, path: &str) -> Result<materialcraft_form
     Ok(materialcraft_formats::project::ProjectFiles::build(&package, filename, false)?)
 }
 
+/// Check the resolved package destination before writing the document or its sidecars.
+pub fn check_save_path(path: &str) -> Result<()> {
+    if path.contains("://") {
+        return Err(bad("file.save", "Library aliases are read-only. Save to a local .sbs or .mcraft file."));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if materialcraft_formats::sbs::library::is_app_asset(std::path::Path::new(path)) {
+        return Err(bad("file.save", "Bundled packages are read-only. Use Save as to save outside the app’s assets folder."));
+    }
+
+    Ok(())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_package_at(session: &Session, path: &str) -> Result<usize> {
+    check_save_path(path)?;
     let files = save_files_at(session, path)?;
+
     if is_mcraft(path) {
         Ok(files.write_archive(std::path::Path::new(path))?)
     } else {
@@ -429,10 +447,6 @@ fn save(s: &mut Session, p: &J) -> Result<J> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
     let path = crate::document_path::normalize(path);
-    if path.contains("://") {
-        return Err(bad("file.save", "library aliases cannot be overwritten; save to a local .sbs path"));
-    }
-
     if s.open_packages().into_iter().any(|entry| entry.0 != s.document_id && entry.2 == Some(path.as_str())) {
         return Err(bad("file.save", "another open package already uses this file"));
     }
@@ -441,6 +455,7 @@ pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
     s.path = Some(path.clone());
     s.refresh_saved_links(&path);
     s.modified = false;
+
     Ok(json!({"path": path, "bytes": bytes}))
 }
 

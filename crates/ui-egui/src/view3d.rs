@@ -166,6 +166,7 @@ fn picture(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 let Some(pass) = tool_pass(&body.env) else { return };
                 let ctx = ui.ctx().clone();
                 let rect = body.rect;
+                app.view3d.viewport = Some(rect);
 
                 let mut tool = navigation::tool_for(app, &ctx, rect);
                 let reply = ToolHost::new().run(ui, &pass, &mut tool);

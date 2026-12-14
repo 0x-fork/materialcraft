@@ -193,6 +193,8 @@ impl Headless {
             Filesystem::TrustedLocal => (path.clone(), None),
             Filesystem::Denied => return Err(bad("file access is not granted")),
         };
+
+        file_cmds::check_save_path(&destination)?;
         let files = file_cmds::save_files_at(&self.session, &destination)?;
         let bytes = if file_cmds::is_mcraft(&path) {
             let bytes = files.zip().map_err(|error| bad(error.to_string()))?;

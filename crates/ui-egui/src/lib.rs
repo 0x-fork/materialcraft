@@ -11,6 +11,7 @@ mod autosave;
 #[cfg(test)]
 #[path = "../build_i18n_dir.rs"]
 mod build_i18n_dir;
+mod canvas_navigation;
 mod commands;
 pub mod control;
 mod control_hooks;
@@ -18,11 +19,16 @@ pub mod cook;
 mod cook_progress;
 mod data_colors; // P3(views-w9): vw.A1
 pub mod data_root;
+#[cfg(not(target_arch = "wasm32"))]
+mod display_loss_recovery;
+#[cfg(not(target_arch = "wasm32"))]
+mod display_recovery_app;
 pub mod docking;
 mod edit_commit;
 pub mod explorer;
 pub mod export;
 pub mod function;
+mod gesture;
 pub mod graph;
 mod graph_drag_payload;
 #[cfg(not(target_arch = "wasm32"))]
@@ -65,6 +71,8 @@ pub mod windows;
 mod autosave_versions;
 mod material_craft_app;
 mod native_dialogs;
+#[cfg(any(target_os = "macos", test))]
+mod native_menu;
 pub mod pattern;
 mod plugin_manager;
 #[path = "preference/mod.rs"]

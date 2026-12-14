@@ -99,7 +99,7 @@ sample. The tools are listed in [MCP tools](#mcp-tools).
 | `material.export {path, graph?}` | headless | write a portable `.mcmat` below the write root |
 | `render {view?, width?, height?, yaw?, pitch?, scene?, node?, port?, full?, tiling?, hq?, displacement?}` | headless | `{width, height, base64, png, mime: "image/png"}`: a PNG of the 3D view or of one node (`png`, the original key, carries the same base64 as `base64`); `hq` is the beauty render (displaced mesh, ray-traced AO, shadowed key light, 3×3 supersampling), `displacement` its depth in scene radii |
 | `ui.inspect {query?, role?, focused?, limit?}` | app | the on-screen widgets (`widgets`, `count`, `truncated`: the window's accessibility tree, filtered by the four keys; absent before the window drew a frame), the UI state (`state`), the held unsaved-changes prompt (`unsaved`: the action it holds, or null), the graph view rectangle, every node's screen rectangle, every port's identifier, display label and screen position, the open subgraph editor with its selected nodes and wires, fps, the toasts on screen (`toasts`: `{text, error}`), the open framework dialogs (`dialogs`: `{id, parent, key, fields}`), and the [capture hooks](#capture-hooks)' fields |
-| `ui.menu.list` / `ui.menu.invoke {id}` | app | the menu catalog; behave like a click. While a dialog or prompt is open (an app dialog, the unsaved-changes prompt, a file dialog, or the update prompt or result window; not Home, the Shortcuts list or the notice that an update installed), an item lists as disabled and `ui.menu.invoke` returns an error that names what is open. When a file dialog is the only one open, the items that show a file dialog stay enabled; invoking one while the dialog is open does nothing |
+| `ui.menu.list` / `ui.menu.invoke {id}` | app | the menu catalog with each item’s current primary shortcut (null when unbound). Invoke behaves like a click. While a dialog or prompt is open (an app dialog, the unsaved-changes prompt, a file dialog, or the update prompt or result window; not Home, the Shortcuts list or the notice that an update installed), an item lists as disabled and `ui.menu.invoke` returns an error that names what is open. When a file dialog is the only one open, the items that show a file dialog stay enabled; invoking one while the dialog is open does nothing |
 | `ui.set {...}` | app | recursively merge fields into the UI state; the [capture hooks](#capture-hooks)' keys are applied after the merge |
 | `ui.input {events}` | app | event descriptions run as the framework's input methods, below; replies `null` once the input is processed |
 | `ui.click`, `ui.focus`, `ui.move`, `ui.wheel`, `ui.key`, `ui.type`, `ui.release`, `ui.drop` | app | the framework's synthetic input, below |
@@ -354,9 +354,12 @@ These fields describe the live view without downloading its pixels.
 
 ## Node library
 
-Every `.sbs` file in the library folder (`assets/sbs`, or `MATERIALCRAFT_SBS_DIR`; installed and
-browser builds embed all library packages and shared resources) loads once per process, and its graphs join every
-session's dependencies. Function graphs are listed under Functions using recognized Tags, then
+The library loads once per process from `assets/sbs`, `MATERIALCRAFT_SBS_DIR` or the embedded
+packages. Every session uses the same library graphs. Keep the `.sbs` extension in `sbs://` links.
+For example, `sbs://clouds_3.sbs` resolves to `assets/sbs/clouds_3.mcraft` first, then to the
+loose SBS file if the archive is absent. Nested links preserve the complete relative path.
+
+Function graphs are listed under Functions using recognized Tags, then
 Category or package-path fallbacks (`Functions/colorValues` → Color, `Functions/easings` → Easings).
 Other graphs use the category in their attributes. A package whose graphs group nodes in titled frames lays the library
 out instead: a frame titled `Top - Sub` (or `Top`) is a Library category, and every node inside it
@@ -367,6 +370,10 @@ sub-category. The older category name "SDF functions" reads as MCF functions.
 
 Opening an SBS file or creating a package retains the other open packages. `session.inspect`
 includes `documents` with each package's document id, path, active state, modified state and graphs.
+Package writes (`file.save`, `file.saveAs`, `file.saveCopyAs` and `package.save`) refuse library
+aliases and destinations inside MaterialCraft's own `assets/` directories. Save edits to a path
+outside those folders. `file.saveAll` lists modified bundled packages in `withoutFile`.
+
 Explorer graph drags use that document id and graph name with `graph.instance.add`.
 
 A single click on an Explorer graph inspects its properties without changing the open canvas.
@@ -397,8 +404,8 @@ retain separate variable scopes and share the evaluator's execution budget.
 `graph.instance.reference {id, function?: FunctionGraphTarget}` resolves the source document, path
 and graph index without changing the package. The UI's Open reference action uses this command
 and retains the parent Function/processor canvas for return navigation. Double-clicking an instance
-has no additional action, and Ctrl+E does not open its source. Ctrl+E still opens the embedded canvas
-of a Pixel Processor, Value Processor or FX-Map node.
+has no additional action. Ctrl+E (Command+E on Mac) follows the selected reference unless disabled
+in Graph preferences. It also opens embedded Pixel Processor, Value Processor and FX-Map graphs.
 
 Source-file watching is not implemented yet. The global Function Library reads `sbs://functions.sbs`.
 References currently identify graphs by name; renaming an external source graph requires recreating
@@ -437,12 +444,12 @@ kept with the state, but the CPU renderer does not show them.
 
 In the app the view's menus (Scene, Materials, Lights, Camera, Environment, Display, Renderer) and
 its tool strip run these commands, and Edit properties shows the material, the lights, the camera,
-the environment or the renderer in the Properties panel. Over the view: drag orbits, the middle
-button (or Alt+drag, or Ctrl with the right button) pans, the wheel and the right button zoom,
-Shift+drag turns the environment, Ctrl+Shift+drag (or the Light tool) moves the first point light,
-Shift+click (or the Select tool) selects the mesh; F frames, R puts the camera back, Shift+R also
-puts its properties back (with the Light tool: the light's position), Alt+S saves the render, Alt+C
-copies it, C and L pick the Camera and Light tools.
+the environment or the renderer in the Properties panel. Drag in the view to orbit. Middle drag or
+Ctrl+right drag (Command+right drag on Mac) pans. The wheel and Alt+right drag zoom.
+Physical Control+Shift+right drag turns the environment. Hold Shift to move the first point
+light with the left or right button, or Shift+click a mesh to select it. F frames the mesh,
+R resets position, and Shift+R resets the selected camera or light. Alt+S saves the render
+and Alt+C copies it. See the [platform shortcut guide](keyboard-shortcuts.md).
 
 ## 3D material assignment
 
@@ -541,7 +548,8 @@ selection) also work without a UI. They infer the active standalone Function Gra
 embedded graph, pass `function: <FunctionGraphTarget>` or `pattern: <owner node id>` and explicit
 `ids` for selection-dependent operations. `edit.selectAll` returns those IDs. An optional numeric
 `graph` guards against the owning graph no longer being active. `graph.align` accepts the same
-Function and FX-Map targets with explicit IDs.
+Function and FX-Map targets with explicit IDs. Its `grid` mode snaps one or more nodes to
+the active grid size in a single undo step, even when snapping during drags is off.
 
 Results include `ids` and `selected`; copy/cut also return `copied` and a typed `clip` accepted by
 paste. In the app, Copy and Cut from a menu, a shortcut or `ui.menu.invoke` also put that `clip` on
@@ -604,7 +612,7 @@ The named profiles choose their own file names and formats. Use `--format` and `
 | `graph.input.bind` / `graph.input.unbind` | `{identifier, resource? \| path?, linear?}` / `{identifier}`: a preview image for an input node (a mesh map exported from TextureCraft), saved in the package |
 | `file.open` | `{path}` opens `.sbs` XML or an independent `.mcraft` ZIP. Also opens a `.mcmat`'s source without a save path. Returns `warnings` for unsupported content; also in `session.inspect` as `package.warnings` |
 | `file.save` / `file.saveAs` / `file.saveCopyAs` | `{path?}` / `{path}` / `{path}`: `.sbs` writes XML and adjacent `resources/`; `.mcraft` writes a ZIP containing `package.sbs` and `resources/`. Unrecognized extensions get `.sbs` appended. Save Copy preserves the active path and modified state |
-| `file.saveAll` | Native only. `{}` saves every modified package that has a local file and returns `{saved, withoutFile, failed}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, and `failed` lists `{package, error}` entries. The original package stays active |
+| `file.saveAll` | Native only. `{}` saves every modified package with a writable local path and returns `{saved, withoutFile, failed}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, and `failed` lists `{package, error}` entries. The original package stays active |
 | `file.importBitmap` / `file.importVector` | `{path, name?, folder?}` imports a supported bitmap / SVG into Resources or a subfolder without adding a node. Unsaved imports and their original bytes participate in undo. `session.inspect` reports resource name, folder, file, byte count and missing status |
 | `graph.resource.add` | `{resource, document?, at?}` places a resource from the source document on the active material graph. Cross-document drops copy the asset; resource and node creation undo together |
 | `folder.properties` / `folder.attributes` | `{folder, document?}` reads Identifier/Description; add `identifier?` and/or `description?` to edit. Folder attributes persist as native SBS group identifiers and descriptions. The reserved root Resources identifier cannot change |

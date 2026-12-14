@@ -1,5 +1,7 @@
 # Parity with the reference workflow
 
+See [keyboard shortcuts](keyboard-shortcuts.md) for current bindings, customization and gaps.
+
 The [catalog status](node-catalog-parity.md) covers 29 main-graph entries, 85 function
 operations, four map kinds and 954 loaded package functions. The
 [atomic corrections](atomic-parity-improvements.md) describe filter, channel-selection
