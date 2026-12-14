@@ -418,6 +418,8 @@ fn scene_inputs(app: &mut MaterialCraftApp, supersample: u32, resting: bool) -> 
 
     let settings = frame_settings(&view, supersample, resting);
     let light = app.view3d.light.clone()?;
+    // The frame keeps the rays per pixel it renders with: a moving frame takes fewer than the view's resting count
+    let view = View3d { samples: settings.supersample, ..view };
     Some((FrameScene { scene, view, label: super::scene_label(app) }, light, settings))
 }
 
@@ -620,6 +622,7 @@ fn start_full(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, key: 
 /// Upload a frame and remember what it shows.
 fn show_frame(app: &mut MaterialCraftApp, ctx: &egui::Context, frame: Frame, key: u64, full: bool, size: (u32, u32)) {
     let state = &mut app.view3d;
+    let renderer = state.backend();
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(gpu) = &mut state.gpu {
         gpu.hide();
@@ -636,6 +639,11 @@ fn show_frame(app: &mut MaterialCraftApp, ctx: &egui::Context, frame: Frame, key
     state.shown_scene = Some(frame.scene);
     state.key = Some((key, full));
     state.tex_size = Some(size);
+    // The dock drew the tab title before this pass rendered: a frame shown here, in the same pass, names its renderer
+    // in the title only after another pass
+    if state.backend() != renderer {
+        ctx.request_repaint();
+    }
 }
 
 #[cfg(test)]

@@ -45,7 +45,7 @@ pub(super) fn page(prefs: &Prefs) -> PageSpec<'_> {
 pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
     match (key, value) {
         (BACKGROUND, PrefValue::Bool(shown)) => {
-            edit_view(prefs, |view| view.background = if shown { Background::Environment } else { Background::default() });
+            edit_view(prefs, |view| view.background = if shown { Background::Environment } else { materialcraft_engine::View3d::default().background });
         }
         (SAMPLES, PrefValue::Choice(id)) => {
             if let Some((count, ..)) = SAMPLE_COUNTS.iter().find(|(_, known, _)| *known == id) {

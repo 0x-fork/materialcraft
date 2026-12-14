@@ -106,8 +106,13 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     }
 
     // Numbers are held in their ranges
+    // Clamped before narrowing, so a number past the f32 range still lands on the nearest limit
     let number = |key: &str, current: f32, range: std::ops::RangeInclusive<f32>| {
-        f32p(parameters, key).map_or(current, |given| given.clamp(*range.start(), *range.end()))
+        parameters
+            .get(key)
+            .and_then(J::as_f64)
+            .filter(|given| given.is_finite())
+            .map_or(current, |given| given.clamp(f64::from(*range.start()), f64::from(*range.end())) as f32)
     };
     view.tiling = number("tiling", view.tiling, View3d::REPEATS);
     view.pitch = number("pitch", view.pitch, -89.0..=89.0);

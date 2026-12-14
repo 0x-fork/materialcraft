@@ -55,18 +55,21 @@ fn camera_ray(ndc: vec2<f32>) -> Ray {
 }
 
 /// The direction's reciprocal per axis; an axis the ray runs parallel to gets a huge value of its
-/// sign, so a slab the ray starts inside spans everything and any other spans nothing
+/// sign, which `enter` reads as parallel
 fn reciprocal(direction: vec3<f32>) -> vec3<f32> {
     let parallel = select(vec3(1e30), vec3(-1e30), direction < vec3(0.0));
     return select(1.0 / direction, parallel, abs(direction) < vec3(1e-12));
 }
 
-/// Where the ray enters the node's box within `reach`, or -1 where it misses it
+/// Where the ray enters the node's box within `reach`, or -1 where it misses it. Along an axis the ray runs parallel
+/// to, an origin inside the slab (its faces included) leaves that axis open and one outside misses
 fn enter(node: BoxNode, origin: vec3<f32>, inverse: vec3<f32>, reach: f32) -> f32 {
+    let parallel = abs(inverse) >= vec3(1e30);
+    if (any(parallel & ((origin < node.lo.xyz) | (origin > node.hi.xyz)))) { return -1.0; }
     let a = (node.lo.xyz - origin) * inverse;
     let b = (node.hi.xyz - origin) * inverse;
-    let low = min(a, b);
-    let high = max(a, b);
+    let low = select(min(a, b), vec3(-3.4e38), parallel);
+    let high = select(max(a, b), vec3(3.4e38), parallel);
     let near = max(max(low.x, low.y), max(low.z, 0.0));
     let far = min(min(high.x, high.y), min(high.z, reach));
     return select(-1.0, near, near <= far);
@@ -296,7 +299,8 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
     // The floor in front of the ray hides what lies beyond it and shows where the mesh does not
     let floor_t = ground_distance(ray, reach);
     let floor_point = ray.origin + ray.direction * floor_t;
-    if (floor_t > 0.0) { reach = floor_t; }
+    // A mesh surface that lies on the floor (a plane at the floor's height) stays in front of it
+    if (floor_t > 0.0) { reach = floor_t + p[5].w * 1e-4; }
     let step = p[5].w * 1e-4;
     var accumulated = vec3(0.0);
     var through = vec3(1.0);

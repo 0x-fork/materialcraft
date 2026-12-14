@@ -866,7 +866,8 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
 fn trace(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec3, dir: Vec3, reach: f32, px: &Px, k: f32, miss: Vec3) -> Vec3 {
     // The floor in front of the ray, if any: what lies beyond it is hidden and it shows where the mesh does not
     let ground = ground_hit(scene, s, origin, dir, reach);
-    let reach = ground.map_or(reach, |(t, _)| t);
+    // A mesh surface that lies on the floor (a plane at the floor's height) stays in front of it
+    let reach = ground.map_or(reach, |(t, _)| t + scene.radius * 1e-4);
     let miss = || ground.map_or(miss, |(_, point)| ground_color(scene, light, s, point, px, k, miss));
     let mut acc = Vec3::ZERO;
     let mut through = Vec3::ONE;
