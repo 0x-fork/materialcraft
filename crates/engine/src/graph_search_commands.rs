@@ -60,17 +60,52 @@ fn variables(node: &Node) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The clean-up command of the graph toolbar's Remove unused nodes menu.
+/// The clean-up commands of the graph toolbar: Remove unused nodes (and Tools > Clean), and Reset > Reset all.
 pub(crate) fn cleanup_specs() -> Vec<CommandSpec> {
-    vec![cmd!(
-        "graph.removeUnused",
-        "Remove unused nodes",
-        [],
-        None,
-        "{functions?: bool} removes the nodes of the open graph that feed no output node; with functions, also the function nodes that feed no function output in the graph's parameter functions; one undo step",
-        has_graph,
-        remove_unused
-    )]
+    vec![
+        cmd!(
+            "graph.removeUnused",
+            "Remove unused nodes",
+            [],
+            None,
+            "{functions?: bool} removes the nodes of the open graph that feed no output node; with functions, also the function nodes that feed no function output in the graph's parameter functions; one undo step; the Console lists what was removed",
+            has_graph,
+            remove_unused
+        ),
+        cmd!(
+            "graph.resetComputed",
+            "Reset all",
+            [],
+            None,
+            "{} drops every computed node image and timing, so the node thumbnails clear and the open graph is computed again; the package does not change",
+            has_graph,
+            reset_computed
+        ),
+    ]
+}
+
+/// Drops the cooked results and the cache behind them, and asks for a new cook of the open graph.
+fn reset_computed(session: &mut Session, _: &J) -> Result<J> {
+    session.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    session.cooked = Default::default();
+    session.material_cooked.clear();
+    session.cooked_graph = None;
+    session.dirty = true;
+    // Results a running cook still delivers belong to the old epoch and are dropped
+    session.cook_epoch = session.cook_epoch.wrapping_add(1);
+    Ok(json!({}))
+}
+
+/// The name a Console line gives `node`: its label, else the graph it instances, else its definition's label.
+fn node_name(node: &Node) -> String {
+    if !node.label.is_empty() {
+        return node.label.clone();
+    }
+    node.instance
+        .as_ref()
+        .map(|instance| instance.graph.clone())
+        .or_else(|| materialcraft_nodes::find(&node.def).map(|definition| definition.label.to_string()))
+        .unwrap_or_else(|| node.def.clone())
 }
 
 fn remove_unused(session: &mut Session, parameters: &J) -> Result<J> {
@@ -90,6 +125,13 @@ fn remove_unused(session: &mut Session, parameters: &J) -> Result<J> {
     if unused.is_empty() && function_nodes == 0 {
         return Ok(json!({"nodes": 0, "functionNodes": 0}));
     }
+    let graph_name = graph.display_name().to_string();
+    let lines: Vec<String> = graph
+        .nodes
+        .iter()
+        .filter(|node| unused.contains(&node.id))
+        .map(|node| format!("Removed unused node {} ({}) from {graph_name}", node_name(node), node.id.0))
+        .collect();
 
     session.edit("Remove unused nodes", |session| {
         let graph = session.graph_mut()?;
@@ -106,6 +148,12 @@ fn remove_unused(session: &mut Session, parameters: &J) -> Result<J> {
         }
         Ok(())
     })?;
+    for line in lines {
+        session.log(line);
+    }
+    if function_nodes > 0 {
+        session.log(format!("Removed {function_nodes} unused function node(s) from the parameter functions of {graph_name}"));
+    }
     Ok(json!({"nodes": unused.len(), "functionNodes": function_nodes}))
 }
 

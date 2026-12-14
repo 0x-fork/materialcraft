@@ -1,6 +1,9 @@
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
 use craft_theme::ControlSize;
+use craft_ui::dialog::{Alert, HostedAlert};
+use craft_ui::runtime::env::WindowKey;
+use craft_ui::shell::WindowDialogs;
 use craft_ui::{
     bars::{Bar, BarItem, BarItems, BarKind, BreadcrumbBar, ItemDisplay},
     buttons::{IconButton, ToggleButton},
@@ -203,7 +206,7 @@ fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     toolbar_toggle(ui, "Parent toolbar", "layers", &mut prefs.show_parent_toolbar);
     link_mode_menu(ui);
     unavailable(ui, UNAVAILABLE_MIDDLE);
-    reset_menu(ui);
+    reset_menu(app, ui);
     tools_menu(app, ui);
     toolbar_toggle(ui, "Thumbs toolbar", "image", &mut app.ui.prefs.show_thumbs_toolbar);
     remove_unused_menu(app, ui);
@@ -262,22 +265,33 @@ fn link_mode_menu(ui: &mut egui::Ui) {
     });
 }
 
-/// Reset: its entries show as not available yet until what they reset is known.
-fn reset_menu(ui: &mut egui::Ui) {
+/// Reset: Reset all drops the computed node images and timings and computes the graph again
+/// (`graph.resetComputed`); Reset timings shows as not available yet until what it resets is known.
+fn reset_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Reset");
     let button = menu_button(ui, "stopwatch", label);
+    let mut reset = false;
+    let graph = app.session.graph().is_ok();
     Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
-        soon(ui, "Reset all");
+        reset = MenuItem::new(tr("Reset all")).enabled(graph).show(ui).ran;
         soon(ui, "Reset timings");
     });
+    if reset {
+        app.run("graph.resetComputed", json!({}));
+    }
+}
+
+/// Whether the open editor shows a material graph, the graph the clean-up commands work on.
+fn material_graph(app: &MaterialCraftApp) -> bool {
+    app.function_editor.is_none() && !crate::pattern::active(app) && app.session.graph().is_ok_and(|graph| graph.function.is_none())
 }
 
 /// Remove unused nodes: the nodes that feed no output, in this graph only or also in its parameter functions
-/// (`graph.removeUnused`).
+/// (`graph.removeUnused`). A message box tells how many went; the Console lists them.
 fn remove_unused_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Remove unused nodes");
     let button = menu_button(ui, "brush_cleaning", label);
-    let material = app.function_editor.is_none() && !crate::pattern::active(app) && app.session.graph().is_ok_and(|graph| graph.function.is_none());
+    let material = material_graph(app);
     let mut functions = None;
     Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
         let _ = MenuItem::heading(label).show(ui);
@@ -292,7 +306,11 @@ fn remove_unused_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         && let Some(removed) = app.run("graph.removeUnused", json!({"functions": functions}))
     {
         let count = removed["nodes"].as_u64().unwrap_or(0) + removed["functionNodes"].as_u64().unwrap_or(0);
-        app.toast(format!("{}: {count}", tr("Unused nodes removed")), false);
+        let message = format!("{count} {}", tr("node(s) removed from this graph. See Console for details."));
+        let alert = HostedAlert::new(Alert::new(tr("Clean graph(s)"), message));
+        WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|host| {
+            host.open(alert);
+        });
     }
 }
 
@@ -300,8 +318,11 @@ fn remove_unused_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let label = tr("Tools");
     let button = IconButton::new(craft_ui::primitives::IconSpec::svg(IconId::new("wrench"))).label(label).tooltip(label).popup(PopupKind::Menu).show(ui);
+    let material = material_graph(app);
+    let mut clean = false;
     Menu::new(label).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
-        soon(ui, "Clean");
+        // Clean removes the nodes that feed no output, as Remove unused nodes > This graph only does, without a message
+        clean = MenuItem::new(tr("Clean")).enabled(material).show(ui).ran;
         Divider::horizontal().show(ui);
         if MenuItem::new(tr("Export outputs...")).show(ui).ran {
             crate::menus::invoke(app, &ui.ctx().clone(), "ui.export");
@@ -310,6 +331,9 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         Divider::horizontal().show(ui);
         soon(ui, "PSD exporter");
     });
+    if clean {
+        app.run("graph.removeUnused", json!({"functions": false}));
+    }
 }
 
 /// The end of row 2, each group while its row-1 toggle shows it: the annotation and Dot Node buttons (Node toolbar),
