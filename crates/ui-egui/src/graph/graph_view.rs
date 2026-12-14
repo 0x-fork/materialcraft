@@ -14,6 +14,8 @@ pub struct GraphView {
     pub(crate) hover_focus: u64,
     pub(crate) inspected_node: Option<NodeId>,
     pub(crate) search: Option<NodeSearch>,
+    pub(super) find: Option<String>,
+    pub(super) focus_find: bool,
     /// Node rectangles on screen last frame (for `ui.inspect` and scripted input)
     pub rects: Vec<(NodeId, Rect)>,
     /// Ports on screen last frame, each node's in its kind's port order
@@ -44,6 +46,11 @@ pub struct GraphView {
     /// The node-move preview offset, in graph units: set while the selected nodes are dragged, cleared on commit or
     /// cancel
     pub(crate) node_move: Option<Vec2>,
+    /// Remember the drag modifiers until the framework delivers its drop on the next pass
+    pub(crate) free_move: bool,
+    pub(crate) branch: bool,
+    pub(crate) frame_only: bool,
+    pub(crate) subtract: bool,
     primary_origin: Option<Pos2>,
     marquee_seed: Option<(Vec<NodeId>, Selection<u64>)>,
     /// Ignore framework sweeps from a cancelled overview press until the button is released.
@@ -68,7 +75,7 @@ pub fn wire_id(wire: &WireRef) -> u64 {
     hasher.finish()
 }
 
-fn crosses(curve: [Pos2; 4], rect: Rect) -> bool {
+pub(super) fn crosses(curve: [Pos2; 4], rect: Rect) -> bool {
     use craft_behavior::kurbo::{CubicBez, Line, PathSeg, Point};
     if rect.contains(curve[0]) || rect.contains(curve[3]) {
         return true;
@@ -134,6 +141,11 @@ impl GraphView {
         });
     }
 
+    pub(super) fn hits_port(&self, pos: Pos2) -> bool {
+        const PORT_RADIUS: f32 = 6.0;
+        self.ports.iter().any(|port| port.pos.distance_sq(pos) <= PORT_RADIUS * PORT_RADIUS)
+    }
+
     /// Older NodeGraph releases use epsilon for the marquee inverse. At those scales pick the
     /// published screen geometry directly so the marquee and the drawn nodes share coordinates.
     pub(crate) fn screen_marquee(
@@ -144,27 +156,41 @@ impl GraphView {
         wires: Option<&Selection<u64>>,
     ) -> Option<(Vec<NodeId>, Selection<u64>)> {
         self.remember_primary(ctx);
-        if self.marquee_cancelled && zoom < f64::from(f32::EPSILON) {
+        let subtract = self.subtract;
+        let custom = subtract || zoom < f64::from(f32::EPSILON);
+        if self.marquee_cancelled && custom {
             return Some((nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()));
         }
-        let Some(origin) = self.primary_origin.filter(|_| zoom < f64::from(f32::EPSILON)) else {
+        let Some(origin) = self.primary_origin.filter(|_| custom) else {
             self.marquee_seed = None;
             return None;
         };
-        let (pressed, dragging, current, keep) =
-            ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.is_decidedly_dragging(), i.pointer.interact_pos(), i.modifiers.shift || i.modifiers.command));
+        let (pressed, dragging, current) = ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.is_decidedly_dragging(), i.pointer.interact_pos()));
         if pressed {
+            let mods = craft_ui::runtime::pointer::mods(ctx);
+            let keep = mods.shift || mods.cmd;
             let blank = self.view.contains(origin)
                 && !self.rects.iter().any(|(_, r)| r.contains(origin))
+                && !self.hits_port(origin)
                 && !self.frames.iter().chain(&self.comments).chain(&self.pins).any(|(_, r)| r.contains(origin))
                 && !self.wires.iter().any(|(_, curve)| crosses(*curve, Rect::from_center_size(origin, Vec2::splat(2.0))));
-            self.marquee_seed = blank.then(|| if keep { (nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()) } else { Default::default() });
+            self.marquee_seed =
+                blank.then(|| if keep || subtract { (nodes.collect(), wires.unwrap_or(&self.selected_wires).clone()) } else { Default::default() });
         }
         if !dragging {
             return None;
         }
         let (mut selected, mut edges) = self.marquee_seed.clone()?;
         let rect = Rect::from_two_pos(origin, current?);
+        if subtract {
+            let removed: std::collections::HashSet<_> = self.rects.iter().filter(|(_, bounds)| rect.intersects(*bounds)).map(|(id, _)| *id).collect();
+            selected.retain(|id| !removed.contains(id));
+            let removed: std::collections::HashSet<_> = self.wires.iter().filter(|(_, curve)| crosses(*curve, rect)).map(|(wire, _)| wire_id(wire)).collect();
+            edges.items.retain(|id| !removed.contains(id));
+            let lead = edges.items.last().copied();
+            let anchor = edges.items.first().copied();
+            return Some((selected, Selection::new(edges.items, lead, anchor)));
+        }
         let mut node_ids: std::collections::HashSet<_> = selected.iter().copied().collect();
         let mut wire_ids: std::collections::HashSet<_> = edges.items.iter().copied().collect();
         for &(id, bounds) in &self.rects {
@@ -245,6 +271,8 @@ impl Default for GraphView {
             hover_focus: 0,
             inspected_node: None,
             search: None,
+            find: None,
+            focus_find: false,
             rects: Vec::new(),
             ports: Vec::new(),
             frames: Vec::new(),
@@ -261,6 +289,10 @@ impl Default for GraphView {
             wires: Vec::new(),
             moving: None,
             node_move: None,
+            free_move: false,
+            branch: false,
+            frame_only: false,
+            subtract: false,
             primary_origin: None,
             marquee_seed: None,
             marquee_cancelled: false,

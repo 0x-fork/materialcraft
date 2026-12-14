@@ -74,7 +74,7 @@ fn command(target: &ExplorerTarget, row: &Row, path: Option<&str>) -> CommandRef
 }
 
 /// The command row of one table row, or a separator.
-fn node(target: &ExplorerTarget, row: &Row, path: Option<&str>) -> Node {
+fn node(map: Option<&craft_keymap::Keymap>, target: &ExplorerTarget, row: &Row, path: Option<&str>) -> Node {
     if row.label == "-" {
         return Node::Separator;
     }
@@ -82,7 +82,19 @@ fn node(target: &ExplorerTarget, row: &Row, path: Option<&str>) -> Node {
     if row.id == menus::EXPLORER_UNAVAILABLE {
         item = item.enabled(false).tooltip(tr("Not available yet"));
     }
-    if let Some(chord) = row.shortcut.and_then(menus::parse_shortcut) {
+    let shortcut = match row.id {
+        "graph.open" => Some("ui.explorer.openRow"),
+        "graph.rename" | "folder.rename" => Some("ui.explorer.renameRow"),
+        "graph.delete" | "folder.remove" => Some("ui.explorer.removeRow"),
+        "file.reload" => Some("ui.explorer.reload"),
+        "package.close" => Some("ui.explorer.close"),
+        _ => None,
+    };
+    let chord = match (map, shortcut) {
+        (Some(map), Some(id)) => map.bindings(&CommandRef::new(id)).first().map(|binding| binding.trigger.chord),
+        _ => row.shortcut.and_then(menus::parse_shortcut),
+    };
+    if let Some(chord) = chord {
         item = item.shortcut(chord);
     }
     Node::Item(item)
@@ -90,19 +102,19 @@ fn node(target: &ExplorerTarget, row: &Row, path: Option<&str>) -> Node {
 
 /// The menu of `target` as command rows; consecutive rows that share a submenu become that submenu, whose rows show no
 /// shortcut.
-fn nodes(target: &ExplorerTarget, path: Option<&str>) -> Vec<Node> {
+fn nodes(map: Option<&craft_keymap::Keymap>, target: &ExplorerTarget, path: Option<&str>) -> Vec<Node> {
     let rows = listed(target);
     let mut nodes = Vec::new();
     let mut at = 0;
     while at < rows.len() {
         let row = rows[at];
         let Some(label) = row.sub else {
-            nodes.push(node(target, &row, path));
+            nodes.push(node(map, target, &row, path));
             at += 1;
             continue;
         };
         let end = rows[at..].iter().position(|entry| entry.sub != Some(label)).map_or(rows.len(), |len| at + len);
-        let children = rows[at..end].iter().map(|entry| node(target, &Row { shortcut: None, ..*entry }, path)).collect();
+        let children = rows[at..end].iter().map(|entry| node(map, target, &Row { shortcut: None, ..*entry }, path)).collect();
         nodes.push(Node::submenu(tr(label), children).english(label));
         at = end;
     }
@@ -123,7 +135,8 @@ fn kind(target: &ExplorerTarget) -> &'static str {
 /// Shows the context menu of a package, folder, graph or resource, hung from the `List`'s response. Its rows fire their
 /// commands with the target; `menus::dispatch` runs them. A node has no menu.
 pub(super) fn show(ui: &mut egui::Ui, opener: &egui::Response, target: &ExplorerTarget, path: Option<&str>) {
-    let rows = nodes(target, path);
+    let map = craft_ui::runtime::commands::keymap(ui.ctx());
+    let rows = nodes(map.as_deref(), target, path);
     if !rows.is_empty() {
         let _ = Menu::context(tr(kind(target)), opener).show(ui, |ui, _| craft_menu::context::rows(ui, &rows));
     }

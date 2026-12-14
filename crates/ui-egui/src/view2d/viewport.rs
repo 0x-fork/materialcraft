@@ -45,6 +45,7 @@ const MAX_PHYSICAL_STRETCH: f32 = 100.0;
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown>) {
     let Some(shown) = shown else {
+        app.view2d.viewport = Rect::NOTHING;
         empty(app, ui);
         return;
     };
@@ -150,6 +151,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
         return;
     }
 
+    app.view2d.viewport = area;
     app.view2d.image_size = Some(size);
     app.view2d.parent_size = parent;
     let hosted = hosted.unwrap_or_default();

@@ -270,10 +270,21 @@ fn takes_drops(target: &ExplorerTarget) -> bool {
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
     let mut out = Output::default();
 
-    // Filter Backspace because the shared list treats it as Delete
-    let mut intents = craft_ui::runtime::keys::intents_of(ui.ctx(), Some(list_id()), false);
-    if intents.take_exact(&craft_ui::runtime::keys::Intent::delete(false, craft_behavior::Granularity::Unit)) {
-        craft_ui::runtime::keys::settle(ui.ctx(), Some(list_id()), &intents);
+    // The list treats Backspace as Delete. Also withdraw built-in keys that the user replaced or cleared
+    use craft_ui::runtime::keys::{Intent, intents_of, settle};
+    let mut intents = intents_of(ui.ctx(), Some(list_id()), false);
+    let mut taken = intents.take_exact(&Intent::delete(false, craft_behavior::Granularity::Unit));
+    for (id, intent) in [
+        ("ui.explorer.openRow", Intent::Activate),
+        ("ui.explorer.renameRow", Intent::Rename),
+        ("ui.explorer.removeRow", Intent::delete(true, craft_behavior::Granularity::Unit)),
+    ] {
+        if app.ui.shortcut_overrides.get(id).is_some() && super::row_shortcut(app, id).is_some() {
+            taken |= intents.take_exact(&intent);
+        }
+    }
+    if taken {
+        settle(ui.ctx(), Some(list_id()), &intents);
     }
 
     let list = {
