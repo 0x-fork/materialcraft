@@ -333,3 +333,23 @@ fn reusable_functions_cannot_author_context_that_belongs_to_their_caller() {
     assert!(error.to_string().contains("caller's evaluation context"));
     assert_eq!(session.pkg, original);
 }
+
+#[test]
+fn separate_graph_context_requests_have_separate_undo_steps() {
+    use materialcraft_engine::commands::execute_request;
+
+    let mut session = new_session();
+    let initial = session.graph().unwrap().physical_size;
+    let first = [initial[0] + 1.0, initial[1], initial[2]];
+    let second = [first[0] + 1.0, first[1], first[2]];
+
+    for size in [first, second] {
+        execute_request(&mut session, "graph.context", &json!({"physicalSize": size})).unwrap();
+        assert_eq!(session.graph().unwrap().physical_size, size);
+    }
+
+    for expected in [first, initial] {
+        execute_request(&mut session, "edit.undo", &json!({})).unwrap();
+        assert_eq!(session.graph().unwrap().physical_size, expected);
+    }
+}
