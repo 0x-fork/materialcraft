@@ -75,3 +75,46 @@ fn curve_tables_sample_each_segment_even_when_anchors_share_a_texel() {
     let image = (definition.cook)(&context).unwrap().remove(0);
     assert_eq!(image.data().iter().map(|x| x.to_bits()).collect::<Vec<_>>(), [0x3e800000, 0x41ad6dd8, 0xc27b1ba9, 0x3f11da69, 0x3eccba50]);
 }
+
+#[test]
+fn sbs_repeat_addressing_samples_the_midpoint_again_after_save() {
+    for filter in ["curve", "gradient", "dyngradient"] {
+        let xml = format!(
+            r#"<package><content><graph><identifier v="Ramp"/><compNodes><compNode><uid v="1"/>
+            <compImplementation><compFilter><filter v="{filter}"/><parameters>
+            <parameter><name v="addressingrepeat"/><paramValue><constantValueBool v="1"/></paramValue></parameter>
+            </parameters></compFilter></compImplementation></compNode></compNodes></graph></content></package>"#
+        );
+        let imported = read_sbs(xml.as_bytes(), "ramp.sbs", &|_| None).unwrap().pkg;
+        let saved = write_sbs(&imported).unwrap();
+        let reopened = read_sbs(&saved, "saved.sbs", &|_| None).unwrap().pkg;
+
+        for (stage, package) in [("import", imported), ("reopen", reopened)] {
+            let node = &package.graphs[0].nodes[0];
+            let definition = find(&node.def).unwrap();
+            let params = resolve_params(definition, &node.params);
+            let samples = Image::gray(3, 1, |x, _| [0.5, 1.5, 1.0][x as usize]);
+            let ramp = (filter == "dyngradient").then(|| Image::gray(3, 1, |x, _| x as f32 * 0.5));
+            let context = CookContext {
+                w: 3,
+                h: 1,
+                seed: 0,
+                format: OutputFormat::F32,
+                input_formats: &[OutputFormat::F32; 2],
+                tile: false,
+                inputs: &[Some(samples), ramp],
+                params: &params,
+                resource: &|_| None,
+                vars: &BTreeMap::new(),
+            };
+
+            let image = (definition.cook)(&context).unwrap().remove(0);
+            let midpoint = image.get(0, 0, false)[0];
+            let repeated = image.get(1, 0, false)[0];
+            let end = image.get(2, 0, false)[0];
+
+            assert!(midpoint < end, "{filter} {stage} must distinguish midpoint from end");
+            assert_eq!(repeated, midpoint, "{filter} {stage} should wrap 1.5 to 0.5");
+        }
+    }
+}
