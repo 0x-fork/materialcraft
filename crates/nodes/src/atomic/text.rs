@@ -317,6 +317,20 @@ mod tests {
         assert!(brightest(&red, 0) > 0.9);
         assert_eq!(brightest(&red, 2), 0.0);
 
+        // Coverage interpolates all four channels. On opaque black, the white
+        // rendering gives us coverage even for partially covered edge pixels.
+        for alpha in [0.0, 0.25] {
+            let rgba = cook(true, Some([1.0, 0.0, 0.0, alpha]));
+            for y in 0..32 {
+                for x in 0..32 {
+                    let coverage = white.get(x, y, false)[0];
+                    let pixel = rgba.get(x, y, false);
+                    assert_eq!(pixel[0], coverage);
+                    assert!((pixel[3] - (1.0 - coverage + coverage * alpha)).abs() < 1e-6);
+                }
+            }
+        }
+
         // Grayscale output uses the colour's mean: darker than white ink
         let gray = cook(false, Some([1.0, 0.0, 0.0, 1.0]));
         assert!(brightest(&gray, 0) < brightest(&cook(false, None), 0));
