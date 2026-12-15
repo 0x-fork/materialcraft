@@ -469,6 +469,7 @@ fn graph_find_repeats_the_query_in_the_new_tab_before_stepping_through_matches()
 
     // The copy has the same node id but the matching nodes are different
     app.run("graph.duplicate", json!({})).unwrap();
+    app.run("graph.select", json!({"ids": [first]})).unwrap();
     app.run("graph.node.rename", json!({"id": first, "label": "Green"})).unwrap();
     let mut matches = Vec::new();
     for label in ["Violet A", "Violet B"] {
