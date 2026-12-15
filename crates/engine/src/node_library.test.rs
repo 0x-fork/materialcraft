@@ -304,6 +304,31 @@ fn a_layout_lists_what_it_places_and_a_library_package_makes_it_available() {
     assert_eq!((loose.category.as_str(), loose.canvas), ("Filters/Blurs", LibraryCanvas::Material));
 }
 
+#[test]
+fn hiding_graphs_from_scans_preserves_explicit_library_placements() {
+    let frames = materialcraft_formats::sbs::read_layout(LAYOUT.as_bytes(), "sbs://layout.sbs").unwrap();
+    let library = NodeLibrary { placements: placements(&frames), ..Default::default() };
+    let mut package = Package::new("3d_perlin_noise");
+    for name in ["3D_perlin_noise", "Loose"] {
+        let mut graph = Graph::new(name);
+        graph.add_node("output", [0.0; 2]);
+        package.graphs.push(graph);
+    }
+    let mut session = crate::Session::with_library(package, Arc::default());
+    let scan = |session: &crate::Session| library.entries(&BTreeMap::from([("sbs://3d_perlin_noise.sbs".to_string(), Arc::new(session.pkg.clone()))]));
+    assert!(scan(&session).iter().any(|entry| entry.id == "sbs://3d_perlin_noise.sbs#Loose"));
+
+    for graph in 0..2 {
+        crate::execute(&mut session, "graph.attributes", &serde_json::json!({"graph": graph, "hideInLibrary": true})).unwrap();
+    }
+
+    let entries = scan(&session);
+    assert!(!entries.iter().any(|entry| entry.id == "sbs://3d_perlin_noise.sbs#Loose"));
+    let placed = entries.iter().find(|entry| entry.id == "sbs://3d_perlin_noise.sbs#3D_perlin_noise").unwrap();
+    assert!(placed.missing.is_none());
+    assert_eq!(placed.category, "Texture generators/Noises");
+}
+
 /// Invalid library files produce warnings while native entries remain usable.
 #[test]
 fn unreadable_library_files_warn_instead_of_failing() {

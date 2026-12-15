@@ -370,8 +370,10 @@ includes `documents` with each package's document id, path, active state, modifi
 Explorer graph drags use that document id and graph name with `graph.instance.add`.
 
 A single click on an Explorer graph inspects its properties without changing the open canvas.
-Attributes show the identifier, the descriptive texts and a Show in Library switch for every graph;
-material graphs also show their Type.
+Attributes show the identifier, the descriptive texts and an **Include in Library scans** checkbox
+for every graph. Material graphs also show their Type. Clearing the checkbox sets `hideInLibrary`
+to true. This hides the graph from automatic Library scans. An explicit placement in a Library
+layout takes precedence and keeps the graph listed in the category chosen by the layout.
 `graph.properties`, `graph.attributes`, and `graph.rename` accept optional `document` and `graph`
 targets, including graphs in inactive packages. Attribute edits use `label`, `description`,
 `category`, `author`, `authorUrl`, `tags`, `group`, `userData`, `hideInLibrary` (true or false), and `type`; the identifier uses

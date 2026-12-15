@@ -49,7 +49,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphT
                 let _ = commit_only(app, &events, command, |text| json!({"document": target.document, "graph": target.graph, key: text}));
             });
         }
-        let events = Checkbox::new(Bind::given(listed)).label(tr("Show in Library")).show(ui).events;
+        let events = Checkbox::new(Bind::given(listed)).label(tr("Include in Library scans")).show(ui).events;
         let _ = crate::edit_commit::send(
             app,
             &events,
@@ -69,4 +69,50 @@ fn show_type(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: GraphTarget,
         let events = Select::new(tr("Type"), Bind::given(current.clone()), &entries).sizing(Sizing::FillWidth).show(ui).events;
         let _ = crate::edit_commit::send(app, &events, "graph.attributes", |id| json!({"document": target.document, "graph": target.graph, "type": id}));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{By, Queryable};
+    use materialcraft_engine::{
+        NodeLibrary, Session,
+        core::{Graph, Package},
+    };
+    use std::{collections::BTreeMap, sync::Arc};
+
+    #[test]
+    fn library_checkbox_controls_whether_a_scan_finds_the_graph() {
+        let mut package = Package::new("Tools");
+        let mut graph = Graph::new("Surface");
+        graph.add_node("output", [0.0; 2]);
+        package.graphs.push(graph);
+        let app = MaterialCraftApp::headless(Session::with_library(package, Arc::default()), crate::UiState::default());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(460.0, 1200.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                |ui, app: &mut MaterialCraftApp| {
+                    let target = GraphTarget::active(&app.session);
+                    show(app, ui, target);
+                },
+                app,
+            );
+        harness.run();
+        let listed = |session: &Session| {
+            let packages = BTreeMap::from([("sbs://tools.sbs".to_string(), Arc::new(session.pkg.clone()))]);
+            NodeLibrary::default().entries(&packages).iter().any(|entry| entry.id == "sbs://tools.sbs#Surface")
+        };
+
+        assert!(listed(&harness.state().session));
+        for expected in [false, true] {
+            harness.get(By::new().role(egui::Role::CheckBox).label("Include in Library scans")).click();
+            harness.run();
+
+            assert_eq!(listed(&harness.state().session), expected);
+        }
+    }
 }
