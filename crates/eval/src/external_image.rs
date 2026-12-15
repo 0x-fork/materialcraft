@@ -31,8 +31,8 @@ pub(super) fn bitmap(
     if let Some(placement) = materialcraft_nodes::atomic::Placement::of(context)
         && let Some(image) = source.as_ref()
     {
-        let image = placement.image(image, [context.w, context.h], context.b("color_mode"));
-        return Ok((NodeOutput::Image(crate::output_precision::apply(image, context.format)), None));
+        let image = placement.image(image, [context.w, context.h], context.b("color_mode"), context.format, cancel)?;
+        return Ok((NodeOutput::Image(image), None));
     }
     if let Some(output) = source.as_ref().and_then(|image| resize_bitmap(context, package, image)) {
         return Ok((output, None));
@@ -277,6 +277,33 @@ fn diffuse(image: &Image, mut quantize: impl FnMut(f32, f32) -> (f32, f32)) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_smooth_bitmap_placement_returns_no_image() {
+        use materialcraft_core::Value;
+        use std::{collections::BTreeMap, sync::atomic::Ordering};
+
+        let cancel = AtomicBool::new(false);
+        let params = BTreeMap::from([("resize_mode".into(), Value::Enum(1)), ("resize_method".into(), Value::Enum(0))]);
+        let context = CookContext {
+            w: 4,
+            h: 4,
+            seed: 0,
+            format: OutputFormat::F32,
+            input_formats: &[],
+            tile: false,
+            inputs: &[],
+            params: &params,
+            resource: &|_| {
+                // Cancel after the evaluator starts, as the decoded resource becomes available
+                cancel.store(true, Ordering::Relaxed);
+                Some(Image::filled(64, 32, Kind::Color, [1.0; 4]))
+            },
+            vars: &BTreeMap::new(),
+        };
+        let result = bitmap(&context, &Package::new("Bitmap"), None, Some(&cancel));
+        assert!(matches!(result, Err(message) if message == "cook cancelled"));
+    }
 
     #[test]
     fn odd_float_rasters_keep_exact_byte_levels_and_dither_fractional_levels() {
