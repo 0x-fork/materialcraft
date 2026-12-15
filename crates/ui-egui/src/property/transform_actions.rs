@@ -1,5 +1,4 @@
-//! Quick actions for a node's 2×2 transform matrix: rotate, stretch, mirror and scale. Each action combines with the
-//! current matrix (`A · M`), so actions add up the way a user stacks them.
+//! Rotate, mirror and scale the displayed output of a node with a 2×2 transform matrix.
 
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_ui::buttons::Button;
@@ -9,29 +8,30 @@ use egui::Ui;
 use materialcraft_engine::core::{NodeId, Value};
 use serde_json::json;
 
-/// One action on a matrix stored row-major as `[a, b, c, d]`.
+/// One action in output space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Action {
-    /// Rotate by the angle in degrees; positive angles turn the image clockwise
-    Rotate(f32),
+    QuarterTurnClockwise,
+    HalfTurn,
+    QuarterTurnCounterClockwise,
     /// Stretch the width and height by these factors (2 doubles the drawn size)
     Stretch(f32, f32),
     MirrorHorizontal,
     MirrorVertical,
 }
 
-/// `[a, b, c, d]` times `[p, q, r, s]`, both row-major.
+/// SBS stores columns consecutively. The sampler maps (x, y) to (a·x + c·y, b·x + d·y).
 fn product([a, b, c, d]: [f32; 4], [p, q, r, s]: [f32; 4]) -> [f32; 4] {
-    [a * p + b * r, a * q + b * s, c * p + d * r, c * q + d * s]
+    [a * p + c * q, b * p + d * q, a * r + c * s, b * r + d * s]
 }
 
 /// The matrix that maps output positions to input positions for `action`.
 fn sampling(action: Action) -> [f32; 4] {
     match action {
-        Action::Rotate(degrees) => {
-            let (sin, cos) = degrees.to_radians().sin_cos();
-            [cos, -sin, sin, cos]
-        }
+        // Keep the zeroes exact so a quarter turn still takes the axis-aligned sampling path
+        Action::QuarterTurnClockwise => [0.0, -1.0, 1.0, 0.0],
+        Action::HalfTurn => [-1.0, 0.0, 0.0, -1.0],
+        Action::QuarterTurnCounterClockwise => [0.0, 1.0, -1.0, 0.0],
         // Drawing larger samples a smaller area, so the sampling matrix divides
         Action::Stretch(width, height) => [1.0 / width, 0.0, 0.0, 1.0 / height],
         Action::MirrorHorizontal => [-1.0, 0.0, 0.0, 1.0],
@@ -39,10 +39,9 @@ fn sampling(action: Action) -> [f32; 4] {
     }
 }
 
-/// `matrix` after `action`. The stored matrix maps output positions to input positions (files store it so for
-/// Transformation 2D and Text alike), so the action comes before it: `A · M`.
+/// For each output position p, sample the previous result at A · p, giving M · (A · p).
 pub(crate) fn apply(action: Action, matrix: [f32; 4]) -> [f32; 4] {
-    product(sampling(action), matrix)
+    product(matrix, sampling(action))
 }
 
 /// The action buttons under a transform matrix row. A click writes the combined matrix through `graph.node.param`.
@@ -60,7 +59,11 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parame
     };
     buttons(
         ui,
-        &[("Rotate 90° clockwise", Action::Rotate(90.0)), ("Rotate 180°", Action::Rotate(180.0)), ("Rotate 90° counter-clockwise", Action::Rotate(-90.0))],
+        &[
+            ("Rotate 90° clockwise", Action::QuarterTurnClockwise),
+            ("Rotate 180°", Action::HalfTurn),
+            ("Rotate 90° counter-clockwise", Action::QuarterTurnCounterClockwise),
+        ],
     );
     buttons(ui, &[("Mirror horizontally", Action::MirrorHorizontal), ("Mirror vertically", Action::MirrorVertical)]);
     buttons(ui, &[("Twice the size", Action::Stretch(2.0, 2.0)), ("Half the size", Action::Stretch(0.5, 0.5))]);
@@ -82,11 +85,59 @@ mod tests {
     }
 
     #[test]
+    fn turns_and_mirrors_act_on_the_displayed_pixels() {
+        use materialcraft_engine::{
+            core::{OutputFormat, Value},
+            image::Image,
+            nodes::{CookContext, find},
+        };
+        use std::collections::BTreeMap;
+
+        let transform = find("transformation").unwrap();
+        let source = Image::gray(4, 4, |x, y| (4 * y + x) as f32 / 16.0);
+        let render = |matrix| {
+            let params = BTreeMap::from([("matrix".into(), Value::Float4(matrix)), ("filtering".into(), Value::Enum(1))]);
+            (transform.cook)(&CookContext {
+                w: 4,
+                h: 4,
+                seed: 0,
+                format: OutputFormat::F32,
+                tile: false,
+                inputs: &[Some(source.clone())],
+                input_formats: &[OutputFormat::F32],
+                params: &params,
+                resource: &|_| None,
+                vars: &BTreeMap::new(),
+            })
+            .unwrap()
+            .remove(0)
+        };
+
+        // Swapping the axes and scaling just one makes the order of composition observable
+        let matrix = [0.0, 1.0, 0.5, 0.0];
+        let before = render(matrix);
+        let horizontal = render(apply(Action::MirrorHorizontal, matrix));
+        let vertical = render(apply(Action::MirrorVertical, matrix));
+        let clockwise = render(apply(Action::QuarterTurnClockwise, matrix));
+        let counter = render(apply(Action::QuarterTurnCounterClockwise, matrix));
+        for y in 0..4 {
+            for x in 0..4 {
+                assert_eq!(horizontal.get_gray(x, y, false), before.get_gray(3 - x, y, false));
+                assert_eq!(vertical.get_gray(x, y, false), before.get_gray(x, 3 - y, false));
+                assert_eq!(clockwise.get_gray(x, y, false), before.get_gray(y, 3 - x, false));
+                assert_eq!(counter.get_gray(x, y, false), before.get_gray(3 - y, x, false));
+            }
+        }
+        let full_turn = (0..4).fold(matrix, |m, _| apply(Action::QuarterTurnClockwise, m));
+        assert_eq!(full_turn, matrix, "four turns retain exact axis alignment");
+    }
+
+    #[test]
     fn actions_combine_with_the_current_matrix() {
         // Two quarter turns make a half turn, and a half turn twice is the identity again
-        let quarter = apply(Action::Rotate(90.0), IDENTITY);
-        assert!(close(apply(Action::Rotate(90.0), quarter), apply(Action::Rotate(180.0), IDENTITY)));
-        assert!(close(apply(Action::Rotate(180.0), apply(Action::Rotate(180.0), IDENTITY)), IDENTITY));
+        let quarter = apply(Action::QuarterTurnClockwise, IDENTITY);
+        assert!(close(apply(Action::QuarterTurnClockwise, quarter), apply(Action::HalfTurn, IDENTITY)));
+        assert!(close(apply(Action::HalfTurn, apply(Action::HalfTurn, IDENTITY)), IDENTITY));
 
         // A mirror undoes itself; a stretch is undone by its inverse
         assert!(close(apply(Action::MirrorHorizontal, apply(Action::MirrorHorizontal, quarter)), quarter));
