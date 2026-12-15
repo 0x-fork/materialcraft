@@ -201,23 +201,21 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     }
 
     let saved = super::caption::saved_node(app, node.id).map(|saved| saved.params.clone());
-    // Ungrouped inputs stay in place; each named group becomes a section at its first input
-    let mut groups: Vec<&str> = Vec::new();
+    let mut groups = std::collections::BTreeMap::<&str, Vec<&ExposedParameter>>::new();
     for entry in &exposed {
-        if !groups.contains(&entry.group.as_str()) {
-            groups.push(&entry.group);
+        if !entry.group.is_empty() {
+            groups.entry(entry.group.as_str()).or_default().push(entry);
         }
     }
-    for group in groups {
-        let entries = exposed.iter().filter(|entry| entry.group == group);
+
+    // Render each named section at its first input and leave ungrouped rows in place
+    for entry in &exposed {
+        let group = entry.group.as_str();
         if group.is_empty() {
-            for entry in entries {
-                instance_param(app, ui, node, entry, saved.as_ref());
-            }
-        } else {
-            let entries: Vec<_> = entries.collect();
+            instance_param(app, ui, node, entry, saved.as_ref());
+        } else if let Some(entries) = groups.remove(group) {
             section(ui, &format!("instance-group-{group}"), group, |ui| {
-                for entry in &entries {
+                for &entry in &entries {
                     instance_param(app, ui, node, entry, saved.as_ref());
                 }
             });
@@ -367,9 +365,11 @@ mod tests {
         app.session.graph_mut().unwrap().name = "Source".into();
         app.run("graph.node.add", json!({"def": "output"})).unwrap();
         app.run("graph.exposed.add", json!({"id": "mix", "label": "Mix", "default": 0.5})).unwrap();
-        for (id, group) in [("diffuse_contrast", "Diffuse"), ("height_contrast", "Height")] {
-            app.run("graph.exposed.add", json!({"id": id, "label": "Contrast", "group": group, "default": 0.25})).unwrap();
-        }
+        app.run("graph.exposed.add", json!({"id": "diffuse_contrast", "label": "Contrast", "group": "Diffuse", "default": 0.25})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "opacity", "label": "Opacity", "default": 0.5})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "height_contrast", "label": "Contrast", "group": "Height", "default": 0.25})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "diffuse_hue", "label": "Hue", "group": "Diffuse", "default": 0.5})).unwrap();
+
         app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
         let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
         let mut harness = Harness::builder()
@@ -387,11 +387,12 @@ mod tests {
         harness.run();
         let top = |label: &str| harness.get_all(By::new().label(label)).map(|node| node.rect().min.y).fold(f32::INFINITY, f32::min);
         let fields: Vec<f32> = harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Contrast")).map(|node| node.rect().min.y).collect();
-        let (diffuse, height) = (top("Diffuse"), top("Height"));
+        let (diffuse, hue, opacity, height) = (top("Diffuse"), top("Hue"), top("Opacity"), top("Height"));
 
         assert_eq!(fields.len(), 2);
         assert!(top("Mix") < diffuse, "the ungrouped input comes before the groups");
-        assert!(fields.iter().any(|&y| y > diffuse && y < height), "one Contrast sits in Diffuse");
+        assert!(fields.iter().any(|&y| y > diffuse && y < hue), "the first Contrast precedes Hue in Diffuse");
+        assert!(hue < opacity && opacity < height, "Opacity stays between the complete Diffuse group and Height");
         assert!(fields.iter().any(|&y| y > height), "the other sits in Height");
     }
 
