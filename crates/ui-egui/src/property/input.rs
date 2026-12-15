@@ -69,8 +69,8 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label)
 
     // A list whose stored values are not 0, 1, 2, … keeps an integer value and shows its option names
     if let Value::Int(selected) = current
-        && !exposed.option_values.is_empty()
-        && exposed.option_values.len() == exposed.options.len()
+        && exposed.has_integer_list()
+        && exposed.editor() == ParameterEditor::Dropdown
     {
         let mut entries: Vec<Entry<i32>> =
             exposed.option_values.iter().zip(&exposed.options).map(|(value, option)| Entry::new(*value, option.clone())).collect();

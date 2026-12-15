@@ -65,13 +65,11 @@ pub(super) fn read(element: Node<'_, '_>, input: &mut ExposedParameter) {
         "text" => Some(ParameterEditor::Text),
         _ => None,
     };
-    input.editor = editor.filter(|editor| *editor != ParameterEditor::for_value(&input.default) && ParameterEditor::choices(&input.default).contains(editor));
+    input.editor = editor.filter(|editor| *editor != ParameterEditor::for_value(&input.default) && input.editor_choices().contains(editor));
 }
 
 pub(super) fn write(out: &mut String, input: &ExposedParameter) {
     let name = match input.editor() {
-        // An integer list with its own stored values is still a dropdown
-        _ if !input.option_values.is_empty() => "dropdownlist",
         ParameterEditor::Slider => "slider",
         ParameterEditor::Input => "inputfield",
         ParameterEditor::Color => "color",

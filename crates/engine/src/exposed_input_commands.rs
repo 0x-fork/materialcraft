@@ -132,13 +132,16 @@ fn prepare_input(session: &Session, parameters: &J) -> Result<(ExposedParameter,
         let (_, source) = materialcraft_eval::instance_graph(&session.pkg, node)?;
         source.exposed.iter().find(|input| input.id == target.identifier())
     });
+    let list = source_input.filter(|input| input.has_integer_list());
+    let choices = list.map_or_else(|| ParameterEditor::choices(&default), ExposedParameter::editor_choices);
     let editor = parameters
         .get("editor")
         .filter(|value| !value.is_null())
         .map(|value| serde_json::from_value::<ParameterEditor>(value.clone()).map_err(|_| bad(command, "unknown parameter editor")))
         .transpose()?
+        .or_else(|| list.map(ExposedParameter::editor))
         .or_else(|| source_input.and_then(|input| input.editor));
-    if editor.is_some_and(|editor| !ParameterEditor::choices(&default).contains(&editor)) {
+    if editor.is_some_and(|editor| !choices.contains(&editor)) {
         return Err(bad(command, "editor does not support this parameter type"));
     }
 
@@ -153,7 +156,7 @@ fn prepare_input(session: &Session, parameters: &J) -> Result<(ExposedParameter,
     let input = ExposedParameter {
         visible_if: String::new(),
         // A dropdown keeps the values its entries store, as its labels are kept; another editor stores no list
-        option_values: source_input.filter(|_| editor == Some(ParameterEditor::Dropdown)).map_or_else(Vec::new, |input| input.option_values.clone()),
+        option_values: list.filter(|_| editor == Some(ParameterEditor::Dropdown)).map_or_else(Vec::new, |input| input.option_values.clone()),
         id: identifier.clone(),
         connectable: false,
         label: strp(parameters, "label").unwrap_or_else(|| descriptor.as_ref().map_or(identifier.as_str(), |descriptor| descriptor.label.as_str())).into(),
@@ -171,7 +174,11 @@ fn prepare_input(session: &Session, parameters: &J) -> Result<(ExposedParameter,
         default,
         min: number(parameters, "min")?.unwrap_or_else(|| descriptor.as_ref().map_or(0.0, |descriptor| descriptor.min)),
         max: number(parameters, "max")?.unwrap_or_else(|| descriptor.as_ref().map_or(1.0, |descriptor| descriptor.max)),
-        options: descriptor.map_or_else(Vec::new, |descriptor| descriptor.options),
+        options: if list.is_some() && editor != Some(ParameterEditor::Dropdown) {
+            Vec::new()
+        } else {
+            descriptor.map_or_else(Vec::new, |descriptor| descriptor.options)
+        },
     };
     if input.min > input.max {
         return Err(bad(command, "minimum must not exceed maximum"));

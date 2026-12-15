@@ -150,7 +150,7 @@ fn fields(app: &mut MaterialCraftApp, ui: &mut egui::Ui, input: &mut ExposedPara
             let _ = Button::new(ValueType::of(&input.default).map_or("Value", ValueType::label)).enabled(false).show(ui);
         });
         let _ = row("Editor", issue).show(ui, |ui, _| {
-            let choices: Vec<_> = ParameterEditor::choices(&input.default).iter().map(|choice| Entry::new(*choice, tr(choice.label()))).collect();
+            let choices: Vec<_> = input.editor_choices().iter().map(|choice| Entry::new(*choice, tr(choice.label()))).collect();
             let mut picked = editor;
             let _ = Select::new(tr("Editor"), Bind::bound(&mut picked), &choices).show(ui);
             if picked != editor {
