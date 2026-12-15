@@ -35,11 +35,6 @@ fn setting(op: &str) -> Option<Setting> {
     }
 }
 
-/// Whether the operation `op` has labelled controls here instead of the raw value fields.
-pub(crate) fn handles(op: &str) -> bool {
-    setting(op).is_some()
-}
-
 /// A sampler's mode as the filtering and addressing the evaluator reads from it (`operation.rs`): 0 is nearest with
 /// repeat, 2 nearest with clamp, 3 bilinear with clamp, and every other value bilinear with repeat.
 pub(crate) fn sample_mode_parts(mode: i32) -> (bool, bool) {
@@ -65,7 +60,7 @@ pub(crate) fn with_sample_mode(value: &Value, mode: i32) -> Value {
 /// no labelled controls.
 pub(crate) fn show(ui: &mut Ui, op: &str, value: &Value, scope: FunctionScope) -> Option<EditEvents<Value>> {
     Some(match (setting(op)?, value) {
-        (Setting::Swizzle, _) => swizzle(ui, op, value),
+        (Setting::Swizzle, _) => swizzle(ui, &swizzle_selectors(value, swizzle_width(op))?),
         (Setting::Sampler, Value::Int2([image, mode])) => sampler(ui, value, *image, *mode, scope),
         (Setting::LoopLimit, Value::Int(limit)) => loop_limit(ui, *limit),
         _ => return None,
@@ -101,11 +96,10 @@ fn swizzle_value(selectors: &[i32]) -> Value {
     }
 }
 
-/// One source component per result component of the swizzle `op`. The source's width is not known to the panel, so
+/// One source component per result component of the swizzle. The source's width is not known to the panel, so
 /// all four sources are offered.
-fn swizzle(ui: &mut Ui, op: &str, value: &Value) -> EditEvents<Value> {
+fn swizzle(ui: &mut Ui, selectors: &[i32]) -> EditEvents<Value> {
     let sources: Vec<Entry<i32>> = AXES.iter().zip(0..).map(|(axis, index)| Entry::new(index, tr(axis))).collect();
-    let selectors = swizzle_selectors(value, swizzle_width(op)).unwrap_or_default();
     let mut events = EditEvents::new();
     for (index, (source, axis)) in selectors.iter().copied().zip(AXES).enumerate() {
         let picked = Field::new(tr(axis))
@@ -113,7 +107,7 @@ fn swizzle(ui: &mut Ui, op: &str, value: &Value) -> EditEvents<Value> {
             .inner
             .unwrap_or_default();
         events.extend(picked.map(|source| {
-            let mut changed = selectors.clone();
+            let mut changed = selectors.to_vec();
             changed[index] = source;
             swizzle_value(&changed)
         }));
