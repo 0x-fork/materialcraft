@@ -214,7 +214,9 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
                 crate::native_dialogs::ask(app, super::view_export::save_request(&name), then);
                 return true;
             }
-            if !exportable || !super::view_export::request(app, path) {
+            if exportable {
+                super::view_export::request(app, path);
+            } else {
                 app.toast(crate::i18n::tr("The open graph has no view to export"), true);
             }
             return true;

@@ -26,9 +26,8 @@ pub(crate) struct ViewExport {
     /// The image's size in pixels, and its RGBA pixels.
     size: [usize; 2],
     pixels: Vec<u8>,
-    /// Each tile's top-left in the image, in pixels, and the tile size the canvas shows; both are laid out on the first
-    /// frame, which knows the screen's pixel density, for the canvas rect and the density of that frame.
-    tiles: Vec<[usize; 2]>,
+    /// The first frame supplies the canvas size and pixel density for the tile grid.
+    tile_count: usize,
     tile: [usize; 2],
     view: egui::Rect,
     pixels_per_point: f32,
@@ -52,14 +51,14 @@ pub(crate) struct ViewExport {
 }
 
 /// Exports the open material graph's whole view to `path`: now when the canvas has framed it, else once the canvas
-/// frames it (a graph an automation request opened in the same pass); false when there is nothing to export.
-pub(crate) fn request(app: &mut MaterialCraftApp, path: Option<String>) -> bool {
+/// frames it (a graph an automation request opened in the same pass).
+pub(crate) fn request(app: &mut MaterialCraftApp, path: Option<String>) {
     let graph = (app.session.document_id, app.session.graph);
     if app.graph.extent_graph == Some(graph) {
-        return start(app, path);
+        start(app, path);
+    } else {
+        app.graph.export_pending = Some((graph, path));
     }
-    app.graph.export_pending = Some((graph, path));
-    true
 }
 
 /// Starts an export the canvas waited to frame its graph for, after the pass that framed it.
@@ -68,13 +67,24 @@ pub(crate) fn start_pending(app: &mut MaterialCraftApp) {
     if graph != (app.session.document_id, app.session.graph) {
         return app.toast(tr("The graph view export stopped: another graph was opened"), true);
     }
-    if !start(app, path) {
-        app.toast(tr("The open graph has no view to export"), true);
-    }
+
+    start(app, path);
 }
 
-/// Starts the export of the open material graph's whole view to `path`; false when there is nothing to export.
-pub(crate) fn start(app: &mut MaterialCraftApp, path: Option<String>) -> bool {
+/// Allocate the 1:1 RGBA image only when the PNG encoder can represent both dimensions.
+fn image_buffer([width, height]: [usize; 2]) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || u32::try_from(width).is_err() || u32::try_from(height).is_err() {
+        return None;
+    }
+
+    let bytes = width.checked_mul(height)?.checked_mul(4)?;
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(bytes).ok()?;
+    pixels.resize(bytes, 0);
+    Some(pixels)
+}
+
+fn start(app: &mut MaterialCraftApp, path: Option<String>) {
     let extent = app.graph.extent;
     let graph = (app.session.document_id, app.session.graph);
     // The extent is the one the canvas framed last: a graph opened since has not been framed yet
@@ -84,15 +94,19 @@ pub(crate) fn start(app: &mut MaterialCraftApp, path: Option<String>) -> bool {
         || extent.area() <= 0.0
         || !app.graph.view.is_positive()
     {
-        return false;
+        return app.toast(tr("The open graph has no view to export"), true);
     }
 
     let size = [extent.width().ceil() as usize, extent.height().ceil() as usize];
+    let Some(pixels) = image_buffer(size) else {
+        return app.toast(tr("The graph view is too large to export at 1:1"), true);
+    };
+
     app.graph.view_export = Some(ViewExport {
         extent,
-        pixels: vec![0; size[0] * size[1] * 4],
+        pixels,
         size,
-        tiles: Vec::new(),
+        tile_count: 0,
         tile: [0; 2],
         view: egui::Rect::NOTHING,
         pixels_per_point: 0.0,
@@ -108,13 +122,12 @@ pub(crate) fn start(app: &mut MaterialCraftApp, path: Option<String>) -> bool {
         revision: app.session.revision(),
         selection: app.session.selection.clone(),
     });
-    true
 }
 
 /// The share of the running export done, for the status bar.
 pub(crate) fn progress(app: &MaterialCraftApp) -> Option<f32> {
     let export = app.graph.view_export.as_ref()?;
-    Some(if export.tiles.is_empty() { 0.0 } else { export.next as f32 / export.tiles.len() as f32 })
+    Some(if export.tile_count == 0 { 0.0 } else { export.next as f32 / export.tile_count as f32 })
 }
 
 /// The ground the canvas draws while an export captures it, without the grid: black, then white for the same tile.
@@ -140,10 +153,10 @@ pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         app.ui.graph_camera = camera;
         return app.toast(tr("The graph view export stopped: the graph changed while it was captured"), true);
     }
-    if !export.tiles.is_empty() && (export.view != app.graph.view || export.pixels_per_point != ppp) {
+    if export.tile_count > 0 && (export.view != app.graph.view || export.pixels_per_point != ppp) {
         if export.next == 0 && export.dark.is_none() && export.capture.is_none() {
             // Nothing captured yet: the tiles are laid out again for the canvas as it is now
-            export.tiles.clear();
+            export.tile_count = 0;
             export.settle = SETTLE_FRAMES;
         } else {
             // The tiles were laid out for the canvas as it was: a resized canvas or a new density would mix other
@@ -154,7 +167,7 @@ pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
             return app.toast(tr("The graph view export stopped: the graph view changed size"), true);
         }
     }
-    if export.tiles.is_empty() {
+    if export.tile_count == 0 {
         let view = app.graph.view;
         export.view = view;
         export.pixels_per_point = ppp;
@@ -162,9 +175,16 @@ pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         let side = |points: f32| ((points * ppp).floor() as usize).saturating_sub(2 * INSET).max(1);
         let tile = [side(view.width()), side(view.height())];
         export.tile = tile;
-        export.tiles = (0..height).step_by(tile[1]).flat_map(|y| (0..width).step_by(tile[0]).map(move |x| [x, y])).collect();
+
+        // There are at most as many tiles as pixels in the checked image
+        export.tile_count = width.div_ceil(tile[0]) * height.div_ceil(tile[1]);
     }
-    let Some(&[x, y]) = export.tiles.get(export.next) else { return };
+
+    // Compute only this tile's origin, even when the canvas shows very few pixels
+    let columns = export.size[0].div_ceil(export.tile[0]);
+    let x = (export.next % columns) * export.tile[0];
+    let y = (export.next / columns) * export.tile[1];
+
     // The tile's top-left `INSET` pixels in from the canvas's top-left, one graph unit per pixel
     let pan = [export.extent.x0 + x as f64 - INSET as f64, export.extent.y0 + y as f64 - INSET as f64];
     app.ui.graph_camera = GraphCamera { pan, zoom: 1.0 / ppp, center_anchor: None };
@@ -196,7 +216,7 @@ pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let origin = [(app.graph.view.min.x * ppp).round() as usize + INSET, (app.graph.view.min.y * ppp).round() as usize + INSET];
     paste(export, &dark, &image, origin, [x, y]);
     export.next += 1;
-    if export.next == export.tiles.len() {
+    if export.next == export.tile_count {
         finish(app);
     }
 }
@@ -260,6 +280,31 @@ pub(crate) fn save_request(name: &str) -> craft_host::PickRequest {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_graph_too_large_for_rgba_leaves_the_camera_and_export_available_for_retry() {
+        use super::{DocRect, MaterialCraftApp, request};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let camera = app.ui.graph_camera;
+        app.graph.extent_graph = Some((app.session.document_id, app.session.graph));
+        app.graph.view = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
+        let side = f64::from(u32::MAX);
+        app.graph.extent = DocRect::new(0.0, 0.0, side, side);
+
+        request(&mut app, None);
+
+        assert!(app.graph.view_export.is_none());
+        assert_eq!(app.ui.graph_camera, camera);
+        assert_eq!(app.status, super::tr("The graph view is too large to export at 1:1"));
+
+        app.graph.extent = DocRect::new(0.0, 0.0, 320.5, 96.0);
+        request(&mut app, None);
+
+        let export = app.graph.view_export.as_ref().expect("smaller graph can export");
+        assert_eq!(export.size, [321, 96]);
+        assert_eq!(export.pixels.len(), 321 * 96 * 4);
+    }
+
     #[test]
     fn unmatting_recovers_colour_and_opacity() {
         // Opaque, clear, and half-covered red: 128·(1, 0, 0) over black, plus 127 over white

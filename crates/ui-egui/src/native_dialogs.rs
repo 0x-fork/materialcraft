@@ -389,8 +389,8 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
         Then::ExportView(target) => {
             if GraphRef::active(app) != target {
                 not_applied(app);
-            } else if !crate::graph::view_export::request(app, Some(picked)) {
-                app.toast(tr("The open graph has no view to export"), true);
+            } else {
+                crate::graph::view_export::request(app, Some(picked));
             }
         }
         Then::PsdFile => crate::graph::psd_export::picked_file(app, picked),
