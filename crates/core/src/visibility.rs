@@ -5,7 +5,7 @@
 //! and supports numbers, `true`, `false`, `!`, `&&`, `||`, comparisons, `+ - * /` and
 //! parentheses. A value is true when it is not zero.
 //!
-//! Conditions this reader cannot evaluate (unknown syntax or an unknown input) count as
+//! Conditions this reader cannot evaluate (unknown syntax, missing inputs or non-finite arithmetic) count as
 //! visible, so an input is never hidden by mistake.
 
 /// Deepest nesting a condition may use; deeper text counts as unreadable.
@@ -114,7 +114,7 @@ impl Parser<'_> {
             } else if self.eat("-") {
                 left -= self.product()?;
             } else {
-                return Some(left);
+                return left.is_finite().then_some(left);
             }
         }
     }
@@ -136,7 +136,7 @@ impl Parser<'_> {
         if self.eat("-") {
             return self.nested(|parser| parser.unary().map(|value| -value));
         }
-        self.atom()
+        self.atom().filter(|value| value.is_finite())
     }
 
     fn atom(&mut self) -> Option<f64> {
@@ -221,6 +221,15 @@ mod tests {
         ] {
             assert_eq!(visible(condition, inputs), shown, "{condition}");
         }
+    }
+
+    #[test]
+    fn undefined_ratios_keep_the_input_visible_before_comparison() {
+        let condition = "input.mode / input.invert < 0";
+        assert!(visible(condition, inputs));
+        assert!(visible("input.invert / input.invert == 1", inputs));
+        assert!(visible("1 / (1 / input.invert) > 0", inputs));
+        assert!(!visible("input.mode / input.count < 0", inputs));
     }
 
     #[test]
