@@ -70,7 +70,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let applies = !matches!(parameter.id, "imageindex" | "imagefiltering" | "imagepremul")
                 || pattern.is_none_or(materialcraft_engine::nodes::pattern::image_pattern);
             ui.push_id(parameter.id, |ui| {
-                if !applies {
+                if !applies && !function {
                     ui.disable();
                 }
                 if function {
@@ -115,7 +115,7 @@ mod tests {
     use egui::accesskit::Role;
     use egui_kittest::Harness;
     use egui_kittest::kittest::{By, NodeT as _, Queryable};
-    use materialcraft_engine::core::{NodeId, PatternGraph, PatternNodeKind};
+    use materialcraft_engine::core::{FunctionGraph, NodeId, PatternGraph, PatternNodeKind, Value};
     use serde_json::json;
 
     /// The Properties panel of an FX-Map's Quadrant, in a panel 320 points wide.
@@ -136,6 +136,36 @@ mod tests {
             .build_ui_state(|ui, app: &mut MaterialCraftApp| super::show(app, ui), app);
         harness.run();
         harness
+    }
+
+    #[test]
+    fn switching_to_a_shape_keeps_an_image_function_editable_and_resettable() {
+        let mut harness = quadrant_harness();
+        let editor = harness.state().pattern_editor.as_ref().unwrap();
+        let (owner, root) = (editor.node, editor.selection[0]);
+        let set = |harness: &mut Harness<'_, MaterialCraftApp>, parameter: &str, value: Value| {
+            let edit = materialcraft_engine::PatternEdit::Value { id: root, parameter: parameter.into(), value: Some(value) };
+            harness.state_mut().run("graph.pattern.edit", json!({"id": owner, "edit": edit})).unwrap();
+            harness.run();
+        };
+
+        // Configure Image input on an image pattern, then switch to Square
+        set(&mut harness, "patterntype", Value::Int(1));
+        set(&mut harness, "imageindex", Value::Function(Box::new(FunctionGraph::constant(Value::Int(0)))));
+        set(&mut harness, "patterntype", Value::Int(2));
+
+        for action in ["Edit function", "Reset"] {
+            let button = harness.get(By::new().role(Role::Button).label(action));
+            assert!(!button.accesskit_node().is_disabled(), "{action} remains available");
+        }
+
+        harness.get(By::new().role(Role::Button).label("Reset")).click();
+        harness.run();
+        let image_input = By::new().role(Role::SpinButton).label("Image input");
+        assert!(harness.get(image_input).accesskit_node().is_disabled(), "the literal image input is inactive for Square");
+
+        set(&mut harness, "patterntype", Value::Int(1));
+        assert!(!harness.get(By::new().role(Role::SpinButton).label("Image input")).accesskit_node().is_disabled());
     }
 
     /// Guards the FX-Map panel's look (review on #347): a parameter's caption sits above its control, a number is the
