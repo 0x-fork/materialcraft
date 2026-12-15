@@ -193,3 +193,22 @@ fn filter_by_type_keeps_the_checked_graph_types() {
     assert_eq!(harness.state().ui.library_category, "", "a type shows its entries from the whole library");
     assert!(!shows(&harness, "Levels"), "a material node is not a function entry");
 }
+
+#[test]
+fn the_strip_trims_folder_names_and_rejects_empty_edits() {
+    let mut harness = wide_harness();
+    harness.get(By::new().role(Role::Button).label("Add folder")).click();
+    harness.run_steps(4);
+    let folder = harness.state().ui.library_category.clone();
+    for text in ["  Patterns  ", "   "] {
+        harness.get(By::new().role(Role::TextInput).label("Name")).click();
+        harness.step();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        harness.step();
+        harness.event(egui::Event::Text(text.into()));
+        harness.step();
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(4);
+        assert_eq!(harness.state().ui.library_user.get(&folder).expect("folder").name, "Patterns");
+    }
+}

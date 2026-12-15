@@ -55,12 +55,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 /// The row's icon, name and project.
 fn heading(app: &mut MaterialCraftApp, ui: &mut Ui, key: &str) {
     let _ = Icon::new(IconSpec::svg(super::tree_icon(app, key))).show(ui);
-    match app.ui.library_user.get_mut(key) {
+    match app.ui.library_user.get(key) {
         Some(item) => {
             let folder = !item.is_filter();
-            let _ = TextField::new(tr("Name"), Bind::bound(&mut item.name)).width_chars(30).show(ui);
-            if item.name.chars().count() > LibraryUserItems::MAX_NAME {
-                item.name = item.name.chars().take(LibraryUserItems::MAX_NAME).collect();
+            let events = TextField::new(tr("Name"), Bind::given(item.name.clone())).edit_target(key).width_chars(30).show(ui).events;
+            if let Some(name) = events.committed() {
+                app.ui.library_user.rename(key, name);
             }
             Text::new(tr("Project:")).show(ui);
             // The user's items are kept in the one user project; a filter takes its folder's
@@ -97,7 +97,7 @@ fn rules(app: &mut MaterialCraftApp, ui: &mut Ui, key: &str) {
             let _ = Select::new(tr("Type"), Bind::bound(&mut rule.scope), &scopes).enabled(editable).show(ui);
             let _ = Select::new(tr("Field"), Bind::bound(&mut rule.field), &fields).enabled(editable).show(ui);
             let _ = Select::new(tr("Match"), Bind::bound(&mut rule.matching), &matches).enabled(editable).show(ui);
-            let _ = TextField::new(tr("Value"), Bind::bound(&mut rule.value)).enabled(editable).sizing(Sizing::FillWidth).show(ui);
+            let _ = TextField::new(tr("Value"), Bind::bound(&mut rule.value)).edit_target((key, at)).enabled(editable).sizing(Sizing::FillWidth).show(ui);
             if rule.value.chars().count() > FilterRule::MAX_VALUE {
                 rule.value = rule.value.chars().take(FilterRule::MAX_VALUE).collect();
             }

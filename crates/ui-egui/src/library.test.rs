@@ -406,3 +406,25 @@ fn removing_a_folder_whose_saved_parents_loop_still_ends() {
     assert!(items.remove(&first));
     assert!(items.items.is_empty());
 }
+
+#[test]
+fn extension_rules_use_the_package_suffix_for_material_and_function_graphs() {
+    let rule = FilterRule { field: RuleField::Extension, matching: RuleMatch::Equal, value: "sbs".into(), ..FilterRule::default() };
+    let package = "sbs://library.v2/functions.sbs";
+    let graph = "Functions/Math/Pi.v2";
+    for item in
+        [LibraryItem::Instance { package: package.into(), graph: graph.into() }, LibraryItem::FunctionInstance { package: package.into(), graph: graph.into() }]
+    {
+        let entry = LibraryEntry {
+            id: format!("{package}#{graph}"),
+            label: graph.into(),
+            category: String::new(),
+            description: String::new(),
+            canvas: item.canvas(),
+            item,
+            missing: None,
+            warning: None,
+        };
+        assert!(rule.passes(&entry, false));
+    }
+}
