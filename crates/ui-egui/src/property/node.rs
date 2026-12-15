@@ -303,10 +303,8 @@ mod tests {
         app.run("graph.exposed.set", json!({"id": "amount", "value": 0.75})).unwrap();
         app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
         let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(420.0, 200.0))
-            .with_context_setup(super::super::input::install_decimal_point_runtime)
-            .build_ui_state(
+        let mut harness =
+            Harness::builder().with_size(egui::vec2(420.0, 200.0)).with_context_setup(super::super::input::install_decimal_point_runtime).build_ui_state(
                 move |ui, app: &mut MaterialCraftApp| {
                     let node = app.session.graph().unwrap().node(instance).unwrap().clone();
                     instance_params(app, ui, &node);
@@ -332,16 +330,13 @@ mod tests {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         let id = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
         app.session.modified = false;
-        Harness::builder()
-            .with_size(egui::vec2(320.0, 1200.0))
-            .with_context_setup(super::super::input::install_decimal_point_runtime)
-            .build_ui_state(
-                move |ui, app: &mut MaterialCraftApp| {
-                    let node = app.session.graph().unwrap().node(id).unwrap().clone();
-                    show(app, ui, &node);
-                },
-                app,
-            )
+        Harness::builder().with_size(egui::vec2(320.0, 1200.0)).with_context_setup(super::super::input::install_decimal_point_runtime).build_ui_state(
+            move |ui, app: &mut MaterialCraftApp| {
+                let node = app.session.graph().unwrap().node(id).unwrap().clone();
+                show(app, ui, &node);
+            },
+            app,
+        )
     }
 
     /// Guards the review's parameter layout (#347): a parameter's caption sits above its control, and a slider's track

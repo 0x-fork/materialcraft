@@ -175,7 +175,7 @@ fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, num
 /// follow the host machine's locale.
 #[cfg(test)]
 pub(super) fn install_decimal_point_runtime(ctx: &egui::Context) {
-    MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+    crate::MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
     let (i18n, problems) = craft_i18n::I18n::from_owned(std::iter::empty(), &[]);
     assert!(problems.is_empty(), "{problems:?}");
     i18n.set_format(craft_i18n::Format::from_tag("en-US"));
@@ -213,21 +213,18 @@ mod tests {
             }))
             .unwrap();
             let state = State { app: MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), value: Value::Float(0.5) };
-            let mut harness = Harness::builder()
-                .with_step_dt(1.0 / 60.0)
-                .with_context_setup(install_decimal_point_runtime)
-                .build_ui_state(
-                    |ui, state: &mut State| {
-                        let State { app, value } = state;
-                        let shown = value.clone();
-                        input_editor(app, ui, &input, &shown, false, &mut |_| {}, |_, events| {
-                            for event in events.iter() {
-                                event.apply(value);
-                            }
-                        });
-                    },
-                    state,
-                );
+            let mut harness = Harness::builder().with_step_dt(1.0 / 60.0).with_context_setup(install_decimal_point_runtime).build_ui_state(
+                |ui, state: &mut State| {
+                    let State { app, value } = state;
+                    let shown = value.clone();
+                    input_editor(app, ui, &input, &shown, false, &mut |_| {}, |_, events| {
+                        for event in events.iter() {
+                            event.apply(value);
+                        }
+                    });
+                },
+                state,
+            );
             harness.run();
 
             let field = harness
@@ -253,16 +250,14 @@ mod tests {
         }))
         .unwrap();
         let state = State { app: MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), value: Value::Float2([1.0, 1.0]) };
-        let mut harness = Harness::builder()
-            .with_context_setup(install_decimal_point_runtime)
-            .build_ui_state(
-                |ui, state: &mut State| {
-                    let State { app, value } = state;
-                    let shown = value.clone();
-                    input_editor(app, ui, &input, &shown, false, &mut |_| {}, |_, _| {});
-                },
-                state,
-            );
+        let mut harness = Harness::builder().with_context_setup(install_decimal_point_runtime).build_ui_state(
+            |ui, state: &mut State| {
+                let State { app, value } = state;
+                let shown = value.clone();
+                input_editor(app, ui, &input, &shown, false, &mut |_| {}, |_, _| {});
+            },
+            state,
+        );
         harness.run();
         let shown: Vec<String> =
             harness.get_all(By::new().label("X")).filter_map(|node| node.accesskit_node().value().map(|value| value.to_string())).collect();
