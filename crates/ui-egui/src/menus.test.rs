@@ -460,6 +460,42 @@ fn graph_find_takes_text_focus_and_selects_existing_nodes() {
 }
 
 #[test]
+fn graph_find_repeats_the_query_in_the_new_tab_before_stepping_through_matches() {
+    use materialcraft_engine::core::NodeId;
+
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let first = app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.node.rename", json!({"id": first, "label": "Violet"})).unwrap();
+
+    // The copy has the same node id but the matching nodes are different
+    app.run("graph.duplicate", json!({})).unwrap();
+    app.run("graph.node.rename", json!({"id": first, "label": "Green"})).unwrap();
+    let mut matches = Vec::new();
+    for label in ["Violet A", "Violet B"] {
+        let id = app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap();
+        app.run("graph.node.rename", json!({"id": id, "label": label})).unwrap();
+        matches.push(NodeId(id));
+    }
+    app.run("graph.open", json!({"graph": 0})).unwrap();
+    let mut harness = harness_of(app);
+
+    press(&mut harness, Modifiers::COMMAND, Key::F);
+    harness.event(Event::Text("violet".into()));
+    harness.run_steps(2);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(harness.state().session.selection, [NodeId(first)]);
+
+    harness.state_mut().run("graph.tab.next", json!({})).unwrap();
+    press(&mut harness, Modifiers::COMMAND, Key::F);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(harness.state().session.selection, matches);
+
+    press(&mut harness, Modifiers::COMMAND, Key::F);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(harness.state().session.selection, [matches[0]]);
+}
+
+#[test]
 fn modified_right_drags_zoom_and_pan_without_opening_the_menu() {
     let mut harness = harness_of(sample_app());
     let at = harness.state().graph.view.center();

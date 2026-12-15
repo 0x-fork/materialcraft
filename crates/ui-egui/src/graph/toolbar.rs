@@ -143,7 +143,14 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     if search.is_none() || (app.graph.search_text.trim().is_empty() && app.graph.search_type.is_none()) {
         return;
     }
-    let query = (app.graph.search_text.trim().to_string(), app.graph.search_type.clone());
+
+    // Node ids are local to a graph and edits can change which ones match
+    let query = (
+        app.graph.search_text.trim().to_string(),
+        app.graph.search_type.clone(),
+        materialcraft_engine::GraphTarget::active(&app.session),
+        app.session.revision(),
+    );
     let selected = if app.graph.search_last.as_ref() == Some(&query) && !app.graph.search_found.is_empty() {
         // The same search again: the match after the last selected one
         let found = &app.graph.search_found;

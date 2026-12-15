@@ -65,10 +65,10 @@ pub struct GraphView {
     pub(crate) import_menu: Option<bool>,
     /// The graph search field's last searched text and its Node type filter (a node definition id)
     pub(crate) search_text: String,
-    /// Find nodes asked for the search field's focus, the last search run (text and Node type) and the nodes it found,
-    /// which Enter on the same search steps through
+    /// Find nodes asked for the search field's focus
     pub(crate) focus_search: bool,
-    pub(crate) search_last: Option<(String, Option<String>)>,
+    /// Enter steps through the previous matches only in the same graph at the same revision
+    pub(crate) search_last: Option<(String, Option<String>, materialcraft_engine::GraphTarget, u64)>,
     pub(crate) search_found: Vec<u64>,
     pub(crate) search_type: Option<String>,
     /// The graph's extent the canvas framed last pass, in graph units, and the graph view export under way
