@@ -30,7 +30,9 @@ const FULL_AREA: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
 /// Fast paths that forward or reduce an input apply only without one.
 pub fn blend_crop(params: &std::collections::BTreeMap<String, materialcraft_core::Value>) -> Option<[f32; 4]> {
     let area = params.get("crop").and_then(materialcraft_core::Value::as_vec4)?;
-    (area != FULL_AREA).then_some(area)
+    let [left, right, top, bottom] = area;
+    let unrestricted = |start: f32, end: f32| start > end || (start <= 0.0 && end >= 1.0);
+    (!(unrestricted(left, right) && unrestricted(top, bottom))).then_some(area)
 }
 
 /// The texture a fully weighted, unmasked Blend selects before size or depth conversion.
@@ -374,6 +376,22 @@ mod tests {
         let image = cropped_over(Image::filled(4, 4, Kind::Gray, [0.5, 0.5, 0.5, 1.0]), 0, [0.0, 0.5, 0.0, 1.0], None);
         assert!(image.get(0, 0, false)[3] > 0.0);
         assert_eq!(image.get(3, 0, false), [0.0; 4]);
+    }
+
+    #[test]
+    fn unrestricted_blend_axes_preserve_grayscale_without_a_background() {
+        let gray = || Image::filled(4, 4, Kind::Gray, [0.5, 0.5, 0.5, 1.0]);
+        let full = cropped_over(gray(), 0, FULL_AREA, None);
+
+        for area in [[0.75, 0.25, 0.8, 0.2], [0.75, 0.25, 0.0, 1.0], [0.0, 1.0, 0.8, 0.2]] {
+            let image = cropped_over(gray(), 0, area, None);
+
+            assert!(image.is_gray(), "no transparent pixels are needed for {area:?}");
+            assert_eq!(image.data(), full.data());
+        }
+
+        let empty = cropped_over(gray(), 0, [0.5, 0.5, 0.0, 1.0], None);
+        assert_eq!(empty.get(0, 0, false), [0.0; 4], "equal edges still select an empty interval");
     }
 
     #[test]
