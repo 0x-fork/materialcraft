@@ -6,14 +6,14 @@ use materialcraft_engine::{CameraPrefs, CookResources, HistoryPrefs, LibraryCach
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LibraryIcons {
-    /// The app's large thumbnail.
-    #[default]
+    /// Large pictures with their names under them.
     Large,
-    /// The medium thumbnail.
+    /// Medium pictures with their names under them, the reference's default.
+    #[default]
     Medium,
-    /// The small thumbnail.
+    /// Small pictures with their names beside them, in columns.
     Small,
-    /// A thumbnail a little larger than an icon.
+    /// Icons with their names beside them on one line, in columns.
     Tiny,
 }
 
@@ -36,6 +36,8 @@ pub struct Prefs {
     pub library_list: bool,
     /// The size of the Library's tiles
     pub library_icons: LibraryIcons,
+    /// The Library's tiles show their names (Toggle icon label)
+    pub library_labels: bool,
     /// Open the home screen when the app starts
     pub show_home: bool,
     /// 3D view camera: pan limit and speed
@@ -89,6 +91,7 @@ impl Default for Prefs {
             grid_size: materialcraft_engine::graph_grid::GRID_SPACING,
             library_list: false,
             library_icons: LibraryIcons::default(),
+            library_labels: true,
             show_home: true,
             camera: CameraPrefs::default(),
             default_view3d: None,

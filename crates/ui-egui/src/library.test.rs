@@ -299,7 +299,7 @@ mod panel {
         assert!(h.state().ui.prefs.library_list);
         click(&mut h, egui::accesskit::Role::ListItem, "Blur");
         assert_eq!(h.state().ui.library_selected.as_deref(), Some("node:blur"));
-        click(&mut h, egui::accesskit::Role::Button, "Add To Favorites");
+        click(&mut h, egui::accesskit::Role::Button, "Add to favorites");
         assert!(h.state().ui.library_favorites.iter().any(|id| id == "node:blur"));
         assert!(h.query_all(By::new().label("Favorite")).next().is_some(), "the list view marks the favourite");
         let nodes = h.state().session.graph().expect("graph").nodes.len();
@@ -315,10 +315,94 @@ mod panel {
 }
 
 #[test]
-fn tiny_thumbnails_stay_below_small_ones() {
-    // The small side of the compact appearance and of two roomier ones
-    for small in [18.0, 24.0, 30.0] {
-        let ThumbSize::Custom(tiny) = thumb_size(LibraryIcons::Tiny, small) else { panic!("Tiny is a custom size") };
-        assert!(f32::from(tiny.get()) < small, "Tiny ({}) is not below Small ({small})", tiny.get());
+fn each_view_is_smaller_than_the_one_before() {
+    let sides: Vec<f32> =
+        [LibraryIcons::Large, LibraryIcons::Medium, LibraryIcons::Small, LibraryIcons::Tiny].into_iter().map(|icons| picture_size(icons, false).y).collect();
+
+    assert!(sides.windows(2).all(|pair| pair[0] > pair[1]), "Large, Medium, Small and Tiny shrink in turn: {sides:?}");
+    assert_eq!(picture_size(LibraryIcons::Medium, true), egui::vec2(52.0, 52.0), "Medium is the reference's 52 point picture");
+    assert!(picture_size(LibraryIcons::Small, true).x > picture_size(LibraryIcons::Small, false).x, "a labelled Small cell holds its name beside the picture");
+}
+
+#[test]
+fn user_filters_keep_what_passes_every_rule_from_the_whole_library() {
+    let mut app = app();
+    let folder = app.ui.library_user.add_folder("Folder").expect("folder");
+    let filter = app.ui.library_user.add_filter(&folder, "Filter").expect("filter");
+    app.ui.library_category = filter.clone();
+
+    assert!(labels(&mut app).len() > 100, "one empty rule keeps every entry");
+
+    if let Some(rules) = app.ui.library_user.rules_mut(&filter) {
+        rules[0].value = "BLUR".into();
+        rules.push(FilterRule { scope: RuleScope::AtomicNode, ..FilterRule::default() });
     }
+    let kept = labels(&mut app);
+
+    assert!(kept.iter().any(|label| label == "Blur"), "case is ignored: {kept:?}");
+    assert!(kept.iter().all(|label| label.to_lowercase().contains("blur")), "{kept:?}");
+
+    app.ui.library_category = folder;
+
+    assert!(labels(&mut app).is_empty(), "a folder shows nothing of its own");
+}
+
+#[test]
+fn folders_and_filters_take_free_names_rename_and_go_with_what_they_hold() {
+    let mut items = LibraryUserItems::default();
+    let first = items.add_folder("Folder").expect("folder");
+    let second = items.add_folder("Folder").expect("folder");
+    let filter = items.add_filter(&first, "Filter").expect("filter");
+    let other = items.add_filter(&first, "Filter").expect("filter");
+
+    let name = |items: &LibraryUserItems, key: &str| items.get(key).map(|item| item.name.clone()).unwrap_or_default();
+    assert_eq!((name(&items, &first), name(&items, &second)), ("Folder 1".into(), "Folder 2".into()));
+    assert_eq!((name(&items, &filter), name(&items, &other)), ("Filter".into(), "Filter 2".into()));
+
+    assert!(items.rename(&filter, "  Blurs  "));
+    assert!(!items.rename(&filter, "   "), "an empty name changes nothing");
+    assert_eq!(name(&items, &filter), "Blurs");
+
+    assert!(items.remove(&first));
+    assert!(items.get(&filter).is_none() && items.get(&other).is_none(), "a folder goes with its filters");
+    assert!(items.get(&second).is_some());
+}
+
+#[test]
+fn rules_compare_fields_without_case() {
+    let entries = app().session.library_entries();
+    let blur = entries.iter().find(|entry| entry.id == "node:blur").expect("blur");
+    let rule = |field, matching, value: &str| FilterRule { field, matching, value: value.into(), ..FilterRule::default() };
+
+    assert!(rule(RuleField::BaseName, RuleMatch::Equal, "BLUR").passes(blur, false));
+    assert!(rule(RuleField::Label, RuleMatch::StartsWith, "bl").passes(blur, false));
+    assert!(rule(RuleField::Url, RuleMatch::DoesNotContain, "sbs://").passes(blur, false));
+    assert!(!rule(RuleField::Category, RuleMatch::NotEqual, &blur.category).passes(blur, false));
+    assert!(!FilterRule { scope: RuleScope::Favorites, ..FilterRule::default() }.passes(blur, false), "Favorites takes starred entries only");
+    assert!(FilterRule { scope: RuleScope::Favorites, ..FilterRule::default() }.passes(blur, true));
+}
+
+#[test]
+fn filter_by_type_keeps_the_checked_graph_types_only() {
+    let mut app = app();
+    app.ui.library_types.functions = true;
+    let entries = app.session.library_entries();
+    let target = LibraryTarget::of(&app);
+    let order = visible(&mut app, &entries, &target).order.clone();
+
+    assert!(!order.is_empty());
+    assert!(order.iter().all(|&index| entries[index].canvas == LibraryCanvas::Function), "only function entries stay");
+}
+
+#[test]
+fn removing_a_folder_whose_saved_parents_loop_still_ends() {
+    let mut items = LibraryUserItems::default();
+    let first = items.add_folder("Folder").expect("folder");
+    let second = items.add_folder("Folder").expect("folder");
+    // A hand-edited window state that files each folder under the other
+    items.items[0].parent = second.clone();
+    items.items[1].parent = first.clone();
+
+    assert!(items.remove(&first));
+    assert!(items.items.is_empty());
 }

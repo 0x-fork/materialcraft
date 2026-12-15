@@ -40,9 +40,19 @@ icon, a bold name (italic too while it has unsaved changes), and its menu greys 
 dropdown of Remove unused nodes, the actions behind the two strip buttons and the information button on
 package rows wait for the reference's behaviour.
 
-The Library panel's search row (search, filter, favourites, the view menu with Large, Medium, Small and Tiny
-Icons and List Icons, and reload) sits over the entries, beside the category tree. The three buttons above the
-tree and the last toggle of the row wait for the reference's behaviour. It shows the
+The Library panel is laid out as the reference's. Its search toolbar sits over the entries, beside the category
+tree: a grip, the search field, Filter by type (Compositing, Functions and Fx-Map, then MaterialCraft's own
+availability filters) and the favourite star (Add to favorites / Remove from favorites) at the start, and the view
+menu and Toggle icon label at the end, over the tiles' sunken well; a pane too narrow for that line gives the field a
+line of its own and wraps the buttons under it. The views are the reference's: Large (100 point pictures) and Medium
+(52, the default) with names under them, Small and Tiny with names beside the pictures in columns, and List Icons
+with Name, Date modified and Url columns, sorted by name. Reload library moved into the view menu. The tree keeps the
+reference's width (185 points until dragged), reads its categories that open in bold and has its own toolbar: Add
+folder, Add a new filter (under the selected top category or folder) and Edit item, which opens the editor strip
+under both panes. The strip shows the selected row's name and project and, for a filter, one line per rule (kind,
+field, comparison, value, remove, add); a filter keeps what passes every rule from the whole library. The row menu has
+Add Filter, Edit, Rename and Remove (Del). Folders and filters are kept with the window state. The entries have no
+tags, user data, author or dates yet, so rules on those fields compare empty text and Date modified is blank. It shows the
 reference category tree (Favorites, Graph items, Atomic nodes, FX-Map
 nodes, Function nodes, Texture generators, Filters, Material filters, Mesh-based generators, Spline &
 Path tools, MCF functions, Functions, 3D view, PBR materials, Values). It lists what MaterialCraft

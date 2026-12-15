@@ -133,7 +133,7 @@ fn library_tree_shows_every_category_and_adds_what_the_graph_takes() {
     settle(&mut harness, 3);
     harness.get(tile("Blend")).click();
     settle(&mut harness, 2);
-    harness.get(By::new().label("Add To Favorites")).click();
+    harness.get(By::new().label("Add to favorites")).click();
     settle(&mut harness, 2);
     harness.get(tree("Favorites")).click();
     settle(&mut harness, 3);

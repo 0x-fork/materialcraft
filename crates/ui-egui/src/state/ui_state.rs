@@ -30,6 +30,21 @@ pub struct UiState {
     pub library_selected: Option<String>,
     /// Width of the Library's category tree, set by dragging its divider; 0 = automatic
     pub library_tree_width: f32,
+    /// The Library's own folders and filters
+    pub library_user: crate::library::LibraryUserItems,
+    /// Whether the Library's editor strip shows under its panes
+    pub library_editor: bool,
+    /// The graph types the Library's Filter by type keeps
+    pub library_types: crate::library::LibraryTypes,
+    /// The Library's list view sorts its names from Z to A
+    pub library_descending: bool,
+    /// The tree row whose menu is open, which the memoized tree reads so it runs while the menu shows
+    #[serde(skip)]
+    pub library_tree_menu: Option<String>,
+    /// A tree row to scroll into view once the passes left reach zero: a folder or filter just added, revealed after
+    /// the editor strip that opens with it has taken its room
+    #[serde(skip)]
+    pub library_reveal: Option<(String, u8)>,
     /// Recently opened or saved packages, newest first
     pub recent: Vec<String>,
     /// New graph dialog fields
@@ -87,6 +102,12 @@ impl Default for UiState {
             library_show_other: true,
             library_selected: None,
             library_tree_width: 0.0,
+            library_user: Default::default(),
+            library_editor: true,
+            library_types: Default::default(),
+            library_descending: false,
+            library_tree_menu: None,
+            library_reveal: None,
             recent: Vec::new(),
             new_graph_kind: materialcraft_engine::core::GraphKind::Material,
             new_graph_template: "pbr".into(),
