@@ -17,6 +17,7 @@ pub mod control;
 mod control_hooks;
 pub mod cook;
 mod cook_progress;
+mod credits_data;
 mod data_colors; // P3(views-w9): vw.A1
 pub mod data_root;
 #[cfg(not(target_arch = "wasm32"))]

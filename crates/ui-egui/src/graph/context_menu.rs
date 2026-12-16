@@ -69,7 +69,7 @@ fn rows(app: &MaterialCraftApp, node: Option<NodeId>, at: Pos2) -> Vec<craft_men
     if let Some(node) = node {
         rows.extend(crate::material_preview_menu::rows(app, app.session.graph, node));
     } else {
-        rows.push(item("ui.graph.viewOutputs", "View outputs in 3D view", Value::Null));
+        rows.push(item("ui.graph.viewOutputs", "View Outputs In 3D View", Value::Null));
         rows.push(item("ui.graph.resetViewOutputs", "Reset and view outputs in 3D view", Value::Null));
     }
     rows.extend(output_rows(app, node));

@@ -788,18 +788,22 @@ fn explorer_disclosure_tracks_input_and_output_entries() {
 #[test]
 #[ignore = "requires an offscreen GPU; run explicitly with --ignored"]
 fn explorer_open_targets_the_clicked_graph() {
+    use egui::accesskit::Role;
+
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     app.run("graph.duplicate", json!({"graph": 0}));
     app.session.pkg.graphs[1].name = "Export target".into();
     app.run("graph.open", json!({"graph": 0}));
     let mut h = harness(app, 1600.0, 960.0);
     settle(&mut h, 5);
-    h.get_by_label("Export target").click_secondary();
+
+    h.get(By::new().role(Role::TreeItem).label("Export target")).click_secondary();
     settle(&mut h, 3);
 
-    // Explorer menu items name their shortcut after the label
-    let open = format!("Open {}", materialcraft_ui_egui::menus::shortcut_label(&h.ctx, "Enter"));
-    h.get(By::new().role(egui::accesskit::Role::Button).label(&open)).click();
+    let open = h.get(By::new().role(Role::MenuItem).label("Open"));
+    let shortcut = materialcraft_ui_egui::menus::shortcut_label(&h.ctx, "Enter");
+    open.get(By::new().role(Role::Label).label(&shortcut));
+    open.click();
     settle(&mut h, 3);
 
     assert_eq!(h.state().session.graph, 1);
@@ -818,6 +822,7 @@ fn empty_startup_can_create_a_template() {
     let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     let mut harness = harness(app, 1600.0, 960.0);
     settle(&mut harness, 40);
+
     assert_eq!(harness.state().session.pkg.graphs.len(), 1);
     assert!(harness.state().session.graph().unwrap().nodes.is_empty());
     assert!(harness.state().graph.rects.is_empty());
@@ -825,12 +830,14 @@ fn empty_startup_can_create_a_template() {
         std::fs::create_dir_all(&dir).unwrap();
         save(&mut harness, &dir, "empty-startup");
     }
-    harness.get_by_label("New graph...").click();
+
+    harness.get(By::new().role(egui::accesskit::Role::Button).label("Graph...")).click();
     settle(&mut harness, 4);
-    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Atomic sample")).click();
+    harness.get(By::new().role(egui::accesskit::Role::ListItem).label_contains("Atomic sample")).click();
     settle(&mut harness, 4);
     harness.get(By::new().role(egui::accesskit::Role::Button).label("Create")).click();
     settle(&mut harness, 40);
+
     assert_eq!(harness.state().session.pkg.graphs.len(), 2);
     assert!(!harness.state().session.graph().unwrap().nodes.is_empty());
     assert!(!harness.state().graph.rects.is_empty());
