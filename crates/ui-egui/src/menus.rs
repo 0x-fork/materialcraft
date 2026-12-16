@@ -83,7 +83,7 @@ const PACKAGE_PARTS: &[&[Row]] = &[
         sep(PACKAGE),
         it(PACKAGE, "Reload", "file.reload", None),
         it(PACKAGE, "Save", "file.save", Some("Ctrl+S")),
-        it(PACKAGE, "Save as...", "file.saveAs", Some("Ctrl+Shift+S")),
+        it(PACKAGE, "Save as...", "file.saveAs", None),
         it(PACKAGE, "Save a copy as...", "file.saveCopyAs", None),
         sep(PACKAGE),
         it(PACKAGE, "Export material...", "file.exportMaterial", None),
@@ -130,32 +130,32 @@ pub const CATALOG: &[Row] = &[
     it("File", "Open...", "file.open", Some("Ctrl+O")),
     sep("File"),
     it("File", "Save", "file.save", Some("Ctrl+S")),
-    it("File", "Save as...", "file.saveAs", Some("Ctrl+Shift+S")),
+    it("File", "Save as...", "file.saveAs", None),
     #[cfg(not(target_arch = "wasm32"))]
-    it("File", "Save all", "file.saveAll", None),
+    it("File", "Save all", "file.saveAll", Some("Ctrl+Shift+S")),
     it("File", "Close all", "ui.closeAll", None),
     sep("File"),
     it("File", "Import bitmap...", "file.importBitmap", None),
     it("File", "Import vector graphics...", "file.importVector", None),
-    it("File", "Export outputs...", "ui.export", Some("Ctrl+Shift+E")),
+    it("File", "Export outputs...", "ui.export", Some("Ctrl+B")),
     it("File", "Export material...", "file.exportMaterial", None),
     it("File", "Send to TextureCraft", "file.sendToTextureCraft", None),
     sep("File"),
     it("File", "Reload resources", "ui.reloadResources", None),
     sep("File"),
-    it("File", "Exit", "ui.quit", Some("Ctrl+Q")),
+    it("File", "Exit", "ui.quit", None),
     it("Edit", "Undo", "edit.undo", Some("Ctrl+Z")),
     it("Edit", "Redo", "edit.redo", Some("Ctrl+Y")),
     sep("Edit"),
     it("Edit", "Copy", "edit.copy", Some("Ctrl+C")),
-    it("Edit", "Cut", "edit.cut", Some("Ctrl+X")),
+    it("Edit", "Cut", "edit.cut", None),
     it("Edit", "Paste", "edit.paste", Some("Ctrl+V")),
     it("Edit", "Duplicate", "edit.duplicate", Some("Ctrl+D")),
     it("Edit", "Delete", "edit.delete", Some("Delete")),
     it("Edit", "Delete and relink", "edit.deleteRelink", Some("Backspace")),
     it("Edit", "Select all", "edit.selectAll", Some("Ctrl+A")),
     it("Edit", "Edit node graph", "graph.node.edit", Some("Ctrl+E")),
-    it("Edit", "Parent graph", "ui.graph.parent", Some("Alt+ArrowLeft")),
+    it("Edit", "Parent graph", "ui.graph.parent", None),
     sep("Edit"),
     it("Edit", "Preferences...", "ui.preferences", None),
     it("Tools", "Cancel rendering", "ui.cook.cancel", Some("Escape")),
@@ -164,20 +164,16 @@ pub const CATALOG: &[Row] = &[
     it("Tools", "Compute graph", "graph.cook", None),
     it("Tools", "Snap to grid", "ui.graph.snapToGrid", None),
     it("Tools", "Compute nodes thumbnails", "ui.graph.computeThumbnails", None),
-    it("Tools", "Clear nodes thumbnails", "ui.graph.clearThumbnails", Some("F5")),
-    it("Tools", "Previous pin", "ui.graph.previousPin", Some("Shift+F2")),
+    it("Tools", "Rebuild node thumbnails", "ui.graph.clearThumbnails", None),
+    it("Tools", "Previous pin", "ui.graph.previousPin", None),
     it("Tools", "Next pin", "ui.graph.nextPin", Some("F2")),
     it("Tools", "View outputs in 3D view", "ui.graph.viewOutputs", None),
     it("Tools", "Reset and view outputs in 3D view", "ui.graph.resetViewOutputs", None),
-    it("Tools", "Clear cache", "ui.clearCache", None),
-    sub("Tools", "Preview size", "256 px", "ui.preview.256", None),
-    sub("Tools", "Preview size", "512 px", "ui.preview.512", None),
-    sub("Tools", "Preview size", "1024 px", "ui.preview.1024", None),
-    sub("Tools", "Preview size", "2048 px", "ui.preview.2048", None),
-    sub("Tools", "Preview size", "Full size", "ui.preview.0", None),
+    it("Tools", "Clear cache", "ui.clearCache", Some("F5")),
     it("Tools", "Create graph from selection", "graph.createFromSelection", None),
     sep("Tools"),
     it("Tools", "Plugin Manager...", "ui.pluginManager", None),
+    it("Windows", "Maximize panel", "ui.maximizePanel", Some("Shift+Space")),
     it("Windows", "Reset layout", "ui.resetLayout", None),
     sep("Windows"),
     it("Windows", "Explorer", "ui.view.explorer", None),
@@ -217,6 +213,35 @@ pub const CATALOG: &[Row] = &[
 
 fn is_ui(id: &str) -> bool {
     id.starts_with("ui.")
+}
+
+/// Let Escape dismiss one submenu even when the mouse is parked on the row that opened it.
+/// The next pointer event supplies its position again.
+pub(crate) fn release_submenu_hover(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    use craft_ui::runtime::overlay;
+    use egui::Event;
+    let Some(escape) = raw.events.iter().position(|event| matches!(event, Event::Key { key: egui::Key::Escape, pressed: true, repeat: false, .. })) else {
+        return;
+    };
+    let Some(menu) = overlay::top(ctx).and_then(|id| overlay::entry(ctx, id)) else { return };
+    if menu.keys != craft_behavior::OwnerClass::Menu
+        || !menu.parent.and_then(|id| overlay::entry(ctx, id)).is_some_and(|parent| parent.keys == craft_behavior::OwnerClass::Menu)
+        || ctx.input(|i| i.pointer.any_down())
+    {
+        return;
+    }
+    let mut hover = ctx.pointer_hover_pos();
+    for event in &raw.events[..escape] {
+        match event {
+            Event::PointerMoved(at) => hover = Some(*at),
+            Event::PointerGone => hover = None,
+            Event::PointerButton { .. } | Event::Touch { .. } => return,
+            _ => {}
+        }
+    }
+    if menu.anchor.zip(hover).is_some_and(|(row, at)| row.contains(at)) {
+        raw.events.insert(escape, Event::PointerGone);
+    }
 }
 
 /// Whether an item can run now
@@ -288,12 +313,6 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
         return;
     }
 
-    if let Some(size) = id.strip_prefix("ui.preview.").and_then(|s| s.parse::<u32>().ok()) {
-        app.ui.prefs.preview_size = size;
-        app.apply_prefs();
-        return;
-    }
-
     match id {
         "ui.newGraph" => crate::new_graph_dialog::open(app, materialcraft_engine::core::GraphKind::Material),
         "ui.newFunctionGraph" => crate::new_graph_dialog::open(app, materialcraft_engine::core::GraphKind::Function),
@@ -301,6 +320,7 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
         "ui.quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         "ui.preferences" => app.ui.windows.preferences = true,
         "ui.view.graph" => {}
+        "ui.maximizePanel" => app.ui.dock.toggle_maximized(),
         "ui.resetLayout" => app.ui.dock.reset(),
         "ui.closeAll" => crate::unsaved::guard(app, crate::unsaved::Guarded::Menu { id: id.to_string() }),
         "file.newPackage" => {
@@ -385,7 +405,12 @@ pub fn list(app: &MaterialCraftApp, ctx: &egui::Context) -> Value {
             .iter()
             .filter(|i| i.label != "-")
             .map(|i| {
-                serde_json::json!({"menu": i.menu, "submenu": i.sub, "label": i.label, "id": i.id, "shortcut": i.shortcut,
+                let key = if i.id == "ui.quit" { "window.quit" } else { i.id };
+                let shortcut = match app.ui.shortcut_overrides.get(key) {
+                    Some(keys) => keys.first().map(String::as_str),
+                    None => i.shortcut,
+                };
+                serde_json::json!({"menu": i.menu, "submenu": i.sub, "label": i.label, "id": i.id, "shortcut": shortcut,
                     "implemented": implemented(i.id), "enabled": modality.allows(i.id) && enabled(app, i.id)})
             })
             .collect(),

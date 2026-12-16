@@ -1,6 +1,6 @@
 //! The pointer and the keys over the 3D view: dragging orbits the camera, the middle button (or
-//! Alt, or Ctrl with the right button) pans, the wheel and the right button zoom, Shift turns the
-//! environment and Ctrl+Shift (or the Light tool) moves the first point light. A Shift+click, or
+//! Command/Ctrl with the right button) pans, the wheel and Alt+right zoom, Ctrl+Shift+right turns the
+//! environment and Shift (or the Light tool) moves the first point light. A Shift+click, or
 //! a click with the Select tool, selects the mesh. The gestures are a [`CanvasTool`]; the keys are
 //! command rows run through [`fired`], but Escape, which the canvas hands its tool, clears the selection there.
 
@@ -17,6 +17,7 @@ use serde_json::json;
 use super::Tool;
 use super::sight::Sight;
 use crate::MaterialCraftApp;
+use crate::gesture::{Button, Gesture, Pointer};
 
 /// Degrees the camera or a light turns for each point the pointer moves
 const ORBIT_SPEED: f32 = 0.4;
@@ -33,6 +34,22 @@ const LIGHT_DISTANCE_SPEED: f32 = 0.02;
 pub(super) struct Press {
     pub(super) last: Option<Pos2>,
     pub(super) dragged: bool,
+    input: Option<Pointer>,
+}
+
+fn button_of(pointer: &ToolPointer) -> Button {
+    match pointer.button {
+        PointerButton::Middle => Button::Middle,
+        PointerButton::Secondary => Button::Right,
+        _ => Button::Left,
+    }
+}
+
+impl Press {
+    fn chord(self, pointer: &ToolPointer) -> Pointer {
+        // Embedded views without an app input hook get their modifiers from the tool
+        self.input.unwrap_or_else(|| Pointer { button: button_of(pointer), mods: pointer.mods, key: None })
+    }
 }
 
 /// The 3D view's gestures on the canvas; `area` is where the camera's picture is on screen.
@@ -57,47 +74,51 @@ impl CanvasTool for ViewTool<'_> {
     }
 
     fn press(&mut self, pointer: &ToolPointer, _cx: &mut ToolContext<'_>) -> ToolAction {
-        self.app.view3d.press = Press { last: Some(pointer.pos), dragged: false };
+        let input = self.app.pointer_press.view.get_mut(button_of(pointer) as usize).and_then(Option::take);
+        self.app.view3d.press = Press { last: Some(pointer.pos), dragged: false, input };
         ToolAction::Claimed
     }
 
     fn drag(&mut self, pointer: &ToolPointer, _cx: &mut ToolContext<'_>) {
         let press = self.app.view3d.press;
         let delta = pointer.pos - press.last.unwrap_or(pointer.pos);
-        self.app.view3d.press = Press { last: Some(pointer.pos), dragged: true };
+        self.app.view3d.press = Press { last: Some(pointer.pos), dragged: true, ..press };
 
-        let mods = pointer.mods;
-        let control = mods.cmd || mods.ctrl;
-        let on_light = self.app.view3d.tool == Tool::Light || (control && mods.shift);
+        let platform = craft_ui::runtime::windows::os_of(&self.ctx);
+        let input = press.chord(pointer);
+        let active = |action: Gesture| action.matches(&self.app.ui.prefs, platform, input);
+        let on_light = self.app.view3d.tool == Tool::Light;
         let (primary, secondary) = (pointer.button == PointerButton::Primary, pointer.button == PointerButton::Secondary);
 
-        if on_light && primary {
-            turn_light(self.app, delta);
-        } else if on_light && secondary {
-            move_light(self.app, delta);
-        } else if pointer.button == PointerButton::Middle || (primary && mods.alt) || (secondary && control) {
-            pan(self.app, delta, self.area);
-        } else if mods.shift && (primary || secondary) {
+        if active(Gesture::Environment) {
             let view = &mut self.app.session.view3d;
             view.env_rotation = (view.env_rotation + delta.x * ENVIRONMENT_SPEED).rem_euclid(360.0);
-        } else if primary {
+        } else if on_light && primary || active(Gesture::LightOrbit) {
+            turn_light(self.app, delta);
+        } else if on_light && secondary || active(Gesture::LightDistance) {
+            move_light(self.app, delta);
+        } else if active(Gesture::Pan) {
+            pan(self.app, delta, self.area);
+        } else if active(Gesture::Orbit) {
             let view = &mut self.app.session.view3d;
             view.yaw = (view.yaw - delta.x * ORBIT_SPEED).rem_euclid(360.0);
             view.pitch = (view.pitch + delta.y * ORBIT_SPEED).clamp(-89.0, 89.0);
-        } else if secondary {
+        } else if active(Gesture::Zoom) {
             zoom(&mut self.app.session.view3d, delta.y * DRAG_ZOOM);
         }
     }
 
     fn release(&mut self, pointer: &ToolPointer, _cx: &mut ToolContext<'_>) {
         let press = std::mem::take(&mut self.app.view3d.press);
-        // Only a primary click selects or resets; a secondary or middle one that did not move is not a click
-        if press.dragged || pointer.button != PointerButton::Primary {
+        if press.dragged {
             return;
         }
-        if self.app.view3d.tool == Tool::Select || pointer.mods.shift {
+        let input = press.chord(pointer);
+        if self.app.view3d.tool == Tool::Select && pointer.button == PointerButton::Primary
+            || Gesture::SelectMesh.matches(&self.app.ui.prefs, craft_ui::runtime::windows::os_of(&self.ctx), input)
+        {
             self.app.view3d.selected = hits_mesh(self.app, pointer.pos, self.area);
-        } else if pointer.clicks == 2 {
+        } else if pointer.button == PointerButton::Primary && pointer.clicks == 2 {
             self.app.run("view.3d.resetCamera", json!({}));
         }
     }
@@ -179,7 +200,7 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) -
             app.run("view.3d.resetCamera", json!({}));
         }
         "view3d.resetSelected" => reset_selected(app),
-        "view3d.saveRender" => super::output::save_render(app),
+        "view3d.saveRender" => super::output::save_render(app, ctx),
         "view3d.copyRender" => super::output::copy_render(app, ctx),
         "view3d.tool.camera" => app.view3d.tool = Tool::Camera,
         "view3d.tool.light" => app.view3d.tool = Tool::Light,

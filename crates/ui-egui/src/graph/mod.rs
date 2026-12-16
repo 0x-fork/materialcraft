@@ -4,7 +4,9 @@ pub(crate) mod add_node_menu;
 pub(crate) mod annotations;
 pub(crate) mod canvas;
 mod canvas_events;
+mod canvas_topology;
 mod context_menu;
+mod find;
 #[cfg(test)]
 mod frames;
 #[cfg(test)]
@@ -31,6 +33,24 @@ use node_search::NodeSearch;
 pub(crate) use node_kind::{NODE_W, node_header, port_y};
 pub use node_style::{node_label, shows_preview};
 pub use port_hit::PortHit;
+/// The shared widget numbers cards by row. Navigation can resolve its key without searching every card.
+pub(crate) struct CanvasNodes(pub usize);
+
+impl craft_behavior::DisplayOrder<craft_ui::graph::NodeId> for CanvasNodes {
+    fn len(&self) -> usize {
+        self.0
+    }
+    fn key(&self, at: usize) -> craft_ui::graph::NodeId {
+        craft_ui::graph::NodeId::new(at as u32)
+    }
+    fn index_of(&self, key: &craft_ui::graph::NodeId) -> Option<usize> {
+        let at = key.0 as usize;
+        (at < self.0).then_some(at)
+    }
+}
+
+impl craft_behavior::ItemSource<craft_ui::graph::NodeId> for CanvasNodes {}
+
 pub type WireRef = (materialcraft_engine::core::NodeId, String);
 
 #[cfg(test)]

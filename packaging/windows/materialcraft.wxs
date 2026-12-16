@@ -1,19 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  MaterialCraft MSI (WiX Toolset v5: `dotnet tool install -g wix`). Built by package.ps1:
+  MaterialCraft MSI. See package.ps1 for WiX 5.0.2 and UI extension setup.
 
     wix build materialcraft.wxs -arch x64 -ext WixToolset.UI.wixext -d Version=1.2.3 -d BinDir=... -d DocsDir=... -d IconPath=... -o out.msi
 
-  Dual-scope installation follows the Craft family policy (install-policy.wxi). New installs
-  default to the current account; an update keeps the existing folder in the selected context.
-  The existing Start Menu shortcut and .mcraft association remain unchanged.
+  Running this MSI directly defaults to the current account. See INSTALLATION.md for Launcher
+  installs, updates, and the selected-context folder policy.
 
   UpgradeCode is MaterialCraft's for good: generated once (2026-10-14), never change it, or new
   versions install beside old ones instead of replacing them.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <!-- Preserve the published x64 and arm64 v0.5.0 component identities. The unreleased
-       x86 package continues to let WiX generate its architecture-specific GUIDs. -->
+  <!-- Preserve the v0.5.0 x64 and arm64 component identities and let WiX generate the x86 identities -->
   <?if $(sys.BUILDARCH) = x86 ?>
   <?define MaterialCraftAppGuid="*" ?>
   <?define MaterialCraftCliGuid="*" ?>
@@ -31,14 +29,13 @@
       Language="1033">
     <SummaryInformation Description="MaterialCraft procedural material designer" Manufacturer="Learning Machines LLC" />
     <?include $(sys.SOURCEFILEDIR)install-policy.wxi?>
-    <!-- Same-version upgrades let successive pre-releases of one X.Y.Z replace each other
-         (MSI versions are numeric, so 1.2.3-rc.1 and 1.2.3-rc.2 are both 1.2.3). -->
+
+    <!-- Numeric MSI versions must allow same-version upgrades to replace successive prereleases -->
     <MajorUpgrade AllowSameVersionUpgrades="yes"
         DowngradeErrorMessage="A newer version of MaterialCraft is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <!-- MSI caches this icon using its Id as the filename. Advertised shortcuts to an
-         .exe need an .exe icon identifier (ICE50), even when the source is an ICO. -->
+    <!-- ICE50 requires the advertised shortcut's cached icon filename to end in .exe -->
     <Icon Id="MaterialCraftIcon.exe" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="MaterialCraftIcon.exe" />
     <Property Id="ARPURLINFOABOUT" Value="https://getartcraft.com/apps/materialcraft" />
@@ -57,7 +54,7 @@
       <ComponentGroupRef Id="MaterialCraftDocumentation" />
     </Feature>
 
-    <!-- Scope first, then the standard folder-selection UI without a licence acceptance page. -->
+    <!-- Use the standard folder-selection UI after scope selection and skip the licence page -->
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
     <UI>
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2" Condition="NOT Installed" />
@@ -77,14 +74,14 @@
               Icon="MaterialCraftIcon.exe" IconIndex="0" />
         </File>
 
-        <!-- .mcraft: MaterialCraft's own package format; MaterialCraft is its default app. -->
+        <!-- MaterialCraft owns the .mcraft association -->
         <ProgId Id="MaterialCraft.Package" Description="MaterialCraft Package" Icon="MaterialCraftExe" IconIndex="0">
           <Extension Id="mcraft" ContentType="application/x-materialcraft">
             <Verb Id="open" Command="Open" TargetFile="MaterialCraftExe" Argument="&quot;%1&quot;" />
           </Extension>
         </ProgId>
 
-        <!-- "Open with" app list and the Run dialog (Win+R "materialcraft"). -->
+        <!-- Register MaterialCraft for Open with and the Run dialog -->
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\materialcraft.exe" Name="FriendlyAppName" Value="MaterialCraft" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\materialcraft.exe\shell\open\command" Value="&quot;[#MaterialCraftExe]&quot; &quot;%1&quot;" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\materialcraft.exe\SupportedTypes" Name=".mcraft" Value="" Type="string" />

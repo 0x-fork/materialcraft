@@ -4,6 +4,10 @@
 //! color handling on the left; tiling, sizing and zoom on the right).
 
 mod bottom_toolbar;
+#[cfg(not(target_arch = "wasm32"))]
+mod device_display;
+#[cfg(not(target_arch = "wasm32"))]
+mod device_picture;
 mod display;
 mod histogram;
 mod histogram_panel;
@@ -11,8 +15,14 @@ mod histogram_selection;
 mod image_source;
 mod information_panel;
 mod output_choice;
+mod picture_source;
 mod pixel_readout;
 mod shown;
+mod shown_image;
+#[cfg(not(target_arch = "wasm32"))]
+mod suspended_preview;
+mod texel_probe;
+mod texel_read;
 mod top_toolbar;
 mod uv_overlay;
 mod view2d_state;
@@ -35,6 +45,7 @@ use crate::commands::VIEW2D_SCOPE;
 use crate::i18n::tr;
 use crate::state::ImageCamera;
 pub(crate) use bottom_toolbar::CHANNELS;
+pub(crate) use picture_source::displayed_node;
 use shown::Shown;
 pub use view2d_state::View2dState;
 
@@ -75,7 +86,7 @@ enum StripTool {
 
 /// The window title of the 2D view: what it shows, then the view's name.
 pub fn title(app: &MaterialCraftApp) -> String {
-    let name = app.session.view2d_image().and_then(|(node, _)| shown_name(app, node));
+    let name = app.session.view2d_target().and_then(|(node, _)| shown_name(app, node));
     format!("{} - {}", name.unwrap_or_default(), tr("2D View"))
 }
 
@@ -92,12 +103,36 @@ fn shown_name(app: &MaterialCraftApp, node: materialcraft_engine::core::NodeId) 
     app.session.graph().ok()?.node(node).ok().map(crate::graph::node_label)
 }
 
+/// Pan in the same coordinates the viewport uses to display the physical image.
+pub(crate) fn current_view(app: &MaterialCraftApp, area: Rect) -> Option<craft_behavior::CanvasView> {
+    Some(viewport::image_view(app, area, app.view2d.image_size?))
+}
+
 /// The shown image's rect, computed from the `ImageCamera` view in `area`; `None` with no image.
 pub(crate) fn image_rect(app: &MaterialCraftApp, area: Rect) -> Option<Rect> {
-    let (_, image) = app.session.view2d_image()?;
-    let view = viewport::image_view(app, area, image);
-    let far = Point::new(f64::from(image.width()), f64::from(image.height()));
+    let size = Shown::current(app)?.size;
+    let view = viewport::image_view(app, area, size);
+    let far = Point::new(f64::from(size[0]), f64::from(size[1]));
     Some(Rect::from_two_pos(view.to_screen(Point::ZERO), view.to_screen(far)))
+}
+
+/// The exact displayed frame for clipboard callers, including commands received between draw passes
+pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcraft_engine::DisplaySnapshot>, &'static str> {
+    let Some(shown) = Shown::current(app) else { return Ok(None) };
+    if shown.refining_to.is_some() {
+        return Err(tr("The full-resolution image is not ready yet"));
+    }
+    if app.view2d.shown.is_none() && app.view2d.device_shown.is_none() {
+        return Ok(None);
+    }
+
+    if app.view2d.provisional_size.is_some() || app.view2d.shown_revision != Some(viewport::revision(&shown, &app.session.view2d)) {
+        return Err(tr("The updated image has not been drawn yet"));
+    }
+
+    // Copying explicitly requests a readback
+    let Some((width, height, pixels)) = app.view2d.copied_pixels()? else { return Ok(None) };
+    Ok(Some(materialcraft_engine::DisplaySnapshot::image(width, height, pixels, app.view2d.shown_premultiplied)))
 }
 
 /// Runs the 2D view's command `id` (`view2d.fit`, `view2d.tiled`, `view2d.channel.*`); true when the id was its own.
@@ -105,6 +140,10 @@ pub(crate) fn image_rect(app: &MaterialCraftApp, area: Rect) -> Option<Rect> {
 pub(crate) fn fired(app: &mut MaterialCraftApp, id: &str) -> bool {
     let Some(command) = id.strip_prefix("view2d.") else { return false };
     match command {
+        "actualPixels" => {
+            app.ui.image_camera.zoom = 1.0;
+            app.ui.image_camera.fit = false;
+        }
         "fit" => app.ui.image_camera = ImageCamera::default(),
         "tiled" => {
             let tiled = app.session.view2d.tiled;
@@ -121,6 +160,7 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, id: &str) -> bool {
 /// The 2D view in `ui`: the top bar, the image, the panel row while an image shows with a panel on, the bottom bar.
 /// The bars take their content height and the image fills what they and the panel row leave.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    Shown::request_host(app, ui.ctx());
     let shown = Shown::current(app);
     let view = &app.session.view2d;
     let (information, histogram) = (shown.is_some() && view.information, shown.is_some() && view.histogram);
@@ -190,9 +230,15 @@ fn panels(app: &mut MaterialCraftApp, ui: &mut Ui, shown: &Shown, information: b
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_image(app: &mut MaterialCraftApp) {
-    let Some((node, image)) = app.session.view2d_image().map(|(node, image)| (node, image.clone())) else { return };
+    let Some(shown) = Shown::current(app).filter(|image| image.refining_to.is_none()) else { return };
 
-    let name = shown_name(app, node).unwrap_or_else(|| "image".into());
+    // Only read back the image when saving it
+    let Some(image) = shown.image.materialized() else {
+        app.toast(tr("The image could not be read from the GPU"), true);
+        return;
+    };
+
+    let name = shown_name(app, shown.node).unwrap_or_else(|| "image".into());
     let dialog =
         craft_host::PickRequest::save("export").file_name(format!("{name}.png")).filter("PNG", &["png"]).filter("OpenEXR", &["exr"]).filter("TGA", &["tga"]);
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::SaveImage(Box::new(image)));
