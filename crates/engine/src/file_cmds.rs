@@ -603,20 +603,28 @@ pub(crate) fn push_resource(pkg: &mut Package, file: &str, bytes: Vec<u8>, name:
     name
 }
 
+fn resource_import_command(vector: bool) -> &'static str {
+    if vector { "file.importVector" } else { "file.importBitmap" }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn import_resource_file(s: &mut Session, p: &J, vector: bool) -> Result<J> {
-    let path = strp(p, "path").ok_or_else(|| bad("file.importBitmap", "`path` is required"))?;
+pub(crate) fn import_resource_file(session: &mut Session, parameters: &J, vector: bool) -> Result<J> {
+    let command = resource_import_command(vector);
+    let path = strp(parameters, "path").ok_or_else(|| bad(command, "`path` is required"))?;
     validate_resource_extension(path, vector)?;
-    let bytes = std::fs::read(path).map_err(|e| bad("file.importBitmap", format!("{path}: {e}")))?;
-    let file = std::path::Path::new(path).file_name().and_then(|f| f.to_str()).unwrap_or("bitmap.png").to_string();
-    let name = add_resource_into(s, &file, bytes, strp(p, "name"), strp(p, "folder").unwrap_or("Resources"))?;
-    let def = if file.to_ascii_lowercase().ends_with(".svg") { "svg" } else { "bitmap" };
-    Ok(json!({"name": name, "use": {"command": "graph.node.add", "params": {"def": def, "params": {"resource": name}}}}))
+
+    let bytes = std::fs::read(path).map_err(|error| bad(command, format!("{path}: {error}")))?;
+    let file = std::path::Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
+    let folder = strp(parameters, "folder").unwrap_or("Resources");
+    let name = add_resource_into(session, file, bytes, strp(parameters, "name"), folder)?;
+
+    let definition = if vector { "svg" } else { "bitmap" };
+    Ok(json!({"name": name, "use": {"command": "graph.node.add", "params": {"def": definition, "params": {"resource": name}}}}))
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn import_resource_file(_: &mut Session, _: &J, _: bool) -> Result<J> {
-    Err(bad("file.importBitmap", "the browser imports with the file picker"))
+pub(crate) fn import_resource_file(_: &mut Session, _: &J, vector: bool) -> Result<J> {
+    Err(bad(resource_import_command(vector), "the browser imports with the file picker"))
 }
 
 fn import_bitmap(session: &mut Session, parameters: &J) -> Result<J> {
@@ -627,10 +635,8 @@ pub fn validate_resource_extension(file: &str, vector: bool) -> Result<()> {
     let extension = file.rsplit_once('.').map_or("", |(_, extension)| extension).to_ascii_lowercase();
     let supported = if vector { materialcraft_formats::VECTOR_EXTENSIONS } else { materialcraft_formats::BITMAP_EXTENSIONS };
     if !supported.contains(&extension.as_str()) {
-        return Err(bad(
-            if vector { "file.importVector" } else { "file.importBitmap" },
-            if vector { "Choose an SVG file" } else { "Choose a supported bitmap format" },
-        ));
+        let message = if vector { "Choose an SVG file" } else { "Choose a supported bitmap format" };
+        return Err(bad(resource_import_command(vector), message));
     }
 
     Ok(())
