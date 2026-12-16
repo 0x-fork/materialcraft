@@ -31,6 +31,7 @@ pub(super) fn given_selection(selected: &[NodeId], rows: &HashMap<NodeId, usize>
 /// open; `nodes` is the pass's node list the graph's `NodeId`s index.
 pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGraphResponse<()>, nodes: &[NodeId], rows: &HashMap<NodeId, usize>) {
     let node = |id: &GraphNodeId| nodes.get(id.0 as usize).copied();
+    let mut port_click = false;
     for event in &response.collection.events {
         match event {
             CollectionEvent::Selection { change, by, .. } => {
@@ -66,8 +67,9 @@ pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGrap
             CollectionEvent::EmptyContextMenu { at, .. } => menu_at(app, *at),
             CollectionEvent::Dropped { at: DropAt::Spot { at, .. }, payload, .. } => dropped(app, *at, payload),
             CollectionEvent::Item(id, event) => {
+                port_click |= matches!(event, NodeEvent::Clicked { port: Some(_), .. });
                 if let Some(id) = node(id) {
-                    item(app, nodes, id, event);
+                    item(app, ui.ctx(), nodes, id, event);
                 }
             }
             _ => {}
@@ -75,6 +77,29 @@ pub(crate) fn apply(app: &mut MaterialCraftApp, ui: &mut Ui, response: &NodeGrap
     }
     for event in &response.wires {
         wire(app, *event);
+    }
+    let platform = craft_ui::runtime::windows::os_of(ui.ctx());
+    // Only a click on the canvas can insert a dot. Avoid hit testing the wires on idle frames.
+    if !port_click
+        && response.wires.is_empty()
+        && let Some(pos) = ui.input(|i| {
+            i.pointer.interact_pos().filter(|_| {
+                i.pointer.primary_clicked()
+                    && crate::gesture::Gesture::Dot.matches(
+                        &app.ui.prefs,
+                        platform,
+                        app.pointer_press.graph_input(craft_keymap::Mods::from_egui(&i.modifiers, platform)),
+                    )
+            })
+        })
+        && response.collection.response.contains_pointer()
+        && !app.graph.hits_port(pos)
+        && !app.graph.rects.iter().any(|(_, rect)| rect.contains(pos))
+        && !app.graph.frames.iter().chain(&app.graph.comments).chain(&app.graph.pins).any(|(_, rect)| rect.contains(pos))
+        && let Some((wire, _)) =
+            app.graph.wires.iter().find(|(_, curve)| super::graph_view::crosses(*curve, egui::Rect::from_center_size(pos, Vec2::splat(6.0))))
+    {
+        insert_dot(app, wire.clone(), to_graph(app, pos));
     }
     super::annotations::apply(app, &response.annotations);
 
@@ -104,7 +129,7 @@ fn moved(app: &mut MaterialCraftApp, edit: &EditEvent<Vec2>) {
         EditEvent::Commit { after, .. } | EditEvent::Set { after, .. } => {
             app.graph.node_move = None;
             if after.length() > 0.5 {
-                app.run("graph.node.move", json!({"by": [after.x, after.y]}));
+                app.run("graph.node.move", json!({"by": [after.x, after.y], "snapToGrid": app.ui.prefs.snap_to_grid && !app.graph.free_move}));
             }
         }
         EditEvent::Cancel { .. } => app.graph.node_move = None,
@@ -135,23 +160,46 @@ fn menu_at(app: &mut MaterialCraftApp, at: Pos2) {
 }
 
 /// What a node reported: a wire made, let go or detached, and clicks on its body and its ports.
-fn item(app: &mut MaterialCraftApp, nodes: &[NodeId], id: NodeId, event: &NodeEvent<()>) {
+fn item(app: &mut MaterialCraftApp, ctx: &egui::Context, nodes: &[NodeId], id: NodeId, event: &NodeEvent<()>) {
     match event {
         NodeEvent::Wired { from, to, detached, .. } => {
             // The graph orders the ends (output first), a reverse wire's included.
             let (Some((from, true)), Some((to, false))) = (port_ref(app, nodes, *from), port_ref(app, nodes, *to)) else { return };
             let mut params = json!({"from": from.0.0, "fromPort": from.1, "to": to.0.0, "toPort": to.1});
-            if let Some((node, port)) = detached.and_then(|wire| wire_ref(app, wire)) {
+            if !app.graph.branch
+                && let Some((node, port)) = detached.and_then(|wire| wire_ref(app, wire))
+            {
                 params["detach"] = json!({"to": node.0, "toPort": port});
             }
             app.run("graph.connect", params);
         }
         NodeEvent::WireEnded { from, detached, loose: Some(at), refused, .. } => match detached.and_then(|wire| wire_ref(app, wire)) {
+            Some(_) if app.graph.branch => {}
             Some((node, port)) => {
                 app.run("graph.disconnect", json!({"to": node.0, "toPort": port}));
             }
             None => loose_end(app, nodes, *from, *at, refused.is_some()),
         },
+        NodeEvent::Clicked { port: Some(index), mods, .. }
+            if crate::gesture::Gesture::Disconnect.matches(&app.ui.prefs, craft_ui::runtime::windows::os_of(ctx), app.pointer_press.graph_input(*mods)) =>
+        {
+            let Some((port, output)) = port(app, id, *index) else { return };
+            let Ok(graph) = app.session.graph() else { return };
+            let links: Vec<_> = graph
+                .connections
+                .iter()
+                .filter(|link| if output { link.from == id && link.from_port == port } else { link.to == id && link.to_port == port })
+                .map(|link| (link.to, link.to_port.clone()))
+                .collect();
+            if !links.is_empty() && super::wire_actions::delete_selection(app, "graph.wire.delete", json!({}), &links) {
+                app.graph.selected_wires = Selection::default();
+            }
+        }
+        NodeEvent::Clicked { port: None, mods, .. }
+            if crate::gesture::Gesture::Preview.matches(&app.ui.prefs, craft_ui::runtime::windows::os_of(ctx), app.pointer_press.graph_input(*mods)) =>
+        {
+            app.run("view.2d", json!({"node": id.0, "port": 0}));
+        }
         NodeEvent::Clicked { port: Some(index), .. } => {
             let Some((port, true)) = port(app, id, *index) else { return };
             let index = app.session.output_ports(id).iter().position(|output| *output == port).unwrap_or(0);
@@ -186,8 +234,7 @@ fn wire(app: &mut MaterialCraftApp, event: WireEvent) {
         WireEvent::DoubleClicked { wire, at, .. } | WireEvent::Pulled { wire, at, .. } => {
             // `graph.wire.insertDot` selects the dot it adds (`wire_cmds.rs:134`), so the pull's move carries it.
             if let Some(wire) = wire_ref(app, wire) {
-                app.run("graph.wire.insertDot", json!({"to": wire.0.0, "toPort": wire.1, "at": [at.x, at.y]}));
-                app.graph.selected_wires = Selection::default();
+                insert_dot(app, wire, at);
             }
         }
         WireEvent::ContextMenu { wire, at, .. } => {
@@ -195,6 +242,12 @@ fn wire(app: &mut MaterialCraftApp, event: WireEvent) {
             app.graph.menu_at = to_graph(app, at);
         }
         _ => {}
+    }
+}
+
+fn insert_dot(app: &mut MaterialCraftApp, wire: WireRef, at: Pos2) {
+    if app.run("graph.wire.insertDot", json!({"to": wire.0.0, "toPort": wire.1, "at": [at.x, at.y]})).is_some() {
+        app.graph.selected_wires = Selection::default();
     }
 }
 

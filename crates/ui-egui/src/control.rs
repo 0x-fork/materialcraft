@@ -681,7 +681,8 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
         "command.run" => {
             let Some(id) = p.get("id").and_then(Value::as_str) else { return Some(err("`id` is required")) };
             let params = p.get("params").cloned().unwrap_or(Value::Null);
-            // As for the window's own commands: held field text reaches its target before the agent's command moves it
+
+            // Commit held text before a command can move its target
             crate::edit_commit::flush_pending_text(app);
             if matches!(id, "view.3d.saveRender" | "view.3d.exportGeometry" | "view.3d.exportLayers" | "view.3d.createResource" | "view.2d.copyImage") {
                 return Some(displayed_command(app, ctx, id, &params));
@@ -738,7 +739,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             ok(Value::Null)
         }
         "ui.set" => {
-            // The hooks' keys leave the patch before the merge and apply once the merged state is taken.
+            // Apply hook keys separately after merging the state
             let mut patch = p.clone();
             let keys = match crate::control_hooks::SetKeys::take(&mut patch) {
                 Ok(keys) => keys,
@@ -755,12 +756,14 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                     if !ui.graph_camera.projects() {
                         return Some(err("graph camera pan exceeds the drawing coordinate range"));
                     }
+
                     ui.graph_camera = ui.graph_camera.sanitized();
                     ui.image_camera = ui.image_camera.sanitized();
                     if let Some(level) = brightness {
                         crate::settings::apply_brightness(&mut ui, level);
                     }
-                    // The open Preferences window's draft is no saved state: it stays while the window does.
+
+                    // Keep the unsaved draft while Preferences stays open
                     let (was_open, preferences) = (app.ui.windows.preferences, std::mem::take(&mut app.ui.preferences));
                     app.ui = ui;
                     if app.ui.windows.preferences {
@@ -769,7 +772,8 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                         crate::preferences::discard(app);
                     }
                     keys.apply(app);
-                    // History, grid, cache and camera preferences take effect in the engine now.
+
+                    // Apply history, grid, cache and camera preferences immediately
                     app.apply_prefs();
                     ok(Value::Null)
                 }
@@ -789,7 +793,8 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             match screenshot::encode_png(width as usize, height as usize, pixels.as_slice()) {
                 Ok(png) => {
                     let encoded = base64::engine::general_purpose::STANDARD.encode(png);
-                    // `png` is the original key; existing control clients read it, so it stays beside `base64`.
+
+                    // Existing control clients still read png alongside base64
                     ok(json!({
                         "png": encoded,
                         "base64": encoded,
@@ -915,6 +920,7 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
             let Some((width, height, pixels, premultiplied)) = output.and_then(DisplaySnapshot::into_image) else {
                 return err("the copy command returned no displayed image");
             };
+
             let size = [width as usize, height as usize];
             let image =
                 if premultiplied { egui::ColorImage::from_rgba_premultiplied(size, &pixels) } else { egui::ColorImage::from_rgba_unmultiplied(size, &pixels) };

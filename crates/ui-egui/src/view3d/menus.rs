@@ -16,8 +16,7 @@ use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    // The bar holds every title's body at once; the bar runs one body per pass and a body never runs inside another,
-    // so the borrows never overlap.
+    // Only one menu body runs per pass, so the mutable borrows never overlap
     let app = RefCell::new(app);
     let titles = vec![
         MenuTitle::new(tr("Scene"), |ui| scene(&mut app.borrow_mut(), ui)),
@@ -39,15 +38,18 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 super::inspect(&mut app.borrow_mut(), Subject::Renderer);
             }
             Divider::horizontal().show(ui);
-            // The GPU renderers are the choice; the CPU ray tracer stands in where the view cannot render on the GPU
+
+            // Mark the renderer that produced the displayed frame
             let app = &mut app.borrow_mut();
             let tracing = app.session.view3d.path_tracer;
+            let displayed = super::renderer_label(app);
             for (label, path) in [("GPU ray tracer", false), ("GPU path tracer", true)] {
-                if MenuItem::new(tr(label)).radio_mark(tracing == path).show(ui).ran {
+                let active = displayed.map_or(tracing == path, |renderer| renderer == label);
+                if MenuItem::new(tr(label)).radio_mark(active).show(ui).ran {
                     app.run("view.3d", json!({"pathTracer": path}));
                 }
             }
-            let cpu = super::renderer_label(app) == Some("CPU ray tracer");
+            let cpu = displayed == Some("CPU ray tracer");
             MenuItem::new(tr("CPU ray tracer")).radio_mark(cpu).enabled(false).tooltip(tr("Draws the view where it cannot render on the GPU")).show(ui);
         }),
     ];
@@ -114,7 +116,6 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
         app.run("view.2d", json!({"uv": !uv}));
     }
     Divider::horizontal().show(ui);
-    // The mesh as the view shows it, displacement included, kept in the package as an OBJ resource
     if MenuItem::new(tr("Create 3D Resource From Current Scene...")).show(ui).ran {
         super::output::create_resource(app);
     }
@@ -140,11 +141,10 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         Divider::horizontal().show(ui);
-        // The scene's mesh as the view shows it, raised by the height output, as an OBJ file
         if MenuItem::new(tr("Export scene...")).show(ui).ran {
             super::output::export_geometry(app);
         }
-        // The same, with one OBJ group per mesh part and its material in an MTL library beside it
+
         if MenuItem::new(tr("Export scene with layers...")).show(ui).ran {
             super::output::export_layers(app);
         }
@@ -155,22 +155,24 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn materials(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    // Each material shows that it no longer has its default values, and an added one that no part of the mesh uses
-    let parts = super::mesh_parts(app);
+    let mesh = app.view3d.shown_scene.as_ref().map(|frame| frame.scene.mesh.clone());
+    let parts = mesh.as_ref().map_or(&[][..], |mesh| mesh.materials.as_slice());
     let view = &app.session.view3d;
     let label = if view.material.is_empty() && view.disabled.is_empty() { tr("Default").to_string() } else { tr("Default (overridden)").to_string() };
-    Menu::submenu_row(ui, label, |ui, _| material_menu(app, ui, 0, &parts));
+    Menu::submenu_row(ui, label, |ui, _| material_menu(app, ui, 0, parts));
+
     for index in 1..=app.session.view3d.materials.len() {
-        let added = &app.session.view3d.materials[index - 1];
+        let Some(added) = app.session.view3d.materials.get(index - 1) else { break };
         let mut label = added.name.clone();
-        if !added.parts.iter().any(|part| parts.contains(part)) {
+        if !parts.iter().take(materialcraft_render::MATERIAL_GROUPS).any(|part| added.parts.contains(part)) {
             label = format!("{label} ({})", tr("unused"));
         }
         if added.overridden() {
             label = format!("{label} ({})", tr("overridden"));
         }
-        Menu::submenu_row(ui, label, |ui, _| material_menu(app, ui, index, &parts));
+        Menu::submenu_row(ui, label, |ui, _| material_menu(app, ui, index, parts));
     }
+
     if MenuItem::new(tr("Add")).show(ui).ran {
         super::material_name_dialog::open(app);
     }
@@ -194,7 +196,8 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
     }
     if MenuItem::new(tr("Reset Material")).show(ui).ran {
         app.run("view.3d.resetMaterial", for_material(index, json!({})));
-        // The assignments are the graph's outputs, which every material shares: only the default's reset clears them
+
+        // Only the default's reset clears the shared graph outputs
         if index == 0 {
             app.run("view.3d.clear", json!({}));
         }
@@ -207,11 +210,14 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
 
     Divider::horizontal().show(ui);
     MenuItem::heading(tr("Mesh parts")).show(ui);
-    let given = app.session.view3d.materials.get(index - 1).map(|added| added.parts.clone()).unwrap_or_default();
     if parts.is_empty() {
         MenuItem::new(tr("The mesh has no parts")).enabled(false).show(ui);
+    } else if parts.len() > materialcraft_render::MATERIAL_GROUPS {
+        MenuItem::new(tr("Only the first 64 mesh groups can be assigned")).enabled(false).show(ui);
     }
-    for part in parts {
+
+    for part in parts.iter().take(materialcraft_render::MATERIAL_GROUPS) {
+        let Some(given) = app.session.view3d.materials.get(index - 1).map(|added| &added.parts) else { return };
         let on = given.contains(part);
         if MenuItem::new(part.clone()).check(on).keep_open(true).show(ui).ran {
             let mut chosen: Vec<&String> = given.iter().filter(|other| *other != part).collect();
@@ -221,6 +227,7 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
             app.run("view.3d", json!({"materialIndex": index, "parts": chosen}));
         }
     }
+
     Divider::horizontal().show(ui);
     if MenuItem::new(tr("Remove material")).show(ui).ran && app.run("view.3d.material.remove", json!({"materialIndex": index})).is_some() {
         // The Material page goes back to the default once the material it shows is gone or has moved
@@ -233,8 +240,9 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
 /// A shader in a material's submenu: one with height opens its techniques, the mesh information
 /// shader opens what it can show
 fn shader_item(app: &mut MaterialCraftApp, ui: &mut Ui, shader: Shader, index: usize) {
-    let Some(view) = app.session.view3d.as_material(index) else { return };
-    let (current, technique, mesh_info) = (view.shader == shader, view.technique, view.mesh_info);
+    let view = &app.session.view3d;
+    let selected = index.checked_sub(1).and_then(|slot| view.materials.get(slot)).map_or(view.shader, |added| added.shader);
+    let (current, technique, mesh_info) = (selected == shader, view.technique, view.mesh_info);
     let label = if shader == Shader::default() { format!("{} [{}]", tr(shader.label()), tr("Default")) } else { tr(shader.label()).to_string() };
 
     if shader == Shader::MeshInfo {
@@ -261,8 +269,8 @@ fn shader_item(app: &mut MaterialCraftApp, ui: &mut Ui, shader: Shader, index: u
 fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
     edit_properties(app, ui, Subject::Camera);
     Divider::horizontal().show(ui);
-    // The chord rows are catalog commands: their labels and chords come from the command board and a pick fires
-    // through the runtime to `view3d::fired`.
+
+    // Route catalog shortcuts through the runtime to view3d::fired
     MenuItem::command("view3d.frame").show(ui);
     MenuItem::heading(tr("Viewpoint")).show(ui);
     for viewpoint in Viewpoint::ALL {

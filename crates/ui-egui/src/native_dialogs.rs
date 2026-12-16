@@ -380,6 +380,7 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
             app.run("graph.input.bind", parameters);
         }
         then @ Then::DownloadPackage { .. } => downloaded(app, then),
+
         // The host wrote the bytes where the user picked
         #[cfg(any(target_arch = "wasm32", test))]
         Then::Download => app.toast(format!("{} {picked}", tr("Saved")), false),

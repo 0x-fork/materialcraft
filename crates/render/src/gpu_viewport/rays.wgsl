@@ -21,18 +21,21 @@ struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
 @group(0) @binding(15) var height_map: texture_2d<f32>;
 @group(0) @binding(16) var scattering_map: texture_2d<f32>;
 @group(0) @binding(17) var scattering_color_map: texture_2d<f32>;
-// Header [slots, first table row, table groups, 0], LOOK_ROWS rows per material slot, then the slot of each material
-// group of the mesh, four to a row (uniform.rs `materials`)
+
+// After the header and look rows, uniform.rs packs four group slots per row
 @group(0) @binding(18) var<storage, read> materials: array<vec4<f32>>;
+
 // The path tracer's running sum per pixel: RGB and the rays in it (a tiny stand-in outside a path tracer pass)
 @group(0) @binding(19) var<storage, read_write> accumulation: array<vec4<f32>>;
 
 const PI = 3.141592653589793;
+
 // Must match GROUND_RAYS, GROUND_FADE and GROUND_REACH in preview.rs
 const GROUND_RAYS = 8u;
 const GROUND_FADE = vec2(1.5, 4.0);
 const GROUND_REACH = 1.5;
 const MISSED = 0xffffffffu;
+
 // Must match LOOK_ROWS in uniform.rs and PRIMITIVE_BITS in geometry.rs
 const LOOK_ROWS = 14u;
 const PRIMITIVE_BITS = 22u;
@@ -41,6 +44,7 @@ const PRIMITIVE_MASK = 0x3FFFFFu;
 /// The look of the material that paints the surface being shaded (`load_look`), row for row as uniform.rs
 /// `look_rows` writes it
 var<private> q: array<vec4<f32>, 14>;
+
 // Must match LIGHT_SIZE in preview.rs
 const LIGHT_SIZE = 0.1;
 
@@ -53,6 +57,7 @@ fn path_mode() -> bool { return p[18].w > 0.5; }
 /// The frame shows numbers as they are, without exposure, tone curve or display encoding: the alpha view, or a
 /// diagnostic mode that shows data (its number is 100 more)
 fn raw() -> bool { return flag(0u) || p[17].w >= 100.0; }
+
 fn has_map(bit: u32) -> bool { return (u32(q[2].w) & (1u << bit)) != 0u; }
 
 /// Make `q` the look of the material that paints `triangle`: the slot its material group is given, else the default
@@ -117,7 +122,8 @@ fn leaf(node: BoxNode, ray: Ray, closest_so_far: Hit) -> Hit {
         if (abs(det) < 1e-12) { continue; }
         let away = ray.origin - a;
         let u = dot(away, cross_dir) / det;
-        // Match the CPU ray test so adjacent triangles meet at a shared edge.
+
+        // Match the CPU ray test so adjacent triangles meet at a shared edge
         let edge = 1e-5;
         if (u < -edge || u > 1.0 + edge) { continue; }
         let cross_away = cross(away, ab);
@@ -149,14 +155,14 @@ fn closest(ray: Ray, reach: f32) -> Hit {
                 i = node.span.z;
                 continue;
             }
+
             i += 1u;
             hit = leaf(node, ray, hit);
         }
         return hit;
     }
 
-    // Nearer child first: once a hit is found, farther boxes beyond it are skipped. An inner
-    // box's children are the next box and the box after that one's subtree
+    // Visit the nearer child first and find its sibling by skipping the first subtree
     var held: array<u32, HELD>;
     var depth = 0u;
     var i = 0u;
@@ -176,6 +182,7 @@ fn closest(ray: Ray, reach: f32) -> Hit {
                 i = select(second, first, first_nearer);
                 continue;
             }
+
             if (to_first >= 0.0) { i = first; continue; }
             if (to_second >= 0.0) { i = second; continue; }
         }
@@ -208,6 +215,7 @@ fn blocked(ray: Ray, reach: f32) -> bool {
             i = node.span.z;
             continue;
         }
+
         i += 1u;
         if (node.span.x < node.span.y && leaf(node, ray, Hit(reach, MISSED, vec3(0.0))).triangle != MISSED) { return true; }
     }
@@ -348,9 +356,11 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
             reach = (far - near) / along;
         }
     }
+
     // The floor in front of the ray hides what lies beyond it and shows where the mesh does not
     let floor_t = ground_distance(ray, reach);
     let floor_point = ray.origin + ray.direction * floor_t;
+
     // A mesh surface that lies on the floor (a plane at the floor's height) stays in front of it
     if (floor_t > 0.0) { reach = floor_t + p[5].w * 1e-4; }
     let step = p[5].w * 1e-4;
@@ -380,10 +390,12 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
 fn render_viewport(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = p[7].xy;
     if (any(id.xy >= vec2<u32>(size))) { return; }
+
     // A square count of rays fills a grid in rows; any other count follows a Hammersley set
     let samples = max(u32(p[7].z), 1u);
     let side = u32(round(sqrt(f32(samples))));
     let grid = side * side == samples;
+
     // A path tracer pass takes the next rays of one Hammersley set over all the rays the frame gathers
     let path = path_mode();
     let done = u32(p[19].w);
@@ -394,7 +406,7 @@ fn render_viewport(@builtin(global_invocation_id) id: vec3<u32>) {
         if (grid) { subpixel = (vec2<f32>(f32(sample % side), f32(sample / side)) + 0.5) / f32(side); }
         if (path) {
             let index = done + sample;
-            subpixel = vec2((f32(index % total) + 0.5) / f32(total), f32(reverseBits(index)) * 2.3283064e-10);
+            subpixel = vec2((f32(index) + 0.5) / f32(total), f32(reverseBits(index)) * 2.3283064e-10);
         }
         let ndc = ((vec2<f32>(id.xy) + subpixel) / size * 2.0 - 1.0) * vec2(1.0, -1.0);
         accumulated += trace(ndc);

@@ -13,9 +13,11 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     p[5] = cam.forward().extend(scene.radius).to_array();
     let [near, far] = s.clip.unwrap_or([0.0, f32::MAX]);
     p[6] = [s.tiling * s.uv_scale[0], s.tiling * s.uv_scale[1], near, far];
-    let [alpha, cull, transparent, ortho, manual_clip, aces, env, parallax] =
-        [s.alpha_view, s.backface_culling, s.transparency, s.ortho, s.clip.is_some(), s.color_space == ColorSpace::Aces, s.env_light, s.look.parallax];
-    let flags = [alpha, cull, transparent, ortho, manual_clip, aces, env, parallax].into_iter().enumerate().fold(0, |f, (i, flag)| f | (u32::from(flag) << i));
+    let aces = s.color_space == ColorSpace::Aces;
+    let flags = [s.alpha_view, s.backface_culling, s.transparency, s.ortho, s.clip.is_some(), aces, s.env_light]
+        .into_iter()
+        .enumerate()
+        .fold(0, |flags, (index, flag)| flags | (u32::from(flag) << index));
     p[7] = [w as f32, h as f32, s.supersample.clamp(1, crate::preview::MAX_SUPERSAMPLE) as f32, flags as f32];
     let look = &s.look;
     p[8] = look.base_color.extend(look.base_weight).to_array();
@@ -31,7 +33,8 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
         Background::Color => 1.0,
         Background::Environment => 2.0,
     };
-    // A diagnostic mode shows numbers as they are (like the alpha view) or colors encoded only (like the unlit shader)
+
+    // Numeric diagnostics bypass display encoding
     let data = s.diagnostic.shows_data();
     let model = model(look, s);
     let lit = !s.alpha_view && !data && model != 1.0;
@@ -56,11 +59,12 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     for (row, value) in p[17..26].iter_mut().zip(light.sh) {
         *row = [value[0], value[1], value[2], 0.0];
     }
-    // The diagnostic mode shares the first irradiance row; one that shows numbers is 100 more, which makes them reach the
-    // screen as they are
-    p[17][3] = (s.diagnostic.index() + if data { 100 } else { 0 }) as f32;
-    // A path tracer pass uses the next irradiance rows' fourth numbers: on, rays already summed, rays in all, and the
-    // ground plane's reflections
+
+    // The shader recognizes raw data by this offset in the first irradiance row
+    const RAW_DIAGNOSTIC_OFFSET: u32 = 100;
+    p[17][3] = (s.diagnostic.index() + if data { RAW_DIAGNOSTIC_OFFSET } else { 0 }) as f32;
+
+    // Unused irradiance components carry the path budget and ground reflection settings
     if let Some(pass) = s.path {
         p[18][3] = 1.0;
         p[19][3] = pass.done as f32;
@@ -98,7 +102,7 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
 /// Rows per material in the viewport's material buffer; must match LOOK_ROWS in rays.wgsl
 pub(super) const LOOK_ROWS: usize = 14;
 
-/// The map channels `look` reads, one bit each in the viewport's binding order (the height bit always set)
+/// The map channels `look` reads, one bit each in the viewport's binding order.
 fn used_maps(look: &Look) -> u32 {
     [
         look.base_color_map,
@@ -108,7 +112,7 @@ fn used_maps(look: &Look) -> u32 {
         look.ambient_occlusion_map,
         look.emission_map,
         look.opacity_map,
-        true,
+        look.parallax,
         look.scattering_map,
         look.scattering_color_map,
     ]
@@ -151,18 +155,20 @@ fn look_rows(look: &Look, s: &Settings, maps: u32) -> [[f32; 4]; LOOK_ROWS] {
     ]
 }
 
-/// The viewport's material buffer: a header [slots, first table row, table groups, 0]; the look rows of every slot (the
-/// default material first, then the added ones; a slot without a material repeats the default); then the slot that
-/// paints each of the mesh's first MATERIAL_GROUPS material groups, four to a row
+/// The header stores the slot count, first table row and group count. The default
+/// look precedes the added looks and the optional four-groups-per-row table.
 pub(super) fn materials(s: &Settings, maps: u32) -> Vec<[f32; 4]> {
-    let slots = 1 + View3d::MAX_MATERIALS;
-    let mut rows = vec![[0.0; 4]];
-    for slot in 0..slots {
-        rows.extend(look_rows(s.materials.look(slot, &s.look), s, maps));
+    let slots = 1 + s.materials.added().count();
+    let groups = if slots == 1 { 0 } else { MATERIAL_GROUPS };
+    let table = 1 + slots * LOOK_ROWS;
+    let mut rows = Vec::with_capacity(table + groups / 4);
+    rows.push([slots as f32, table as f32, groups as f32, 0.0]);
+
+    for look in std::iter::once(&s.look).chain(s.materials.added()) {
+        rows.extend(look_rows(look, s, maps));
     }
-    let table = rows.len();
-    rows.extend((0..MATERIAL_GROUPS / 4).map(|row| std::array::from_fn::<f32, 4, _>(|cell| s.materials.slot(row * 4 + cell) as f32)));
-    rows[0] = [slots as f32, table as f32, MATERIAL_GROUPS as f32, 0.0];
+    rows.extend((0..groups / 4).map(|row| std::array::from_fn::<f32, 4, _>(|cell| s.materials.slot(row * 4 + cell) as f32)));
+
     rows
 }
 

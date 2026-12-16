@@ -49,6 +49,7 @@ fn add_node(session: &mut Session, parameters: &Value) -> Result<Value> {
     if resource.bytes.is_empty() {
         return Err(bad(command, "The source resource is missing"));
     }
+
     if resource.is_mesh() {
         return Err(bad(command, "A 3D resource cannot be added to a graph; show it in the 3D view instead"));
     }

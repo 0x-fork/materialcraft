@@ -4,7 +4,7 @@ use materialcraft_geom::view::View3d;
 use crate::Look;
 
 /// Most of a mesh's material groups an added material can take; a group past them shows the default material
-pub const MATERIAL_GROUPS: usize = 64;
+pub const MATERIAL_GROUPS: usize = View3d::MAX_MATERIAL_GROUPS;
 
 /// The added materials of a frame (see [`View3d::materials`]): the look of each and which of the mesh's material
 /// groups it paints. The default material, [`crate::Settings::look`], paints the rest
@@ -31,8 +31,9 @@ impl MeshMaterials {
                 & !taken;
             taken |= groups;
             materials.groups[index] = groups;
-            materials.looks[index] = view.as_material(index + 1).map(|material| Look::of(&material));
+            materials.looks[index] = Some(Look::for_material(view, Some(added)));
         }
+
         materials
     }
 
@@ -41,6 +42,7 @@ impl MeshMaterials {
         if group >= MATERIAL_GROUPS {
             return 0;
         }
+
         self.groups.iter().zip(&self.looks).position(|(bits, look)| look.is_some() && bits >> group & 1 == 1).map_or(0, |index| index + 1)
     }
 
@@ -52,5 +54,10 @@ impl MeshMaterials {
     /// The looks of the added materials that exist, in order
     pub fn added(&self) -> impl Iterator<Item = &Look> {
         self.looks.iter().flatten()
+    }
+
+    /// Only assigned materials can require extra maps or a CPU rendering fallback.
+    pub fn assigned(&self) -> impl Iterator<Item = &Look> {
+        self.groups.iter().zip(&self.looks).filter(|(groups, _)| **groups != 0).filter_map(|(_, look)| look.as_ref())
     }
 }

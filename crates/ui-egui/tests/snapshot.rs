@@ -96,7 +96,9 @@ fn studio_lighting_reaches_the_displayed_cube() {
     let studio = wait_for_3d_frame(&mut h, None);
     assert_eq!((studio.0, studio.1), (160, 120));
     assert!(h.query(By::new().role(egui::accesskit::Role::Canvas).label("3D view")).is_some());
-    h.state_mut().run("view.3d", json!({"envRotation":0.0})).unwrap();
+
+    // Rotate the studio key towards the starting camera
+    h.state_mut().run("view.3d", json!({"envRotation": 315.0})).unwrap();
     let front = wait_for_3d_frame(&mut h, Some(&studio.2));
     let contrast = |(w, h, rgba): &(u32, u32, Arc<Vec<u8>>)| {
         let light = |x| {

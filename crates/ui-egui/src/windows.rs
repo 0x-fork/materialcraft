@@ -38,6 +38,9 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
     if app.ui.windows.shortcuts {
         crate::shortcuts_list::show(app, ui);
+    } else {
+        // Closing through ui.set also discards an uncommitted edit
+        app.shortcuts = None;
     }
     if app.ui.windows.home {
         crate::home_screen::show(app, ui);

@@ -267,6 +267,7 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "backfaceCulling", &checkbox(ui, "Enable backface culling", view.backface_culling, true));
         let modes = DiagnosticMode::ALL.iter().map(|&mode| Entry::new(mode, tr(mode.label()))).collect();
         set(app, "diagnosticMode", &choice(ui, "Diagnostic mode", &view.diagnostic_mode, modes, None, true).map(|mode| mode.id()));
+
         // The point lights' shadows: off, or traced toward each light on the GPU (the CPU fallback traces the same)
         let shadows = view.shadows;
         let modes = [("none", "No shadows"), ("rayTraced", "Ray traced")].into_iter().map(|(id, label)| Entry::new(id.to_string(), tr(label))).collect();
@@ -288,6 +289,7 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "groundHeight", &height);
         let shadow = slider(ui, "Shadow intensity", view.ground_shadow_intensity, 0.0..=1.0, None, 2, on);
         set(app, "groundShadowIntensity", &shadow);
+
         // The path tracer's ground also mirrors the scene
         if view.path_tracer {
             unavailable(ui, "Enable local lights");
@@ -310,8 +312,7 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    // The page edits the material picked in the Materials menu: the default one, or an added one with its shader and
-    // values standing in the default's fields
+    // Edit the selected material through the same fields as the default
     let index = app.view3d.material_index.min(app.session.view3d.materials.len());
     let Some(view) = app.session.view3d.as_material(index) else { return };
     if let Some(added) = index.checked_sub(1).and_then(|added| app.session.view3d.materials.get(added)) {
@@ -374,6 +375,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
         if Button::new(tr("Reset Material")).show(ui).clicked() {
             app.run("view.3d.resetMaterial", for_material(index, json!({})));
+
             // Every material shares the assigned outputs: only the default's reset clears them
             if index == 0 {
                 app.run("view.3d.clear", json!({}));
@@ -391,7 +393,8 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: 
 
     let mut switched = EditEvents::default();
     let mut changed = EditEvents::default();
-    // Production's row: the check box at the start, the control filling the rest.
+
+    // Match the row layout so the control gets the space left by the checkbox
     Row::new().show(ui, |ui, _| {
         Field::new(name.clone()).side(SideLabel::new().kind(LabelKind::Hidden)).sizing(Sizing::Content).show(ui, |ui, _| {
             switched = Checkbox::new(Bind::given(enabled)).tooltip(tr("Use this parameter; off reads as if the material had none")).show(ui).events;

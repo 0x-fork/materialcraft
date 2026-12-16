@@ -182,7 +182,7 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     let (key, content) = content_key(app, size, frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point()), relief_shown);
     collect(app, ctx, key);
     #[cfg(not(target_arch = "wasm32"))]
-    super::gpu_view::GpuView::collect(app, key, moving.then_some(content));
+    super::gpu_view::GpuView::collect(app, ctx, key, moving.then_some(content));
     #[cfg(target_arch = "wasm32")]
     let _ = content;
     #[cfg(not(target_arch = "wasm32"))]
@@ -273,7 +273,7 @@ pub(super) fn base_scene(app: &mut MaterialCraftApp) -> (String, Arc<Scene>) {
         Some((key, scene)) if *key == scene_key => (scene_key, scene.clone()),
         _ => {
             let scene = match (&*view.scene, &app.session.custom_mesh) {
-                ("custom", Some((_, mesh))) => Scene::new((**mesh).clone()),
+                ("custom", Some((_, mesh))) => Scene::from_shared(mesh.clone()),
                 _ => Scene::builtin(&view.scene),
             };
             let scene = Arc::new(scene);
@@ -423,6 +423,7 @@ fn scene_inputs(app: &mut MaterialCraftApp, supersample: u32, resting: bool) -> 
     let mut settings = frame_settings(&view, supersample, resting);
     settings.materials = materialcraft_render::MeshMaterials::of(&view, &scene.mesh);
     let light = app.view3d.light.clone()?;
+
     // The frame keeps the rays per pixel it renders with: a moving frame takes fewer than the view's resting count
     let view = View3d { samples: settings.supersample, ..view };
     Some((FrameScene { scene, view, label: super::scene_label(app) }, light, settings))
@@ -440,7 +441,7 @@ pub(super) fn frame_settings(view: &View3d, supersample: u32, resting: bool) -> 
 // Displacement uses height separately in update_relief
 fn frame_maps(settings: &Settings, outputs: &[(&str, &NodeOutput)]) -> [(&'static str, bool); 10] {
     // Every material reads the same outputs: a channel is uploaded when any of them uses it
-    settings.materials.added().fold(look_maps(settings, &settings.look, outputs), |maps, look| {
+    settings.materials.assigned().fold(look_maps(settings, &settings.look, outputs), |maps, look| {
         let more = look_maps(settings, look, outputs);
         std::array::from_fn(|channel| (maps[channel].0, maps[channel].1 || more[channel].1))
     })
@@ -455,8 +456,7 @@ fn look_maps(settings: &Settings, look: &materialcraft_render::Look, outputs: &[
     let alpha = settings.alpha_view || (surface && settings.transparency);
     let opacity = alpha && look.opacity_map && outputs.iter().any(|(usage, _)| *usage == "opacity");
 
-    // Only color images can provide fallback alpha
-    // Flat alpha has no UV sample for parallax to shift
+    // Only a color image supplies fallback alpha that parallax can shift
     let base_alpha = alpha
         && !opacity
         && look.base_color_map
@@ -555,20 +555,26 @@ fn start_gpu(
         return false;
     }
 
-    // The path tracer's resting frame comes in passes, each adding `samples` rays per pixel to what its view has
+    // The path tracer adds at most one batch of rays per pixel on each resting pass
     let mut summed = None;
     let view = &app.session.view3d;
-    if full && view.path_tracer {
+    let pixels = [pixels.0, pixels.1];
+    scene.view.path_tracer = false;
+    if full && view.path_tracer && app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.supports_path_size(pixels)) {
         let done = app.view3d.path_progress.filter(|(shown, ..)| *shown == key).map_or(0, |(_, summed, _)| summed);
-        settings.path = Some(materialcraft_render::PathPass {
+        let pass = materialcraft_render::PathPass {
             done,
             target: view.path_samples,
             reflections: if view.ground_reflections { view.reflections_opacity } else { 0.0 },
             roughness: view.reflections_roughness,
-        });
-        summed = Some(done + samples);
+        };
+        settings.path = Some(pass);
+        let completed_samples = done + pass.sample_count(samples);
+        summed = Some(completed_samples);
+
         // The Samples overlay counts the rays summed so far
-        scene.view.samples = done + samples;
+        scene.view.samples = completed_samples;
+        scene.view.path_tracer = true;
     }
 
     let outputs = app.session.material_outputs();
@@ -580,7 +586,7 @@ fn start_gpu(
         outputs.iter().find(|(usage, _)| *usage == channel).map(|(_, output)| (*output).clone())
     });
     let executor = app.session.blur_executor.clone();
-    let job = super::viewport_job::ViewportJob { key, content, full, area, summed, pixels: [pixels.0, pixels.1], scene, light, settings, maps, executor };
+    let job = super::viewport_job::ViewportJob { key, content, full, area, summed, pixels, scene, light, settings, maps, executor };
     let started = app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.start(ctx, job));
     if started {
         app.view3d.map_error = false;
@@ -592,10 +598,16 @@ fn start_gpu(
 #[cfg(not(target_arch = "wasm32"))]
 fn continue_path(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, (key, content): (u64, u64), size: (u32, u32)) {
     let view = &app.session.view3d;
-    let Some((_, done, _)) = app.view3d.path_progress.filter(|(shown, ..)| *shown == key) else { return };
-    if !view.path_tracer || done >= view.path_samples || app.view3d.gpu.as_ref().is_none_or(|gpu| gpu.busy()) {
+    let shown_path = app.view3d.shown_scene.as_ref().is_some_and(|scene| scene.view.path_tracer);
+    if !view.path_tracer || !shown_path || app.view3d.gpu.as_ref().is_none_or(|gpu| gpu.busy()) {
         return;
     }
+
+    let done = app.view3d.path_progress.filter(|(shown, ..)| *shown == key).map_or(0, |(_, samples, _)| samples);
+    if done >= view.path_samples {
+        return;
+    }
+
     let pixels = frame_pixels(view, rect, ctx.pixels_per_point());
     let samples = resting_samples(view);
     start_gpu(app, ctx, pixels, samples, (key, content), size, true);
@@ -666,6 +678,7 @@ fn start_full(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, key: 
 fn show_frame(app: &mut MaterialCraftApp, ctx: &egui::Context, frame: Frame, key: u64, full: bool, size: (u32, u32)) {
     let state = &mut app.view3d;
     let renderer = state.backend();
+    state.path_progress = None;
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(gpu) = &mut state.gpu {
         gpu.hide();
@@ -682,8 +695,8 @@ fn show_frame(app: &mut MaterialCraftApp, ctx: &egui::Context, frame: Frame, key
     state.shown_scene = Some(frame.scene);
     state.key = Some((key, full));
     state.tex_size = Some(size);
-    // The dock drew the tab title before this pass rendered: a frame shown here, in the same pass, names its renderer
-    // in the title only after another pass
+
+    // Repaint the tab title because the dock drew it before this frame chose a renderer
     if state.backend() != renderer {
         ctx.request_repaint();
     }

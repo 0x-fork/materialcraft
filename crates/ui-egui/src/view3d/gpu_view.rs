@@ -92,6 +92,10 @@ impl GpuView {
 
     pub fn hide(&mut self) {
         self.shown = None;
+        if let Some(viewport) = &mut self.viewport {
+            viewport.clear_path();
+        }
+
         if let Some(texture) = self.texture.take() {
             self.display.renderer.write().free_texture(&texture);
         }
@@ -149,14 +153,26 @@ impl GpuView {
         self.available() && (self.declined != Some(key) || deadline_reached(self.retry, key, ctx))
     }
 
-    pub fn collect(app: &mut MaterialCraftApp, wanted: u64, moving_content: Option<u64>) {
+    pub fn supports_path_size(&self, pixels: [u32; 2]) -> bool {
+        GpuViewport::supports_path_size(&self.display.device, pixels)
+    }
+
+    pub fn collect(app: &mut MaterialCraftApp, ctx: &egui::Context, wanted: u64, moving_content: Option<u64>) {
+        let previous_renderer = super::renderer_label(app);
         let Some(gpu) = &mut app.view3d.gpu else { return };
         let Some(pending) = gpu.pending.take() else { return };
+
         match pending.result.try_recv() {
-            Ok(finished) => {
-                gpu.viewport = Some(finished.viewport);
+            Ok(mut finished) => {
                 let allowed = pending.key == wanted || !pending.full && moving_content == Some(pending.content);
-                if allowed && gpu.available() && app.session.cook_resources.gpu_filters {
+                let allowed = allowed && gpu.available() && app.session.cook_resources.gpu_filters;
+                if !allowed || finished.frame.is_err() {
+                    finished.viewport.clear_path();
+                    app.view3d.path_progress = None;
+                }
+
+                gpu.viewport = Some(finished.viewport);
+                if allowed {
                     let frame = match finished.frame {
                         Ok(frame) => frame,
                         Err(error) => {
@@ -179,10 +195,13 @@ impl GpuView {
                     } else {
                         gpu.texture = Some(renderer.register_native_texture(&gpu.display.device, &frame.view, wgpu::FilterMode::Linear));
                     }
+                    drop(renderer);
+
                     gpu.shown = Some(frame);
                     app.view3d.tex = None;
                     app.view3d.shown = None;
                     app.view3d.render_ms = finished.milliseconds;
+
                     // A path tracer pass adds to the frame its view has so far: the time counts all its passes
                     let before = app.view3d.path_progress.filter(|(key, ..)| *key == pending.key).map_or(0.0, |(.., milliseconds)| milliseconds);
                     if pending.summed.is_some() {
@@ -197,12 +216,17 @@ impl GpuView {
                         app.view3d.move_level = super::frame::next_move_level(app.view3d.move_level, finished.milliseconds);
                     }
                     app.view3d.tex_size = Some(pending.area);
+
+                    if super::renderer_label(app) != previous_renderer {
+                        ctx.request_repaint();
+                    }
                 }
             }
             Err(TryRecvError::Empty) => gpu.pending = Some(pending),
             Err(TryRecvError::Disconnected) => {
                 gpu.declined = Some(pending.key);
                 gpu.retry = None;
+                app.view3d.path_progress = None;
             }
         }
     }

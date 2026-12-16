@@ -141,6 +141,7 @@ pub(super) fn export_layers(app: &mut MaterialCraftApp) {
         app.toast(tr("The 3D view has not drawn a mesh yet"), true);
         return;
     };
+
     let name = format!("{}.obj", materialcraft_engine::formats::safe_file_name(&super::frame::shown_label(app)));
     let dialog = craft_host::PickRequest::save("export").file_name(name).filter("Wavefront OBJ", &["obj"]);
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::ExportLayers(mesh));
@@ -152,6 +153,7 @@ pub(super) fn create_resource(app: &mut MaterialCraftApp) {
         app.toast(tr("The 3D view has not drawn a mesh yet"), true);
         return;
     };
+
     let name = super::frame::shown_label(app);
     let snapshot = materialcraft_engine::DisplaySnapshot::geometry(mesh);
     if let Some(result) = app.run_with_display_snapshot("view.3d.createResource", serde_json::json!({"name": name}), snapshot).0 {

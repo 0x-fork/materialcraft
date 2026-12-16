@@ -73,6 +73,7 @@ fn classic(surface: Surface) -> vec3<f32> {
     let highlights = q[5].w == 3.0;
     let env = select(0.0, 1.0, flag(6u));
     let gloss = q[5].z;
+
     // The path tracer samples the light from around the surface, bounced light included
     var around = irradiance(s.n) * env;
     if (path_mode()) { around = bounce(s.point, s.face, s.n); }
@@ -116,6 +117,7 @@ fn physical(s: Surface) -> vec3<f32> {
         let scale_bias = vec2(-1.04, 1.04) * a004 + r.zw;
         let specular = environment(mirror, rough) * (f0 * scale_bias.x + scale_bias.y * select(max(q[3].w, metallic), 1.0, glossy));
         let ambient = irradiance(s.n);
+
         // The path tracer samples the diffuse light instead, bounced light included (below)
         var diffuse_light = ambient;
         if (path_mode()) { diffuse_light = vec3(0.0); }
@@ -267,7 +269,7 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     let v = -ray.direction;
     let mesh_uv = a.uv.xy * w.x + b.uv.xy * w.y + c.uv.xy * w.z;
     var uv = mesh_uv * p[6].xy;
-    if (flag(7u) && has_map(7u)) { uv = parallax(uv, vec3(dot(v, tan), dot(v, bit), dot(v, nrm))); }
+    if (has_map(7u)) { uv = parallax(uv, vec3(dot(v, tan), dot(v, bit), dot(v, nrm))); }
     var base = vec4(q[0].rgb, 1.0);
     if (has_map(0u)) { base = textureSampleLevel(base_map, map_sampler, uv, 0.0); }
     var alpha = base.a * q[1].z;
@@ -302,6 +304,7 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
         }
         return Shaded(shown, 1.0, vec3(0.0));
     }
+
     if (q[5].w == 1.0) { return Shaded(base_weighted + emission, opacity, vec3(1.0 - opacity)); }
     var roughness = select(q[1].x, 1.0 - q[5].z, q[5].w == 3.0 || q[5].w == 4.0);
     var metalness = q[1].y;
@@ -309,6 +312,7 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     if (has_map(2u)) { roughness = gray(textureSampleLevel(rough_map, map_sampler, uv, 0.0)); }
     if (has_map(3u)) { metalness = gray(textureSampleLevel(metal_map, map_sampler, uv, 0.0)); }
     if (has_map(4u)) { ao = gray(textureSampleLevel(ao_map, map_sampler, uv, 0.0)); }
+
     // The renderer's occlusion opacity weakens the darkening
     ao = 1.0 - p[38].w * (1.0 - clamp(ao, 0.0, 1.0));
     let n = shading_normal(uv, nrm, tan, bit, v);
@@ -323,6 +327,7 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     if (q[5].w == 2.0 || q[5].w == 3.0) {
         return Shaded(classic(surface) + emission, opacity, vec3(1.0 - opacity));
     }
+
     let transmitted = q[12].rgb * q[12].w * (1.0 - surface.metalness);
     return Shaded(physical(surface) + emission, opacity, vec3(1.0 - opacity) + transmitted * opacity);
 }

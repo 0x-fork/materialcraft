@@ -142,12 +142,14 @@ impl Walk<'_> {
             children.entry(&graph.folder).or_default().push(PackageItem::Graph(index, graph));
         }
         let mut root = children.remove("").unwrap_or_default();
+
         // Hide the implicit Resources group while it is empty
         root.retain(|item| !matches!(item, PackageItem::Folder(path) if path.eq_ignore_ascii_case("Resources") && !children.contains_key(path)));
         let has_children = !root.is_empty();
         if !open {
             return has_children;
         }
+
         let document = self.document;
         let mut pending: Vec<_> = root.into_iter().rev().map(|item| (item, 1)).collect();
         while let Some((item, depth)) = pending.pop() {
@@ -270,10 +272,21 @@ fn takes_drops(target: &ExplorerTarget) -> bool {
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
     let mut out = Output::default();
 
-    // Filter Backspace because the shared list treats it as Delete
-    let mut intents = craft_ui::runtime::keys::intents_of(ui.ctx(), Some(list_id()), false);
-    if intents.take_exact(&craft_ui::runtime::keys::Intent::delete(false, craft_behavior::Granularity::Unit)) {
-        craft_ui::runtime::keys::settle(ui.ctx(), Some(list_id()), &intents);
+    // The list treats Backspace as Delete. Also withdraw built-in keys that the user replaced or cleared
+    use craft_ui::runtime::keys::{Intent, intents_of, settle};
+    let mut intents = intents_of(ui.ctx(), Some(list_id()), false);
+    let mut taken = intents.take_exact(&Intent::delete(false, craft_behavior::Granularity::Unit));
+    for (id, intent) in [
+        ("ui.explorer.openRow", Intent::Activate),
+        ("ui.explorer.renameRow", Intent::Rename),
+        ("ui.explorer.removeRow", Intent::delete(true, craft_behavior::Granularity::Unit)),
+    ] {
+        if app.ui.shortcut_overrides.get(id).is_some() && super::row_shortcut(app, id).is_some() {
+            taken |= intents.take_exact(&intent);
+        }
+    }
+    if taken {
+        settle(ui.ctx(), Some(list_id()), &intents);
     }
 
     let list = {
@@ -343,6 +356,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 ExplorerTarget::Graph { .. } => out.action = Some((target, "graph.open")),
                 ExplorerTarget::Package { .. } | ExplorerTarget::Folder { .. } => out.action = Some((target, "activate")),
                 ExplorerTarget::Node { document, graph, node } => out.opened_node = Some((document, graph, node)),
+
                 // A 3D resource shows in the 3D view; an image has no double-click action
                 ExplorerTarget::Resource { document, ref name } => {
                     if session.package(document).is_ok_and(|package| package.resource(name).is_some_and(materialcraft_engine::core::Resource::is_mesh)) {

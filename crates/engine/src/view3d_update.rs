@@ -81,16 +81,32 @@ fn known(id: &str) -> Result<&'static MaterialParameter> {
     MaterialParameter::of(id).ok_or_else(|| rejected(format!("unknown material parameter `{id}`")))
 }
 
+pub(crate) fn validate_parts(session: &Session, view: &View3d, command: &str) -> Result<()> {
+    let Some((_, mesh)) = &session.custom_mesh else { return Ok(()) };
+    let limit = View3d::MAX_MATERIAL_GROUPS;
+    if view.scene != "custom" || mesh.materials.len() <= limit || view.materials.is_empty() {
+        return Ok(());
+    }
+
+    let assigned: std::collections::HashSet<_> = view.materials.iter().flat_map(|material| &material.parts).collect();
+    if mesh.materials[limit..].iter().any(|name| assigned.contains(name)) {
+        return Err(bad(command, format!("added materials can only paint the first {limit} mesh groups")));
+    }
+
+    Ok(())
+}
+
 pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     let mut view = session.view3d.clone();
 
-    // `shader`, `material`, `channels`, `parts` and `materialName` edit the material `materialIndex` names (0, the
-    // default, when absent): its values stand in the default's fields while they are read
-    let mut index = match parameters.get("materialIndex") {
+    // Temporarily swap the selected material into the default fields so both use the same validation
+    let index = match parameters.get("materialIndex") {
         None => 0,
-        Some(given) => {
-            given.as_u64().filter(|&index| index as usize <= view.materials.len()).ok_or_else(|| rejected("`materialIndex` names no material"))? as usize
-        }
+        Some(given) => given
+            .as_u64()
+            .and_then(|index| usize::try_from(index).ok())
+            .filter(|&index| index <= view.materials.len())
+            .ok_or_else(|| rejected("`materialIndex` names no material"))?,
     };
     view.swap_material(index);
     if index > 0 {
@@ -99,6 +115,7 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
             if name.is_empty() {
                 return Err(rejected("`materialName` is empty"));
             }
+
             view.materials[index - 1].name = name.into();
         }
         if let Some(given) = parameters.get("parts") {
@@ -106,13 +123,15 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
                 .as_array()
                 .and_then(|parts| parts.iter().map(|part| part.as_str().map(str::to_string)).collect())
                 .ok_or_else(|| rejected("`parts` is a list of mesh part names"))?;
-            // A part shows one material: the one it is given last
+
+            // The most recent assignment wins
             for (other, added) in view.materials.iter_mut().enumerate() {
                 if other != index - 1 {
                     added.parts.retain(|part| !parts.contains(part));
                 }
             }
             view.materials[index - 1].parts = parts;
+            validate_parts(session, &view, COMMAND)?;
         }
     }
 
@@ -124,11 +143,14 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
         if scene != "custom" && !SCENES.iter().any(|(id, _)| *id == scene) {
             return Err(rejected(format!("unknown scene `{scene}`")));
         }
-        // The added materials belong to the mesh's parts: another mesh starts with the default material only
+
+        // Added materials belong to the old mesh's parts
         if view.scene != scene {
-            view.swap_material(index);
+            if index != 0 {
+                return Err(rejected("a scene change removes added materials"));
+            }
+
             view.materials.clear();
-            index = 0;
         }
         view.scene = scene.into();
     }
@@ -136,6 +158,7 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
         if !ENVIRONMENTS.iter().any(|(id, _)| *id == environment) {
             return Err(rejected(format!("unknown environment `{environment}`")));
         }
+
         view.environment = environment.into();
     }
     if parameters.get("target").is_some() {
@@ -143,8 +166,7 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
         view.target = session.camera.clamp_target(target.unwrap_or(view.target));
     }
 
-    // Numbers are held in their ranges
-    // Clamped before narrowing, so a number past the f32 range still lands on the nearest limit
+    // Clamp before narrowing so numbers outside the f32 range reach the nearest limit
     let number = |key: &str, current: f32, range: std::ops::RangeInclusive<f32>| {
         parameters
             .get(key)

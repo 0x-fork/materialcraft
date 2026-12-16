@@ -83,8 +83,7 @@ impl TemplatePreview {
             return None;
         }
 
-        // The cards keep their studio backdrop, filmic look and unshadowed full-strength occlusion, whatever a new 3D view
-        // starts with
+        // Keep the cards independent of new viewport lighting and display defaults
         let settings = Settings {
             distance: STUDIO_CAMERA_DISTANCE_IN_RADII,
             supersample: STUDIO_RAYS_PER_PIXEL,

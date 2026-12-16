@@ -57,6 +57,37 @@ fn frame_key_fits_a_portrait_viewport() {
     assert!(view(&harness).distance > view(&harness).framing_distance());
 }
 
+#[test]
+fn selection_shortcut_changes_the_tool_in_the_focused_3d_view() {
+    let mut harness = app_harness(vec2(1400.0, 900.0));
+    harness.state_mut().view3d.tool = Tool::Camera;
+    harness.get_by_role_and_label(Role::Canvas, "3D view").click();
+    harness.run_steps(2);
+
+    harness.key_press(Key::V);
+    harness.run_steps(2);
+
+    assert_eq!(harness.state().view3d.tool, Tool::Select);
+}
+
+#[test]
+fn the_renderer_menu_marks_only_the_cpu_renderer_when_the_cpu_drew_the_frame() {
+    use egui::accesskit::Toggled;
+    use egui_kittest::kittest::NodeT as _;
+
+    let mut harness = harness();
+    if harness.state().view3d.shown.is_none() {
+        harness.state_mut().view3d.shown = Some((1, 1, std::sync::Arc::new(vec![0, 0, 0, 255])));
+    }
+
+    choose(&mut harness, &["Renderer"]);
+
+    for (label, shown) in [("CPU ray tracer", true), ("GPU ray tracer", false), ("GPU path tracer", false)] {
+        let row = harness.get_by_role_and_label(Role::MenuItemRadio, label);
+        assert_eq!(row.accesskit_node().data().toggled(), Some(if shown { Toggled::True } else { Toggled::False }), "{label}");
+    }
+}
+
 fn view<'harness>(harness: &'harness Harness<'static, MaterialCraftApp>) -> &'harness View3d {
     &harness.state().session.view3d
 }
@@ -166,7 +197,7 @@ fn typed_uv_repeats_can_exceed_the_slider_track_limit() {
 }
 
 #[test]
-fn dragging_moves_the_camera_the_environment_and_the_light() {
+fn dragging_moves_the_camera_or_the_active_light() {
     let mut harness = harness();
     let area = picture(&harness);
     let (from, to) = (area.center(), area.center() + vec2(60.0, 30.0));
@@ -182,14 +213,10 @@ fn dragging_moves_the_camera_the_environment_and_the_light() {
     assert!(panned.target != orbited.target, "the middle button pans");
     assert_eq!((panned.yaw, panned.distance), (orbited.yaw, orbited.distance));
 
-    drag(&mut harness, PointerButton::Secondary, Modifiers::NONE, from, to);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::ALT, from, to);
     let zoomed = view(&harness).clone();
     assert!(zoomed.distance > panned.distance, "dragging the secondary button down moves away");
     assert_eq!(zoomed.target, panned.target);
-
-    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT, from, to);
-    assert!(view(&harness).env_rotation != zoomed.env_rotation, "Shift turns the environment");
-    assert_eq!(view(&harness).distance, zoomed.distance);
 
     // The Light tool moves the first point light and switches it on
     assert!(!view(&harness).lights[0].enabled);
@@ -201,6 +228,25 @@ fn dragging_moves_the_camera_the_environment_and_the_light() {
 
     drag(&mut harness, PointerButton::Secondary, Modifiers::NONE, from, to);
     assert!(view(&harness).lights[0].distance > lit.distance);
+}
+
+#[test]
+fn a_second_button_does_not_steal_a_running_orbit() {
+    let mut h = app_harness(vec2(1400.0, 900.0));
+    let pos = picture(&h).center();
+    h.hover_at(pos);
+    press(&mut h, PointerButton::Primary, pos, true);
+    let middle = pos + vec2(30.0, 0.0);
+    h.hover_at(middle);
+    h.run_steps(2);
+    let before = view(&h).yaw;
+    press(&mut h, PointerButton::Secondary, middle, true);
+    press(&mut h, PointerButton::Secondary, middle, false);
+    let end = middle + vec2(30.0, 0.0);
+    h.hover_at(end);
+    h.run_steps(2);
+    press(&mut h, PointerButton::Primary, end, false);
+    assert_ne!(view(&h).yaw, before);
 }
 
 #[test]
@@ -226,13 +272,6 @@ fn clicks_select_the_mesh_and_keys_act_on_the_focused_picture() {
     press(&mut harness, PointerButton::Primary, corner, true);
     press(&mut harness, PointerButton::Primary, corner, false);
     assert!(!harness.state().view3d.selected, "a click beside the mesh selects nothing");
-
-    harness.key_press(Key::L);
-    harness.run_steps(2);
-    assert_eq!(harness.state().view3d.tool, Tool::Light);
-    harness.key_press(Key::C);
-    harness.run_steps(2);
-    assert_eq!(harness.state().view3d.tool, Tool::Camera);
 
     harness.state_mut().session.view3d.yaw = 120.0;
     harness.state_mut().session.view3d.target = [0.4, 0.0, 0.0];
@@ -276,4 +315,22 @@ fn clicks_select_the_mesh_and_keys_act_on_the_focused_picture() {
     });
     harness.run_steps(30);
     assert!(view(&harness).distance < before, "Invert Wheel Zoom makes the same notch zoom in");
+}
+
+#[test]
+fn temporary_light_controls_leave_control_shift_drag_for_the_environment() {
+    let mut harness = harness();
+    let from = picture(&harness).center();
+    let to = from + vec2(60.0, 30.0);
+    let start = view(&harness).clone();
+    drag(&mut harness, PointerButton::Primary, Modifiers::SHIFT, from, to);
+    let lit = view(&harness).lights[0];
+    assert!(lit.enabled && lit.yaw != start.lights[0].yaw);
+    assert_eq!(view(&harness).yaw, start.yaw);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT, from, to);
+    let moved = view(&harness).lights[0];
+    assert!(moved.distance > lit.distance);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT | Modifiers::CTRL, from, to);
+    assert_ne!(view(&harness).env_rotation, start.env_rotation);
+    assert_eq!(view(&harness).lights[0], moved);
 }

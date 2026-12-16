@@ -47,6 +47,20 @@ images, materials, sample graphs, presets, environments) may ever be added.
 | `assets/sbs/resources/moss01_bmp.bmp` | Moss texture | Nick Rose | Original artwork supplied by the contributor; [artist website](https://www.artstation.com/nrose3d) | CC0-1.0 ([license](assets/sbs/resources/LICENSE_NICK_ROSE.txt)) |
 | `assets/sbs/resources/perm.png` | Horizontal Bar Noise | Nick Rose | Original artwork supplied by the contributor; [artist website](https://www.artstation.com/nrose3d) | CC0-1.0 ([license](assets/sbs/resources/LICENSE_NICK_ROSE.txt)) |
 
+## Mesh import test fixtures
+
+`crates/formats/src/mesh.rs`, `crates/engine/tests/it/view_settings.rs` and
+`crates/automation/src/headless.test.rs` construct the material-group and vertex-color
+OBJ and glTF inputs from original test-code literals under the repository's MIT OR Apache-2.0 license.
+
+## Windows installer test fixtures
+
+`packaging/windows/test-install-policy.ps1` generates each non-executable fixture from
+literal placeholder text in the script and the repository's Windows icon listed above.
+The test writes the fixtures to the designated output directory. The test harness was adapted
+from [AniCraft v0.3.0](https://github.com/storytold/anicraft/tree/e2e8a68d6791d088553fb295d6820f2eb72015b7/packaging/windows)
+under MIT. See [NOTICE](NOTICE) for its copyright and license.
+
 ## Third-party assets compiled into the binary
 
 These come from Rust crate dependencies or the optional craft-fonts build input (not font files
@@ -66,3 +80,23 @@ in this repository) and keep their licenses.
 | stacker, psm | [rust-lang/stacker](https://github.com/rust-lang/stacker) | MIT OR Apache-2.0 |
 | ar_archive_writer (build dependency) | [rust-lang/ar_archive_writer](https://github.com/rust-lang/ar_archive_writer) | Apache-2.0 WITH LLVM-exception |
 | object (build dependency) | [gimli-rs/object](https://github.com/gimli-rs/object) | Apache-2.0 OR MIT |
+
+## FreeBSD runtime packages
+
+FreeBSD `pkg` installs the dependencies declared in `packaging/freebsd/runtime-deps` from its
+package repository. The package licenses below come from the FreeBSD catalog. The dependency
+files and their license texts are supplied by their respective FreeBSD packages.
+
+| Package | FreeBSD port | Catalog license |
+|---|---|---|
+| `dbus` | [`devel/dbus`](https://cgit.freebsd.org/ports/tree/devel/dbus) | GPLv2 (`LICENSE` and `GPLv2` in `/usr/local/share/licenses/dbus-<package-version>/`) |
+| `fontconfig` | [`x11-fonts/fontconfig`](https://cgit.freebsd.org/ports/tree/x11-fonts/fontconfig) | MIT |
+| `libX11` | [`x11/libX11`](https://cgit.freebsd.org/ports/tree/x11/libX11) | MIT |
+| `libXcursor` | [`x11/libXcursor`](https://cgit.freebsd.org/ports/tree/x11/libXcursor) | MIT |
+| `libXi` | [`x11/libXi`](https://cgit.freebsd.org/ports/tree/x11/libXi) | MIT |
+| `libglvnd` | [`graphics/libglvnd`](https://cgit.freebsd.org/ports/tree/graphics/libglvnd) | Apache-2.0 AND MIT |
+| `libxkbcommon` | [`x11/libxkbcommon`](https://cgit.freebsd.org/ports/tree/x11/libxkbcommon) | MIT |
+| `mesa-dri` | [`graphics/mesa-dri`](https://cgit.freebsd.org/ports/tree/graphics/mesa-dri) | MIT |
+| `mesa-libs` | [`graphics/mesa-libs`](https://cgit.freebsd.org/ports/tree/graphics/mesa-libs) | MIT |
+| `vulkan-loader` | [`graphics/vulkan-loader`](https://cgit.freebsd.org/ports/tree/graphics/vulkan-loader) | Apache-2.0 |
+| `wayland` | [`graphics/wayland`](https://cgit.freebsd.org/ports/tree/graphics/wayland) | MIT |

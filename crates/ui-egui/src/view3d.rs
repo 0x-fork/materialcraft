@@ -13,6 +13,7 @@ mod frame_job;
 mod frame_scene;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_view;
+mod material_name;
 mod material_name_dialog;
 pub(crate) use material_name_dialog::show as show_material_name_dialog;
 mod menus;
@@ -81,7 +82,7 @@ pub(crate) const RENDERERS: [(&str, &str); 3] = [("gpu", "GPU ray tracer"), ("gp
 pub fn renderer_label(app: &MaterialCraftApp) -> Option<&'static str> {
     // A path tracer pass drew the shown GPU frame; a moving camera's frames come from the ray tracer
     let backend = match app.view3d.backend() {
-        "gpu" if app.view3d.path_progress.is_some() => "gpuPath",
+        "gpu" if app.view3d.shown_scene.as_ref().is_some_and(|scene| scene.view.path_tracer) => "gpuPath",
         backend => backend,
     };
     RENDERERS.iter().find(|(id, _)| *id == backend).map(|(_, label)| *label)
@@ -106,12 +107,6 @@ pub(crate) fn picture_rect(app: &MaterialCraftApp, area: Rect) -> Rect {
 
 pub(crate) use navigation::fired;
 
-/// Show a part of the 3D view in the Properties panel, until something else is selected
-/// The material groups of the mesh the view shows: the parts an added material can be given
-fn mesh_parts(app: &MaterialCraftApp) -> Vec<String> {
-    app.view3d.shown_scene.as_ref().map(|frame| frame.scene.mesh.materials.clone()).unwrap_or_default()
-}
-
 /// `view.3d` parameters `params` for material `index`: the default (0) takes them as they are, an added one (1 onward)
 /// with its index
 fn for_material(index: usize, mut params: serde_json::Value) -> serde_json::Value {
@@ -121,6 +116,7 @@ fn for_material(index: usize, mut params: serde_json::Value) -> serde_json::Valu
     params
 }
 
+/// Show a part of the 3D view in the Properties panel, until something else is selected
 pub(crate) fn inspect(app: &mut MaterialCraftApp, subject: Subject) {
     app.view3d.inspected = Some((subject, panel_context(app)));
     app.ui.dock.focus(crate::docking::Panel::Properties);
@@ -196,6 +192,7 @@ fn picture(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 let Some(pass) = tool_pass(&body.env) else { return };
                 let ctx = ui.ctx().clone();
                 let rect = body.rect;
+                app.view3d.viewport = Some(rect);
 
                 let mut tool = navigation::tool_for(app, &ctx, rect);
                 let reply = ToolHost::new().run(ui, &pass, &mut tool);

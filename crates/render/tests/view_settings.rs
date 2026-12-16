@@ -30,6 +30,21 @@ fn plain() -> View3d {
     View3d { background: Background::Color, backface_culling: true, shadows: false, ..View3d::default() }
 }
 
+#[test]
+fn the_plane_mesh_remains_visible_when_it_shares_the_floors_height() {
+    let maps = Maps { base_color: Some(Image::filled(2, 2, Kind::Color, [0.8, 0.05, 0.01, 1.0])), ..Maps::default() };
+    let mut view = View3d { shader: Shader::Lambert, pitch: 50.0, ..plain() };
+    let without_ground = frame("plane", &maps, &view);
+    view.ground_plane = true;
+
+    let with_ground = frame("plane", &maps, &view);
+
+    assert_ne!(with_ground, without_ground, "the floor must be visible around the mesh");
+    let reference = center(&without_ground);
+    assert!(reference[0] > reference[1], "the center must show the red mesh");
+    assert_eq!(center(&with_ground), reference, "the coplanar floor must not replace the mesh");
+}
+
 /// How many pixels differ from the top-left corner, which always shows the background
 fn covered(frame: &[u8]) -> usize {
     let background = pixel(frame, 0, 0);
@@ -74,6 +89,7 @@ fn the_default_studio_separates_the_two_visible_cube_faces() {
         left.abs_diff(right)
     };
     let studio = View3d::default();
+
     // Turned back by the angle that puts the key behind the starting camera
     let front_lit = View3d { env_rotation: 315.0, ..studio.clone() };
     assert!(faces(&studio) > 2 * faces(&front_lit));
@@ -108,7 +124,8 @@ fn the_studio_backdrop_is_gray_and_darkens_toward_the_corners() {
 #[test]
 fn the_environment_background_differs_from_the_uniform_one_and_turns_with_the_environment() {
     let uniform = frame("sphere", &Maps::default(), &plain());
-    // Aim toward the studio softbox. Its rotation is visible even after display quantization.
+
+    // Aim toward the studio softbox so rotation survives display quantization
     let environment = View3d { background: Background::Environment, yaw: -165.0, pitch: -30.0, env_rotation: 315.0, ..plain() };
     let shown = frame("sphere", &Maps::default(), &environment);
     assert_ne!(pixel(&shown, 0, 0), pixel(&uniform, 0, 0));

@@ -27,8 +27,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         if button(ui, "tree-view", "Scene browser", browser).1 {
             app.view3d.scene_browser = !browser;
         }
-        tool(app, ui, "mouse_pointer_2", "Selection (V)", Tool::Select);
-        tool(app, ui, "video-camera", "Camera (C)", Tool::Camera);
+        tool(app, ui, "mouse_pointer_2", "Select: click the mesh (Shift+click with any tool)", Tool::Select);
+        tool(app, ui, "video-camera", "Camera: drag to orbit, pan and zoom", Tool::Camera);
         Divider::vertical().show(ui);
 
         let view = app.session.view3d.clone();
@@ -37,7 +37,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let background = if environment_shown { View3d::default().background } else { Background::Environment };
             app.run("view.3d", json!({"background": background.id()}));
         }
-        tool(app, ui, "lightbulb", "Light (L)", Tool::Light);
+
+        tool(app, ui, "lightbulb", "Light: drag to move the first point light, which switches it on", Tool::Light);
         if button(ui, "adjustments", "Edit the Renderer properties", false).1 {
             super::inspect(app, Subject::Renderer);
         }

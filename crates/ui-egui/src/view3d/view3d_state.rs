@@ -14,6 +14,7 @@ pub(super) type FramePixels = (u32, u32, Arc<Vec<u8>>);
 /// What the 3D view keeps between frames
 #[derive(Default)]
 pub struct View3dState {
+    pub(crate) viewport: Option<egui::Rect>,
     pub(super) scene: Option<(String, Arc<Scene>)>,
     /// The scene displaced by the height output, keyed by what it was built from
     pub(super) displaced: Option<(u64, Arc<Scene>)>,
@@ -94,6 +95,7 @@ impl View3dState {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn release_gpu(&mut self) {
+        self.path_progress = None;
         if let Some(gpu) = &mut self.gpu {
             if gpu.texture().is_some() {
                 self.key = None;

@@ -154,6 +154,8 @@ impl View3d {
     pub const MAX_PATH_SAMPLES: u32 = 4096;
     /// Most materials added besides the default one
     pub const MAX_MATERIALS: usize = 7;
+    /// Each added material has one bit per assignable mesh group in the renderer.
+    pub const MAX_MATERIAL_GROUPS: usize = u64::BITS as usize;
     /// Scene units the ground plane may move from the mesh's lowest point
     pub const GROUND_HEIGHT: std::ops::RangeInclusive<f32> = -1000.0..=1000.0;
     pub const MAX_AMBIENT_OCCLUSION: u32 = 32;
@@ -280,6 +282,7 @@ impl View3d {
         if index == 0 {
             return true;
         }
+
         let Some(added) = self.materials.get_mut(index - 1) else { return false };
         std::mem::swap(&mut self.shader, &mut added.shader);
         std::mem::swap(&mut self.material, &mut added.material);

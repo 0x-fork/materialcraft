@@ -175,10 +175,27 @@ fn export_layers(session: &mut Session, parameters: &J) -> Result<J> {
     DisplaySnapshot::valid_geometry(COMMAND, &mesh)?;
 
     let library = path.with_extension("mtl");
+    if path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| extension.eq_ignore_ascii_case("mtl")) {
+        return Err(bad(COMMAND, "the OBJ destination cannot also be its MTL library"));
+    }
+
+    for destination in [&path, &library] {
+        match destination.symlink_metadata() {
+            Ok(metadata) if !metadata.is_file() => return Err(bad(COMMAND, format!("{} is not a regular file", destination.display()))),
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(bad(COMMAND, format!("{}: {error}", destination.display()))),
+            _ => {}
+        }
+    }
+
     let name = library.file_name().and_then(|name| name.to_str()).ok_or_else(|| bad(COMMAND, "the path needs a file name"))?;
     let (obj, mtl) = materialcraft_formats::mesh::obj_with_materials(&mesh, name)?;
-    materialcraft_formats::write_atomic(&library, mtl.as_bytes())?;
-    materialcraft_formats::write_atomic(&path, obj.as_bytes())?;
+    let geometry = materialcraft_formats::StagedFile::write(&path, obj.as_bytes())?;
+    let materials = materialcraft_formats::StagedFile::write(&library, mtl.as_bytes())?;
+
+    // Both writes must finish before either rename, and the OBJ needs its library in place
+    materials.publish(true)?;
+    geometry.publish(true).map_err(|error| bad(COMMAND, format!("wrote {} but could not publish the OBJ: {error}", library.display())))?;
+
     let parts = mesh.submeshes.len().max(1);
     Ok(json!({"path": path.display().to_string(), "materials": library.display().to_string(), "parts": parts, "triangles": mesh.triangle_count()}))
 }

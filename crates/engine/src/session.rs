@@ -679,6 +679,7 @@ impl Session {
         self.custom_mesh = Some((name.to_string(), Arc::new(mesh)));
         self.custom_mesh_generation = self.custom_mesh_generation.wrapping_add(1);
         self.view3d.scene = "custom".into();
+
         // The added materials belong to the old mesh's parts
         self.view3d.materials.clear();
         Ok(())

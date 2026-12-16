@@ -7,17 +7,8 @@ use craft_ui::patterns::form_dialogs::FormDialog;
 use craft_ui::text::TextField;
 use serde_json::json;
 
+use super::material_name::MaterialName;
 use crate::{MaterialCraftApp, i18n::tr};
-
-/// The name typed so far; a new dialog offers `Material`
-#[derive(Clone, PartialEq)]
-pub(super) struct MaterialName(String);
-
-impl Default for MaterialName {
-    fn default() -> Self {
-        Self("Material".into())
-    }
-}
 
 /// The open dialog: the draft name and the answer to OK while the command runs
 #[derive(Default)]
@@ -34,6 +25,7 @@ pub(super) fn open(app: &mut MaterialCraftApp) {
 /// Shows the dialog while it is open; OK adds the material, on no mesh part yet
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let Some(MaterialNameDialog { mut draft, mut held }) = app.view3d.naming_material.take() else { return };
+
     let named = !draft.0.trim().is_empty();
     let output = FormDialog::new(tr("Enter Material Name"), Bind::bound(&mut draft)).held(&mut held).ok_enabled(named).show(ui, |ui, _, draft| {
         let _ = FieldGroup::new(tr("Enter Material Name")).show(ui, |ui, _| {
@@ -43,6 +35,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         });
         !draft.0.trim().is_empty()
     });
+
     if output.closed.is_some() {
         return;
     }

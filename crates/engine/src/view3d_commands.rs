@@ -4,7 +4,7 @@ use serde_json::Value as J;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
 
-use crate::commands::{CommandSpec, always, bad, boolp, f32p, strp, u64p};
+use crate::commands::{CommandSpec, always, bad, boolp, f32p, strp};
 use crate::{Result, Session, Viewpoint, cmd};
 use materialcraft_geom::view::{SceneMaterial, View3d};
 
@@ -119,11 +119,14 @@ fn view(session: &Session) -> J {
 
 /// The added material `materialIndex` names (1 onward), or the default (0) when the parameter is absent
 fn material_index(session: &Session, command: &str, parameters: &J, default: Option<usize>) -> Result<usize> {
-    match (u64p(parameters, "materialIndex"), default) {
-        (Some(index), _) if index as usize <= session.view3d.materials.len() && (index > 0 || default.is_some()) => Ok(index as usize),
-        (None, Some(index)) => Ok(index),
-        _ => Err(bad(command, "`materialIndex` names no added material")),
-    }
+    let index = match parameters.get("materialIndex") {
+        Some(value) => value.as_u64().and_then(|index| usize::try_from(index).ok()),
+        None => default,
+    };
+
+    index
+        .filter(|&index| index <= session.view3d.materials.len() && (index > 0 || default.is_some()))
+        .ok_or_else(|| bad(command, "`materialIndex` names no material"))
 }
 
 fn reset_material(session: &mut Session, parameters: &J) -> Result<J> {
@@ -148,6 +151,7 @@ fn add_material(session: &mut Session, parameters: &J) -> Result<J> {
     if session.view3d.materials.len() >= View3d::MAX_MATERIALS {
         return Err(bad(COMMAND, format!("a scene holds at most {} added materials", View3d::MAX_MATERIALS)));
     }
+
     let name = strp(parameters, "name").map(str::trim).filter(|name| !name.is_empty()).unwrap_or("Material");
     session.view3d.materials.push(SceneMaterial { name: name.into(), ..SceneMaterial::default() });
     let mut result = view(session);
@@ -215,6 +219,7 @@ fn load_state(session: &mut Session, parameters: &J) -> Result<J> {
     // A file can hold anything: its numbers are put in range before they are used
     let mut loaded = state.view.sanitized();
     loaded.scene = scene;
+    crate::view3d_update::validate_parts(session, &loaded, COMMAND)?;
     loaded.target = session.camera.clamp_target(loaded.target);
     if !crate::view_cmds::ENVIRONMENTS.iter().any(|(id, _)| *id == loaded.environment) {
         loaded.environment = session.view3d.environment.clone();

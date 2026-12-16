@@ -354,7 +354,7 @@ impl Headless {
 
         if self.scene.as_ref().is_none_or(|(id, _)| *id != key) {
             let scene = match custom {
-                Some((_, mesh)) => Scene::new((*mesh).clone()),
+                Some((_, mesh)) => Scene::from_shared(mesh),
                 None => Scene::builtin(&scene_id),
             };
 
@@ -375,13 +375,18 @@ impl Headless {
         let (Some((_, scene)), Some(light)) = (&self.scene, &self.light) else { return (w, h, vec![0; (w * h * 4) as usize]) };
         let triangles = if o.hq { HQ_TRIANGLES } else { materialcraft_render::relief_triangles(&view) };
         let displaced = materialcraft_render::raised(scene, &maps, &view, triangles);
+        let scene = displaced.as_ref().unwrap_or(scene);
 
+        if scene_id == view.scene {
+            settings.materials = materialcraft_render::MeshMaterials::of(&view, &scene.mesh);
+        }
         if o.hq {
             settings.supersample = 9;
             settings.ao_rays = 8;
             settings.key_light = 2.5;
         }
-        (w, h, materialcraft_render::render(displaced.as_ref().unwrap_or(scene), &maps, light, &settings, w, h))
+
+        (w, h, materialcraft_render::render(scene, &maps, light, &settings, w, h))
     }
 }
 

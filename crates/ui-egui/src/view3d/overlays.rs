@@ -136,6 +136,7 @@ pub(super) fn paint(painter: &ContentPainterCx<'_>, ink: &ViewportInk, style: Ty
             let at = view_rect.left_top() + vec2(MARGIN, MARGIN + row as f32 * style.line_height);
             write(painter, ink, at, Align2::LEFT_TOP, line, style, true);
         }
+
         // From the lower right corner upward: the resolution, then the render time and the samples
         let bottom = prepared.resolution.iter().chain(prepared.render.iter().rev());
         for (row, line) in bottom.enumerate() {

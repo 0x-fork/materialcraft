@@ -99,7 +99,7 @@ sample. The tools are listed in [MCP tools](#mcp-tools).
 | `material.export {path, graph?}` | headless | write a portable `.mcmat` below the write root |
 | `render {view?, width?, height?, yaw?, pitch?, scene?, node?, port?, full?, tiling?, hq?, displacement?}` | headless | `{width, height, base64, png, mime: "image/png"}`: a PNG of the 3D view or of one node (`png`, the original key, carries the same base64 as `base64`); `hq` is the beauty render (displaced mesh, ray-traced AO, shadowed key light, 3×3 supersampling), `displacement` its depth in scene radii |
 | `ui.inspect {query?, role?, focused?, limit?}` | app | the on-screen widgets (`widgets`, `count`, `truncated`: the window's accessibility tree, filtered by the four keys; absent before the window drew a frame), the UI state (`state`), the held unsaved-changes prompt (`unsaved`: the action it holds, or null), the graph view rectangle, every node's screen rectangle, every port's identifier, display label and screen position, the open subgraph editor with its selected nodes and wires, fps, the toasts on screen (`toasts`: `{text, error}`), the open framework dialogs (`dialogs`: `{id, parent, key, fields}`), and the [capture hooks](#capture-hooks)' fields |
-| `ui.menu.list` / `ui.menu.invoke {id}` | app | the menu catalog; behave like a click. While a dialog or prompt is open (an app dialog, the unsaved-changes prompt, a file dialog, or the update prompt or result window; not Home, the Shortcuts list or the notice that an update installed), an item lists as disabled and `ui.menu.invoke` returns an error that names what is open. When a file dialog is the only one open, the items that show a file dialog stay enabled; invoking one while the dialog is open does nothing |
+| `ui.menu.list` / `ui.menu.invoke {id}` | app | the menu catalog with each item’s current primary shortcut (null when unbound). Invoke behaves like a click. While a dialog or prompt is open (an app dialog, the unsaved-changes prompt, a file dialog, or the update prompt or result window; not Home, the Shortcuts list or the notice that an update installed), an item lists as disabled and `ui.menu.invoke` returns an error that names what is open. When a file dialog is the only one open, the items that show a file dialog stay enabled; invoking one while the dialog is open does nothing |
 | `ui.set {...}` | app | recursively merge fields into the UI state; the [capture hooks](#capture-hooks)' keys are applied after the merge |
 | `ui.input {events}` | app | event descriptions run as the framework's input methods, below; replies `null` once the input is processed |
 | `ui.click`, `ui.focus`, `ui.move`, `ui.wheel`, `ui.key`, `ui.type`, `ui.release`, `ui.drop` | app | the framework's synthetic input, below |
@@ -259,7 +259,7 @@ the read).
 | `view.3d.reset` | `{}` back to the saved default view, or the built-in one |
 | `view.3d.loadMesh` | `{path}` shows an OBJ, glTF or GLB mesh (scene `custom`) |
 | `view.3d.useResource` | `{resource}` shows a 3D resource of the package (OBJ, glTF, GLB) like `view.3d.loadMesh`; double-clicking it in the Explorer does the same |
-| `view.3d.exportLayers` | `{path}` writes the mesh the 3D view shows, displacement included, as OBJ with one group per part using its material, and the `.mtl` library of those materials beside it. The app supplies the displayed mesh; the menu entry is Scene > Export scene with layers... |
+| `view.3d.exportLayers` | `{path}` writes the mesh the 3D view shows, displacement included, as OBJ with one group per part using its material, and the `.mtl` library of those materials beside it. Both files are staged before publication. If the final OBJ rename fails, the error identifies the library already written. The app supplies the displayed mesh; the menu entry is Scene > Export scene with layers... |
 | `view.3d.createResource` | `{name?}` stores the mesh the 3D view shows, displacement included, as an OBJ resource in `Resources` (one undo step). The app supplies the displayed mesh; the menu entry is Scene > Create 3D Resource From Current Scene... |
 | `library.list` | `{filter?, category?}`: every node with ports and parameters |
 | `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern)}`: the Library panel's category tree and its entries. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
@@ -409,8 +409,8 @@ retain separate variable scopes and share the evaluator's execution budget.
 `graph.instance.reference {id, function?: FunctionGraphTarget}` resolves the source document, path
 and graph index without changing the package. The UI's Open reference action uses this command
 and retains the parent Function/processor canvas for return navigation. Double-clicking an instance
-has no additional action, and Ctrl+E does not open its source. Ctrl+E still opens the embedded canvas
-of a Pixel Processor, Value Processor or FX-Map node.
+has no additional action. Ctrl+E (Command+E on Mac) follows the selected reference unless disabled
+in Graph preferences. It also opens embedded Pixel Processor, Value Processor and FX-Map graphs.
 
 Source-file watching is not implemented yet. The global Function Library reads `sbs://functions.sbs`.
 References currently identify graphs by name; renaming an external source graph requires recreating
@@ -425,7 +425,7 @@ and changes nothing. One mesh unit is 50 scene units; a built-in mesh is 100 acr
 | Group | Parameters |
 |---|---|
 | Scene | `scene` (`cube`, `cylinder`, `hollow_box`, `inner_box`, `plane`, `plane_hi_res`, `sphere`, `cloth`, `material_ball`, `rounded_cube`, `rounded_cylinder`, `sphere_2_tiles`, `torus`, or `custom` after `view.3d.loadMesh`) |
-| Camera | `yaw`, `pitch` (degrees), `distance` (mesh radii), `target` (`[x, y, z]` in mesh radii from the center, within the pan limit preference), `focalLength` (mm on a 36 × 24 frame, 0.01 to 100), `projection` (`perspective`, `orthographic`), `background` (`color`: one color, near black by default, the default; `studio`: a gray backdrop that darkens toward the corners; `environment`), `backgroundColor` (linear `[r, g, b]`, for `color`), `autoClip`, `nearClip`, `farClip` (scene units) |
+| Camera | `yaw`, `pitch` (degrees), `distance` (mesh radii), `target` (`[x, y, z]` in mesh radii from the center, within the pan limit preference), `focalLength` (mm on a 36 × 24 frame, 0.01 to 100), `projection` (`perspective`, `orthographic`), `background` (`color`: the default, a uniform near black; `studio`: a gray backdrop that darkens toward the corners; `environment`), `backgroundColor` (linear `[r, g, b]`, for `color`), `autoClip`, `nearClip`, `farClip` (scene units) |
 | Render resolution | `overrideResolution`, `viewportResolution` (start from the view's size), `renderResolution` (`[width, height]`, 16 to 4096), `renderScale` (25, 50, 100 or 200 percent). A resolution of its own is shown fitted in the view, with bars around it |
 | Environment | `environment` (`studio`, `sunset`, `overcast`, `night`), `envEnabled` (it lights the scene), `envRotation` (degrees), `exposure` (stops, -10 to 10) |
 | Lights | `ambient` (`{enabled?, color?}`), `light1`, `light2` (`{enabled?, color?, intensity?, yaw?, pitch?, distance?}`: a point light that orbits the scene's center), `shadows` (the point lights cast them; on by default), `shadowSamples` (rays toward each light per shaded point, 1..16, default 4: more give softer edges), `shadowOpacity` (how much light a shadow takes away, 0..1, default 0.75) |
@@ -434,7 +434,7 @@ and changes nothing. One mesh unit is 50 scene units; a built-in mesh is 100 acr
 | Material values | `material` (`{parameter: number, [r, g, b] or bool}`; `null` puts a parameter back to its default), `channels` (`{parameter: bool}` switches a parameter, and the image a graph output gives it, on or off) |
 | UVs | `tiling`, `uvScale` (`[u, v]`), `physicalSize` (size the material by the physical size of its graph: a graph a meter wide covers a built-in mesh once) |
 | Height | `displacement` (raise the mesh), `heightScale` (mesh radii, 0 to 0.5), `heightLevel` (the height that stays on the surface; 0 = the relief rises out of it), `tessellation` (1 to 8), `normalYFlip` (DirectX normal maps; default false, OpenGL) |
-| Materials | `materialIndex` (1 onward: an added material; absent: the default) makes `shader`, `material` and `channels` in the same call edit that material. With it, `materialName` renames it and `parts` (list of the mesh's material group names: OBJ `usemtl`, glTF materials, the built-in meshes' parts) gives it those parts, taking them from any other added material. The default material paints every part no added material has. Another `scene` removes the added materials |
+| Materials | `materialIndex` (1 onward: an added material; absent: the default) makes `shader`, `material` and `channels` in the same call edit that material. With it, `materialName` renames it and `parts` (list of the mesh's material group names: OBJ `usemtl`, glTF materials, the built-in meshes' parts) gives it those parts, taking them from any other added material. Only the first 64 mesh material groups can be assigned. Assigning a later group fails without changing the view. The default material paints every part no added material has. Another `scene` removes the added materials |
 | Path tracer | `pathTracer` (the GPU path tracer: while the camera rests the frame keeps adding rays, with one diffuse bounce between surfaces, until it has `pathSamples` per pixel, 1 to 4096, default 256; a moving camera shows the ray tracer, and a view without a GPU shows the CPU ray tracer), `groundReflections`, `reflectionsOpacity` (0 to 1, default 1), `reflectionsRoughness` (0 to 1, default 0): the ground plane mirrors the scene in the path tracer |
 | Renderer | `samples` (rays per pixel of a resting frame, 1 to 16), `diagnosticMode` (shown in place of the lit material: `none`, `emission`, `vertexColors`, `uvs`, `geometricNormals`, `interpolatedNormals`, `shadingNormals`, `shadingTangents`, `shadingBitangents`, `primitives`; normals and tangents as 0.5 + 0.5 × direction, a color per triangle for `primitives`), `ambientOcclusion` (rays, 0 to 32), `ambientOcclusionOpacity` (how strongly occlusion darkens, 0 to 1), `sss` (the scattering and scattering color outputs drive the subsurface scattering), `groundPlane`, `groundHeight` (scene units above the mesh's lowest point), `groundShadowIntensity` (0 to 1), `transparency` (see through where the alpha is below one), `alphaView` (show the alpha channel), `viewChannels` (`rgb`, `r`, `g`, `b`), `colorSpace` (`aces`, `srgb`) |
 
@@ -451,12 +451,13 @@ kept with the state, but the CPU renderer does not show them.
 
 In the app the view's menus (Scene, Materials, Lights, Camera, Environment, Display, Renderer) and
 its tool strip run these commands, and Edit properties shows the material, the lights, the camera,
-the environment or the renderer in the Properties panel. Over the view: drag orbits, the middle
-button (or Alt+drag, or Ctrl with the right button) pans, the wheel and the right button zoom,
-Shift+drag turns the environment, Ctrl+Shift+drag (or the Light tool) moves the first point light,
-Shift+click (or the Select tool) selects the mesh; F frames, R puts the camera back, Shift+R also
-puts its properties back (with the Light tool: the light's position), Alt+S saves the render, Alt+C
-copies it, C and L pick the Camera and Light tools.
+the environment or the renderer in the Properties panel. Drag in the view to orbit. Middle drag or
+Ctrl+right drag (Command+right drag on Mac) pans. The wheel and Alt+right drag zoom.
+Physical Control+Shift+right drag turns the environment. Hold Shift to move the first point
+light with the left or right button, or Shift+click a mesh to select it. V switches to the Selection
+tool. F frames the mesh,
+R resets position, and Shift+R resets the selected camera or light. Alt+S saves the render
+and Alt+C copies it. See the [platform shortcut guide](keyboard-shortcuts.md).
 
 ## 3D material assignment
 
@@ -555,7 +556,8 @@ selection) also work without a UI. They infer the active standalone Function Gra
 embedded graph, pass `function: <FunctionGraphTarget>` or `pattern: <owner node id>` and explicit
 `ids` for selection-dependent operations. `edit.selectAll` returns those IDs. An optional numeric
 `graph` guards against the owning graph no longer being active. `graph.align` accepts the same
-Function and FX-Map targets with explicit IDs.
+Function and FX-Map targets with explicit IDs. Its `grid` mode snaps one or more nodes to
+the active grid size in a single undo step, even when snapping during drags is off.
 
 Results include `ids` and `selected`; copy/cut also return `copied` and a typed `clip` accepted by
 paste. In the app, Copy and Cut from a menu, a shortcut or `ui.menu.invoke` also put that `clip` on

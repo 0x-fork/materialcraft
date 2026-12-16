@@ -101,9 +101,8 @@ fn radiance(name: &str, d: Vec3) -> Vec3 {
             base + SoftBox { az: 20.0, el: 15.0, hw: 10.0, hh: 10.0, color: Vec3::new(0.4, 1.6, 4.0) }.eval(d)
                 + SoftBox { az: -110.0, el: 10.0, hw: 12.0, hh: 8.0, color: Vec3::new(4.0, 0.8, 1.6) }.eval(d)
         }
-        // "Studio Soft" (default): a dim room, so a new view shows the material's colors without
-        // washing them out, and a key low enough that the sides catch more light than the top. At
-        // no rotation the key sits to one side of the starting camera, so adjacent faces read differently
+
+        // A low, off-center key separates adjacent faces without washing out the material
         _ => {
             let base = sky(d, Vec3::new(0.14, 0.145, 0.16), Vec3::new(0.14, 0.14, 0.145), Vec3::new(0.04, 0.0375, 0.035));
             base + SoftBox { az: -5.0, el: 18.0, hw: 28.0, hh: 20.0, color: Vec3::new(2.75, 2.6, 2.4) }.eval(d)

@@ -7,6 +7,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod ground;
+mod path_pass;
+
+pub use ground::Ground;
+pub use path_pass::PathPass;
+
 use crate::{Displacement, Light, Look, Relief};
 use craft_texture::{Image, linear_to_srgb};
 use materialcraft_geom::glam::{Vec2, Vec3};
@@ -77,18 +83,25 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn new(mut mesh: Mesh) -> Scene {
+    pub fn new(mesh: Mesh) -> Scene {
+        Self::from_shared(Arc::new(mesh))
+    }
+
+    /// Share the imported mesh unless missing vertex attributes need to be generated.
+    pub fn from_shared(mut mesh: Arc<Mesh>) -> Scene {
         if mesh.normals.len() != mesh.positions.len() {
-            mesh.compute_normals();
+            Arc::make_mut(&mut mesh).compute_normals();
         }
         if mesh.tangents.len() != mesh.positions.len() {
-            mesh.compute_tangents();
+            Arc::make_mut(&mut mesh).compute_tangents();
         }
+
         let bvh = Bvh::new(&mesh);
         let (lo, hi) = mesh.bounds();
         let center = (lo + hi) * 0.5;
         let radius = ((hi - lo).length() * 0.5).max(1e-3);
-        Scene { mesh: Arc::new(mesh), bvh: Arc::new(bvh), radius, center, floor: lo.y }
+
+        Scene { mesh, bvh: Arc::new(bvh), radius, center, floor: lo.y }
     }
 
     /// A built-in scene (`rounded_cube`, `sphere`, …); unknown ids give the rounded cube.
@@ -301,28 +314,6 @@ pub struct Settings {
     pub ground: Option<Ground>,
 }
 
-/// One pass of the GPU path tracer
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PathPass {
-    /// Rays per pixel already summed for this view (0 starts the sum over)
-    pub done: u32,
-    /// Rays per pixel the frame gathers in all
-    pub target: u32,
-    /// How much of the mirrored scene the ground plane shows (0 = no reflections)
-    pub reflections: f32,
-    /// How blurred those reflections are, 0 to 1
-    pub roughness: f32,
-}
-
-/// A matte floor under the mesh that catches its shadow and fades into the background
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ground {
-    /// How far above the mesh's lowest point the floor lies, in mesh units
-    pub height: f32,
-    /// How dark the mesh's shadow on the floor is, 0 (none) to 1
-    pub shadow_intensity: f32,
-}
-
 /// Share of the light the floor sends back
 pub(crate) const GROUND_ALBEDO: f32 = 0.5;
 /// Occlusion rays per floor sample
@@ -340,6 +331,7 @@ fn light_open(scene: &Scene, s: &Settings, px: &Px, from: Vec3, light: Vec3) -> 
     if !s.shadows {
         return 1.0;
     }
+
     let Some(toward) = (light - from).try_normalize() else { return 1.0 };
     let (side, up) = toward.any_orthonormal_pair();
     let rays = s.shadow_samples.max(1);
@@ -501,6 +493,9 @@ const MAX_SHININESS: f32 = 256.0;
 
 /// Per-pixel inputs of [`shade`] beyond the camera ray.
 struct Px {
+    /// Whether a hit needs a mesh material lookup, and whether its ranges support binary search.
+    has_assignments: bool,
+    ordered_parts: bool,
     /// Direction toward the key light.
     key: Vec3,
     /// Random rotation of the ambient occlusion ray pattern.
@@ -584,8 +579,9 @@ impl Shaded {
 }
 
 /// Light arriving at a surface from the point lights and the key light, as (direction, color) pairs
-fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Iterator<Item = (Vec3, Vec3)> {
-    let point_lights = s.lights.into_iter().flatten().filter_map(move |light| {
+fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Iterator<Item = (Vec3, Vec3)> + Clone {
+    let [first, second] = s.lights.map(|light| {
+        let light = light?;
         let position = scene.center + Vec3::from(light.position) * scene.radius;
         let to_light = position - surface.p;
         let distance = to_light.length();
@@ -594,13 +590,14 @@ fn arriving(scene: &Scene, s: &Settings, px: &Px, surface: &Surface) -> impl Ite
         if surface.face.dot(direction) <= 0.0 || distance <= 0.0 {
             return None;
         }
+
         let reaching = 1.0 - s.shadow_opacity * (1.0 - light_open(scene, s, px, surface.p, position));
         (reaching > 0.0).then_some((direction, Vec3::from(light.color) * reaching))
     });
     let key_light =
         (s.key_light > 0.0 && surface.face.dot(px.key) > 0.0 && !scene.bvh.occluded(surface.p, px.key, f32::MAX)).then_some((px.key, Vec3::splat(s.key_light)));
 
-    point_lights.chain(key_light).collect::<Vec<_>>().into_iter()
+    [first, second, key_light].into_iter().flatten()
 }
 
 /// The physically based models: metal and dielectric base, with the coat, fuzz, subsurface,
@@ -651,7 +648,10 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px,
         let edge = (1.0 - ndv).powf(1.0 + 4.0 * (1.0 - look.fuzz_roughness));
         color += irradiance * look.fuzz_color * (look.fuzz_weight * edge * environment * ao);
     }
-    for (direction, arriving) in arriving(scene, s, px, surface) {
+
+    // The coat and base share the same shadow rays
+    let lights = arriving(scene, s, px, surface);
+    for (direction, arriving) in lights.clone() {
         color += direct(n, v, direction, diffuse, f0, rough) * arriving;
     }
 
@@ -664,7 +664,7 @@ fn physical(scene: &Scene, light: &Lighting, s: &Settings, look: &Look, px: &Px,
         // Under the coat: tinted by it, darkened by light caught inside it and dimmed by what it reflects
         color *= Vec3::ONE.lerp(look.coat_color, look.coat_weight) * (1.0 - fresnel) * (1.0 - (1.0 - DARKEST_COAT) * look.coat_weight * look.coat_darkening);
         color += light.specular(rotated(mirror), coat_rough) * (fresnel * environment * ao);
-        for (direction, arriving) in arriving(scene, s, px, surface) {
+        for (direction, arriving) in lights {
             color += direct(surface.face, v, direction, Vec3::ZERO, Vec3::splat(coat_f0), coat_rough) * arriving * look.coat_weight;
         }
     }
@@ -717,6 +717,7 @@ fn shading_normal(maps: &Maps, s: &Settings, look: &Look, uv: Vec2, nrm: Vec3, t
         if s.normal_y_flip {
             t.y = -t.y;
         }
+
         // Top-left UVs make OpenGL's +v green point against the bitangent
         (tan * t.x - bit * t.y + nrm * t.z.max(0.05)).normalize_or_zero()
     } else {
@@ -751,8 +752,17 @@ fn parallax(height: &Image, uv: Vec2, view_in_tangent: Vec3, depth: Vec2, level:
 fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec3, dir: Vec3, reach: f32, px: &Px) -> Option<Shaded> {
     let hit = scene.bvh.closest(origin, dir, reach)?;
     let m = &scene.mesh;
-    // The material that paints the triangle's part: the default one, or an added one given that part
-    let look = s.materials.look(m.material_of(hit.tri as usize).map_or(0, |group| s.materials.slot(group)), &s.look);
+    let group = if !px.has_assignments {
+        None
+    } else if px.ordered_parts {
+        let offset = hit.tri * 3;
+        let index = m.submeshes.partition_point(|part| part.start.saturating_add(part.count) <= offset);
+        m.submeshes.get(index).filter(|part| part.start <= offset).map(|part| part.material)
+    } else {
+        m.material_of(hit.tri as usize)
+    };
+    let look = s.materials.look(group.map_or(0, |group| s.materials.slot(group)), &s.look);
+
     let [i0, i1, i2] = m.tri(hit.tri as usize)?;
     let (w1, w2) = (hit.u, hit.v);
     let w0 = 1.0 - w1 - w2;
@@ -843,6 +853,7 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         };
         return Some(Shaded::solid(color, hit.t));
     }
+
     if look.shader == Shader::Unlit {
         return Some(Shaded { color: base + emission, opacity, pass: Vec3::splat(1.0 - opacity), t: hit.t });
     }
@@ -882,6 +893,7 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
 fn trace(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec3, dir: Vec3, reach: f32, px: &Px, k: f32, miss: Vec3) -> Vec3 {
     // The floor in front of the ray, if any: what lies beyond it is hidden and it shows where the mesh does not
     let ground = ground_hit(scene, s, origin, dir, reach);
+
     // A mesh surface that lies on the floor (a plane at the floor's height) stays in front of it
     let reach = ground.map_or(reach, |(t, _)| t + scene.radius * 1e-4);
     let miss = || ground.map_or(miss, |(_, point)| ground_color(scene, light, s, point, px, k, miss));
@@ -959,6 +971,7 @@ fn ground_color(scene: &Scene, light: &Lighting, s: &Settings, point: Vec3, px: 
         if direction.y <= 0.0 {
             continue;
         }
+
         let reaching = 1.0 - ground.shadow_intensity * (1.0 - light_open(scene, s, px, start, position));
         lit += Vec3::from(point_light.color) * direction.y * reaching;
     }
@@ -1053,6 +1066,10 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
     };
     let exposure = 2f32.powf(s.exposure);
 
+    // Overlapping or unsorted ranges keep Mesh::material_of's first-match rule
+    let has_assignments = s.materials.assigned().next().is_some();
+    let ordered_parts = has_assignments && scene.mesh.submeshes.windows(2).all(|parts| parts[0].start.saturating_add(parts[0].count) <= parts[1].start);
+
     let mut out = vec![0u8; (w * h * 4) as usize];
     out.par_chunks_mut(w as usize * 4).enumerate().for_each(|(y, row)| {
         if cancel.load(Ordering::Relaxed) {
@@ -1067,7 +1084,7 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
                 let py = 1.0 - (y as f32 + offset.y) / h as f32 * 2.0;
                 let ray = cam.ray(Vec2::new(px, py), aspect);
                 let (origin, reach) = clipped(&cam, &ray, s.clip);
-                let p = Px { key, jitter: jitter(seed.0, seed.1), footprint, ray_start: ray.origin };
+                let p = Px { has_assignments, ordered_parts, key, jitter: jitter(seed.0, seed.1), footprint, ray_start: ray.origin };
                 let miss = match (s.background, environment) {
                     (Background::Studio, _) => behind(backdrop(Vec2::new(px, py), studio)),
                     (Background::Color, _) => uniform,

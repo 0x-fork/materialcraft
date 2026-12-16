@@ -39,6 +39,15 @@ impl Geometry {
             return None;
         }
 
+        let storage = |label, contents: &[u8]| {
+            if contents.len() as u64 > crate::compute::ordinary_limit(&device.limits()) {
+                return None;
+            }
+
+            Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage: wgpu::BufferUsages::STORAGE }))
+        };
+
+        // Each upload owns its bytes before the next staging array is built
         let mut nodes: Vec<[[u32; 4]; 3]> = scene
             .bvh
             .depth_first_nodes()
@@ -49,6 +58,10 @@ impl Geometry {
             })
             .collect();
         mark_nearer_first(&mut nodes);
+        let node_count = u32::try_from(nodes.len()).ok()?;
+        let node_buffer = storage("Viewport BVH", bytemuck::cast_slice(&nodes))?;
+        drop(nodes);
+
         let vertices: Vec<[[f32; 4]; 4]> = positions
             .iter()
             .enumerate()
@@ -57,13 +70,14 @@ impl Geometry {
                     position.extend(0.0).to_array(),
                     mesh.normals[index].extend(0.0).to_array(),
                     mesh.tangents[index].to_array(),
-                    // The vertex color packed in one number (white without colors), for the diagnostic mode
                     [mesh.uvs[index].x, mesh.uvs[index].y, vertex_color(mesh, index), 0.0],
                 ]
             })
             .collect();
-        // Each triangle's material group, read once from the mesh's ranges; the first range that holds it wins, as in
-        // Mesh::material_of
+        let vertex_buffer = storage("Viewport vertices", bytemuck::cast_slice(&vertices))?;
+        drop(vertices);
+
+        // Reverse order gives overlapping ranges the first-match behavior of Mesh::material_of
         let mut groups = vec![0_u32; mesh.triangle_count()];
         for part in mesh.submeshes.iter().rev() {
             let first = (part.start / 3) as usize;
@@ -72,31 +86,25 @@ impl Geometry {
                 triangles.fill(part.material.min(MAX_GROUP) as u32);
             }
         }
+
+        // Primitive colors use the original triangle index in the low bits
         let triangles: Option<Vec<[u32; 4]>> = order
             .iter()
             .map(|&index| {
                 let [a, b, c] = mesh.tri(index as usize)?;
-                // The triangle's index as the mesh stores it (the diagnostic mode's colors per triangle) in the low
-                // PRIMITIVE_BITS, its material group (which material paints it) above
                 let group = groups.get(index as usize).copied().unwrap_or(0);
                 Some([u32::try_from(a).ok()?, u32::try_from(b).ok()?, u32::try_from(c).ok()?, (index & PRIMITIVE_MASK) | (group << PRIMITIVE_BITS)])
             })
             .collect();
         let triangles = triangles?;
-        let storage = |label, contents: &[u8]| {
-            let limits = device.limits();
-            if contents.len() as u64 > crate::compute::ordinary_limit(&limits) {
-                return None;
-            }
+        drop(groups);
 
-            Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage: wgpu::BufferUsages::STORAGE }))
-        };
         Some(Self {
             scene: Arc::downgrade(scene),
-            nodes: storage("Viewport BVH", bytemuck::cast_slice(&nodes))?,
-            vertices: storage("Viewport vertices", bytemuck::cast_slice(&vertices))?,
+            nodes: node_buffer,
+            vertices: vertex_buffer,
             triangles: storage("Viewport triangles", bytemuck::cast_slice(&triangles))?,
-            node_count: u32::try_from(nodes.len()).ok()?,
+            node_count,
         })
     }
 }
@@ -104,7 +112,7 @@ impl Geometry {
 /// The shader walks the tree nearer child first when its held boxes cover the deepest path: the
 /// root's last word says so
 fn mark_nearer_first(nodes: &mut [[[u32; 4]; 3]]) {
-    let fits = deepest(nodes) <= HELD;
+    let fits = fits_held_boxes(nodes);
     if let Some(root) = nodes.first_mut() {
         root[2][3] = u32::from(fits);
     }
@@ -113,27 +121,26 @@ fn mark_nearer_first(nodes: &mut [[[u32; 4]; 3]]) {
 /// Boxes the shader's nearer-first walk can hold back (`HELD` in `rays.wgsl`)
 const HELD: usize = 48;
 
-/// The most inner boxes on any path from the root of depth-first `nodes`: `[lo, hi, [first,
-/// end, after subtree, _]]`, where an inner box has no triangles and its children are the next
-/// box and the box after that one's subtree
-fn deepest(nodes: &[[[u32; 4]; 3]]) -> usize {
-    let mut depth = vec![0usize; nodes.len()];
-    let mut deepest = 0;
+/// Check whether the shader can hold a sibling for every inner box on a root-to-leaf path.
+fn fits_held_boxes(nodes: &[[[u32; 4]; 3]]) -> bool {
+    let mut subtree_ends = [0_u32; HELD];
+    let mut depth = 0;
     for (index, node) in nodes.iter().enumerate() {
-        let [first, end, _, _] = node[2];
-        if first < end {
-            continue;
+        while depth > 0 && subtree_ends[depth - 1] == index as u32 {
+            depth -= 1;
         }
-        let below = depth[index] + 1;
-        deepest = deepest.max(below);
-        let left = index + 1;
-        for child in [Some(left), nodes.get(left).map(|node| node[2][2] as usize)].into_iter().flatten() {
-            if let Some(slot) = depth.get_mut(child) {
-                *slot = below;
+
+        let [first, end, escape, _] = node[2];
+        if first == end {
+            if depth == HELD {
+                return false;
             }
+
+            subtree_ends[depth] = escape;
+            depth += 1;
         }
     }
-    deepest
+    true
 }
 
 #[cfg(test)]
