@@ -42,6 +42,7 @@ impl PreviewCook {
         let cook = async |index| {
             let mut options = options.clone();
             if index != graph {
+                options.disable_editor_preview();
                 options.observer = None;
                 options.gpu_progress = None;
             }

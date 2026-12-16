@@ -28,8 +28,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             app.view3d.scene_browser = !browser;
         }
         tool(app, ui, "mouse_pointer_2", "Select: click the mesh (Shift+click with any tool)", Tool::Select);
-        tool(app, ui, "video-camera", "Camera: drag to orbit, pan and zoom (C)", Tool::Camera);
-        tool(app, ui, "lightbulb", "Light: drag to move the first point light, which switches it on (L)", Tool::Light);
+        tool(app, ui, "video-camera", "Camera: drag to orbit, pan and zoom", Tool::Camera);
+        tool(app, ui, "lightbulb", "Light: drag to move the first point light, which switches it on", Tool::Light);
         Divider::vertical().show(ui);
 
         let view = app.session.view3d.clone();

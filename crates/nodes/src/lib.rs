@@ -24,6 +24,8 @@ mod port_definition;
 mod port_kind;
 mod random;
 mod texture_sampler;
+pub mod thumbnail;
+pub use texture_sampler::sample_uniform;
 
 pub use bitmap_color_space::BitmapColorSpace;
 pub use catalog::{catalog, categories, find};

@@ -29,10 +29,14 @@ pub struct Prefs {
     pub recent_limit: usize,
     /// Scrolling up zooms out in the graph, the 2D view and the 3D view
     pub invert_zoom: bool,
+    pub(crate) gestures: std::collections::BTreeMap<crate::gesture::Gesture, Vec<crate::gesture::Pointer>>,
+    pub(crate) pointer_shortcuts: std::collections::BTreeMap<String, Vec<crate::gesture::Pointer>>,
     /// Autosaved copies kept for each package, newest first
     pub autosave_versions: u32,
     /// Tab over the graph opens the node search
     pub tab_opens_node_search: bool,
+    /// Let the edit shortcut follow linked graph instances as well as embedded graphs
+    pub edit_linked_graphs: bool,
     /// A wire dropped on empty canvas opens the node search to connect a new node
     pub wire_drop_opens_node_search: bool,
     /// Opening a material graph shows its outputs in the 3D view
@@ -47,6 +51,12 @@ pub struct Prefs {
 }
 
 impl Prefs {
+    /// Start interactive previews without subdivision. Explicit saved views and
+    /// the headless renderer keep their own displacement setting.
+    pub(crate) fn initial_view3d(&self) -> materialcraft_engine::View3d {
+        self.default_view3d.clone().unwrap_or_else(|| materialcraft_engine::View3d { displacement: false, ..Default::default() })
+    }
+
     /// Most packages the recent list can hold
     pub const MAX_RECENT: usize = 30;
     /// Most autosaved copies kept for a package
@@ -70,8 +80,11 @@ impl Default for Prefs {
             default_view3d: None,
             recent_limit: 10,
             invert_zoom: false,
+            gestures: Default::default(),
+            pointer_shortcuts: Default::default(),
             autosave_versions: 6,
-            tab_opens_node_search: true,
+            tab_opens_node_search: false,
+            edit_linked_graphs: true,
             wire_drop_opens_node_search: true,
             view_outputs_on_open: true,
             show_toolbar: true,
@@ -97,7 +110,7 @@ mod tests {
         assert_eq!(old.library_cache, LibraryCachePrefs::default());
         assert_eq!(old.cook_resources, CookResources::default());
         assert_eq!((old.recent_limit, old.autosave_versions, old.invert_zoom), (10, 6, false));
-        assert!(old.tab_opens_node_search && old.wire_drop_opens_node_search && old.view_outputs_on_open && old.show_toolbar);
+        assert!(!old.tab_opens_node_search && old.edit_linked_graphs && old.wire_drop_opens_node_search && old.view_outputs_on_open && old.show_toolbar);
         assert_eq!(old.appearance, Prefs::default().appearance);
 
         let (theme, mode) = crate::appearance::brightness_choices()[3].clone();

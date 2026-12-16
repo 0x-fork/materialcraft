@@ -12,6 +12,6 @@
 #   sync_github_name = true        # or: use the name on your public GitHub profile as display name
 #
 # To remove your names, delete your entry (or set fields empty) in a PR. The next
-# contributors.py run, and the next build, drop them.
+# build drops them, and the refresh-contributors action updates the snapshot.
 
 [people]

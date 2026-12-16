@@ -153,7 +153,7 @@ fn category_icon(category: &str) -> IconId {
 }
 
 /// The icon of an entry without a picture: its own for the graph items, else its category's.
-fn entry_icon(entry: &LibraryEntry) -> IconId {
+pub(crate) fn entry_icon(entry: &LibraryEntry) -> IconId {
     match &entry.item {
         LibraryItem::Comment => IconId::new("note"),
         LibraryItem::Frame => IconId::new("artboard"),
@@ -550,7 +550,7 @@ fn library_payload(target: &LibraryTarget, entry: &LibraryEntry) -> Option<Libra
 }
 
 /// What dragging `entry` carries for the Function canvas, when the open graph takes it.
-fn function_payload(target: &LibraryTarget, entry: &LibraryEntry) -> Option<FunctionLibraryDrag> {
+pub(crate) fn function_payload(target: &LibraryTarget, entry: &LibraryEntry) -> Option<FunctionLibraryDrag> {
     if !target.takes(entry) {
         return None;
     }
@@ -753,25 +753,32 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     }
 }
 
+/// Insert a shared graph item in the active editor and update its own selection.
+pub(crate) fn add_graph_item(app: &mut MaterialCraftApp, entry: &LibraryEntry, at: [f32; 2]) {
+    let target = crate::annotation::target(app);
+    crate::annotation::activate(app, target);
+    if let Some(result) = app.run("library.add", serde_json::json!({"entry": entry.id, "at": at, "snapToGrid": app.ui.prefs.snap_to_grid})) {
+        let id = result["result"]["id"].as_u64().and_then(|id| u32::try_from(id).ok());
+        let selection = if app.session.annotation_selection.is_some() { Vec::new() } else { id.into_iter().collect() };
+        if let Some(editor) = &mut app.function_editor {
+            if editor.target == crate::function::FunctionTarget::Graph {
+                app.session.selection = selection.iter().map(|&id| materialcraft_engine::core::NodeId(u64::from(id))).collect();
+            }
+            editor.selection = selection.clone();
+            editor.selected_wires = craft_behavior::Selection::default();
+        }
+        if let Some(editor) = &mut app.pattern_editor {
+            editor.selection = selection;
+            editor.selected_wires = craft_behavior::Selection::default();
+        }
+    }
+}
+
 /// Add `entry` to the open graph: native nodes next to the selection, the rest in the view
 pub(crate) fn add_entry(app: &mut MaterialCraftApp, entry: &LibraryEntry) {
     if entry.canvas == LibraryCanvas::Any {
-        let target = crate::annotation::target(app);
-        crate::annotation::activate(app, target);
         let camera = crate::annotation::camera(app);
-        let at = [camera.center.x as f32, camera.center.y as f32];
-        if let Some(result) = app.run("library.add", serde_json::json!({"entry": entry.id, "at": at, "snapToGrid": app.ui.prefs.snap_to_grid})) {
-            let id = result["result"]["id"].as_u64().and_then(|id| u32::try_from(id).ok());
-            let selection = if app.session.annotation_selection.is_some() { Vec::new() } else { id.into_iter().collect() };
-            if let Some(editor) = &mut app.function_editor {
-                editor.selection = selection.clone();
-                editor.selected_wires = craft_behavior::Selection::default();
-            }
-            if let Some(editor) = &mut app.pattern_editor {
-                editor.selection = selection;
-                editor.selected_wires = craft_behavior::Selection::default();
-            }
-        }
+        add_graph_item(app, entry, [camera.center.x as f32, camera.center.y as f32]);
         return;
     }
 

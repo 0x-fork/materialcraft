@@ -18,10 +18,11 @@ pub(super) fn picture(app: &MaterialCraftApp, node: NodeId, port: usize) -> Opti
         }
 
         // A manual zoom also gains from a new draft when the previous render had fewer texels
+        let extent = |result: &NodeResult| result.outputs.get(port)?.image_info().map(|(size, _)| size);
         app.ui.image_camera.fit
-            || result.outputs.get(port).and_then(|o| o.as_image()).zip(app.session.cooked.image(node, port)).is_some_and(|(draft, old)| {
-                draft.width() >= old.width() && draft.height() >= old.height() && (draft.width() > old.width() || draft.height() > old.height())
-            })
+            || extent(result)
+                .zip(app.session.cooked.nodes.get(&node).and_then(extent))
+                .is_some_and(|(draft, old)| draft[0] >= old[0] && draft[1] >= old[1] && draft != old)
     });
 
     exact

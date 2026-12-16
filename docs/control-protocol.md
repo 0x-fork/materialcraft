@@ -99,7 +99,7 @@ sample. The tools are listed in [MCP tools](#mcp-tools).
 | `material.export {path, graph?}` | headless | write a portable `.mcmat` below the write root |
 | `render {view?, width?, height?, yaw?, pitch?, scene?, node?, port?, full?, tiling?, hq?, displacement?}` | headless | `{width, height, base64, png, mime: "image/png"}`: a PNG of the 3D view or of one node (`png`, the original key, carries the same base64 as `base64`); `hq` is the beauty render (displaced mesh, ray-traced AO, shadowed key light, 3×3 supersampling), `displacement` its depth in scene radii |
 | `ui.inspect {query?, role?, focused?, limit?}` | app | the on-screen widgets (`widgets`, `count`, `truncated`: the window's accessibility tree, filtered by the four keys; absent before the window drew a frame), the UI state (`state`), the held unsaved-changes prompt (`unsaved`: the action it holds, or null), the graph view rectangle, every node's screen rectangle, every port's identifier, display label and screen position, the open subgraph editor with its selected nodes and wires, fps, the toasts on screen (`toasts`: `{text, error}`), the open framework dialogs (`dialogs`: `{id, parent, key, fields}`), and the [capture hooks](#capture-hooks)' fields |
-| `ui.menu.list` / `ui.menu.invoke {id}` | app | the menu catalog; behave like a click. While a dialog or prompt is open (an app dialog, the unsaved-changes prompt, a file dialog, or the update prompt or result window; not Home, the Shortcuts list or the notice that an update installed), an item lists as disabled and `ui.menu.invoke` returns an error that names what is open. When a file dialog is the only one open, the items that show a file dialog stay enabled; invoking one while the dialog is open does nothing |
+| `ui.menu.list` / `ui.menu.invoke {id}` | app | the menu catalog with each item’s current primary shortcut (null when unbound). Invoke behaves like a click. While a dialog or prompt is open (an app dialog, the unsaved-changes prompt, a file dialog, or the update prompt or result window; not Home, the Shortcuts list or the notice that an update installed), an item lists as disabled and `ui.menu.invoke` returns an error that names what is open. When a file dialog is the only one open, the items that show a file dialog stay enabled; invoking one while the dialog is open does nothing |
 | `ui.set {...}` | app | recursively merge fields into the UI state; the [capture hooks](#capture-hooks)' keys are applied after the merge |
 | `ui.input {events}` | app | event descriptions run as the framework's input methods, below; replies `null` once the input is processed |
 | `ui.click`, `ui.focus`, `ui.move`, `ui.wheel`, `ui.key`, `ui.type`, `ui.release`, `ui.drop` | app | the framework's synthetic input, below |
@@ -136,7 +136,9 @@ The editor saves these controls under **Edit → Preferences → General → Coo
 confined MCP server the command sets the current session. Single CLI commands cook on the CPU by
 default. CLI batches, the editor and native servers automatically select eligible GPU filters and
 can reuse the device across cooks. Set `MATERIALCRAFT_COMPUTE=auto` to enable that selection for
-one command, `gpu` to prefer eligible filters even on smaller jobs, or `cpu` to force CPU cooking.
+one command. A native editor sharing its presentation queue also admits small producers in
+automatic mode. Standalone automatic jobs without resident inputs use size thresholds.
+Set `gpu` to prefer eligible jobs regardless of size, or `cpu` to force CPU cooking.
 An unavailable device falls back to the CPU. Disabling GPU filters releases the session's device when outstanding
 work finishes. Already computed, compatible outputs stay reusable. The browser uses CPU filters.
 
@@ -260,15 +262,82 @@ the read).
 | `library.reload` | `{}`: read the SBS library folder again |
 | `graph.cook` | `{full?, graph?: index}` cooks now and returns per-node timings, execution backend and errors. Another material graph of the package cooks at full size into the cache. |
 
+`session.inspect.previewWork` reports the last instrumented cook of the active graph, including
+nested instances. `gpuOperations` counts submitted operations by definition. `hostImageOperations`
+counts fresh host image results where the node had no GPU execution, including host bridges.
+Cache hits, disabled nodes, instance wrappers and device aliases add no host operation. The
+counters can be empty when instrumentation is inactive. The completed snapshot of `dispatches`,
+`inputUploadBytes` and `readbackBytes` stays unchanged when display or inspection later reads
+a result. For a resident Value Processor result, the first cook consumer that collects its
+readback flag accounts for the transfer once. This can include a display read from an earlier
+cook when the editor reuses the result.
+
+`session.inspect.previewDeviceImages` counts the distinct GPU image planes in the published
+editor and material graph outputs (`planes`) and their storage size (`bytes`). Shared planes count
+once. This includes compact GPU thumbnails and excludes temporary buffers, viewport textures,
+allocator overhead and other processes.
+
+For the active native editor graph, `cachePlanes` and `cacheBytes` describe the optional
+full-resolution subset. `cacheBudgetBytes` is its retention limit. `cacheAdmissionBytes`
+limits new optional storage. `cacheMissingSamples` counts retirement decisions without
+a current VRAM reading during this cook. Previously charged, unchanged planes can
+survive missing readings even when admission is zero. Required material
+outputs and selected images can remain resident at zero allowance. These counters
+exclude separate renderer upload and scratch reuse. To constrain the graph cache,
+set `MATERIALCRAFT_GPU_CACHE_MIB` to a non-negative integer before launching the
+native GPU editor in either automatic or forced mode. Zero disables optional full-image retention. The setting can only
+lower the dynamic allowance. See [GPU cache policy](optimization/gpu-preview-history.md).
+
+In the native GPU editor, `node.cooked.thumbnailOnly` indicates that the first output keeps a
+small image for the node card. Its `size` and `kind` still describe the full output. Selecting
+the node for display recovers the full image on the cook worker. Inspection can take extra time
+because `mean` is calculated from full pixels, which can require recomputing discarded intermediates.
+A `cache` result can mean that an unchanged card was reused without needing its full image.
+
 `graph.cook` reports each node’s `backend` directly. In `session.inspect`, read `node.cooked.backend` when `cooked` is present. It can be null for an inactive or unevaluated graph. The reported routes are `cpu`, `gpu` and `cache`.
 The editor status bar shows that route for the selected node. While an updated result is pending,
 the selection reads “Awaiting result”. The graph progress shows completed GPU operations,
 including work in nested graphs. The last compute readout shows the graph total after completion.
+Pure scalar Pixel Processor programs that generate normalized grayscale images without input
+image sampling can use native GPU compute. The shared WGSL compiler binds the already resolved
+position-independent values as parameters. Unsupported programs continue through the CPU evaluator.
+Eligible FX-Maps rasterize grayscale and color procedural or image stamps on the native GPU,
+including additive and alpha blending, nearest/bilinear/automatic image filtering and normalized
+or floating point outputs. Connected same-device backgrounds and image stamps stay resident;
+input resizing and mip levels are computed on the device. Large ordered stamp streams retain
+their full precision accumulator between device batches and apply output precision only at the end.
+GPU traversal handles deep quadrant trees, switches, repetitions, scoped assignments, nested
+function calls and loops. Parameters can sample resident images. The traversal stack and local
+values persist across dispatches. The host uses compact visit records to preserve compositing
+order and build tile lists. A single constant stamp needs only rasterization.
+With GPU filters enabled and `MATERIALCRAFT_COMPUTE=gpu`, the native evaluator reports an FX-Map
+error if the program cannot compile, exceeds the work budget or cannot execute on the device.
+In this mode, resident images release their CPU retry closures so a final output cannot keep
+all upstream GPU buffers alive. A failed download returns no image. A local readback deadline
+leaves the shared device available for subsequent cooks unless the driver reports a fault.
+Automatic mode retains a deferred CPU recovery path for unavailable devices and unsupported
+jobs. The recovery path shares lazy host results and uses weak references to upstream device
+planes so the last GPU reader can release them. Explicit CPU mode remains available for
+reference comparisons.
 The `gpuOperations` object in `graph.cook` counts completed GPU evaluations by node definition
 across the entire traversal, including nested graph instances. An unchanged cook can return an empty object.
 The `gpuDispatches` count includes each completed kernel in a multi-pass filter and counts a resident group once per kernel.
-The `gpuTransfers` object totals `inputUploadBytes`, `reusedInputBytes` and `readbackBytes` for those
-evaluations. A shared input already on the device counts once per operation that consumes it.
+The `gpuTransfers` object totals `inputUploadBytes`, `reusedInputBytes`, `deviceCopyBytes` and `readbackBytes`
+for those evaluations. A shared input already on the device counts once per operation that consumes it.
+`deviceCopyBytes` counts copies between device buffers. Blur reads its input and its first axis in place
+and reports zero, except on an adapter with fewer than five storage buffers per shader stage.
+Native normalized filters can share device images between nodes and across graph instances.
+For power-of-two grids, Blend can resize color, grayscale and mask inputs. Warp and Directional
+Warp sample source and displacement grids independently. A larger displacement grid keeps
+its own texel spacing. Levels can use a resized input. Tiled nearest and bilinear transforms
+can sample diagonal or axis-swapping matrices. Grayscale Blur also handles positive subpixel
+radii. Emboss can combine same-size grayscale height with a grayscale or color image.
+The graph input cache checks the upstream key and image properties before requesting pixels.
+Supported Uniform nodes can create a device image directly. The shader stores the
+node's integer output precision before the next stage samples it. A CPU consumer requests a full
+readback. Native node thumbnails use a separate small device readback. A device operation with a
+deferred result records its dispatch and uploads immediately. The cook counts the readback when the
+evaluator first requests the host image.
 `outputs_export` reports `gpuOperations` and `gpuDispatches` for the full-resolution cook that supplied its written maps.
 A completed device filter includes a `gpu` object with its adapter, dispatch count, input upload
 and readback bytes, and the number of sampling-window uploads. `setupMs` counts synchronous device
@@ -278,11 +347,19 @@ before launch to collect `devicePassMs` on adapters supporting timestamp queries
 return `gpu: null`. A graph instance reports its own host orchestration. Cook its source graph
 to inspect the child nodes individually. A node's existing `error` field reports evaluation failures.
 
+In the desktop window, `ui.inspect` reports the displayed 3D frame's `render3dBackend`
+(`gpu`, `cpu`, or `none`), its render time in `render3dMs`, `render3dFrames`,
+`render3dGpuFrames` and whether a frame or relief mesh is still in flight (`render3dBusy`).
+These fields describe the live view without downloading its pixels.
+
 ## Node library
 
-Every `.sbs` file in the library folder (`assets/sbs`, or `MATERIALCRAFT_SBS_DIR`; installed and
-browser builds embed all library packages and shared resources) loads once per process, and its graphs join every
-session's dependencies. Function graphs are listed under Functions using recognized Tags, then
+The library loads once per process from `assets/sbs`, `MATERIALCRAFT_SBS_DIR` or the embedded
+packages. Every session uses the same library graphs. Keep the `.sbs` extension in `sbs://` links.
+For example, `sbs://clouds_3.sbs` resolves to `assets/sbs/clouds_3.mcraft` first, then to the
+loose SBS file if the archive is absent. Nested links preserve the complete relative path.
+
+Function graphs are listed under Functions using recognized Tags, then
 Category or package-path fallbacks (`Functions/colorValues` → Color, `Functions/easings` → Easings).
 Other graphs use the category in their attributes. A package whose graphs group nodes in titled frames lays the library
 out instead: a frame titled `Top - Sub` (or `Top`) is a Library category, and every node inside it
@@ -293,6 +370,10 @@ sub-category. The older category name "SDF functions" reads as MCF functions.
 
 Opening an SBS file or creating a package retains the other open packages. `session.inspect`
 includes `documents` with each package's document id, path, active state, modified state and graphs.
+Package writes (`file.save`, `file.saveAs`, `file.saveCopyAs` and `package.save`) refuse library
+aliases and destinations inside MaterialCraft's own `assets/` directories. Save edits to a path
+outside those folders. `file.saveAll` lists modified bundled packages in `withoutFile`.
+
 Explorer graph drags use that document id and graph name with `graph.instance.add`.
 
 A single click on an Explorer graph inspects its properties without changing the open canvas.
@@ -323,8 +404,8 @@ retain separate variable scopes and share the evaluator's execution budget.
 `graph.instance.reference {id, function?: FunctionGraphTarget}` resolves the source document, path
 and graph index without changing the package. The UI's Open reference action uses this command
 and retains the parent Function/processor canvas for return navigation. Double-clicking an instance
-has no additional action, and Ctrl+E does not open its source. Ctrl+E still opens the embedded canvas
-of a Pixel Processor, Value Processor or FX-Map node.
+has no additional action. Ctrl+E (Command+E on Mac) follows the selected reference unless disabled
+in Graph preferences. It also opens embedded Pixel Processor, Value Processor and FX-Map graphs.
 
 Source-file watching is not implemented yet. The global Function Library reads `sbs://functions.sbs`.
 References currently identify graphs by name; renaming an external source graph requires recreating
@@ -363,12 +444,12 @@ kept with the state, but the CPU renderer does not show them.
 
 In the app the view's menus (Scene, Materials, Lights, Camera, Environment, Display, Renderer) and
 its tool strip run these commands, and Edit properties shows the material, the lights, the camera,
-the environment or the renderer in the Properties panel. Over the view: drag orbits, the middle
-button (or Alt+drag, or Ctrl with the right button) pans, the wheel and the right button zoom,
-Shift+drag turns the environment, Ctrl+Shift+drag (or the Light tool) moves the first point light,
-Shift+click (or the Select tool) selects the mesh; F frames, R puts the camera back, Shift+R also
-puts its properties back (with the Light tool: the light's position), Alt+S saves the render, Alt+C
-copies it, C and L pick the Camera and Light tools.
+the environment or the renderer in the Properties panel. Drag in the view to orbit. Middle drag or
+Ctrl+right drag (Command+right drag on Mac) pans. The wheel and Alt+right drag zoom.
+Physical Control+Shift+right drag turns the environment. Hold Shift to move the first point
+light with the left or right button, or Shift+click a mesh to select it. F frames the mesh,
+R resets position, and Shift+R resets the selected camera or light. Alt+S saves the render
+and Alt+C copies it. See the [platform shortcut guide](keyboard-shortcuts.md).
 
 ## 3D material assignment
 
@@ -467,7 +548,8 @@ selection) also work without a UI. They infer the active standalone Function Gra
 embedded graph, pass `function: <FunctionGraphTarget>` or `pattern: <owner node id>` and explicit
 `ids` for selection-dependent operations. `edit.selectAll` returns those IDs. An optional numeric
 `graph` guards against the owning graph no longer being active. `graph.align` accepts the same
-Function and FX-Map targets with explicit IDs.
+Function and FX-Map targets with explicit IDs. Its `grid` mode snaps one or more nodes to
+the active grid size in a single undo step, even when snapping during drags is off.
 
 Results include `ids` and `selected`; copy/cut also return `copied` and a typed `clip` accepted by
 paste. In the app, Copy and Cut from a menu, a shortcut or `ui.menu.invoke` also put that `clip` on
@@ -530,7 +612,7 @@ The named profiles choose their own file names and formats. Use `--format` and `
 | `graph.input.bind` / `graph.input.unbind` | `{identifier, resource? \| path?, linear?}` / `{identifier}`: a preview image for an input node (a mesh map exported from TextureCraft), saved in the package |
 | `file.open` | `{path}` opens `.sbs` XML or an independent `.mcraft` ZIP. Also opens a `.mcmat`'s source without a save path. Returns `warnings` for unsupported content; also in `session.inspect` as `package.warnings` |
 | `file.save` / `file.saveAs` / `file.saveCopyAs` | `{path?}` / `{path}` / `{path}`: `.sbs` writes XML and adjacent `resources/`; `.mcraft` writes a ZIP containing `package.sbs` and `resources/`. Unrecognized extensions get `.sbs` appended. Save Copy preserves the active path and modified state |
-| `file.saveAll` | Native only. `{}` saves every modified package that has a local file and returns `{saved, withoutFile, failed}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, and `failed` lists `{package, error}` entries. The original package stays active |
+| `file.saveAll` | Native only. `{}` saves every modified package with a writable local path and returns `{saved, withoutFile, failed}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, and `failed` lists `{package, error}` entries. The original package stays active |
 | `file.importBitmap` / `file.importVector` | `{path, name?, folder?}` imports a supported bitmap / SVG into Resources or a subfolder without adding a node. Unsaved imports and their original bytes participate in undo. `session.inspect` reports resource name, folder, file, byte count and missing status |
 | `graph.resource.add` | `{resource, document?, at?}` places a resource from the source document on the active material graph. Cross-document drops copy the asset; resource and node creation undo together |
 | `folder.properties` / `folder.attributes` | `{folder, document?}` reads Identifier/Description; add `identifier?` and/or `description?` to edit. Folder attributes persist as native SBS group identifiers and descriptions. The reserved root Resources identifier cannot change |

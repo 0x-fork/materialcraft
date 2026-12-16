@@ -18,9 +18,8 @@ use crate::MaterialCraftApp;
 use crate::i18n::tr;
 use crate::state::ImageCamera;
 
-/// The channels the view can show: the `view.2d` id, the label and the key that picks it over the view
-pub(crate) const CHANNELS: [(&str, &str, egui::Key); 5] =
-    [("rgba", "RGB", egui::Key::C), ("r", "Red", egui::Key::R), ("g", "Green", egui::Key::G), ("b", "Blue", egui::Key::B), ("a", "Alpha", egui::Key::A)];
+/// The channels the view can show: the `view.2d` id and label.
+pub(crate) const CHANNELS: [(&str, &str); 5] = [("rgba", "RGB"), ("r", "Red"), ("g", "Green"), ("b", "Blue"), ("a", "Alpha")];
 
 /// What a control of the bar asked for this pass, applied after the bar: the bar's body and its trailing group are
 /// two closures, so neither holds the app.
@@ -89,9 +88,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     }
 }
 
-/// The channel button and its menu of radio rows, each with the key that picks it over the view
+/// The channel button and its menu of radio rows
 fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
-    let label = CHANNELS.iter().find(|(id, ..)| *id == current).map_or("RGB", |(_, label, _)| label);
+    let label = CHANNELS.iter().find(|(id, ..)| *id == current).map_or("RGB", |(_, label)| label);
     let opener = Button::new(tr(label))
         .trailing_icon(craft_ui::controls::disclosure::DisclosureGlyph::menu_button())
         .popup(PopupKind::Menu)
@@ -100,10 +99,15 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
         .description(tr("Channels shown"))
         .show(ui);
 
+    // The measuring pass has no rows and would clear the open menu's keyboard shortcuts
+    if !craft_ui::runtime::measure::effect(ui.ctx(), "2D channel menu") {
+        return;
+    }
+
     let mut picked = None;
     Menu::new(tr("Channels shown")).values().opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
-        for (id, label, key) in CHANNELS {
-            if MenuItem::new(tr(label)).radio_mark(current == id).shortcut(key.name()).show(ui).ran {
+        for (id, label) in CHANNELS {
+            if MenuItem::new(tr(label)).radio_mark(current == id).show(ui).ran {
                 picked = Some(id);
             }
         }

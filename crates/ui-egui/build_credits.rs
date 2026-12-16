@@ -1,25 +1,31 @@
-//! Embed the suite contributor snapshot using the same table format as PdfCraft.
+//! Generate Rust source for the embedded contributor and model credits.
+
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::path::Path;
 
-pub(super) fn write() -> Result<(), Box<dyn std::error::Error>> {
+pub(super) fn write_embedded_credits() -> Result<(), Box<dyn std::error::Error>> {
     let snapshot = "../../contributors/contributors.json";
     let preferences = "../../contributors/people.toml";
     println!("cargo::rerun-if-changed={snapshot}");
     println!("cargo::rerun-if-changed={preferences}");
+
     let json: Value = serde_json::from_str(&std::fs::read_to_string(snapshot)?)?;
-    if json["repo"] != "storytold/materialcraft" || json["schema"] != 1 || !json["contributors"].as_array().is_some_and(|people| !people.is_empty()) {
-        return Err("expected a MaterialCraft contributor snapshot with at least one contributor".into());
+    if json["repo"] != "storytold/materialcraft" || json["schema"] != 1 {
+        return Err("expected a version-1 MaterialCraft contributor snapshot".into());
     }
+
     let people = std::fs::read_to_string(preferences)?.parse()?;
-    std::fs::write(Path::new(&std::env::var("OUT_DIR")?).join("credits.rs"), generate(&json, &people))?;
+    let source = generate_source(&json, &people)?;
+    let output_dir = std::env::var("OUT_DIR")?;
+
+    std::fs::write(Path::new(&output_dir).join("credits.rs"), source)?;
     Ok(())
 }
 
-fn name(method: &str, v: Option<&str>) -> String {
-    match v.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(x) => format!(".{method}({x:?})"),
+fn name_setter(method: &str, name: Option<&str>) -> String {
+    match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => format!(".{method}({name:?})"),
         None => String::new(),
     }
 }
@@ -36,54 +42,64 @@ fn rows<'a>(json: &'a Value, field: &str) -> &'a [Value] {
     json.get(field).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()
 }
 
-fn generate(json: &Value, people: &toml::Table) -> String {
+fn generate_source(json: &Value, people: &toml::Table) -> Result<String, String> {
+    let contributors = rows(json, "contributors");
+    if contributors.is_empty() {
+        return Err("expected at least one MaterialCraft contributor".into());
+    }
+
     let mut output = String::new();
     let _ = writeln!(output, "/// The credits tables baked from contributors/contributors.json.");
     let _ = writeln!(output, "pub(crate) fn credits() -> Credits {{");
     let _ = writeln!(output, "    let contributors: Vec<Contributor> = vec![");
-    for c in rows(json, "contributors") {
-        let login = c.get("login").and_then(Value::as_str).unwrap_or("");
-        if login.is_empty() {
-            continue;
-        }
-        // Names only from a verified, self-chosen people.toml entry.
-        let entry = people.get("people").and_then(|p| p.get(login)).filter(|_| c.get("people_entry").and_then(Value::as_bool) == Some(true));
-        let field = |k: &str| entry.and_then(|e| e.get(k)).and_then(toml::Value::as_str);
-        let synced = entry.and_then(|e| e.get("sync_github_name")).and_then(toml::Value::as_bool) == Some(true);
-        let display =
-            field("display_name").filter(|s| !s.trim().is_empty()).or_else(|| if synced { c.get("github_name").and_then(Value::as_str) } else { None });
+    for (index, contributor) in contributors.iter().enumerate() {
+        let Some(login) = contributor.get("login").and_then(Value::as_str).filter(|login| !login.trim().is_empty()) else {
+            return Err(format!("contributor at row {} is missing a GitHub login", index + 1));
+        };
+
+        // Consult preferences only for accounts marked verified in the snapshot
+        let entry =
+            people.get("people").and_then(|entries| entries.get(login)).filter(|_| contributor.get("people_entry").and_then(Value::as_bool) == Some(true));
+        let field = |field| entry.and_then(|entry| entry.get(field)).and_then(toml::Value::as_str);
+        let sync_github_name = entry.and_then(|entry| entry.get("sync_github_name")).and_then(toml::Value::as_bool) == Some(true);
+        let display_name = field("display_name")
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| if sync_github_name { contributor.get("github_name").and_then(Value::as_str) } else { None });
+        let profile_url = format!("https://github.com/{login}");
+
         let _ = writeln!(
             output,
-            "        Contributor::new({login:?}){}{}.profile({:?}).counts({}, {}).lines({}, {}).binary({}, {}).active({}, {}),",
-            name("display_name", display),
-            name("real_name", field("real_name")),
-            format!("https://github.com/{login}"),
-            count(c, "prs"),
-            count(c, "commits"),
-            count(c, "lines_added"),
-            count(c, "lines_deleted"),
-            count(c, "binary_added"),
-            count(c, "binary_deleted"),
-            string_literal(c, "first_commit"),
-            string_literal(c, "last_commit"),
+            "        Contributor::new({login:?}){}{}.profile({profile_url:?}).counts({}, {}).lines({}, {}).binary({}, {}).active({}, {}),",
+            name_setter("display_name", display_name),
+            name_setter("real_name", field("real_name")),
+            count(contributor, "prs"),
+            count(contributor, "commits"),
+            count(contributor, "lines_added"),
+            count(contributor, "lines_deleted"),
+            count(contributor, "binary_added"),
+            count(contributor, "binary_deleted"),
+            string_literal(contributor, "first_commit"),
+            string_literal(contributor, "last_commit"),
         );
     }
     let _ = writeln!(output, "    ];");
+
     let _ = writeln!(output, "    let models: Vec<ModelCredit> = vec![");
-    for m in rows(json, "models") {
+    for model in rows(json, "models") {
         let _ = writeln!(
             output,
             "        ModelCredit::new({}, {}, {}).work({}, {}, {}),",
-            string_literal(m, "company"),
-            string_literal(m, "model"),
-            string_literal(m, "version"),
-            count(m, "commits"),
-            count(m, "lines_added"),
-            count(m, "lines_deleted"),
+            string_literal(model, "company"),
+            string_literal(model, "model"),
+            string_literal(model, "version"),
+            count(model, "commits"),
+            count(model, "lines_added"),
+            count(model, "lines_deleted"),
         );
     }
     let _ = writeln!(output, "    ];");
     let _ = writeln!(output, "    Credits::new(contributors, models, {})", count(json, "commits"));
     let _ = writeln!(output, "}}");
-    output
+
+    Ok(output)
 }

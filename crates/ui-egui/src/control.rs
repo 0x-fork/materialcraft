@@ -777,9 +777,16 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             }
         }
         "view.screenshot" => {
-            let shown = if p.get("view").and_then(Value::as_str) == Some("2d") { app.view2d.screenshot_pixels() } else { app.view3d.shown.clone() };
-            let Some((width, height, pixels)) = shown.as_ref() else { return Some(err("that view has not drawn anything yet")) };
-            match screenshot::encode_png(*width as usize, *height as usize, pixels.as_slice()) {
+            let shown = if p.get("view").and_then(Value::as_str) == Some("2d") {
+                app.view2d.screenshot_pixels()
+            } else {
+                match app.view3d.read_frame() {
+                    Ok(frame) => frame,
+                    Err(message) => return Some(err(message)),
+                }
+            };
+            let Some((width, height, pixels)) = shown else { return Some(err("that view has not drawn anything yet")) };
+            match screenshot::encode_png(width as usize, height as usize, pixels.as_slice()) {
                 Ok(png) => {
                     let encoded = base64::engine::general_purpose::STANDARD.encode(png);
                     // `png` is the original key; existing control clients read it, so it stays beside `base64`.
@@ -852,6 +859,10 @@ fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value 
         "cooking": shown.cooker.busy(),
         "cookProgress": crate::cook::progress(shown).map(|p| json!({"parentSize": p.size, "completedNodes": p.count(), "totalNodes": p.total})),
         "render3dMs": shown.view3d.render_ms,
+        "render3dBackend": shown.view3d.backend(),
+        "render3dBusy": shown.view3d.busy(),
+        "render3dFrames": shown.view3d.renders,
+        "render3dGpuFrames": shown.view3d.gpu_renders,
         "toasts": toasts.iter().map(|card| json!({
             "text": card.toast.message.as_str(),
             "error": card.toast.tone == Tone::Bad,
@@ -871,7 +882,10 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
     use materialcraft_engine::DisplaySnapshot;
 
     let snapshot = match id {
-        "view.3d.saveRender" => app.view3d.shown.as_ref().map(|(width, height, pixels)| DisplaySnapshot::render(*width, *height, pixels.clone())),
+        "view.3d.saveRender" => match app.view3d.read_frame() {
+            Ok(frame) => frame.map(|(width, height, pixels)| DisplaySnapshot::render(width, height, pixels)),
+            Err(message) => return err(message),
+        },
         "view.3d.exportGeometry" => {
             #[cfg(not(target_arch = "wasm32"))]
             {

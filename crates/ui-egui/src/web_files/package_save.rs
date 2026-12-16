@@ -43,7 +43,7 @@ impl PackageSave {
 
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn save(app: &mut MaterialCraftApp) {
-        if let Some(path) = app.session.path.clone() {
+        if let Some(path) = crate::windows::writable_package_path(app).map(str::to_owned) {
             Self::download(app, &path, false, false);
         } else {
             Self::request(app, false);
@@ -52,7 +52,7 @@ impl PackageSave {
 
     /// The unsaved-changes prompt's Save for the active package: the held action waits until the download answers
     pub(crate) fn save_then(app: &mut MaterialCraftApp) {
-        if let Some(path) = app.session.path.clone() {
+        if let Some(path) = crate::windows::writable_package_path(app).map(str::to_owned) {
             crate::unsaved::wait_for_save(app);
             Self::download(app, &path, false, true);
         } else {
@@ -121,7 +121,8 @@ impl PackageSave {
                     crate::unsaved::finish_save_dialog(app, false);
                 }
             }
-            // A save that cannot be asked while another file dialog waits must not leave the held action waiting
+
+            // Release the held action if another dialog prevents the save
             Ok(_) if before_action && crate::native_dialogs::pending(app) => crate::unsaved::finish_save_dialog(app, false),
             Ok(bytes) => {
                 let then = crate::native_dialogs::Then::DownloadPackage {
@@ -139,18 +140,19 @@ impl PackageSave {
     /// The download of `document` as `path` finished: unless it was a copy, the package now has that path, and no
     /// unsaved changes unless it differs from `saved`, the package the bytes were made from (its resolved linked packages
     /// aside). The package itself is compared, so edits to other packages meanwhile do not count and edits to this one, typed text included, do.
-    // Package saves use the same host file service on every target.
     pub(crate) fn downloaded(app: &mut MaterialCraftApp, document: u64, copy: bool, path: &str, saved: &materialcraft_engine::core::Package) {
         if copy {
             return;
         }
+
         crate::edit_commit::flush_pending_text(app);
         if app.run("package.activate", serde_json::json!({"document": document})).is_none() {
             return;
         }
+
         app.session.path = Some(path.to_string());
-        // Linked packages refresh while the download waits (opening another package adds it to `dependencies`); they
-        // are resolved references, not edits to this package, so they do not count.
+
+        // Refreshing dependencies during a download does not edit this document
         let mut now = app.session.pkg.clone();
         now.dependencies.clone_from(&saved.dependencies);
         if now == *saved {

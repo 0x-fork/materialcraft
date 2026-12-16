@@ -599,3 +599,19 @@ fn a_batch_of_downloads_is_asked_one_after_another() {
     let names: Vec<_> = files.requests().into_iter().filter_map(|request| request.file_name).collect();
     assert_eq!(names, ["a.png", "b.png", "c.png"]);
 }
+
+#[test]
+fn saving_a_bundled_package_asks_for_a_destination_and_cancel_keeps_edits() {
+    let (mut app, files) = scripted();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sbs/missing/source.sbs");
+    app.session.path = Some(path.display().to_string());
+    app.session.modified = true;
+
+    crate::windows::file_action(&mut app, "file.save");
+    let asked = answer_all(&mut app, &files, Picked::Cancelled);
+
+    let [request] = asked.as_slice() else { panic!("{asked:?}") };
+    assert_eq!(request.kind, PickKind::Save);
+    assert_eq!(app.session.path.as_deref(), path.to_str());
+    assert!(app.session.modified);
+}

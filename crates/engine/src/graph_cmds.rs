@@ -209,11 +209,12 @@ fn cook(session: &mut Session, parameters: &J) -> Result<J> {
         "gpuTransfers": {
             "inputUploadBytes": cooked.gpu_work.input_upload_bytes,
             "reusedInputBytes": cooked.gpu_work.reused_input_bytes,
+            "deviceCopyBytes": cooked.gpu_work.device_copy_bytes,
             "readbackBytes": cooked.gpu_work.readback_bytes,
         },
         "nodes": cooked.nodes.iter().map(|(id, result)| {
             json!({"id": id.0, "def": definitions.get(id), "ms": result.ms, "cached": result.cached, "backend": result.backend(), "gpu": result.gpu.as_deref(), "error": result.error,
-                   "size": result.outputs.first().and_then(materialcraft_eval::NodeOutput::as_image).map(|image| [image.width(), image.height()])})
+                   "size": result.outputs.first().and_then(materialcraft_eval::NodeOutput::image_info).map(|(size, _)| size)})
         }).collect::<Vec<_>>(),
     }))
 }

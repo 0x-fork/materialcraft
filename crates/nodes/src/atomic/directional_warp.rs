@@ -14,13 +14,14 @@ pub struct WarpSampling {
 }
 
 impl WarpSampling {
+    pub(super) const BASE_RESOLUTION: f32 = 256.0;
+
     pub fn new(width: u32, height: u32, intensity: f32, angle: f32, tiling: [bool; 2], destination: OutputFormat) -> Self {
         let radians = angle * std::f32::consts::TAU;
         // The quarter turn rounds in radians before evaluating the sine
         let component = |phase: f32| crate::function::truncate_float(f64::from(phase).sin());
         let direction = if radians == 0.0 { [1.0, 0.0] } else { [component(radians + std::f32::consts::FRAC_PI_2), component(radians)] };
-        const BASE_RESOLUTION: f32 = 256.0;
-        let strength = intensity / BASE_RESOLUTION;
+        let strength = intensity / Self::BASE_RESOLUTION;
         let (width, height) = (width as f32, height as f32);
         let shorter = width.min(height);
         let step = [direction[0] * strength * (shorter / width), direction[1] * strength * (shorter / height)];
