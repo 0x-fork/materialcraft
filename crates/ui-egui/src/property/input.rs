@@ -171,16 +171,17 @@ fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, num
     field.show(ui).edit.events.map(|typed| typed.unwrap_or(number))
 }
 
-/// Installs the headless runtime with `en-US` number formatting so numeric input and display in property tests do not
-/// follow the host machine's locale.
+/// Pins number formatting to `en-US` for `build_ui_state` harnesses, which keep this input across passes.
 #[cfg(test)]
 pub(super) fn install_decimal_point_runtime(ctx: &egui::Context) {
     crate::MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+
     let (i18n, problems) = craft_i18n::I18n::from_owned(std::iter::empty(), &[]);
     assert!(problems.is_empty(), "{problems:?}");
     i18n.set_format(craft_i18n::Format::from_tag("en-US"));
     let info = craft_host::AppInfo { id: "materialcraft", name: "MaterialCraft", version: materialcraft_engine::VERSION };
     let host = std::sync::Arc::new(craft_host::Host::builder(info).i18n(std::sync::Arc::new(i18n)).build());
+
     craft_ui::shell::embed::before_input(ctx, |_| {
         let mut input = craft_ui::runtime::frame::FrameInput::new(craft_ui::runtime::env::RootEnv::default());
         input.host = Some(host);
@@ -225,6 +226,7 @@ mod tests {
                 },
                 state,
             );
+
             harness.run();
 
             let field = harness
@@ -258,7 +260,9 @@ mod tests {
             },
             state,
         );
+
         harness.run();
+
         let shown: Vec<String> =
             harness.get_all(By::new().label("X")).filter_map(|node| node.accesskit_node().value().map(|value| value.to_string())).collect();
         assert!(shown.iter().any(|value| value == "1.0"), "the X field shows 1.0 for a step of 0.1: {shown:?}");
