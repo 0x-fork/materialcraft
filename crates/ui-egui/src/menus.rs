@@ -73,6 +73,7 @@ pub(crate) const EXPLORER_OPEN_DEPENDENCIES: &str = "ui.explorer.openDependencie
 pub(crate) const EXPLORER_VIEW_OUTPUTS: &str = "ui.explorer.viewOutputs";
 pub(crate) const EXPLORER_EXPORT_OUTPUTS: &str = "ui.explorer.exportOutputs";
 pub(crate) const EXPLORER_EXPORT_MATERIAL: &str = "ui.explorer.exportMaterial";
+pub(crate) const EXPLORER_EXPORT_MATERIALX: &str = "ui.explorer.exportMaterialX";
 /// The command of an Explorer row MaterialCraft does not offer yet: shown, never enabled
 pub(crate) const EXPLORER_UNAVAILABLE: &str = "ui.explorer.unavailable";
 const PACKAGE_PARTS: &[&[Row]] = &[
@@ -86,19 +87,21 @@ const PACKAGE_PARTS: &[&[Row]] = &[
         it(PACKAGE, "Save as...", "file.saveAs", None),
         it(PACKAGE, "Save a copy as...", "file.saveCopyAs", None),
         sep(PACKAGE),
-        it(PACKAGE, "Export material...", "file.exportMaterial", None),
+        it(PACKAGE, "Publish .sbsar file", EXPLORER_UNAVAILABLE, None),
+        it(PACKAGE, "Republish .sbsar file", EXPLORER_UNAVAILABLE, None),
         it(PACKAGE, "Export with dependencies...", EXPLORER_UNAVAILABLE, None),
+        it(PACKAGE, "Export material...", "file.exportMaterial", None),
     ],
     EXPLORER_SEND_TO,
     &[
         sep(PACKAGE),
         it(PACKAGE, "Copy", "explorer.copy", None),
         it(PACKAGE, "Paste", "explorer.paste", None),
-        it(PACKAGE, "Close package", "package.close", None),
+        it(PACKAGE, "Close package(s)", "package.close", None),
         sep(PACKAGE),
-        it(PACKAGE, "Compute outputs", EXPLORER_COMPUTE, None),
+        it(PACKAGE, "Compute Outputs", EXPLORER_COMPUTE, None),
         it(PACKAGE, "Show in folder...", EXPLORER_SHOW_IN_FOLDER, None),
-        it(PACKAGE, "Dependency manager...", EXPLORER_UNAVAILABLE, None),
+        it(PACKAGE, "Dependency Manager", EXPLORER_UNAVAILABLE, None),
         it(PACKAGE, "Open dependencies", EXPLORER_OPEN_DEPENDENCIES, None),
     ],
 ];
@@ -116,9 +119,10 @@ pub(crate) const EXPLORER_GRAPH: &[Row] = &[
     it(GRAPH, "Remove", "graph.delete", Some("Delete")),
     it(GRAPH, "Rename", "graph.rename", Some("F2")),
     sep(GRAPH),
-    it(GRAPH, "View outputs in 3D view", EXPLORER_VIEW_OUTPUTS, None),
-    it(GRAPH, "Compute outputs", EXPLORER_COMPUTE, None),
+    it(GRAPH, "View Outputs In 3D View", EXPLORER_VIEW_OUTPUTS, None),
+    it(GRAPH, "Compute Outputs", EXPLORER_COMPUTE, None),
     it(GRAPH, "Export outputs...", EXPLORER_EXPORT_OUTPUTS, None),
+    it(GRAPH, "Export as MaterialX...", EXPLORER_EXPORT_MATERIALX, None),
     it(GRAPH, "Export material...", EXPLORER_EXPORT_MATERIAL, None),
 ];
 
