@@ -62,11 +62,15 @@ pub(super) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command
                 app.ui.dock.focus(crate::docking::Panel::View3d);
             }
         }
-        crate::menus::EXPLORER_EXPORT_OUTPUTS | crate::menus::EXPLORER_EXPORT_MATERIAL => {
+        crate::menus::EXPLORER_EXPORT_OUTPUTS | crate::menus::EXPLORER_EXPORT_MATERIAL | crate::menus::EXPLORER_EXPORT_MATERIALX => {
             if let ExplorerTarget::Graph { index, .. } = target
                 && (index == app.session.graph || app.run("graph.open", json!({"graph": index})).is_some())
             {
-                let tab = if command == crate::menus::EXPLORER_EXPORT_MATERIAL { crate::export::ExportTab::Mcmat } else { crate::export::ExportTab::FromGraph };
+                let tab = match command {
+                    crate::menus::EXPLORER_EXPORT_MATERIAL => crate::export::ExportTab::Mcmat,
+                    crate::menus::EXPLORER_EXPORT_MATERIALX => crate::export::ExportTab::MaterialX,
+                    _ => crate::export::ExportTab::FromGraph,
+                };
                 crate::export::open(app, tab);
             }
         }

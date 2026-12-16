@@ -196,7 +196,7 @@ Methods that drive the app into a state a capture shows, or report what is on sc
 | `ui.toast {text, error?}` | post a toast as the app does |
 | `ui.update.status {status, version?, message?}` | show an updater outcome without the network: `idle`, `checking`, `upToDate`, `available`, `failed` (desktop only) |
 | `ui.explorer.select {target}` | select an Explorer row as a click does |
-| `ui.explorer.menu {target, open?, pick?}` | open the row's context menu, then hover the submenu labelled `open`, or run the menu command `pick` |
+| `ui.explorer.menu {target, open?, pick?}` | open the row's context menu, then hover the submenu labelled `open`, or run the menu command `pick`. Save and imports are refused for bundled packages. `ui.explorer.exportMaterialX` requires a material graph row. |
 | `ui.explorer.rename {target, name?}` | open the rename field with `name` typed in; replies once the input is processed, so read the text with a following `ui.inspect` |
 | `ui.properties.parameterMenu {id, param, base?, menu?}` | open a parameter's actions menu, or with `menu: "inheritance"` a base parameter's inheritance menu |
 | `ui.properties.expose {id, param, identifier?, label?, group?, description?, open?}` | open the Expose Parameter dialog with fields filled; `open: "group"` opens its group list |
@@ -257,7 +257,7 @@ the read).
 | `view.3d.reset` | `{}` back to the saved default view, or the built-in one |
 | `view.3d.loadMesh` | `{path}` shows an OBJ, glTF or GLB mesh (scene `custom`) |
 | `library.list` | `{filter?, category?}`: every node with ports and parameters |
-| `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern)}`: the Library panel's category tree and its entries. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
+| `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern)}`: the Library panel's category tree and its entries. The category "FxMap nodes" is now "FX-Map nodes"; the old spelling is still accepted. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
 | `library.add` | `{entry, at?, snapToGrid?, function?: FunctionGraphTarget, pattern?: owner node id}`: add a `library.tree` entry to the open graph (function entries to a Function canvas; FX-Map nodes use `graph.pattern.edit`). Entries with `missing` refuse with the reason |
 | `library.reload` | `{}`: read the SBS library folder again |
 | `graph.cook` | `{full?, graph?: index}` cooks now and returns per-node timings, execution backend and errors. Another material graph of the package cooks at full size into the cache. |
