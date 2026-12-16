@@ -3,6 +3,7 @@ fontconfig
 libX11
 libXcursor
 libXi
+libglvnd
 libxkbcommon
 mesa-dri
 mesa-libs
