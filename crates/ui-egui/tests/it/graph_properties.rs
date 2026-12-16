@@ -168,6 +168,10 @@ fn close_with_focused_graph_text(native_close: bool) {
     package.graphs.push(function);
     let app = MaterialCraftApp::headless(Session::new(package), UiState::default());
     let mut harness = app_harness(app, false);
+    if !native_close {
+        harness.state_mut().ui.shortcut_overrides.insert("window.quit", vec!["Cmd+Q".into()]);
+        harness.state_mut().apply_prefs();
+    }
     select(&mut harness, "Helper");
     type_field(&mut harness, "Label", "Pending label");
     assert!(!harness.state().session.modified);
@@ -196,6 +200,13 @@ fn close_with_focused_graph_text(native_close: bool) {
     assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_some());
     assert_eq!(harness.state().session.graph().unwrap().attributes.label, "Pending label");
     assert!(harness.state().session.modified);
+
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(3);
+
+    assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_none());
+    assert!(harness.state().session.modified);
+    assert_eq!(harness.state().session.graph().unwrap().attributes.label, "Pending label");
 }
 
 #[test]
@@ -272,6 +283,58 @@ fn graph_properties_screenshot() {
     harness.state_mut().ui.windows.preferences = true;
     harness.run_steps(5);
     harness.render().unwrap().save(directory.join("history-preferences.png")).unwrap();
+}
+
+#[test]
+fn explorer_save_writes_the_selected_graphs_package_while_a_bundled_one_is_active() {
+    use egui_kittest::kittest::NodeT;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Local.mcraft");
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run("file.saveAs", json!({"path": path})).unwrap();
+    app.run("graph.rename", json!({"name": "Paint"})).unwrap();
+    app.run("file.newPackage", json!({"name": "Bundled"})).unwrap();
+    app.session.path = Some("sbs://functions.sbs".into());
+    let bundled = app.session.document_id;
+    let mut harness = app_harness(app, false);
+    let explorer = By::new().role(egui::Role::TabPanel).label("Explorer");
+    let save = By::new().role(egui::Role::Button).label("Save");
+
+    assert!(harness.get(explorer.clone()).get(save.clone()).accesskit_node().is_disabled());
+    select(&mut harness, "Paint");
+    assert_eq!(harness.state().session.document_id, bundled);
+
+    let button = harness.get(explorer).get(save);
+    assert!(!button.accesskit_node().is_disabled());
+    button.click();
+    harness.run_steps(4);
+
+    let mut reopened = materialcraft_engine::new_session();
+    materialcraft_engine::execute(&mut reopened, "file.open", &json!({"path": path})).unwrap();
+    assert_eq!(reopened.graph().unwrap().name, "Paint");
+}
+
+#[test]
+fn bundled_package_import_menu_explains_why_both_actions_are_disabled() {
+    use egui_kittest::kittest::NodeT;
+
+    let mut session = materialcraft_engine::new_session();
+    session.path = Some("sbs://functions.sbs".into());
+    let mut harness = app_harness(MaterialCraftApp::headless(session, UiState::default()), false);
+
+    harness.get(By::new().role(egui::Role::TreeItem).label("functions.sbs")).click_secondary();
+    harness.run_steps(3);
+    let import = harness.get(By::new().role(egui::Role::MenuItem).label("Import"));
+    assert!(!import.accesskit_node().is_disabled());
+    import.click();
+    harness.run_steps(3);
+
+    for label in ["Bitmap", "Vector graphics"] {
+        let action = harness.get(By::new().role(egui::Role::MenuItem).label(label));
+        assert!(action.accesskit_node().is_disabled());
+        assert!(action.accesskit_node().description().is_some_and(|reason| reason.contains("Read-only")));
+    }
 }
 
 #[test]

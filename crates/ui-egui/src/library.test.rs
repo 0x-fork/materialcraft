@@ -105,8 +105,10 @@ fn library_previews_are_alphabetical_in_every_view() {
 fn fx_map_library_does_not_list_dot() {
     let mut app = app();
     app.ui.library_category = "FX-Map nodes".into();
+
     let mut found = labels(&mut app);
     found.sort();
+
     assert_eq!(found, ["Iterate", "Quadrant", "Switch"]);
 }
 
@@ -294,21 +296,31 @@ mod panel {
     fn the_list_view_selects_stars_and_adds() {
         let mut h = harness();
         h.state_mut().ui.library_search = "blur".into();
+
         click(&mut h, egui::accesskit::Role::Button, "View modes");
         click(&mut h, egui::accesskit::Role::MenuItemRadio, "List Icons");
+
         assert!(h.state().ui.prefs.library_list);
+
         click(&mut h, egui::accesskit::Role::ListItem, "Blur");
+
         assert_eq!(h.state().ui.library_selected.as_deref(), Some("node:blur"));
+
         click(&mut h, egui::accesskit::Role::Button, "Add to favorites");
+
         assert!(h.state().ui.library_favorites.iter().any(|id| id == "node:blur"));
         assert!(h.query_all(By::new().label("Favorite")).next().is_some(), "the list view marks the favourite");
+
         let nodes = h.state().session.graph().expect("graph").nodes.len();
         h.get(By::new().role(egui::accesskit::Role::ListItem).label("Blur")).click_secondary();
         h.run_steps(3);
         click(&mut h, egui::accesskit::Role::MenuItem, "Add to graph");
+
         assert_eq!(h.state().session.graph().expect("graph").nodes.len(), nodes + 1);
+
         click(&mut h, egui::accesskit::Role::Button, "View modes");
         click(&mut h, egui::accesskit::Role::MenuItemRadio, "Large Icons");
+
         assert!(!h.state().ui.prefs.library_list);
         assert!(h.query_by_label("Blur, Favorite").is_some(), "the icon view badges the favourite");
     }
@@ -337,6 +349,7 @@ fn user_filters_keep_what_passes_every_rule_from_the_whole_library() {
         rules[0].value = "BLUR".into();
         rules.push(FilterRule { scope: RuleScope::AtomicNode, ..FilterRule::default() });
     }
+
     let kept = labels(&mut app);
 
     assert!(kept.iter().any(|label| label == "Blur"), "case is ignored: {kept:?}");
@@ -366,6 +379,24 @@ fn folders_and_filters_take_free_names_rename_and_go_with_what_they_hold() {
     assert!(items.remove(&first));
     assert!(items.get(&filter).is_none() && items.get(&other).is_none(), "a folder goes with its filters");
     assert!(items.get(&second).is_some());
+}
+
+#[test]
+fn an_exhausted_saved_id_counter_keeps_folder_and_filter_keys_distinct() {
+    let mut items: LibraryUserItems = serde_json::from_value(serde_json::json!({ "nextId": u32::MAX })).expect("saved library state");
+    let first = items.add_folder("Folder").expect("first folder");
+
+    let second = items.add_folder("Folder").expect("second folder");
+    let filter = items.add_filter(&second, "Filter").expect("child filter");
+
+    assert_ne!(first, second);
+    assert_ne!(first, filter);
+    assert_ne!(second, filter);
+    assert_eq!(items.get(&filter).expect("filter by key").parent, second);
+
+    assert!(items.remove(&second));
+    assert!(items.get(&first).is_some());
+    assert!(items.get(&filter).is_none());
 }
 
 #[test]
@@ -399,6 +430,7 @@ fn removing_a_folder_whose_saved_parents_loop_still_ends() {
     let mut items = LibraryUserItems::default();
     let first = items.add_folder("Folder").expect("folder");
     let second = items.add_folder("Folder").expect("folder");
+
     // A hand-edited window state that files each folder under the other
     items.items[0].parent = second.clone();
     items.items[1].parent = first.clone();
@@ -412,6 +444,7 @@ fn extension_rules_use_the_package_suffix_for_material_and_function_graphs() {
     let rule = FilterRule { field: RuleField::Extension, matching: RuleMatch::Equal, value: "sbs".into(), ..FilterRule::default() };
     let package = "sbs://library.v2/functions.sbs";
     let graph = "Functions/Math/Pi.v2";
+
     for item in
         [LibraryItem::Instance { package: package.into(), graph: graph.into() }, LibraryItem::FunctionInstance { package: package.into(), graph: graph.into() }]
     {
@@ -425,6 +458,7 @@ fn extension_rules_use_the_package_suffix_for_material_and_function_graphs() {
             missing: None,
             warning: None,
         };
+
         assert!(rule.passes(&entry, false));
     }
 }

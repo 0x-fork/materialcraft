@@ -87,6 +87,7 @@ impl ExplorerRows {
             for (index, graph) in package.graphs.iter().enumerate() {
                 graph_paths.insert(ExplorerTarget::Graph { document, index }, graph.sbs_path());
             }
+
             let warnings: Vec<String> = package
                 .graphs
                 .iter()
@@ -95,15 +96,18 @@ impl ExplorerRows {
                 })
                 .collect();
             let package_warning = warnings.iter().filter(|warning| !warning.is_empty()).cloned().collect::<Vec<_>>().join("\n");
+
             let name = package_row_name(package, path, modified);
             let walk = Walk { document, package, folders: package.folder_paths(), warnings, closed };
             let target = ExplorerTarget::Package { document };
             let mut children = Vec::new();
             let open = !closed.contains(&target);
             let has_children = walk.children(&mut children, open);
+
             rows.push(Row { target, name, icon: "package", depth: 0, has_children, open, warning: package_warning, path: path.map(str::to_string), modified });
             rows.append(&mut children);
         }
+
         let index = rows.iter().enumerate().map(|(at, row)| (row.target.clone(), at)).collect();
         ExplorerRows { rows, index, graph_paths: Arc::new(graph_paths) }
     }
@@ -112,9 +116,9 @@ impl ExplorerRows {
         let Some(row) = self.index.get(key).and_then(|at| self.rows.get(*at)) else { return ListRow::spacer() };
 
         let line = ListRow::new(row.name.clone()).depth(row.depth).icon(IconSpec::svg(IconId::new(row.icon)));
-        // A package reads in bold, and in italics too while it has unsaved changes
         let line = if matches!(row.target, ExplorerTarget::Package { .. }) { line.strong(true).italic(row.modified) } else { line };
         let line = if row.has_children { line.group(row.open) } else { line };
+
         let line = match &row.path {
             Some(path) if ReadOnlyPackage::for_path(ctx, path) => {
                 let hint = tr(READ_ONLY_HINT);
@@ -148,14 +152,18 @@ impl Walk<'_> {
         for (index, graph) in self.package.graphs.iter().enumerate() {
             children.entry(&graph.folder).or_default().push(PackageItem::Graph(index, graph));
         }
+
         let mut root = children.remove("").unwrap_or_default();
+
         // Hide the implicit Resources group while it is empty
         root.retain(|item| !matches!(item, PackageItem::Folder(path) if path.eq_ignore_ascii_case("Resources") && !children.contains_key(path)));
         let has_children = !root.is_empty();
         if !open {
             return has_children;
         }
+
         let document = self.document;
+
         let mut pending: Vec<_> = root.into_iter().rev().map(|item| (item, 1)).collect();
         while let Some((item, depth)) = pending.pop() {
             match item {
@@ -163,6 +171,7 @@ impl Walk<'_> {
                     let target = ExplorerTarget::Folder { document, path: path.to_string() };
                     let open = !self.closed.contains(&target);
                     let contents = children.remove(path).unwrap_or_default();
+
                     rows.push(Row {
                         name: path.rsplit('/').next().unwrap_or(path).to_string(),
                         target,
@@ -201,6 +210,7 @@ impl Walk<'_> {
         let mut ports = graph.nodes.iter().filter(|node| matches!(node.def.as_str(), "output" | "input_color" | "input_grayscale" | "input_value")).peekable();
         let has_children = graph.function.is_none() && ports.peek().is_some();
         let open = !self.closed.contains(&target);
+
         rows.push(Row {
             name: graph.name.clone(),
             icon: if graph.function.is_some() { "function" } else { "tree-structure" },
@@ -212,6 +222,7 @@ impl Walk<'_> {
             modified: false,
             target,
         });
+
         if open && has_children {
             rows.extend(ports.map(|node| Row {
                 target: ExplorerTarget::Node { document, graph: index, node: node.id },
@@ -281,10 +292,21 @@ fn takes_drops(target: &ExplorerTarget) -> bool {
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
     let mut out = Output::default();
 
-    // Filter Backspace because the shared list treats it as Delete
-    let mut intents = craft_ui::runtime::keys::intents_of(ui.ctx(), Some(list_id()), false);
-    if intents.take_exact(&craft_ui::runtime::keys::Intent::delete(false, craft_behavior::Granularity::Unit)) {
-        craft_ui::runtime::keys::settle(ui.ctx(), Some(list_id()), &intents);
+    // Block Backspace deletion and leave remapped row keys to the command board
+    use craft_ui::runtime::keys::{Intent, intents_of, settle};
+    let mut intents = intents_of(ui.ctx(), Some(list_id()), false);
+    let mut taken = intents.take_exact(&Intent::delete(false, craft_behavior::Granularity::Unit));
+    for (id, intent) in [
+        ("ui.explorer.openRow", Intent::Activate),
+        ("ui.explorer.renameRow", Intent::Rename),
+        ("ui.explorer.removeRow", Intent::delete(true, craft_behavior::Granularity::Unit)),
+    ] {
+        if app.ui.shortcut_overrides.get(id).is_some() && super::row_shortcut(app, id).is_some() {
+            taken |= intents.take_exact(&intent);
+        }
+    }
+    if taken {
+        settle(ui.ctx(), Some(list_id()), &intents);
     }
 
     let list = {

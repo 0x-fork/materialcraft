@@ -40,7 +40,9 @@ fn retune(value: &mut serde_json::Value, from: f64, to: f64) -> bool {
 /// reference's.
 fn wide_harness() -> Harness<'static, MaterialCraftApp> {
     let mut layout = serde_json::to_value(default_workspace()).expect("workspace");
+
     assert!(retune(&mut layout, 0.15, 0.6), "the default left column ratio is 0.15");
+
     let mut state = UiState::default();
     state.dock = Dock::from_value(layout);
     harness_with(state)
@@ -78,6 +80,7 @@ fn the_search_row_stands_over_the_tiles_beside_the_tree() {
     for harness in [harness(), wide_harness()] {
         let tree = harness.get(By::new().label("Library categories")).rect();
         let tiles = harness.get(By::new().label("Library entries")).rect();
+
         for control in ["Search the library", "Filter", "Add to favorites", "View modes", "Toggle icon label"] {
             let rect = harness.get(By::new().label(control)).rect();
             assert!(rect.left() >= tree.right(), "{control} stands right of the tree: {rect:?} beside {tree:?}");
@@ -93,6 +96,7 @@ fn the_tree_toolbar_stands_over_the_categories() {
     let harness = wide_harness();
     let tree = harness.get(By::new().label("Library categories")).rect();
     let mut previous: Option<Rect> = None;
+
     for (label, enabled) in [("Add folder", true), ("Add a new filter", false), ("Edit item", false)] {
         let node = harness.get(By::new().role(Role::Button).label(label));
         assert_eq!(!node.accesskit_node().is_disabled(), enabled, "{label} enabled with no row selected");
@@ -141,6 +145,7 @@ fn a_wide_library_lays_its_search_toolbar_out_as_the_reference() {
 #[test]
 fn the_tree_toolbar_adds_a_folder_and_a_filter_that_the_strip_edits() {
     let mut harness = wide_harness();
+
     harness.get(By::new().role(Role::Button).label("Add folder")).click();
     harness.run_steps(4);
     let folder = harness.state().ui.library_category.clone();
@@ -151,6 +156,7 @@ fn the_tree_toolbar_adds_a_folder_and_a_filter_that_the_strip_edits() {
 
     harness.get(By::new().role(Role::Button).label("Add a new filter")).click();
     harness.run_steps(4);
+
     let filter = harness.state().ui.library_category.clone();
     let parent = harness.state().ui.library_user.get(&filter).map(|item| item.parent.clone());
 
@@ -167,6 +173,7 @@ fn the_tree_toolbar_adds_a_folder_and_a_filter_that_the_strip_edits() {
 
     let (row, tree) = (harness.get(By::new().role(Role::TreeItem).label("Filter")).rect(), harness.get(By::new().label("Library categories")).rect());
     assert!(tree.intersects(row), "the new filter is scrolled into view: {row:?} in {tree:?}");
+
     harness.get(By::new().role(Role::TreeItem).label("Filter")).scroll_to_me();
     harness.run_steps(2);
     harness.get(By::new().role(Role::TreeItem).label("Filter")).click_secondary();
@@ -184,6 +191,7 @@ fn filter_by_type_keeps_the_checked_graph_types() {
     let mut harness = wide_harness();
     harness.state_mut().ui.library_category = "Atomic nodes".into();
     harness.run_steps(3);
+
     harness.get(By::new().role(Role::Button).label("Filter")).click();
     harness.run_steps(3);
     harness.get(By::new().role(Role::MenuItemCheckBox).label("Functions")).click();
@@ -197,10 +205,13 @@ fn filter_by_type_keeps_the_checked_graph_types() {
 #[test]
 fn the_strip_trims_folder_names_and_rejects_empty_edits() {
     let mut harness = wide_harness();
+
     harness.get(By::new().role(Role::Button).label("Add folder")).click();
     harness.run_steps(4);
     let folder = harness.state().ui.library_category.clone();
-    for text in ["  Patterns  ", "   "] {
+    let original = harness.state().ui.library_user.get(&folder).expect("folder").name.clone();
+
+    for (text, expected) in [("   ", original.as_str()), ("  Patterns  ", "Patterns"), ("   ", "Patterns")] {
         harness.get(By::new().role(Role::TextInput).label("Name")).click();
         harness.step();
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
@@ -209,6 +220,7 @@ fn the_strip_trims_folder_names_and_rejects_empty_edits() {
         harness.step();
         harness.key_press(egui::Key::Enter);
         harness.run_steps(4);
-        assert_eq!(harness.state().ui.library_user.get(&folder).expect("folder").name, "Patterns");
+
+        assert_eq!(harness.state().ui.library_user.get(&folder).expect("folder").name, expected);
     }
 }

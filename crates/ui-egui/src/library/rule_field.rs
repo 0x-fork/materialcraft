@@ -71,9 +71,9 @@ impl RuleField {
             RuleField::Description => &entry.description,
             RuleField::Label => &entry.label,
             RuleField::Extension => match &entry.item {
-                LibraryItem::Instance { package, .. } | LibraryItem::FunctionInstance { package, .. } | LibraryItem::Bitmap { resource: package } => {
-                    std::path::Path::new(package).extension().and_then(|extension| extension.to_str()).unwrap_or("")
-                }
+                LibraryItem::Instance { package: source, .. }
+                | LibraryItem::FunctionInstance { package: source, .. }
+                | LibraryItem::Bitmap { resource: source } => std::path::Path::new(source).extension().and_then(|extension| extension.to_str()).unwrap_or(""),
                 _ => "",
             },
             RuleField::Group => entry.category.split('/').next().unwrap_or(""),

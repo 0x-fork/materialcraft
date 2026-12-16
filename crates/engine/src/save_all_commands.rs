@@ -16,7 +16,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         "file.saveAll",
         "Save all",
         ["File"],
-        None,
+        Some("Ctrl+Shift+S"),
         "{} saves every modified package with a writable path and lists saved paths, packages needing Save as, and failures",
         has_package,
         save_all

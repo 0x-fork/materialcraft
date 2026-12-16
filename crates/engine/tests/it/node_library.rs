@@ -81,21 +81,32 @@ fn entries(session: &mut Session, parameters: Value) -> Vec<Value> {
 #[test]
 fn the_library_tree_lists_categories_and_filters_entries() {
     let mut session = fixture::session();
+
     let tree = execute(&mut session, "library.tree", &json!({})).unwrap();
     let names: Vec<_> = tree["categories"].as_array().unwrap().iter().map(|category| category["name"].as_str().unwrap()).collect();
+
     assert_eq!(names[..4], ["Graph items", "Atomic nodes", "FX-Map nodes", "Function nodes"]);
     assert!(names.contains(&"MCF functions") && !names.contains(&"SDF functions"));
     assert_eq!(tree["layouts"], json!([]));
 
+    let fx_map = entries(&mut session, json!({"category": "FX-Map nodes"}));
+
+    assert!(!fx_map.is_empty());
+    assert_eq!(entries(&mut session, json!({"category": "FxMap nodes"})), fx_map);
+
     let constants = entries(&mut session, json!({"category": "Functions/Constant"}));
+
     assert!(constants.iter().any(|entry| entry["label"] == "Pi"));
+
     let functions = entries(&mut session, json!({"category": "Functions"}));
     let expected = fixture::library().packages["sbs://functions.sbs"].graphs.iter().filter(|graph| graph.function.is_some()).count();
+
     assert_eq!(functions.len(), expected, "every bundled function, across the sub-categories");
     assert!(entries(&mut session, json!({})).iter().all(|entry| entry["missing"].is_null()));
     assert!(entries(&mut session, json!({"category": "Texture generators"})).is_empty());
 
     let functions = entries(&mut session, json!({"canvas": "function", "filter": "pi"}));
+
     assert!(functions.iter().any(|entry| entry["id"] == "sbs://functions.sbs#Functions/Math/Pi" && entry["type"] == "functionInstance"));
     assert!(functions.iter().all(|entry| entry["canvas"] == "function" || entry["canvas"] == "any"));
     assert!(execute(&mut session, "library.tree", &json!({"canvas": "teapot"})).is_err());

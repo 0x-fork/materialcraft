@@ -45,9 +45,9 @@ use crate::thumbs::{LibraryThumb, Thumbs};
 mod editor_strip;
 mod filter_rule;
 mod library_target;
+mod library_tile_face;
 mod library_types;
 mod library_user_items;
-mod row_tile;
 mod rule_field;
 mod rule_match;
 mod rule_scope;
@@ -189,7 +189,7 @@ fn category_icon(category: &str) -> IconId {
 }
 
 /// The icon of an entry without a picture: its own for the graph items, else its category's.
-fn entry_icon(entry: &LibraryEntry) -> IconId {
+pub(crate) fn entry_icon(entry: &LibraryEntry) -> IconId {
     match &entry.item {
         LibraryItem::Comment => IconId::new("note"),
         LibraryItem::Frame => IconId::new("artboard"),
@@ -208,13 +208,20 @@ pub(crate) fn entries(app: &mut MaterialCraftApp) -> Arc<Vec<LibraryEntry>> {
 /// their names under them, Small and Tiny cells with the name painted beside the picture, in columns. Without labels
 /// a Small or Tiny cell is the picture alone.
 fn picture_size(icons: LibraryIcons, labels: bool) -> egui::Vec2 {
+    const LARGE_PICTURE_POINTS: f32 = 100.0;
+    const MEDIUM_PICTURE_POINTS: f32 = 52.0;
+    const SMALL_PICTURE_POINTS: f32 = 30.0;
+    const TINY_PICTURE_POINTS: f32 = 20.0;
+    const SMALL_LABELED_CELL_POINTS: egui::Vec2 = vec2(150.0, 34.0);
+    const TINY_LABELED_CELL_POINTS: egui::Vec2 = vec2(146.0, TINY_PICTURE_POINTS);
+
     match (icons, labels) {
-        (LibraryIcons::Large, _) => vec2(100.0, 100.0),
-        (LibraryIcons::Medium, _) => vec2(52.0, 52.0),
-        (LibraryIcons::Small, true) => vec2(150.0, 34.0),
-        (LibraryIcons::Small, false) => vec2(30.0, 30.0),
-        (LibraryIcons::Tiny, true) => vec2(146.0, 20.0),
-        (LibraryIcons::Tiny, false) => vec2(20.0, 20.0),
+        (LibraryIcons::Large, _) => egui::Vec2::splat(LARGE_PICTURE_POINTS),
+        (LibraryIcons::Medium, _) => egui::Vec2::splat(MEDIUM_PICTURE_POINTS),
+        (LibraryIcons::Small, true) => SMALL_LABELED_CELL_POINTS,
+        (LibraryIcons::Small, false) => egui::Vec2::splat(SMALL_PICTURE_POINTS),
+        (LibraryIcons::Tiny, true) => TINY_LABELED_CELL_POINTS,
+        (LibraryIcons::Tiny, false) => egui::Vec2::splat(TINY_PICTURE_POINTS),
     }
 }
 
@@ -227,8 +234,10 @@ fn names_beside(icons: LibraryIcons) -> bool {
 /// setting.
 fn tile_grid<'a>(icons: LibraryIcons, labels: bool) -> TileGrid<'a, String> {
     let size = picture_size(icons, labels);
-    // A thumbnail side is at most `ThumbPoints::MAX`: a wider Small or Tiny cell zooms past it
+
+    // Zoom preserves wide labels beyond the maximum thumbnail size
     let base = size.x.min(f32::from(ThumbPoints::MAX));
+
     let grid = TileGrid::<String>::new(tr("Library entries"))
         .thumb_size(ThumbSize::Custom(ThumbPoints::new(base.round() as u16)))
         .zoom(GridZoom::Fixed(f64::from(size.x / base)))
@@ -250,13 +259,13 @@ fn pane_minimums(ui: &Ui, icons: LibraryIcons, labels: bool) -> (f32, f32) {
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let target = Arc::new(LibraryTarget::of(app));
     let all = entries(app);
+
     // A category saved under its old name keeps working
     let current = materialcraft_engine::node_library::current_category(&app.ui.library_category);
     if current != app.ui.library_category {
         app.ui.library_category = current.to_owned();
     }
 
-    // The panes take what the editor strip leaves
     Stack::new().fill().show(ui, |ui, _| {
         Stack::new().fill().show(ui, |ui, _| panes(app, ui, &all, &target));
         if app.ui.library_editor && !app.ui.library_category.is_empty() {
@@ -269,7 +278,8 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, target: &Arc<LibraryTarget>) {
     let (tree_min, tiles_min) = pane_minimums(ui, app.ui.prefs.library_icons, app.ui.prefs.library_labels);
     let room = ui.available_width();
-    // Unless dragged, the tree is the reference's width, and in a narrow panel what one column of tiles leaves
+
+    // Leave room for one column of tiles until the user drags the divider
     let width = if app.ui.library_tree_width > 0.0 { app.ui.library_tree_width } else { (room - tiles_min).clamp(TREE_LEAST, TREE_WIDTH) };
     let limits = move |pane: &LibraryPane| {
         SizeLimits::at_least(match pane {
@@ -279,18 +289,20 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
     };
     let stripless = |_: &LibraryPane| true;
     let rules = FrameRules::new(&limits).stripless(&stripless);
-    // The rules read only the two minimums, so their bits are the revision.
+
+    // Only the two pane minimums affect the split rules
     let revision = u128::from(tree_min.to_bits()) << 32 | u128::from(tiles_min.to_bits());
     let split = SplitArea::pair(tr("Library"), Axis::X, (LibraryPane::Tree, LibraryPane::Tiles), SplitSize::FixedFirst(width), rules, revision)
         .divider_label(tr("Library divider"))
         .show(ui, |ui, body| {
             for (pane, rect) in body.group_frames::<LibraryPane>() {
                 Stack::new().show_at(ui, rect, |ui, _| match pane {
-                    // The tree's own toolbar heads it, with a rule under it
                     LibraryPane::Tree => {
                         tree_actions::toolbar(app, ui);
                         Divider::horizontal().show(ui);
-                        let version = egui::Id::unique((
+
+                        // Widget IDs retain a debug description of every distinct filter revision
+                        let version = egui::util::hash((
                             app.session.document_id,
                             app.session.revision(),
                             app.session.library_generation(),
@@ -301,21 +313,19 @@ fn panes(app: &mut MaterialCraftApp, ui: &mut Ui, all: &Arc<Vec<LibraryEntry>>, 
                             &app.ui.library_tree_menu,
                             &app.ui.library_reveal,
                             &app.ui.prefs.language,
-                        ))
-                        .value();
+                        ));
                         let tree = CategoryTree { version, app, entries: all };
                         craft_ui::contract::MemoView::new("library-categories", tree, |tree, ui| category_tree(tree.app, ui, tree.entries)).show(ui);
                     }
-                    // The search toolbar heads the tiles, beside the tree, not across the whole panel
                     LibraryPane::Tiles => {
                         search_row(app, ui, target);
                         Divider::horizontal().show(ui);
-                        // The tiles sit in a sunken well under the rule, as the reference's
                         Stack::new().fill().surface(SurfaceKind::Sunken).show(ui, |ui, _| items(app, ui, all, target));
                     }
                 });
             }
         });
+
     for event in split.output.pair_size() {
         if let Some(SplitSize::FixedFirst(first)) = event.value() {
             app.ui.library_tree_width = *first;
@@ -341,7 +351,6 @@ const SEARCH_CHARS: u16 = 34;
 /// A pane too narrow for that line gives the field the first line and wraps the buttons under it, so every button
 /// stays in reach.
 fn search_row(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
-    // The bar wraps rather than scrolls, so the buttons it moves under the field stay in view
     Bar::new(tr("Library tools"), BarKind::Tool).compact().wrap().show(ui, |ui, cx| {
         let line = cx.id.with("library-search-line");
         let one_line = craft_ui::layout::fits_one_line(ui, line, |ui| {
@@ -365,18 +374,21 @@ fn search_row(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
 /// The start of the search toolbar: the grip, the search field at the reference's width, Filter and the favourite
 /// star; with `fill`, the field takes the whole line and the grip is left out.
 fn search_start(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget, fill: bool) {
-    // The grip marks the toolbar's start on its one line; over a wrapped toolbar it would take a line of its own
+    // Omit the grip when it would occupy a line of its own
     if !fill {
         let _ = Icon::new(IconSpec::svg(IconId::new("grip")).ink(Ink::Muted)).show(ui);
     }
+
     let hint = match target.canvas {
         LibraryCanvas::Function => tr("Search functions"),
         LibraryCanvas::Pattern => tr("Search FX-Map nodes"),
         LibraryCanvas::Any | LibraryCanvas::Material => tr("Search"),
     };
+
     let field = TextField::search(tr("Search the library"), Bind::bound(&mut app.ui.library_search)).placeholder(hint);
     let _ = if fill { field.sizing(Sizing::FillWidth) } else { field.width_chars(SEARCH_CHARS) }.show(ui);
     filter_menu(app, ui);
+
     let selected = app.ui.library_selected.clone();
     let favorite = selected.as_ref().is_some_and(|id| app.ui.library_favorites.contains(id));
     let tooltip = if favorite { tr("Remove from favorites") } else { tr("Add to favorites") };
@@ -410,13 +422,14 @@ const VIEWS: [(&str, Option<LibraryIcons>); 5] = [
 /// The button that opens the menu of views: the four tile sizes and the list.
 fn view_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let name = tr("View modes");
-    // The opener shows the view in use: a grid for the tiles, lines for the list
     let glyph = if app.ui.prefs.library_list { "list" } else { "grid" };
     let opener = IconButton::new(IconId::new(glyph)).label(name).tooltip(name).popup(PopupKind::Menu).popup_mark(PopupMark::Menu).show(ui);
-    // Measuring the button must not clear the open menu's keyboard shortcuts and trigger another repaint
+
+    // Measurement must preserve the open menu and its shortcuts
     if !craft_ui::runtime::measure::effect(ui.ctx(), "Library view menu") {
         return;
     }
+
     Menu::new(name).values().opened_by(&opener.response, Trigger::Press).show(ui, |ui, _| {
         for (label, icons) in VIEWS {
             let current = match icons {
@@ -430,7 +443,7 @@ fn view_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 }
             }
         }
-        // MaterialCraft's own: read the library's packages again
+
         Divider::horizontal().show(ui);
         if MenuItem::new(tr("Reload library")).show(ui).ran {
             app.run("library.reload", serde_json::json!({}));
@@ -452,10 +465,12 @@ fn filter_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
         .popup_mark(PopupMark::Menu)
         .show(ui)
         .response;
-    // Measuring the button must not bind or clear the filter request
+
+    // Measurement must leave the filter request for the visible menu
     if !craft_ui::runtime::measure::effect(ui.ctx(), "Library filter menu") {
         return;
     }
+
     let request = app.hooks.library_filter;
     app.hooks.library_filter_shown = request.is_some();
     let mut want = request.unwrap_or(false);
@@ -471,6 +486,7 @@ fn filter_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 }
             }
         }
+
         Divider::horizontal().show(ui);
         let missing = app.ui.library_show_missing;
         if MenuItem::new(tr("Show nodes not in MaterialCraft yet")).check(missing).show(ui).ran {
@@ -481,6 +497,7 @@ fn filter_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
             app.ui.library_show_other = !other;
         }
     });
+
     if request == Some(false) || (request.is_some() && shown.output.closed.is_some()) {
         app.hooks.library_filter = None;
     }
@@ -542,7 +559,8 @@ impl CategoryRows {
         let users = |parent: &str, depth: usize, rows: &mut Vec<CategoryRow>| {
             for item in user.children(parent) {
                 let key = LibraryUserItems::key(item.id);
-                // A folder is a group even while empty, as the reference's
+
+                // Empty folders still need an expansion control
                 let open = (!item.is_filter()).then(|| app.ui.library_expanded.contains(&key));
                 rows.push(CategoryRow { category: key.clone(), label: item.name.clone(), depth, open, count: None });
                 if open == Some(true) {
@@ -553,6 +571,7 @@ impl CategoryRows {
                 }
             }
         };
+
         let mut rows = vec![row("Favorites", FAVORITES, 0, None, app.ui.library_favorites.len())];
         for (top, subs) in CATEGORIES {
             let groups = !subs.is_empty() || user.children(top).next().is_some();
@@ -566,6 +585,7 @@ impl CategoryRows {
                 users(top, 1, &mut rows);
             }
         }
+
         let mut extra: Vec<&str> = Vec::new();
         for entry in entries {
             let top = entry.category.split('/').next().unwrap_or("");
@@ -573,6 +593,7 @@ impl CategoryRows {
                 extra.push(top);
             }
         }
+
         rows.extend(extra.into_iter().map(|top| row(top, top, 0, None, count(entries, top))));
         users("", 0, &mut rows);
         CategoryRows(rows)
@@ -633,7 +654,8 @@ fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntr
         .rename(true)
         .can_rename(|key| LibraryUserItems::is_user(key))
         .deletable(true);
-    // A folder or filter just added comes into view, at the end of a long tree
+
+    // Wait for the editor strip to take its share of the viewport
     let list = match app.ui.library_reveal.take() {
         Some((key, 0)) => list.reveal(key),
         Some((key, passes)) => {
@@ -643,6 +665,7 @@ fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntr
         }
         None => list,
     };
+
     let out = list.show_items(ui, &rows, &mut |category, _| {
         let Some(row) = rows.get(category) else { return ListRow::new("") };
         let name = &row.label;
@@ -651,15 +674,14 @@ fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntr
             Some(count) => item.tooltip(trf("{name}: {count} entries", &[("name", name), ("count", &count)])),
             None => item,
         };
-        // A row that opens reads in bold, as the reference's; its sub-categories and filters do not
         match row.open {
             Some(open) => item.group(open).strong(true),
             None => item,
         }
     });
+
     for event in out.events {
         match event {
-            // A click on a closed group selects it and opens it
             CollectionEvent::Selection { change: SelectionChange::Set(keys), by, .. } => {
                 if let Some(category) = keys.last() {
                     app.ui.library_category = category.clone();
@@ -669,7 +691,6 @@ fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntr
                     }
                 }
             }
-            // A click on the selected group toggles it
             CollectionEvent::Picked { key, .. } => {
                 if let Some(open) = rows.0.iter().find(|row| row.category == key).and_then(|row| row.open) {
                     set_open(app, &key, !open);
@@ -683,7 +704,6 @@ fn category_tree(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &[LibraryEntr
             CollectionEvent::Rename(EditEvent::Commit { after, .. }) => {
                 app.ui.library_user.rename(&after.key, &after.name);
             }
-            // Del removes the selected folder or filter, as the reference's; the built-in rows stay
             CollectionEvent::Delete(keys) => {
                 let order: Vec<String> = rows.0.iter().map(|row| row.category.clone()).collect();
                 for key in keys.into_iter().filter(|key| LibraryUserItems::is_user(key)) {
@@ -721,13 +741,13 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
     let language = crate::i18n::lang();
     let search = app.ui.library_search.trim();
     let category = if search.is_empty() { app.ui.library_category.as_str() } else { "" };
-    // A user filter keeps what passes its rules from the whole library; a user folder shows nothing of its own
-    let rules = app.ui.library_user.rules(category).map(<[FilterRule]>::to_vec);
+    let rules = app.ui.library_user.rules(category);
     let favorites: &[String] = if category == FAVORITES || rules.is_some() { &app.ui.library_favorites } else { &[] };
     let canvas = (!app.ui.library_show_other).then_some(target.canvas);
     let show_missing = app.ui.library_show_missing;
     let types = app.ui.library_types;
     let descending = app.ui.prefs.library_list && app.ui.library_descending;
+
     if let Some(rows) = &app.library_rows
         && rows.catalog.as_ptr() == Arc::as_ptr(entries)
         && rows.language == language
@@ -737,7 +757,7 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
         && rows.canvas == canvas
         && rows.show_missing == show_missing
         && rows.types == types
-        && rows.rules == rules
+        && rows.rules.as_deref() == rules
         && rows.descending == descending
     {
         return Arc::clone(rows);
@@ -745,6 +765,9 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
 
     let translations = crate::i18n::host_i18n();
     let query = search.to_lowercase();
+    let uses_favorites = rules.is_some_and(|rules| rules.iter().any(|rule| rule.scope == RuleScope::Favorites));
+    let rule_values: Vec<_> = rules.into_iter().flatten().map(FilterRule::comparison_value).collect();
+
     let mut order: Vec<_> = entries
         .iter()
         .enumerate()
@@ -752,16 +775,20 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
             if (!show_missing && entry.missing.is_some()) || canvas.is_some_and(|canvas| entry.canvas != LibraryCanvas::Any && entry.canvas != canvas) {
                 return false;
             }
+
             if !types.keeps(entry.canvas) {
                 return false;
             }
+
             if !query.is_empty() {
                 return translations.t(language, &entry.label).to_lowercase().contains(&query) || entry.id.to_lowercase().contains(&query);
             }
-            if let Some(rules) = &rules {
-                let favorite = favorites.contains(&entry.id);
-                return rules.iter().all(|rule| rule.passes(entry, favorite));
+
+            if let Some(rules) = rules {
+                let favorite = uses_favorites && favorites.contains(&entry.id);
+                return rules.iter().zip(&rule_values).all(|(rule, value)| rule.passes_value(entry, favorite, value));
             }
+
             match category {
                 "" => true,
                 FAVORITES => favorites.contains(&entry.id),
@@ -771,10 +798,13 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
         })
         .map(|(index, _)| index)
         .collect();
+    drop(rule_values);
+
     order.sort_by_cached_key(|&index| (translations.t(language, &entries[index].label).to_lowercase(), entries[index].id.as_str()));
     if descending {
         order.reverse();
     }
+
     let at = order.iter().enumerate().map(|(row, &index)| (entries[index].id.clone(), row)).collect();
     let rows = Arc::new(LibraryRows {
         catalog: Arc::downgrade(entries),
@@ -785,11 +815,12 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
         canvas,
         show_missing,
         types,
-        rules,
+        rules: rules.map(<[FilterRule]>::to_vec),
         descending,
         order,
         at,
     });
+
     app.library_rows = Some(Arc::clone(&rows));
     rows
 }
@@ -832,10 +863,11 @@ fn library_payload(target: &LibraryTarget, entry: &LibraryEntry) -> Option<Libra
 }
 
 /// What dragging `entry` carries for the Function canvas, when the open graph takes it.
-fn function_payload(target: &LibraryTarget, entry: &LibraryEntry) -> Option<FunctionLibraryDrag> {
+pub(crate) fn function_payload(target: &LibraryTarget, entry: &LibraryEntry) -> Option<FunctionLibraryDrag> {
     if !target.takes(entry) {
         return None;
     }
+
     match &entry.item {
         LibraryItem::Operation { operation } => Some(FunctionLibraryDrag::Operation(operation.clone())),
         LibraryItem::FunctionInstance { package, graph } => Some(FunctionLibraryDrag::Instance { package: package.clone(), graph: graph.clone() }),
@@ -912,6 +944,7 @@ fn entry_menu(
     target: &LibraryTarget,
 ) -> (Option<LibraryEntry>, Option<String>) {
     let Some(entry) = key.and_then(|id| rows.get(id)) else { return (None, None) };
+
     let takes = target.takes(entry);
     let label = if app.ui.library_favorites.contains(&entry.id) { tr("Remove From Favorites") } else { tr("Add To Favorites") };
     let (mut add, mut favorite) = (None, None);
@@ -923,7 +956,7 @@ fn entry_menu(
         if MenuItem::new(label).icon(IconSpec::svg(IconId::new("star"))).show(ui).ran {
             favorite = Some(entry.id.clone());
         }
-        // What the entry is, as the reference lists under the favourite row
+
         Divider::horizontal().show(ui);
         let extension = RuleField::Extension.of(entry);
         let facts = [("Name", entry.label.as_str()), ("Url", entry.id.as_str()), ("Category", entry.category.as_str()), ("Extension", extension)];
@@ -931,6 +964,7 @@ fn entry_menu(
             let _ = MenuItem::new(tr(field)).detail(value.to_string()).enabled(false).show(ui);
         }
     });
+
     (add, favorite)
 }
 
@@ -940,20 +974,22 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let rows = EntryRows { entries, rows: &order };
     let empty = match app.ui.library_category.as_str() {
         FAVORITES if app.ui.library_search.trim().is_empty() => tr("Select an entry and click the star to add it to Favorites"),
-        // A folder shows nothing of its own, as the reference's: its filters do
         category if app.ui.library_search.trim().is_empty() && app.ui.library_user.get(category).is_some_and(|item| !item.is_filter()) => {
             tr("Add a filter to this folder to show entries here")
         }
         category if app.ui.library_search.trim().is_empty() && !category.is_empty() => tr("Nothing in this category yet"),
         _ => tr("Nothing matches"),
     };
+
     let (icons, labels) = (app.ui.prefs.library_icons, app.ui.prefs.library_labels);
     let size = picture_size(icons, labels);
     let ctx = ui.ctx().clone();
     let env = Env::of(ui);
     let cx = StyleCx::of_env(&ctx, &env);
     let (nodes, categories) = (cx.token_group::<NodeColors>(), cx.token_group::<CategoryColors>());
-    // A cell's picture is as tall as the cell; the list's as tall as its row
+
+    // Request the displayed height even when a label widens the cell
+
     let picture_side = if app.ui.prefs.library_list { LIST_ROW } else { size.y };
     let request = ThumbRequest::for_cell(picture_side, ctx.pixels_per_point());
     let pictures = Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library), request };
@@ -963,6 +999,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
         LibraryItem::Node { def } if entry.missing.is_none() => nodes.header(def),
         _ => categories.of(&entry.category),
     };
+
     let (for_canvas, for_function) = (entries.clone(), entries.clone());
     let (canvas_target, function_target) = (target.clone(), target.clone());
     let library_drag =
@@ -972,7 +1009,6 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let favorites = &app.ui.library_favorites;
 
     let (add, favorite, sorted) = if app.ui.prefs.library_list {
-        // The reference's list: Name, Date modified and Url, sorted by name
         let columns = vec![
             ColumnSpec::new(NAME_COLUMN, tr("Name"), ColumnWidth::fill(1.0)).sortable().resizable(),
             ColumnSpec::new(DATE_COLUMN, tr("Date modified"), ColumnWidth::fill(1.0)).resizable(),
@@ -993,6 +1029,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                     LibraryItem::Instance { .. } | LibraryItem::FunctionInstance { .. } => entry.id.clone(),
                     _ => String::new(),
                 };
+
                 let mut row = ListRow::new(entry.label.clone())
                     .tooltip(entry_tooltip(target, entry))
                     .stripe(DataColor::new(rgba_color(hue(entry))), StrokeWidth::Medium)
@@ -1005,7 +1042,8 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 if !target.takes(entry) {
                     row = row.ink(RowInk::Muted);
                 }
-                // A favourite shows its star at the row's end, as in tile view; a warning takes the place
+
+                // Warnings take precedence over the favorite star
                 if favorites.contains(&entry.id) {
                     row = row.trailing_icon(IconId::new("star"), tr("Favorite"));
                 }
@@ -1014,12 +1052,14 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 }
                 row
             });
+
         let menu_key = out.menu.as_ref().map(|request| request.key.clone());
         let sorted = out.events.iter().find_map(|event| match event {
             CollectionEvent::Column(ColumnEvent::Sort { descending, .. }) => Some(*descending),
             _ => None,
         });
         let picked = entry_events(app, out.events, &rows, target);
+
         let (add, favorite) = entry_menu(app, ui, &out.response, menu_key.as_deref(), &rows, target);
         (picked.or(add), favorite, sorted)
     } else {
@@ -1036,10 +1076,9 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 let tint = DataColor::new(rgba_color(hue(entry)));
                 let mut tile = Tile::new(entry.label.clone()).tooltip(entry_tooltip(target, entry)).hue(tint);
                 tile = if beside {
-                    // Small and Tiny paint the name beside the picture, in one cell the grid lays out in columns
-                    let face = row_tile::RowFace { name: entry.label.clone(), lines, hue: tint, icon: entry_icon(entry) };
+                    let face = library_tile_face::LibraryTileFace { name: entry.label.clone(), lines, hue: tint, icon: entry_icon(entry) };
                     let picture = pictures.of(entry);
-                    tile.plateless().thumb(ThumbAspect::of_size(size.x, size.y), move |cx, rect| row_tile::paint(cx, rect, &face, picture))
+                    tile.plateless().thumb(ThumbAspect::of_size(size.x, size.y), move |cx, rect| library_tile_face::paint(cx, rect, &face, picture))
                 } else {
                     match pictures.of(entry) {
                         Some(paint) => tile.thumb(ThumbAspect::SQUARE, paint),
@@ -1049,7 +1088,6 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 if !target.takes(entry) {
                     tile = tile.dimmed();
                 }
-                // A favourite's star sits in the picture's top end corner, as in 0.4.1
                 if favorites.contains(&entry.id) {
                     tile = tile.badge(TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("star")), Tone::Neutral, Some(tr("Favorite").into())));
                 }
@@ -1066,12 +1104,15 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                     None => tile,
                 }
             });
+
         let opener = out.response.response.clone();
         let menu_key = out.response.menu.as_ref().map(|request| request.key.clone());
         let picked = entry_events(app, out.response.events, &rows, target);
+
         let (add, favorite) = entry_menu(app, ui, &opener, menu_key.as_deref(), &rows, target);
         (picked.or(add), favorite, None)
     };
+
     if let Some(descending) = sorted {
         app.ui.library_descending = descending;
     }
@@ -1091,25 +1132,32 @@ const NAME_COLUMN: ColumnKey = ColumnKey::new("name");
 const DATE_COLUMN: ColumnKey = ColumnKey::new("modified");
 const URL_COLUMN: ColumnKey = ColumnKey::new("url");
 
+/// Insert a shared graph item in the active editor and update its own selection.
+pub(crate) fn add_graph_item(app: &mut MaterialCraftApp, entry: &LibraryEntry, at: [f32; 2]) {
+    let target = crate::annotation::target(app);
+    crate::annotation::activate(app, target);
+    if let Some(result) = app.run("library.add", serde_json::json!({"entry": entry.id, "at": at, "snapToGrid": app.ui.prefs.snap_to_grid})) {
+        let id = result["result"]["id"].as_u64().and_then(|id| u32::try_from(id).ok());
+        let selection = if app.session.annotation_selection.is_some() { Vec::new() } else { id.into_iter().collect() };
+        if let Some(editor) = &mut app.function_editor {
+            if editor.target == crate::function::FunctionTarget::Graph {
+                app.session.selection = selection.iter().map(|&id| materialcraft_engine::core::NodeId(u64::from(id))).collect();
+            }
+            editor.selection = selection.clone();
+            editor.selected_wires = craft_behavior::Selection::default();
+        }
+        if let Some(editor) = &mut app.pattern_editor {
+            editor.selection = selection;
+            editor.selected_wires = craft_behavior::Selection::default();
+        }
+    }
+}
+
 /// Add `entry` to the open graph: native nodes next to the selection, the rest in the view
 pub(crate) fn add_entry(app: &mut MaterialCraftApp, entry: &LibraryEntry) {
     if entry.canvas == LibraryCanvas::Any {
-        let target = crate::annotation::target(app);
-        crate::annotation::activate(app, target);
         let camera = crate::annotation::camera(app);
-        let at = [camera.center.x as f32, camera.center.y as f32];
-        if let Some(result) = app.run("library.add", serde_json::json!({"entry": entry.id, "at": at, "snapToGrid": app.ui.prefs.snap_to_grid})) {
-            let id = result["result"]["id"].as_u64().and_then(|id| u32::try_from(id).ok());
-            let selection = if app.session.annotation_selection.is_some() { Vec::new() } else { id.into_iter().collect() };
-            if let Some(editor) = &mut app.function_editor {
-                editor.selection = selection.clone();
-                editor.selected_wires = craft_behavior::Selection::default();
-            }
-            if let Some(editor) = &mut app.pattern_editor {
-                editor.selection = selection;
-                editor.selected_wires = craft_behavior::Selection::default();
-            }
-        }
+        add_graph_item(app, entry, [camera.center.x as f32, camera.center.y as f32]);
         return;
     }
 

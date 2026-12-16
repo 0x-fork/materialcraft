@@ -22,12 +22,15 @@ fn built_in_rules(key: &str) -> Vec<FilterRule> {
     if LibraryUserItems::is_user(key) {
         return Vec::new();
     }
+
     if key == FAVORITES {
         return vec![FilterRule { scope: RuleScope::Favorites, ..FilterRule::default() }];
     }
+
     if key.contains('/') {
         return vec![FilterRule { field: RuleField::Category, matching: RuleMatch::Equal, value: key.to_string(), ..FilterRule::default() }];
     }
+
     Vec::new()
 }
 
@@ -58,12 +61,16 @@ fn heading(app: &mut MaterialCraftApp, ui: &mut Ui, key: &str) {
     match app.ui.library_user.get(key) {
         Some(item) => {
             let folder = !item.is_filter();
+
             let events = TextField::new(tr("Name"), Bind::given(item.name.clone())).edit_target(key).width_chars(30).show(ui).events;
+
             if let Some(name) = events.committed() {
                 app.ui.library_user.rename(key, name);
             }
+
             Text::new(tr("Project:")).show(ui);
-            // The user's items are kept in the one user project; a filter takes its folder's
+
+            // Only folders choose a project because filters inherit it
             let mut project = 0_u8;
             let projects = [Entry::new(0_u8, tr("User project"))];
             let _ = Select::new(tr("Project"), Bind::bound(&mut project), &projects).enabled(folder).show(ui);
@@ -83,6 +90,7 @@ fn rules(app: &mut MaterialCraftApp, ui: &mut Ui, key: &str) {
     let scopes: Vec<Entry<RuleScope>> = RuleScope::ALL.iter().map(|scope| Entry::new(*scope, tr(scope.label()))).collect();
     let fields: Vec<Entry<RuleField>> = RuleField::ALL.iter().map(|field| Entry::new(*field, tr(field.label()))).collect();
     let matches: Vec<Entry<RuleMatch>> = RuleMatch::ALL.iter().map(|matching| Entry::new(*matching, tr(matching.label()))).collect();
+
     let mut fixed = built_in_rules(key);
     let editable = app.ui.library_user.rules(key).is_some();
     let Some(rules) = (if editable { app.ui.library_user.rules_mut(key) } else { Some(&mut fixed) }) else { return };
@@ -98,14 +106,17 @@ fn rules(app: &mut MaterialCraftApp, ui: &mut Ui, key: &str) {
             let _ = Select::new(tr("Field"), Bind::bound(&mut rule.field), &fields).enabled(editable).show(ui);
             let _ = Select::new(tr("Match"), Bind::bound(&mut rule.matching), &matches).enabled(editable).show(ui);
             let _ = TextField::new(tr("Value"), Bind::bound(&mut rule.value)).edit_target((key, at)).enabled(editable).sizing(Sizing::FillWidth).show(ui);
+
             if rule.value.chars().count() > FilterRule::MAX_VALUE {
                 rule.value = rule.value.chars().take(FilterRule::MAX_VALUE).collect();
             }
+
             let remove = tr("Remove rule");
             let can_remove = editable && count > 1;
             if IconButton::new(IconSpec::svg(craft_behavior::IconId::new("close"))).label(remove).tooltip(remove).enabled(can_remove).show(ui).clicked() {
                 removed = Some(at);
             }
+
             let add = tr("Add rule");
             let can_add = editable && count < LibraryUserItems::MAX_RULES;
             if IconButton::new(IconSpec::svg(craft_behavior::IconId::new("plus"))).label(add).tooltip(add).enabled(can_add).show(ui).clicked() {
@@ -113,6 +124,7 @@ fn rules(app: &mut MaterialCraftApp, ui: &mut Ui, key: &str) {
             }
         });
     }
+
     if let Some(at) = removed.filter(|at| *at < rules.len()) {
         rules.remove(at);
     }

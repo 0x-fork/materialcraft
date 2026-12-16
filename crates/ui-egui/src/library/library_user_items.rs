@@ -14,7 +14,7 @@ pub const USER_PREFIX: &str = "@user/";
 pub struct LibraryUserItems {
     /// Every folder and filter.
     pub items: Vec<UserItem>,
-    /// The id the next item takes.
+    /// The next ID to try when extending the current range.
     pub next_id: u32,
 }
 
@@ -61,6 +61,7 @@ impl LibraryUserItems {
         if !numbered && !taken(stem) {
             return stem.to_string();
         }
+
         (first..).map(|n| format!("{stem} {n}")).find(|name| !taken(name)).unwrap_or_else(|| stem.to_string())
     }
 
@@ -69,9 +70,17 @@ impl LibraryUserItems {
         if self.items.len() >= Self::MAX_ITEMS {
             return None;
         }
-        let id = self.next_id.max(self.items.iter().map(|item| item.id.saturating_add(1)).max().unwrap_or(0));
+
+        let highest_id = self.items.iter().map(|item| item.id).max();
+        let id = match highest_id {
+            // The item cap leaves at least one free ID below it when the counter saturates
+            Some(u32::MAX) => (0..Self::MAX_ITEMS as u32).find(|id| self.items.iter().all(|item| item.id != *id))?,
+            highest => self.next_id.max(highest.map_or(0, |id| id + 1)),
+        };
+
         self.next_id = id.saturating_add(1);
         self.items.push(UserItem { id, parent: parent.to_string(), name, kind });
+
         Some(Self::key(id))
     }
 
@@ -93,7 +102,7 @@ impl LibraryUserItems {
         let mut gone = vec![key.to_string()];
         let mut at = 0;
         while let Some(parent) = gone.get(at).cloned() {
-            // A hand-edited state could loop its parents: each key joins once
+            // Visit each key once even if saved parents form a cycle
             for child in self.children(&parent).map(|item| Self::key(item.id)) {
                 if !gone.contains(&child) {
                     gone.push(child);
@@ -101,14 +110,17 @@ impl LibraryUserItems {
             }
             at += 1;
         }
+
         let before = self.items.len();
         self.items.retain(|item| !gone.contains(&Self::key(item.id)));
+
         self.items.len() != before
     }
 
     /// Renames the item `key` to `name`, trimmed and cut to the longest name kept; an empty name changes nothing.
     pub fn rename(&mut self, key: &str, name: &str) -> bool {
         let name: String = name.trim().chars().take(Self::MAX_NAME).collect();
+
         match self.get_mut(key) {
             Some(item) if !name.is_empty() && item.name != name => {
                 item.name = name;

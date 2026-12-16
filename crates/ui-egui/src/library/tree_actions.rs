@@ -25,6 +25,7 @@ pub(super) fn can_add_filter(app: &MaterialCraftApp, key: &str) -> bool {
     if key == FAVORITES || key.is_empty() {
         return false;
     }
+
     match app.ui.library_user.get(key) {
         Some(item) => !item.is_filter(),
         None => !key.contains('/') && CATEGORIES.iter().any(|(top, _)| *top == key),
@@ -37,14 +38,17 @@ pub(super) fn toolbar(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let selected = app.ui.library_category.clone();
     let filter_parent = can_add_filter(app, &selected);
     let (mut folder, mut filter, mut edit) = (false, false, false);
+
     Bar::new(tr("Library folder tools"), BarKind::Tool).compact().show(ui, |ui, _| {
         folder = button(ui, "new_folder", "Add folder", true).clicked();
         filter = button(ui, "square_plus", "Add a new filter", filter_parent).clicked();
         edit = button(ui, "pencil", "Edit item", !selected.is_empty()).clicked();
     });
+
     if folder {
         add_folder(app);
     }
+
     if filter {
         add_filter(app, &selected);
     }
@@ -72,6 +76,7 @@ pub(super) fn add_filter(app: &mut MaterialCraftApp, parent: &str) {
     if !can_add_filter(app, parent) {
         return;
     }
+
     if let Some(key) = app.ui.library_user.add_filter(parent, tr("Filter")) {
         app.ui.library_expanded.insert(parent.to_string());
         select(app, key);
@@ -96,8 +101,10 @@ pub(super) fn remove(app: &mut MaterialCraftApp, key: &str, order: &[String]) {
     if !app.ui.library_user.remove(key) {
         return;
     }
+
     app.ui.library_expanded.remove(key);
-    // The selection went with the row, or with the folder that held it
+
+    // Removing a folder can also remove the selected child
     let selected = &app.ui.library_category;
     if LibraryUserItems::is_user(selected) && app.ui.library_user.get(selected).is_none() {
         app.ui.library_category = before.unwrap_or_else(|| FAVORITES.to_string());
@@ -110,6 +117,7 @@ pub(super) fn context_menu(app: &mut MaterialCraftApp, ui: &mut Ui, opener: &Res
     let user = LibraryUserItems::is_user(key);
     let filter_parent = can_add_filter(app, key);
     let (mut filter, mut edit, mut rename, mut gone) = (false, false, false, false);
+
     let shown = Menu::context(tr("Library category"), opener).show(ui, |ui, _| {
         let icon = |name: &'static str| IconSpec::svg(IconId::new(name));
         filter = MenuItem::new(tr("Add Filter")).icon(icon("square_plus")).enabled(filter_parent).show(ui).ran;
@@ -117,9 +125,11 @@ pub(super) fn context_menu(app: &mut MaterialCraftApp, ui: &mut Ui, opener: &Res
         rename = MenuItem::new(tr("Rename")).enabled(user).show(ui).ran;
         gone = MenuItem::new(tr("Remove")).icon(icon("trash")).shortcut(tr("Del")).enabled(user).show(ui).ran;
     });
+
     if shown.output.closed.is_some() || filter || edit || rename || gone {
         app.ui.library_tree_menu = None;
     }
+
     if filter {
         add_filter(app, key);
     }

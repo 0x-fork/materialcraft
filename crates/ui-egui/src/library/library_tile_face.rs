@@ -15,8 +15,11 @@ const GAP: f32 = 5.0;
 /// The room above and below the picture of a two-line cell.
 const INSET: f32 = 2.0;
 
+/// Leave a margin on each side so a fallback glyph fits inside the thumbnail.
+const GLYPH_MARGIN_FRACTION: f32 = 0.15;
+
 /// What a Small or Tiny cell paints beside its picture.
-pub(super) struct RowFace {
+pub(super) struct LibraryTileFace {
     /// The entry's name.
     pub(super) name: String,
     /// The lines the name may take before it is cut: two in Small, one in Tiny.
@@ -29,22 +32,23 @@ pub(super) struct RowFace {
 
 /// Paints `face` in `rect`: the stripe, the picture `picture` paints (or the icon) in a square as tall as the cell, and
 /// the name centred down the rest.
-pub(super) fn paint(cx: &ContentPainterCx, rect: Rect, face: &RowFace, picture: Option<super::ThumbPainter>) {
+pub(super) fn paint(cx: &ContentPainterCx, rect: Rect, face: &LibraryTileFace, picture: Option<super::ThumbPainter>) {
     let side = rect.height();
     let stripe = Rect::from_min_size(rect.min, vec2(STRIPE, side));
-    // The picture keeps a hair of room above and below in a two-line cell
     let inset = if face.lines > 1 { INSET } else { 0.0 };
     let square = Rect::from_min_size(pos2(stripe.right() + GAP, rect.top() + inset), vec2(side - 2.0 * inset, side - 2.0 * inset));
+
     cx.with_draw(|draw| draw.data_fill(&PaintShape::Rect(stripe, CornerRadius::ZERO), face.hue));
     match picture {
         Some(paint) => paint(cx, square),
-        None => cx.with_draw(|draw| draw.icon(square.shrink(side * 0.15), &IconSpec::svg(face.icon.clone()))),
+        None => cx.with_draw(|draw| draw.icon(square.shrink(side * GLYPH_MARGIN_FRACTION), &IconSpec::svg(face.icon.clone()))),
     }
 
     let room = Rect::from_min_max(pos2(square.right() + GAP, rect.top()), rect.max);
     if room.width() <= 0.0 {
         return;
     }
+
     let wrap = if face.lines > 1 { Wrap::Clamp(face.lines) } else { Wrap::Elide };
     let run = TextRun::new(face.name.as_str()).role(TypeRole::Label).wrap(wrap);
     cx.with_draw(|draw| {

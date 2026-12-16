@@ -77,7 +77,7 @@ pub struct UiState {
     pub frame_all: bool,
     /// The Preferences window's open page (`"general"`, `"graph"`, ...)
     pub preferences_page: String,
-    /// The user's changes to the node-creation shortcuts, over the app catalog's defaults
+    /// The user's changes to application and node creation shortcuts, over the app catalog's defaults
     pub shortcut_overrides: craft_keymap::Overrides,
     /// The Export outputs groups closed this session
     #[serde(skip)]

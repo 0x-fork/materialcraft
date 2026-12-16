@@ -67,15 +67,16 @@ fn tree(session: &mut Session, parameters: &Value) -> Result<Value> {
         Some("pattern") => Some(LibraryCanvas::Pattern),
         Some(other) => return Err(bad("library.tree", format!("unknown canvas `{other}`: material, function or pattern"))),
     };
-    let entries: Vec<_> = session
-        .library_entries()
+
+    let catalog = session.library_entries();
+    let entries: Vec<_> = catalog
         .iter()
-        .filter(|entry| category.is_empty() || entry.category == category || entry.category.starts_with(&format!("{category}/")))
+        .filter(|entry| category.is_empty() || entry.category == category || entry.category.strip_prefix(category).is_some_and(|rest| rest.starts_with('/')))
         .filter(|entry| canvas.is_none_or(|canvas| entry.canvas == LibraryCanvas::Any || entry.canvas == canvas))
         .filter(|entry| filter.is_empty() || entry.label.to_lowercase().contains(&filter) || entry.id.to_lowercase().contains(&filter))
-        .cloned()
         .collect();
     let categories: Vec<_> = CATEGORIES.iter().map(|(name, subcategories)| json!({"name": name, "subcategories": subcategories})).collect();
+
     Ok(json!({"categories": categories, "layouts": session.library.layouts, "entries": entries}))
 }
 
