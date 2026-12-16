@@ -35,7 +35,7 @@ images, materials, sample graphs, presets, environments) may ever be added.
 | `docs/images/materialcraft-levels-editor.png` | Docs screenshot: the Levels editor with the input histogram | MaterialCraft contributors | Offscreen render of MaterialCraft's UI (`crates/ui-egui/tests/snapshot.rs`) | MIT OR Apache-2.0 |
 | `docs/brand/artcraft-*.svg`, `docs/brand/artcraft-*.png` | ArtCraft logo and mark | ArtCraft Team | storytold/craftrules `assets/brand/` | ArtCraft brand terms, not open source ([`docs/brand/LICENSE-brand.txt`](docs/brand/LICENSE-brand.txt)) |
 | `crates/nodes/src/atomic/text.rs` (`GLYPHS`) | Single-stroke vector font of the Text node (A–Z, a–z, 0–9, punctuation) | MaterialCraft contributors | Original, designed as stroke data in code | MIT OR Apache-2.0 |
-| `assets/sbs/` (every `.sbs` package, recursively) | Procedural node, function graph and material library | ArtCraft Team and the MaterialCraft contributors | Original work created for MaterialCraft. The project maintainer confirmed authorship of the collection. | MIT OR Apache-2.0 |
+| `assets/sbs/` (every `.mcraft` package, recursively) | Procedural node, function graph and material library | ArtCraft Team and the MaterialCraft contributors | Original work created for MaterialCraft. The project maintainer confirmed authorship of the collection. Packaged from the [original library at b72ccf7](https://github.com/storytold/materialcraft/tree/b72ccf7c3a1d7155145ef75216cac3accaaf271a/assets/sbs) as ZIP archives with `package.sbs` and shared `sbs://` links. The graph bodies are unchanged. | MIT OR Apache-2.0 |
 | [examples/atomic_sample.sbs](examples/atomic_sample.sbs) | Atomic sample graph | ArtCraft Team and the MaterialCraft contributors | [Rust graph generator](crates/engine/src/atomic_sample.rs) and [SBS example writer](crates/engine/examples/atomic_sample.rs) | MIT OR Apache-2.0 |
 | `assets/sbs/resources/bluenoise_256.png` | 256 × 256 grayscale blue noise, contributor-supplied PNG | Christoph Peters | [Moments in Graphics](https://momentsingraphics.de/BlueNoise.html); contributor-supplied provenance | CC0-1.0 ([license](assets/sbs/resources/LICENSE_BLUE_NOISE.txt)) |
 | `assets/sbs/resources/bluenoise_256_c.exr` | 256 × 256 color blue noise, contributor-supplied EXR conversion | Christoph Peters | [Moments in Graphics](https://momentsingraphics.de/BlueNoise.html); contributor-supplied provenance | CC0-1.0 ([license](assets/sbs/resources/LICENSE_BLUE_NOISE.txt)) |
@@ -46,6 +46,14 @@ images, materials, sample graphs, presets, environments) may ever be added.
 | `assets/sbs/resources/scratched_metal.png` | Scratched metal texture | Nick Rose | Original artwork supplied by the contributor; [artist website](https://www.artstation.com/nrose3d) | CC0-1.0 ([license](assets/sbs/resources/LICENSE_NICK_ROSE.txt)) |
 | `assets/sbs/resources/moss01_bmp.bmp` | Moss texture | Nick Rose | Original artwork supplied by the contributor; [artist website](https://www.artstation.com/nrose3d) | CC0-1.0 ([license](assets/sbs/resources/LICENSE_NICK_ROSE.txt)) |
 | `assets/sbs/resources/perm.png` | Horizontal Bar Noise | Nick Rose | Original artwork supplied by the contributor; [artist website](https://www.artstation.com/nrose3d) | CC0-1.0 ([license](assets/sbs/resources/LICENSE_NICK_ROSE.txt)) |
+
+## Windows installer test fixtures
+
+`packaging/windows/test-install-policy.ps1` generates each non-executable fixture from
+literal placeholder text in the script and the repository's Windows icon listed above.
+The test writes the fixtures to the designated output directory. The test harness was adapted
+from [AniCraft v0.3.0](https://github.com/storytold/anicraft/tree/e2e8a68d6791d088553fb295d6820f2eb72015b7/packaging/windows)
+under MIT. See [NOTICE](NOTICE) for its copyright and license.
 
 ## Third-party assets compiled into the binary
 
@@ -66,3 +74,23 @@ in this repository) and keep their licenses.
 | stacker, psm | [rust-lang/stacker](https://github.com/rust-lang/stacker) | MIT OR Apache-2.0 |
 | ar_archive_writer (build dependency) | [rust-lang/ar_archive_writer](https://github.com/rust-lang/ar_archive_writer) | Apache-2.0 WITH LLVM-exception |
 | object (build dependency) | [gimli-rs/object](https://github.com/gimli-rs/object) | Apache-2.0 OR MIT |
+
+## FreeBSD runtime packages
+
+FreeBSD `pkg` installs the dependencies declared in `packaging/freebsd/runtime-deps` from its
+package repository. The package licenses below come from the FreeBSD catalog. The dependency
+files and their license texts are supplied by their respective FreeBSD packages.
+
+| Package | FreeBSD port | Catalog license |
+|---|---|---|
+| `dbus` | [`devel/dbus`](https://cgit.freebsd.org/ports/tree/devel/dbus) | GPLv2 (`LICENSE` and `GPLv2` in `/usr/local/share/licenses/dbus-<package-version>/`) |
+| `fontconfig` | [`x11-fonts/fontconfig`](https://cgit.freebsd.org/ports/tree/x11-fonts/fontconfig) | MIT |
+| `libX11` | [`x11/libX11`](https://cgit.freebsd.org/ports/tree/x11/libX11) | MIT |
+| `libXcursor` | [`x11/libXcursor`](https://cgit.freebsd.org/ports/tree/x11/libXcursor) | MIT |
+| `libXi` | [`x11/libXi`](https://cgit.freebsd.org/ports/tree/x11/libXi) | MIT |
+| `libglvnd` | [`graphics/libglvnd`](https://cgit.freebsd.org/ports/tree/graphics/libglvnd) | Apache-2.0 AND MIT |
+| `libxkbcommon` | [`x11/libxkbcommon`](https://cgit.freebsd.org/ports/tree/x11/libxkbcommon) | MIT |
+| `mesa-dri` | [`graphics/mesa-dri`](https://cgit.freebsd.org/ports/tree/graphics/mesa-dri) | MIT |
+| `mesa-libs` | [`graphics/mesa-libs`](https://cgit.freebsd.org/ports/tree/graphics/mesa-libs) | MIT |
+| `vulkan-loader` | [`graphics/vulkan-loader`](https://cgit.freebsd.org/ports/tree/graphics/vulkan-loader) | Apache-2.0 |
+| `wayland` | [`graphics/wayland`](https://cgit.freebsd.org/ports/tree/graphics/wayland) | MIT |

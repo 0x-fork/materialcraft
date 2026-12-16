@@ -1,14 +1,19 @@
-//! Edit ▸ Preferences: the framework's preferences window over a staged copy of the preferences and the node
-//! creation shortcuts. Edits change only the copy; OK and Apply write it to `ui.prefs` and `ui.shortcut_overrides`
+//! Edit ▸ Preferences: the framework's preferences window over a staged copy of the preferences and the
+//! shortcuts. Edits change only the copy; OK and Apply write it to `ui.prefs` and `ui.shortcut_overrides`
 //! and push it into the session, Cancel (or closing the window) drops it. Language, theme and scale take effect on
 //! Apply, never as a preview.
 
 mod general_page;
+mod gesture_rows;
 mod graph_page;
 mod library_page;
 mod preferences_page;
 mod preferences_state;
 mod projects_page;
+mod shortcut_edit;
+mod shortcut_response;
+mod shortcut_slots;
+mod shortcut_tab;
 mod shortcuts_page;
 mod view3d_page;
 
@@ -19,8 +24,11 @@ use craft_ui::form::{SliderField, SliderFieldLayout};
 use craft_ui::patterns::preferences::{PageSpec, PrefValue, PreferencesDraft, PreferencesMode, PreferencesModel, PreferencesWindow};
 use egui::Ui;
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use general_page::{brightness, set_brightness};
+pub(crate) use gesture_rows::record;
 pub(crate) use preferences_page::PAGES;
-pub(crate) use preferences_state::{Draft, State};
+pub(crate) use preferences_state::{Draft, State, merge_shortcuts};
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
@@ -37,7 +45,8 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // The window's state is out of `app` for the call, so its binding and the model's `&mut app` do not overlap
     let mut window = std::mem::take(&mut app.ui.preferences.window);
     window.selected = app.ui.preferences_page.clone();
-    let output = PreferencesWindow::new(Bind::bound(&mut window)).mode(PreferencesMode::Staged).embedded().show(ui, &mut PrefsDraft::new(app));
+    let mut model = PrefsDraft::new(app, ui.ctx());
+    let output = PreferencesWindow::new(Bind::bound(&mut window)).mode(PreferencesMode::Staged).embedded().show(ui, &mut model);
     if window.selected != app.ui.preferences_page {
         app.ui.preferences.capturing = None;
         app.ui.preferences_page = window.selected.clone();
@@ -79,13 +88,14 @@ impl Texts {
 /// The window's model for one call of `show`: the rows read and write the draft at `app.ui.preferences.draft`.
 pub(crate) struct PrefsDraft<'a> {
     app: &'a mut MaterialCraftApp,
+    ctx: egui::Context,
     // Row text includes preview names and an autosave folder path made at run time.
     texts: Texts,
 }
 
 impl<'a> PrefsDraft<'a> {
-    fn new(app: &'a mut MaterialCraftApp) -> PrefsDraft<'a> {
-        PrefsDraft { app, texts: Texts::new() }
+    fn new(app: &'a mut MaterialCraftApp, ctx: &egui::Context) -> PrefsDraft<'a> {
+        PrefsDraft { app, ctx: ctx.clone(), texts: Texts::new() }
     }
 
     /// The staged preferences; the committed ones while no draft exists, as nothing has been edited then.
@@ -113,7 +123,7 @@ impl PreferencesModel for PrefsDraft<'_> {
             graph_page::page(prefs),
             view3d_page::page(prefs),
             library_page::page(prefs),
-            shortcuts_page::page(),
+            shortcuts_page::page(self.app.ui.preferences.shortcut_tab),
         ]
         .into_iter()
         // The AI Agents page: on the desktop (with the suite's `AI-MCP` flag the launcher's view, without it Let AI agents
@@ -153,6 +163,10 @@ impl PreferencesModel for PrefsDraft<'_> {
     }
 
     fn reset_page(&mut self, page: &str) {
+        if page == preferences_page::SHORTCUTS {
+            shortcuts_page::reset(&mut self.app.ui.preferences, craft_ui::runtime::windows::os_of(&self.ctx));
+            return;
+        }
         let defaults = Prefs::default();
         let draft = self.draft_mut();
         match page {
@@ -161,7 +175,6 @@ impl PreferencesModel for PrefsDraft<'_> {
             preferences_page::GRAPH => graph_page::reset(&mut draft.prefs, &defaults),
             preferences_page::VIEW3D => view3d_page::reset(&mut draft.prefs, &defaults),
             preferences_page::LIBRARY => library_page::reset(&mut draft.prefs, &defaults),
-            preferences_page::SHORTCUTS => shortcuts_page::reset(&mut draft.overrides),
             _ => {}
         }
     }
@@ -176,8 +189,9 @@ impl PreferencesDraft for PrefsDraft<'_> {
     fn apply(&mut self) -> Result<(), String> {
         let Some(draft) = self.app.ui.preferences.draft.clone() else { return Ok(()) };
         let ui = &mut self.app.ui;
-        ui.prefs = draft.merged_prefs(&ui.prefs);
-        ui.shortcut_overrides = draft.merged_overrides(&ui.shortcut_overrides);
+        let overrides = shortcuts_page::checked_overrides(&draft, &ui.shortcut_overrides, &self.ctx)?;
+        ui.prefs = shortcuts_page::checked_prefs(&draft, &ui.prefs, &self.ctx)?;
+        ui.shortcut_overrides = overrides;
         crate::i18n::set_language(&ui.prefs.language);
         self.app.apply_prefs();
 

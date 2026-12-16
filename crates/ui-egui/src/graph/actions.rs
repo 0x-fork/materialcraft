@@ -80,7 +80,15 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             return true;
         }
         "graph.align" => {
-            let Some(mode) = params.get("mode").and_then(Value::as_str) else { return false };
+            let mode = match params.get("via").and_then(Value::as_str) {
+                Some("horizontal") => "vcenter",
+                Some("vertical") => "hcenter",
+                Some("grid") => "grid",
+                _ => {
+                    let Some(mode) = params.get("mode").and_then(Value::as_str) else { return false };
+                    mode
+                }
+            };
             let mut parameters = match target {
                 EditorTarget::Material => json!({"graph": app.session.graph, "ids": app.session.selection.iter().map(|id| id.0).collect::<Vec<_>>() }),
                 EditorTarget::Function => app.function_editor.as_ref().map_or(Value::Null, |editor| editor.selection_parameters(command)),
@@ -134,8 +142,13 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             }
             return true;
         }
-        "ui.graph.frame" => {
-            let request = ViewRequest::Command(ViewCommands::FitLayers);
+        "ui.graph.find" => {
+            app.graph.find.get_or_insert_default();
+            app.graph.focus_find = true;
+            return true;
+        }
+        "ui.graph.frame" | "ui.graph.resetZoom" => {
+            let request = ViewRequest::Command(if command == "ui.graph.frame" { ViewCommands::FitLayers } else { ViewCommands::ActualPixels });
             match target {
                 EditorTarget::Material => app.graph.request_view(request),
                 EditorTarget::Function => {

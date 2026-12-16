@@ -51,9 +51,16 @@ fn versions_range() -> std::ops::RangeInclusive<i64> {
     1..=i64::from(Prefs::MAX_AUTOSAVE_VERSIONS)
 }
 
+pub(crate) fn set_brightness(appearance: &mut AppChoice, at: usize) {
+    if let Some((theme, mode)) = crate::appearance::brightness_choices().get(at).cloned() {
+        appearance.theme = Some(theme);
+        appearance.mode = Some(mode);
+    }
+}
+
 /// The Brightness entry `appearance` shows: the one equal to its theme and mode, with the app defaults where it
 /// chooses nothing; a choice none of the entries equals shows the app-default entry.
-fn brightness(appearance: &AppChoice) -> usize {
+pub(crate) fn brightness(appearance: &AppChoice) -> usize {
     let defaults = crate::appearance::app_defaults();
     let choices = crate::appearance::brightness_choices();
     let at = |theme: &ThemePair, mode: ModeChoice| choices.iter().position(|(t, m)| t == theme && *m == mode);
@@ -126,10 +133,8 @@ pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
         }
         (LANGUAGE, PrefValue::Choice(code)) => prefs.language = code,
         (BRIGHTNESS, PrefValue::Choice(id)) => {
-            let at = id.parse::<usize>().ok();
-            if let Some((theme, mode)) = at.and_then(|at| crate::appearance::brightness_choices().get(at).cloned()) {
-                prefs.appearance.theme = Some(theme);
-                prefs.appearance.mode = Some(mode);
+            if let Ok(at) = id.parse() {
+                set_brightness(&mut prefs.appearance, at);
             }
         }
         (ACCENT, PrefValue::Choice(id)) => {
