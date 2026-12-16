@@ -1239,7 +1239,7 @@ fn the_graph_menu_has_no_cut_and_lists_the_pins_after_select_all() {
     assert!(top("Previous pin") < top("Next pin") && top("Next pin") < top("Copy selection"), "the pins sit between Select all and Copy");
 
     let blur = craft_menu::Item::new(craft_keymap::CommandRef::with_params("graph.node.add", json!({"def": "blur"})), "Blur".to_owned());
-    assert_eq!(super::add_node_menu::node_icon(&blur), Some(craft_behavior::IconId::new("droplet")));
+    assert_eq!(super::add_node_menu::node_icon(&blur), Some(craft_behavior::IconId::new("drop-fill")));
 }
 
 /// The side of the largest textured shape (an icon) painted inside `rect` last frame.
@@ -1273,11 +1273,11 @@ fn open_embedded(definition: &str) -> Frames {
     frames
 }
 
-/// Guards the quick-node icons' size (review on #347): a toolbar button's icon is as large as the same node's icon in
-/// the Add node menu. Blend leads the quick nodes in the reference order, so it shows in a 1600-point window; the
-/// later ones (Blur among them) scroll behind the row's end group there and paint no icon.
+/// Guards the quick-node icons' size (review on #347): a toolbar tile's icon is no smaller than the same node's icon in
+/// the Add node menu, and lies inside its tile. Blend leads the quick nodes in the reference order, so it shows in a
+/// 1600-point window.
 #[test]
-fn the_quick_node_icons_are_as_large_as_the_add_node_menu_icons() {
+fn the_quick_node_icons_are_no_smaller_than_the_add_node_menu_icons() {
     let mut frames = Frames::new(new_session());
     frames.run(Vec::new(), Modifiers::NONE);
     let button = frames.rect_of(egui::accesskit::Role::Button, "Blend");
@@ -1288,8 +1288,8 @@ fn the_quick_node_icons_are_as_large_as_the_add_node_menu_icons() {
     let menu = icon_side_in(&frames, row);
     assert!(menu > 0.0, "the menu row {row:?} shows an icon");
     // An icon is drawn on whole pixels inside its control's bounds, so a control at a fractional position draws it up to
-    // a pixel smaller: the two sizes agree to within one pixel.
-    assert!((toolbar - menu).abs() <= 1.0, "the toolbar's icon is {toolbar} points, the menu's {menu}");
+    // a pixel smaller.
+    assert!(toolbar + 1.0 >= menu && toolbar < button.height(), "the toolbar's icon is {toolbar} points, the menu's {menu}, the tile {button:?}");
 }
 
 /// Guards the FX-Map toolbar (review on #347): it shows a button per FX-Map node, with the node's icon, and a click

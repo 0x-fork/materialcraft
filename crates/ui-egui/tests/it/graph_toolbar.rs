@@ -9,10 +9,10 @@ use egui_kittest::kittest::{By, Queryable};
 use materialcraft_ui_egui::{MaterialCraftApp, UiState, menus};
 use serde_json::json;
 
-fn harness() -> Harness<'static, MaterialCraftApp> {
+fn harness(width: f32) -> Harness<'static, MaterialCraftApp> {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     app.ui.windows.home = false;
-    let mut harness = Harness::builder().with_size(vec2(1600.0, 960.0)).with_pixels_per_point(1.0).build_eframe(move |cc| {
+    let mut harness = Harness::builder().with_size(vec2(width, 960.0)).with_pixels_per_point(1.0).build_eframe(move |cc| {
         MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
     });
@@ -29,7 +29,8 @@ fn click(harness: &mut Harness<'static, MaterialCraftApp>, bar: &str, command: C
 
 #[test]
 fn the_graph_toolbar_aligns_the_selection_and_adds_quick_nodes() {
-    let mut harness = harness();
+    // Wide enough for the alignment tools to show whole
+    let mut harness = harness(2400.0);
     let context = harness.ctx.clone();
     menus::invoke(harness.state_mut(), &context, "edit.selectAll");
     harness.run_steps(3);
@@ -43,4 +44,53 @@ fn the_graph_toolbar_aligns_the_selection_and_adds_quick_nodes() {
     let before = harness.state().session.graph().expect("graph").nodes.len();
     click(&mut harness, "Quick nodes", CommandRef::with_params("ui.graph.quickAdd", json!({"def": "blur"})));
     assert!(harness.state().session.graph().expect("graph").nodes.len() > before, "the quick Blur button adds a node");
+}
+
+/// Guards the nodes a narrow toolbar has no room for: they stay within reach, in the menu of its More nodes button.
+#[test]
+fn a_narrow_graph_toolbar_lists_the_hidden_nodes_in_its_more_menu() {
+    let mut harness = harness(1280.0);
+    let output = resolve(&harness.ctx, CommandRef::with_params("ui.graph.quickAdd", json!({"def": "output"}))).label.clone();
+    let button = |harness: &Harness<'static, MaterialCraftApp>| {
+        harness.get(By::new().role(Role::Toolbar).label("Quick nodes")).query(By::new().role(Role::Button).label(&output)).is_some()
+    };
+    assert!(!button(&harness), "the last node has no room");
+
+    let before = harness.state().session.graph().expect("graph").nodes.len();
+    harness.get(By::new().role(Role::Button).label("More nodes")).click();
+    harness.run_steps(3);
+    harness.get(By::new().role(Role::MenuItem).label(&output)).click();
+    harness.run_steps(3);
+    assert!(harness.state().session.graph().expect("graph").nodes.len() > before, "the menu adds the node");
+}
+
+/// Guards Stack in the folded alignment panel: ticked, as it starts, aligning leaves the cards clear of each other;
+/// unticked, they lie on top of each other. The panel stays open between the two.
+#[test]
+fn the_folded_alignment_panel_stacks_while_stack_is_ticked() {
+    let mut harness = harness(1280.0);
+    let mut ids = Vec::new();
+    for at in [[2000, 0], [2200, 30]] {
+        ids.push(harness.state_mut().run("graph.node.add", json!({"def": "uniform", "at": at})).unwrap()["id"].as_u64().unwrap());
+    }
+    harness.state_mut().run("graph.select", json!({"ids": ids})).unwrap();
+    harness.run_steps(3);
+    let apart = |harness: &Harness<'static, MaterialCraftApp>| {
+        let graph = harness.state().session.graph().expect("graph");
+        let tops: Vec<f32> = graph.nodes.iter().filter(|node| ids.contains(&node.id.0)).map(|node| node.pos[1]).collect();
+        tops[1] - tops[0]
+    };
+
+    harness.get(By::new().role(Role::Button).label("More alignment tools")).click();
+    harness.run_steps(3);
+    harness.get(By::new().role(Role::Button).label("Align left")).click();
+    harness.run_steps(3);
+    assert!(apart(&harness) >= materialcraft_engine::NODE_CARD_SIDE);
+
+    harness.state_mut().session.undo().unwrap();
+    harness.get_all(By::new().role(Role::CheckBox).label("Stack")).last().expect("the panel's Stack").click();
+    harness.run_steps(3);
+    harness.get(By::new().role(Role::Button).label("Align left")).click();
+    harness.run_steps(3);
+    assert!(apart(&harness) < materialcraft_engine::NODE_CARD_SIDE);
 }

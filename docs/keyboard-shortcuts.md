@@ -53,7 +53,8 @@ for forward Delete.
 | Window | Shift+Space | Expand the panel under the pointer. Repeat to restore the saved layout |
 | Rendering | Shift+Escape, Escape, F5 | Suspend or resume, cancel an active cook, clear the evaluation cache |
 | Graph | Z, F, F2 | Reset zoom, frame the selection or graph, visit the next pin |
-| Graph | Mod+F, Enter, Escape | Find existing nodes by name or type, advance with wraparound, close the search |
+| Graph | Mod+F, Escape | Search in a material graph: as you type, the nodes that do not match by name, variable or UID fade; Escape clears the search. The view and the selection stay |
+| Function and FX-Map | Mod+F, Enter, Escape | Find existing nodes by name or type, advance with wraparound, close the search |
 | Graph | Space | Add a node. Tab is optional in Graph preferences |
 | Graph | Mod+A, Mod+C, Mod+V | Select all, copy, paste |
 | Graph | Mod+D, Mod+Shift+D | Duplicate with or without links |

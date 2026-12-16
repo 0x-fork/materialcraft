@@ -549,7 +549,11 @@ embedded graph, pass `function: <FunctionGraphTarget>` or `pattern: <owner node 
 `ids` for selection-dependent operations. `edit.selectAll` returns those IDs. An optional numeric
 `graph` guards against the owning graph no longer being active. `graph.align` accepts the same
 Function and FX-Map targets with explicit IDs. Its `grid` mode snaps one or more nodes to
-the active grid size in a single undo step, even when snapping during drags is off.
+the active grid size in a single undo step, even when snapping during drags is off. With
+`stack: true`, an align mode moves the nodes that would overlap once aligned apart, in their order,
+by whole grid steps; nodes that do not overlap stay. `graph.find` takes `recursive: true` to match a
+node by the nodes inside it too, and `fuzzy: true` to match names that hold the query's letters in
+order with others between them.
 
 Results include `ids` and `selected`; copy/cut also return `copied` and a typed `clip` accepted by
 paste. In the app, Copy and Cut from a menu, a shortcut or `ui.menu.invoke` also put that `clip` on

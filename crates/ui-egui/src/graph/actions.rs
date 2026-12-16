@@ -120,6 +120,7 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             };
             if let Some(object) = parameters.as_object_mut() {
                 object.insert("mode".into(), Value::String(mode.into()));
+                object.insert("stack".into(), Value::Bool(app.ui.prefs.align_stack));
             }
             app.run("graph.align", parameters);
             return true;

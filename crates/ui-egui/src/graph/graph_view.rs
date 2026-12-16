@@ -63,14 +63,17 @@ pub struct GraphView {
     pub(super) pending_views: Vec<ViewRequest>,
     /// The Bitmap (false) or SVG (true) quick button's menu is open: a file or a new resource gives the node its image
     pub(crate) import_menu: Option<bool>,
-    /// The graph search field's last searched text and its Node type filter (a node definition id)
-    pub(crate) search_text: String,
+    /// Row 1's search field and Node type filter, and the nodes they match
+    pub(crate) filter: super::graph_filter::GraphFilter,
     /// Find nodes asked for the search field's focus
     pub(crate) focus_search: bool,
-    /// Enter steps through the previous matches only in the same graph at the same revision
-    pub(crate) search_last: Option<(String, Option<String>, materialcraft_engine::GraphTarget, u64)>,
-    pub(crate) search_found: Vec<u64>,
-    pub(crate) search_type: Option<String>,
+    /// Row 2's group widths, as they last showed
+    pub(super) strip: super::quick_strip::StripWidths,
+    /// Row 2's parent size popover, open from its group's "more" button
+    pub(super) parent_size_open: bool,
+    /// Row 2's alignment panel, open from its group's "more" button, and the search field's variable list
+    pub(super) alignment_open: bool,
+    pub(super) variables_open: bool,
     /// The graph's extent the canvas framed last pass, in graph units, and the graph view export under way
     pub(crate) extent: craft_behavior::kurbo::Rect,
     pub(crate) view_export: Option<super::view_export::ViewExport>,
@@ -322,11 +325,12 @@ impl Default for GraphView {
             center_output: None,
             pending_views: Vec::new(),
             import_menu: None,
-            search_text: String::new(),
+            filter: Default::default(),
             focus_search: false,
-            search_last: None,
-            search_found: Vec::new(),
-            search_type: None,
+            strip: Default::default(),
+            parent_size_open: false,
+            alignment_open: false,
+            variables_open: false,
             extent: craft_behavior::kurbo::Rect::ZERO,
             view_export: None,
             shown_graph: None,

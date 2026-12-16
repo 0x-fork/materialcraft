@@ -1405,7 +1405,8 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
                 }
             }
         }
-        let mut harness = harness(app, 1600.0, 960.0);
+        // Wide enough for the material graph's alignment tools to show whole
+        let mut harness = harness(app, 2400.0, 960.0);
         settle(&mut harness, 4);
         let query = |label| By::new().role(egui::accesskit::Role::Button).label(label);
         let rect = |label| harness.get(query(label)).rect();

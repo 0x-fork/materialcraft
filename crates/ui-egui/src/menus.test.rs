@@ -439,61 +439,114 @@ fn maximizing_the_panel_under_the_pointer_preserves_the_layout() {
     assert_eq!(harness.state().graph.view, before);
 }
 
+/// The opacity the title `text` of a node card was last drawn with, 0 to 255.
+fn title_alpha(harness: &Harness<'static, MaterialCraftApp>, text: &str) -> u8 {
+    fn titles(shape: &egui::Shape, text: &str, found: &mut Vec<u8>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| titles(shape, text, found)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().for_each(|clipped| titles(&clipped.shape, text, found)),
+            egui::Shape::Text(shape) if shape.galley.text() == text => {
+                let drawn = shape.galley.rows.iter().flat_map(|row| &row.visuals.mesh.vertices).map(|vertex| vertex.color.a()).max();
+                let color = shape.override_text_color.map(|color| color.a()).or(drawn).unwrap_or(0);
+                found.push((f32::from(color) * shape.opacity_factor) as u8);
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    let view = harness.state().graph.view;
+    for clipped in harness.output().shapes.iter().filter(|clipped| view.intersects(clipped.clip_rect)) {
+        titles(&clipped.shape, text, &mut found);
+    }
+    found.into_iter().max().unwrap_or_else(|| panic!("no title {text}"))
+}
+
+/// Guards the search's two halves: the nodes that do not match fade with each letter and come back, and neither the
+/// view nor the selection moves.
 #[test]
-fn graph_find_takes_text_focus_and_selects_existing_nodes() {
+fn graph_search_fades_the_other_nodes_while_typing_and_leaves_the_view() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    let id = app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap();
-    app.run("graph.node.rename", json!({"id": id, "label": "Violet"})).unwrap();
-    app.run("graph.node.add", json!({"def": "blur"})).unwrap();
+    for (label, at) in [("Dither", [0, 0]), ("Disc", [200, 0]), ("Moss", [400, 0])] {
+        let id = app.run("graph.node.add", json!({"def": "uniform", "at": at})).unwrap()["id"].as_u64().unwrap();
+        app.run("graph.node.rename", json!({"id": id, "label": label})).unwrap();
+    }
+    app.run("graph.select", json!({"ids": []})).unwrap();
     let mut harness = harness_of(app);
-    let before = nodes(&harness);
+    let (before, camera) = (nodes(&harness), harness.state().ui.graph_camera);
+    let plain = title_alpha(&harness, "Moss");
+    let faded = |harness: &Harness<'static, MaterialCraftApp>| ["Dither", "Disc", "Moss"].map(|title| title_alpha(harness, title) < plain);
 
     press(&mut harness, Modifiers::COMMAND, Key::F);
     // The material graph finds with row 1's search field
     assert!(harness.get_by_label("Search in the graph").accesskit_node().is_focused());
-    harness.event(Event::Text("violet".into()));
-    harness.run_steps(2);
+    harness.event(Event::Text("di".into()));
+    harness.run_steps(3);
+    assert_eq!(faded(&harness), [false, false, true]);
+    harness.event(Event::Text("s".into()));
+    harness.run_steps(3);
+    assert_eq!(faded(&harness), [true, false, true]);
     press(&mut harness, Modifiers::NONE, Key::Enter);
+    harness.run_steps(3);
 
-    assert_eq!(harness.state().session.selection, [materialcraft_engine::core::NodeId(id)]);
+    assert!(harness.state().session.selection.is_empty());
+    assert_eq!(harness.state().ui.graph_camera, camera);
     assert_eq!(nodes(&harness), before);
+
+    harness.state_mut().graph.filter.text.clear();
+    harness.run_steps(3);
+    assert_eq!(faded(&harness), [false; 3]);
 }
 
+/// Guards the search field's arrow and options: a pick from the variable list becomes the search, and fuzzy mode, once
+/// ticked, widens the matches of the text already there.
 #[test]
-fn graph_find_repeats_the_query_in_the_new_tab_before_stepping_through_matches() {
-    use materialcraft_engine::core::NodeId;
+fn graph_search_takes_a_listed_variable_and_its_options() {
+    use egui_kittest::kittest::By;
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run("graph.node.add", json!({"def": "blend"})).unwrap();
+    let mut harness = harness_of(app);
+    let matches = |harness: &Harness<'static, MaterialCraftApp>| harness.state().graph.filter.matches().unwrap().len();
 
+    harness.get(By::new().role(egui::accesskit::Role::Button).label("Variables")).click();
+    harness.run_steps(3);
+    harness.get(By::new().role(egui::accesskit::Role::MenuItem).label("$size")).click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().graph.filter.text, "$size");
+    assert_eq!(matches(&harness), 0);
+
+    harness.state_mut().graph.filter.text = "bld".into();
+    harness.run_steps(2);
+    assert_eq!(matches(&harness), 0);
+    harness.get(By::new().role(egui::accesskit::Role::Button).label("Search options")).click();
+    harness.run_steps(3);
+    harness.get(By::new().role(egui::accesskit::Role::MenuItemCheckBox).label("Search in fuzzy mode")).click();
+    harness.run_steps(3);
+    assert_eq!(matches(&harness), 1);
+}
+
+/// Guards against the last graph's matches staying on when another tab opens: node ids are local to a graph.
+#[test]
+fn graph_search_matches_the_graph_of_the_open_tab() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     let first = app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap();
     app.run("graph.node.rename", json!({"id": first, "label": "Violet"})).unwrap();
 
-    // The copy has the same node id but the matching nodes are different
+    // The copy has the same node id under another name
     app.run("graph.duplicate", json!({})).unwrap();
     app.run("graph.select", json!({"ids": [first]})).unwrap();
     app.run("graph.node.rename", json!({"id": first, "label": "Green"})).unwrap();
-    let mut matches = Vec::new();
-    for label in ["Violet A", "Violet B"] {
-        let id = app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap();
-        app.run("graph.node.rename", json!({"id": id, "label": label})).unwrap();
-        matches.push(NodeId(id));
-    }
     app.run("graph.open", json!({"graph": 0})).unwrap();
     let mut harness = harness_of(app);
+    let matches = |harness: &Harness<'static, MaterialCraftApp>| harness.state().graph.filter.matches().unwrap().len();
 
     press(&mut harness, Modifiers::COMMAND, Key::F);
     harness.event(Event::Text("violet".into()));
     harness.run_steps(2);
-    press(&mut harness, Modifiers::NONE, Key::Enter);
-    assert_eq!(harness.state().session.selection, [NodeId(first)]);
+    assert_eq!(matches(&harness), 1);
 
     harness.state_mut().run("graph.tab.next", json!({})).unwrap();
-    press(&mut harness, Modifiers::COMMAND, Key::F);
-    press(&mut harness, Modifiers::NONE, Key::Enter);
-    assert_eq!(harness.state().session.selection, matches);
-
-    press(&mut harness, Modifiers::COMMAND, Key::F);
-    press(&mut harness, Modifiers::NONE, Key::Enter);
-    assert_eq!(harness.state().session.selection, [matches[0]]);
+    harness.run_steps(2);
+    assert_eq!(matches(&harness), 0);
 }
 
 #[test]

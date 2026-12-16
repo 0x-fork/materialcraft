@@ -167,6 +167,10 @@ fn parent_dimensions_share_the_quick_node_row_and_reset_with_one_undo() {
     use egui::{Modifiers, accesskit::Role};
 
     let mut frames = Frames::new(new_session());
+    // A narrower toolbar folds the parent size
+    frames.size.x = 2400.0;
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
     let pick = |frames: &mut Frames, axis: &str, value: &str| {
         let field = frames.rect_of(Role::ComboBox, axis);
         frames.click(field.center(), Modifiers::NONE);
@@ -201,6 +205,9 @@ fn two_parent_size_picks_stay_two_undo_steps() {
     use super::frames::Frames;
     let mut frames = Frames::new(new_session());
     frames.app.run("graph.size", json!({"log2": [10, 10]})).unwrap();
+    // A narrower toolbar folds the parent size
+    frames.size.x = 2400.0;
+    frames.run(Vec::new(), egui::Modifiers::NONE);
     frames.run(Vec::new(), egui::Modifiers::NONE);
     let lock = frames.rect_of(egui::accesskit::Role::Button, "Lock parent width and height");
     frames.click(lock.center(), egui::Modifiers::NONE);

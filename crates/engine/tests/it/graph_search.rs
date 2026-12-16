@@ -1,0 +1,48 @@
+use materialcraft_engine::{
+    Session,
+    core::{FunctionGraph, Graph, Value, ValueType},
+    execute, new_session,
+};
+use serde_json::{Value as Json, json};
+
+fn find(session: &mut Session, parameters: Json) -> Vec<u64> {
+    execute(session, "graph.find", &parameters).unwrap()["ids"].as_array().unwrap().iter().filter_map(Json::as_u64).collect()
+}
+
+/// Guards the two search modes: recursive finds a node by what is inside it, through instances and functions, and fuzzy
+/// by letters in order; neither is on unless asked for.
+#[test]
+fn recursive_and_fuzzy_searches_widen_the_plain_one() {
+    let mut session = new_session();
+    let mut inner = Graph::new("Inner");
+    let emboss = inner.add_node("emboss", [0.0; 2]);
+    let mut function = FunctionGraph::input("$size", ValueType::Float2);
+    function.add("cos", &[], None);
+    let graph = session.graph_mut().unwrap();
+    let instance = graph.add_node("graph_instance", [0.0; 2]);
+    graph.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text("Inner".into()));
+    let blend = graph.add_node("blend", [200.0, 0.0]);
+    graph.node_mut(blend).unwrap().functions.insert("opacity".into(), function);
+    inner.node_mut(emboss).unwrap().label = "Chisel".into();
+    session.pkg.graphs.push(inner);
+
+    assert!(find(&mut session, json!({"query": "chisel"})).is_empty());
+    assert_eq!(find(&mut session, json!({"query": "chisel", "recursive": true})), [instance.0]);
+    assert!(find(&mut session, json!({"query": "cosine"})).is_empty());
+    assert_eq!(find(&mut session, json!({"query": "cos", "recursive": true})), [blend.0]);
+    assert!(find(&mut session, json!({"query": "bld"})).is_empty());
+    assert_eq!(find(&mut session, json!({"query": "bld", "fuzzy": true})), [blend.0]);
+    assert!(find(&mut session, json!({"query": "dlb", "fuzzy": true})).is_empty(), "the letters keep their order");
+}
+
+/// Guards against endless work on a file whose graph instances itself.
+#[test]
+fn a_recursive_search_ends_in_a_graph_that_instances_itself() {
+    let mut session = new_session();
+    let graph = session.graph_mut().unwrap();
+    let name = graph.name.clone();
+    let instance = graph.add_node("graph_instance", [0.0; 2]);
+    graph.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text(name));
+
+    assert!(find(&mut session, json!({"query": "nothing has this name", "recursive": true})).is_empty());
+}

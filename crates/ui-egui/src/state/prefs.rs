@@ -51,6 +51,11 @@ pub struct Prefs {
     pub show_thumbs_toolbar: bool,
     /// The alignment tools at the end of the graph toolbar's second row (Node alignment tools)
     pub show_align_tools: bool,
+    /// Aligning moves the nodes that would overlap apart (Stack, beside the alignment tools)
+    pub align_stack: bool,
+    /// The graph search also looks inside nodes, and takes a query's letters apart (its Search options)
+    pub search_recursive: bool,
+    pub search_fuzzy: bool,
     /// Information ▸ Display connector name: port names beside a node's ports while the pointer is over it
     pub display_connector_names: bool,
     /// Information ▸ Display node format: the output size and format under each node
@@ -106,6 +111,9 @@ impl Default for Prefs {
             show_parent_toolbar: true,
             show_thumbs_toolbar: false,
             show_align_tools: true,
+            align_stack: true,
+            search_recursive: false,
+            search_fuzzy: false,
             display_connector_names: true,
             display_node_format: true,
             display_timings: false,

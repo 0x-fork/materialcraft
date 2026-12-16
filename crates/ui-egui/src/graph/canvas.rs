@@ -61,6 +61,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     super::tabs::show(app, ui);
     crate::annotation::activate(app, crate::annotation::target(app));
     super::toolbar::show(app, ui);
+    super::graph_filter::update(app);
     // The material graph has row 1's search field instead of the Find bar
     if app.function_editor.is_some() || crate::pattern::active(app) {
         super::find::show(app, ui);
@@ -243,8 +244,12 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let tab_search = app.ui.prefs.tab_opens_node_search && crate::graph::pointer_over_canvas(app, ui.ctx());
     let shown_key = super::shown_key(app, &ui.ctx().clone());
 
-    let grid_step = f64::from(app.session.grid_size) * f64::from(GRID_SUBDIVISIONS);
     let exporting = app.graph.view_export.is_some();
+    // What the search does not match fades; an export of the view draws every node as it is
+    let faded: Option<Vec<bool>> =
+        app.graph.filter.matches().filter(|_| !exporting).map(|matches| list.topology.ids.iter().map(|id| !matches.contains(id)).collect());
+
+    let grid_step = f64::from(app.session.grid_size) * f64::from(GRID_SUBDIVISIONS);
 
     let mut shown = None;
 
@@ -301,6 +306,14 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             let node = Node::new(*id, kinds[at]);
                             node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
                         });
+                        if let Some(faded) = &faded {
+                            let port = |port: PortRef| {
+                                let (rect, kind) = (list.positions.get(port.node.0 as usize)?, list.kinds.get(port.node.0 as usize)?);
+                                Some(rect.min + kind.port_offset(port.port, rect.size()))
+                            };
+                            let origin = response.collection.response.rect.min.to_vec2();
+                            super::node_fade::Fade::new(&list.positions, faded, &list.topology.wires, port, origin).apply(ui);
+                        }
                         Some((response, space.view))
                     })
             },
