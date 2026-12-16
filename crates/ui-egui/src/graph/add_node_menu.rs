@@ -32,6 +32,7 @@ pub(crate) fn node_icon(item: &craft_menu::Item) -> Option<craft_behavior::IconI
     if let Some(operation) = param("operation") {
         return Some(craft_behavior::IconId::new(crate::function::library::operation_icon(operation)));
     }
+
     let kind = materialcraft_engine::core::PatternNodeKind::ALL.into_iter().find(|kind| Some(kind.native_id()) == param("kind"))?;
     Some(crate::pattern::kind::icon(kind))
 }

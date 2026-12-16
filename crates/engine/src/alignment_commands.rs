@@ -30,6 +30,7 @@ fn align(session: &mut Session, parameters: &Json) -> Result<Json> {
     if target.is_some() && parameters.get("ids").and_then(Json::as_array).is_none() {
         return Err(bad("graph.align", "ids are required for a Function Graph or FX-Map"));
     }
+
     match target {
         Some(SelectionTarget::Function(target)) => {
             let mut graph = target.current(session)?.clone();
@@ -82,6 +83,7 @@ fn align_selected(mut nodes: Vec<AlignedNode<'_>>, ids: &[u64], mode: &str, grid
     if let Some(id) = ids.iter().find(|id| !present.contains(id)) {
         return Err(bad("graph.align", format!("no node {id}")));
     }
+
     let selected: std::collections::BTreeSet<_> = ids.iter().copied().collect();
     nodes.retain(|node| selected.contains(&node.id));
     if mode == "grid" {
@@ -92,8 +94,8 @@ fn align_selected(mut nodes: Vec<AlignedNode<'_>>, ids: &[u64], mode: &str, grid
     }
 
     let axis = align_positions(nodes.iter_mut().map(|node| &mut *node.position).collect(), mode)?;
-    // Aligned nodes share their place on one axis, so they overlap where they do along the other; distributed ones are
-    // spread out already
+
+    // Stack perpendicular to alignment because distribution already spaces the nodes
     if stack && !mode.ends_with("distribute") {
         crate::aligned_node::stack(&mut nodes, 1 - axis, grid);
     }

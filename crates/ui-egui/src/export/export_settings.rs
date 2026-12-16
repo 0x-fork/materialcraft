@@ -58,8 +58,9 @@ pub struct ExportSettings {
     pub automatic: bool,
     pub batch: BatchExportSettings,
     pub material: MaterialExportSettings,
-    /// Save settings or an export kept these settings: Reexport outputs exports with them
-    pub saved: bool,
+    /// Older profiles have no flag and only stored a destination after Save settings or Export.
+    #[serde(default)]
+    pub saved: Option<bool>,
 }
 
 impl Default for ExportSettings {
@@ -74,7 +75,7 @@ impl Default for ExportSettings {
             automatic: false,
             batch: BatchExportSettings::default(),
             material: MaterialExportSettings::default(),
-            saved: false,
+            saved: Some(false),
         }
     }
 }

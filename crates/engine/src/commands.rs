@@ -110,6 +110,7 @@ pub fn find(id: &str) -> Option<&'static CommandSpec> {
 /// Run a command by id with JSON params (empty params = defaults, never a dialog)
 pub fn execute(s: &mut Session, id: &str, params: &J) -> Result<J> {
     let result = run(s, id, params);
+
     // Whatever the command opened, removed, renamed or restored, the graph tabs follow it
     s.sync_graph_tabs();
     result
@@ -120,6 +121,7 @@ fn run(s: &mut Session, id: &str, params: &J) -> Result<J> {
     if matches!(id, "edit.delete" | "edit.deleteRelink") && params.get("wires").is_some_and(|wires| wires.as_array().is_none_or(|wires| !wires.is_empty())) {
         return crate::edit_cmds::delete_with_wires(s, id, params);
     }
+
     if let Some(result) = crate::selection_commands::execute(s, id, params) {
         return result;
     }

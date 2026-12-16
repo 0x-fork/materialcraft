@@ -286,6 +286,83 @@ fn graph_properties_screenshot() {
 }
 
 #[test]
+fn explorer_save_writes_the_selected_graphs_package_while_a_bundled_one_is_active() {
+    use egui_kittest::kittest::NodeT;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Local.mcraft");
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run("file.saveAs", json!({"path": path})).unwrap();
+    app.run("graph.rename", json!({"name": "Paint"})).unwrap();
+    app.run("file.newPackage", json!({"name": "Bundled"})).unwrap();
+    app.session.path = Some("sbs://functions.sbs".into());
+    let bundled = app.session.document_id;
+    let mut harness = app_harness(app, false);
+    let explorer = By::new().role(egui::Role::TabPanel).label("Explorer");
+    let save = By::new().role(egui::Role::Button).label("Save");
+
+    assert!(harness.get(explorer.clone()).get(save.clone()).accesskit_node().is_disabled());
+    select(&mut harness, "Paint");
+    assert_eq!(harness.state().session.document_id, bundled);
+
+    let button = harness.get(explorer).get(save);
+    assert!(!button.accesskit_node().is_disabled());
+    button.click();
+    harness.run_steps(4);
+
+    let mut reopened = materialcraft_engine::new_session();
+    materialcraft_engine::execute(&mut reopened, "file.open", &json!({"path": path})).unwrap();
+    assert_eq!(reopened.graph().unwrap().name, "Paint");
+}
+
+#[test]
+fn bundled_package_import_menu_explains_why_both_actions_are_disabled() {
+    use egui_kittest::kittest::NodeT;
+
+    let mut session = materialcraft_engine::new_session();
+    session.path = Some("sbs://functions.sbs".into());
+    let mut harness = app_harness(MaterialCraftApp::headless(session, UiState::default()), false);
+
+    harness.get(By::new().role(egui::Role::TreeItem).label("functions.sbs")).click_secondary();
+    harness.run_steps(3);
+    let import = harness.get(By::new().role(egui::Role::MenuItem).label("Import"));
+    assert!(!import.accesskit_node().is_disabled());
+    import.click();
+    harness.run_steps(3);
+
+    for label in ["Bitmap", "Vector graphics"] {
+        let action = harness.get(By::new().role(egui::Role::MenuItem).label(label));
+        assert!(action.accesskit_node().is_disabled());
+        assert!(action.accesskit_node().description().is_some_and(|reason| reason.contains("Read-only")));
+    }
+}
+
+#[test]
+fn bundled_package_link_menu_explains_why_both_actions_are_disabled() {
+    use egui_kittest::kittest::NodeT;
+
+    let mut session = materialcraft_engine::new_session();
+    session.path = Some("sbs://functions.sbs".into());
+    let mut harness = app_harness(MaterialCraftApp::headless(session, UiState::default()), false);
+
+    harness.get(By::new().role(egui::Role::TreeItem).label("functions.sbs")).click_secondary();
+    harness.run_steps(3);
+    let link = harness.get(By::new().role(egui::Role::MenuItem).label("Link"));
+    assert!(!link.accesskit_node().is_disabled(), "the Link submenu is reachable");
+    link.focus();
+    harness.step();
+    assert!(harness.get(By::new().role(egui::Role::MenuItem).label("Link")).is_focused());
+    harness.key_press(Key::ArrowRight);
+    harness.run_steps(3);
+
+    for label in ["Bitmap", "Vector graphics"] {
+        let action = harness.get(By::new().role(egui::Role::MenuItem).label(label));
+        assert!(action.accesskit_node().is_disabled());
+        assert_eq!(action.accesskit_node().description().as_deref(), Some("Not available yet"));
+    }
+}
+
+#[test]
 fn explorer_marks_the_bundled_package_read_only_until_save_as() {
     use egui_kittest::kittest::NodeT;
 

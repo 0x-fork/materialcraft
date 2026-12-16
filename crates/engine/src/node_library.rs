@@ -26,7 +26,7 @@ use std::sync::Arc;
 pub const CATEGORIES: &[(&str, &[&str])] = &[
     ("Graph items", &[]),
     ("Atomic nodes", &[]),
-    ("FxMap nodes", &[]),
+    ("FX-Map nodes", &[]),
     ("Function nodes", &["Constant", "Vector", "Variables", "Samplers", "Cast", "Operator", "Logical", "Comparison", "Function", "Control"]),
     ("Texture generators", &["Noises", "Patterns"]),
     ("Filters", &["Adjustments", "Blending", "Blurs", "Channels", "Effects", "Normal map", "Tiling", "Transforms"]),
@@ -39,6 +39,12 @@ pub const CATEGORIES: &[(&str, &[&str])] = &[
     ("PBR materials", &["Bricks", "Concrete", "Fabric", "Ground", "Metal", "Paper", "Pavement", "Tiles", "Wood", "Stone"]),
     ("Values", &["Constant"]),
 ];
+
+/// The current name of a library category that MaterialCraft renamed, for a saved choice or a request that still
+/// uses the old spelling ("FxMap nodes" is now "FX-Map nodes").
+pub fn current_category(name: &str) -> &str {
+    if name == "FxMap nodes" { "FX-Map nodes" } else { name }
+}
 
 /// Older layouts name categories MaterialCraft has renamed: (old, current)
 const RENAMED: &[(&str, &str)] = &[("SDF functions", "MCF functions")];
@@ -234,6 +240,7 @@ impl NodeLibrary {
                     return;
                 }
             }
+
             out.push(entry);
         };
 
@@ -280,7 +287,7 @@ impl NodeLibrary {
 
         for kind in PatternNodeKind::ALL.into_iter().filter(|kind| *kind != PatternNodeKind::Dot) {
             let id = format!("pattern:{}", kind.native_id());
-            push(&mut out, entry(id, kind.label(), "FxMap nodes", "", LibraryItem::Pattern { kind }, None));
+            push(&mut out, entry(id, kind.label(), "FX-Map nodes", "", LibraryItem::Pattern { kind }, None));
         }
 
         for (path, package) in dependencies.iter().filter(|(path, _)| path.starts_with("sbs://")) {

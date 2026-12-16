@@ -786,18 +786,22 @@ fn explorer_disclosure_tracks_input_and_output_entries() {
 #[test]
 #[ignore = "requires an offscreen GPU; run explicitly with --ignored"]
 fn explorer_open_targets_the_clicked_graph() {
+    use egui::accesskit::Role;
+
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
     app.run("graph.duplicate", json!({"graph": 0}));
     app.session.pkg.graphs[1].name = "Export target".into();
     app.run("graph.open", json!({"graph": 0}));
     let mut h = harness(app, 1600.0, 960.0);
     settle(&mut h, 5);
-    h.get_by_label("Export target").click_secondary();
+
+    h.get(By::new().role(Role::TreeItem).label("Export target")).click_secondary();
     settle(&mut h, 3);
 
-    // Explorer menu items name their shortcut after the label
-    let open = format!("Open {}", materialcraft_ui_egui::menus::shortcut_label(&h.ctx, "Enter"));
-    h.get(By::new().role(egui::accesskit::Role::Button).label(&open)).click();
+    let open = h.get(By::new().role(Role::MenuItem).label("Open"));
+    let shortcut = materialcraft_ui_egui::menus::shortcut_label(&h.ctx, "Enter");
+    open.get(By::new().role(Role::Label).label(&shortcut));
+    open.click();
     settle(&mut h, 3);
 
     assert_eq!(h.state().session.graph, 1);
@@ -816,6 +820,7 @@ fn empty_startup_can_create_a_template() {
     let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     let mut harness = harness(app, 1600.0, 960.0);
     settle(&mut harness, 40);
+
     assert_eq!(harness.state().session.pkg.graphs.len(), 1);
     assert!(harness.state().session.graph().unwrap().nodes.is_empty());
     assert!(harness.state().graph.rects.is_empty());
@@ -823,12 +828,14 @@ fn empty_startup_can_create_a_template() {
         std::fs::create_dir_all(&dir).unwrap();
         save(&mut harness, &dir, "empty-startup");
     }
-    harness.get_by_label("New graph...").click();
+
+    harness.get(By::new().role(egui::accesskit::Role::Button).label("Graph...")).click();
     settle(&mut harness, 4);
-    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Atomic sample")).click();
+    harness.get(By::new().role(egui::accesskit::Role::ListItem).label_contains("Atomic sample")).click();
     settle(&mut harness, 4);
     harness.get(By::new().role(egui::accesskit::Role::Button).label("Create")).click();
     settle(&mut harness, 40);
+
     assert_eq!(harness.state().session.pkg.graphs.len(), 2);
     assert!(!harness.state().session.graph().unwrap().nodes.is_empty());
     assert!(!harness.state().graph.rects.is_empty());
@@ -1405,13 +1412,14 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
                 }
             }
         }
+
         // Wide enough for the material graph's alignment tools to show whole
         let mut harness = harness(app, 2400.0, 960.0);
         settle(&mut harness, 4);
         let query = |label| By::new().role(egui::accesskit::Role::Button).label(label);
         let rect = |label| harness.get(query(label)).rect();
-        // The alignment tools follow the material graph's parent size, which the other editors do not show: row 1's
-        // first button stays put, and the tools keep their spacing from Align left
+
+        // Measure from Align left because only the material toolbar includes parent size
         let align = rect("Align left");
         let controls = (
             rect("Focus the view on the selection or on the whole scene if the selection is empty"),
@@ -1454,7 +1462,8 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
             settle(&mut harness, 2);
             assert!(harness.query_all(By::new().label("Set a node as the root")).next().is_some());
             harness.state_mut().session.undo().unwrap();
-            // Restoring the root removes its prompt and moves the trailing toolbar buttons.
+
+            // Restoring the root removes the prompt and shifts the toolbar
             settle(&mut harness, 2);
             assert!(harness.query(By::new().label("Set a node as the root")).is_none());
             harness.get(query("Return to parent graph")).click();
@@ -1549,7 +1558,8 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         assert!(harness.query(menu_item("Dot")).is_none());
         save(&mut harness, &directory, &format!("{definition}-node-menu"));
         assert_node_menu_order(&harness, &labels);
-        // Wait for the closing layer to leave the accessibility tree before sending the next key.
+
+        // Wait for the closing layer to leave the accessibility tree before sending the next key
         for row in ["Sample gray", "Add Dot node"] {
             harness.key_press(egui::Key::Escape);
             for _ in 0..40 {

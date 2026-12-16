@@ -22,6 +22,7 @@ impl AlignedNode<'_> {
         if self.dot {
             return (-DOT_NODE_DIAMETER * 0.5, DOT_NODE_DIAMETER * 0.5);
         }
+
         (0.0, if axis == 1 { NODE_CARD_SIDE + NODE_CAPTION_HEIGHT } else { NODE_CARD_SIDE })
     }
 }

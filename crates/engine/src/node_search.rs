@@ -17,8 +17,8 @@ pub struct NodeSearch {
     fuzzy: bool,
 }
 
-/// The graphs a recursive search has looked into, by package and place, and whether a node in them matches.
-type Seen = HashMap<(usize, usize), bool>;
+/// Whether an instanced graph matches at a given depth in this search.
+type Seen = HashMap<(usize, usize, usize), bool>;
 
 impl NodeSearch {
     pub fn new(query: &str, recursive: bool, fuzzy: bool) -> Self {
@@ -31,6 +31,7 @@ impl NodeSearch {
         if text.contains(&self.query) {
             return true;
         }
+
         let mut letters = text.chars();
         self.fuzzy && self.query.chars().filter(|letter| !letter.is_whitespace()).all(|wanted| letters.any(|letter| letter == wanted))
     }
@@ -54,6 +55,7 @@ impl NodeSearch {
         if depth >= MAX_DEPTH {
             return false;
         }
+
         if functions(node).any(|function| self.function(function, depth)) || patterns(node).any(|name| self.matches_text(name)) {
             return true;
         }
@@ -66,12 +68,12 @@ impl NodeSearch {
             return false;
         };
 
-        let key = (std::ptr::from_ref(package) as usize, index);
+        // A graph reached later can have more levels left to search
+        let key = (std::ptr::from_ref(package) as usize, index, depth);
         if let Some(found) = seen.get(&key) {
             return *found;
         }
-        // A graph that instances itself finds this and looks no further
-        seen.insert(key, false);
+
         let found = graph.nodes.iter().any(|node| self.node(node) || self.inside(registry, package, node, seen, depth + 1))
             || graph.function.as_ref().is_some_and(|function| self.function(function, depth + 1));
         seen.insert(key, found);

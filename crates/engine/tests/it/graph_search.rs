@@ -46,3 +46,28 @@ fn a_recursive_search_ends_in_a_graph_that_instances_itself() {
 
     assert!(find(&mut session, json!({"query": "nothing has this name", "recursive": true})).is_empty());
 }
+
+#[test]
+fn recursive_search_finds_matches_on_both_sides_of_an_instance_cycle() {
+    fn instance(graph: &mut Graph, name: &str) -> materialcraft_engine::core::NodeId {
+        let id = graph.add_node("graph_instance", [0.0; 2]);
+        graph.node_mut(id).unwrap().params.insert("graph".into(), Value::Text(name.into()));
+        id
+    }
+
+    let mut session = new_session();
+    let root = session.graph_mut().unwrap();
+    let first = instance(root, "First");
+    let second = instance(root, "Second");
+    let mut first_graph = Graph::new("First");
+    instance(&mut first_graph, "Second");
+    let matching_node = first_graph.add_node("blur", [0.0; 2]);
+    first_graph.node_mut(matching_node).unwrap().label = "Imprint".into();
+    let mut second_graph = Graph::new("Second");
+    instance(&mut second_graph, "First");
+    session.pkg.graphs.extend([first_graph, second_graph]);
+
+    let matches = find(&mut session, json!({"query": "imprint", "recursive": true}));
+
+    assert_eq!(matches, [first.0, second.0]);
+}

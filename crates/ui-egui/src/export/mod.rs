@@ -63,16 +63,19 @@ pub(crate) fn open(app: &mut MaterialCraftApp, tab: ExportTab) {
 /// its first tab while none are saved.
 pub(crate) fn reexport(app: &mut MaterialCraftApp) {
     let settings = app.ui.export.clone();
-    let unsaved = !settings.saved || (!cfg!(target_arch = "wasm32") && settings.destination.trim().is_empty());
-    if unsaved {
+    let has_destination = !settings.destination.trim().is_empty();
+    let saved = settings.saved.unwrap_or(has_destination);
+    if !saved || (!cfg!(target_arch = "wasm32") && !has_destination) {
         open(app, ExportTab::FromGraph);
         return;
     }
+
     // As the window's Export: its destination may lie outside the folders an agent may write to
     if app.agent_driven() {
         app.toast(tr("An AI agent can't export from this window: it writes outside the agent folders"), true);
         return;
     }
+
     crate::edit_commit::flush_pending_text(app);
     let graph = app.session.graph;
     export_images(app, &settings, &[graph], Value::Null);
@@ -88,6 +91,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         ExportTab::MaterialX => "Export MaterialX",
         ExportTab::Mcmat => "Export",
     };
+
     // Export and Save settings keep the window open: Export closes it only when the export went through
     let buttons = [
         FooterButton::new(tr(export_label), DialogRole::Accept).stays_open(true),
@@ -107,12 +111,12 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut close = false;
     match shown.output.picked {
         Some(EXPORT_BUTTON) => {
-            draft.saved = true;
+            draft.saved = Some(true);
             app.ui.export = draft.clone();
             close = export(app, &draft);
         }
         Some(SAVE_BUTTON) => {
-            draft.saved = true;
+            draft.saved = Some(true);
             app.ui.export = draft.clone();
             app.toast(tr("Export settings saved"), false);
         }
@@ -120,12 +124,14 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
     let browse = shown.inner.unwrap_or(false) && open && !close;
     let root = draft.material.root.clone();
+
     // Any close drops the draft: the next opening starts from the saved settings
     if open && !close {
         app.ui.export_draft = Some(draft);
     } else {
         app.ui.windows.export = false;
     }
+
     // The pick answers into the draft, which is back in the app by now
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -190,6 +196,7 @@ fn batch(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSettings)
         let _ = link_toggle(tr("Link width and height"), Bind::bound(&mut linked)).show(ui);
         let _ = Select::new(tr("Output height"), Bind::bound(&mut height), &sizes).show(ui);
     });
+
     // The graph's own size applies to both sides, and linked sides follow the one that changed
     if width != size.width {
         height = if linked || width == 0 || height == 0 { width } else { height };
@@ -443,6 +450,7 @@ pub(crate) fn export_psd(app: &mut MaterialCraftApp, request: Value) -> bool {
         app.toast(tr("An export is running"), true);
         return false;
     }
+
     app.material_export.submit(&app.session, move |session| {
         let done = materialcraft_engine::execute(session, "file.exportPsd", &request).map_err(|error| error.to_string())?;
         let count = done["layers"].as_u64().unwrap_or(0);

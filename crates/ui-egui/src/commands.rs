@@ -95,12 +95,13 @@ const MENU_ONLY: &[(&str, &str)] = &[
 
 /// The Explorer's own row commands, which run on the row their `explorer` parameter names.
 const EXPLORER_ONLY: &[(&str, &str)] = &[
-    (menus::EXPLORER_COMPUTE, "Compute outputs"),
+    (menus::EXPLORER_COMPUTE, "Compute Outputs"),
     (menus::EXPLORER_SHOW_IN_FOLDER, "Show in folder..."),
     (menus::EXPLORER_OPEN_DEPENDENCIES, "Open dependencies"),
-    (menus::EXPLORER_VIEW_OUTPUTS, "View outputs in 3D view"),
+    (menus::EXPLORER_VIEW_OUTPUTS, "View Outputs In 3D View"),
     (menus::EXPLORER_EXPORT_OUTPUTS, "Export outputs..."),
     (menus::EXPLORER_EXPORT_MATERIAL, "Export material..."),
+    (menus::EXPLORER_EXPORT_MATERIALX, "Export as MaterialX..."),
     (menus::EXPLORER_UNAVAILABLE, "Not available yet"),
 ];
 
@@ -171,7 +172,7 @@ fn kind(id: &str) -> CommandKind {
 
 /// The graph toolbar's quick nodes: atomic node definitions with their icons and Function operations, each once.
 fn quick_nodes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
-    // The catalog and the graph toolbar read one list.
+    // Share definition ids with the toolbar
     let quick = crate::graph::toolbar::ATOMIC_QUICK.iter().flat_map(|group| group.iter().copied());
     let atomic = quick.chain(std::iter::once(crate::graph::toolbar::DOT)).map(|(def, icon): (&'static str, &'static str)| {
         let label: &'static str = materialcraft_engine::nodes::find(def).map_or(def, |definition| definition.label);
@@ -220,8 +221,8 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
     ] {
         defs.push(def(CommandRef::new(id), label, &explorer, Some(chord)));
     }
-    // The toolbar above the canvases shows the align and quick-node commands, so they are app commands, as the
-    // annotation commands beside them are: a toolbar outside every graph-scope instance resolves no graph command.
+
+    // The toolbar lies outside each canvas and needs app-scoped commands
     for (mode, label, icon) in ALIGN {
         defs.push(def(CommandRef::with_params("graph.align", json!({ "mode": mode })), label, &app, None).with_icon(*icon));
     }
@@ -239,8 +240,8 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
         defs.push(def(CommandRef::new(*id), label, &app, None).with_icon(*icon));
     }
     defs.push(def(CommandRef::new("ui.graph.exportView"), "Export the full graph view at 1:1 resolution", &app, None).with_icon("camera"));
-    // No default shortcut: the reference's key for it, Ctrl+B, opens Export outputs (`ui.export`) here; the keymap can
-    // bind one
+
+    // Ctrl+B belongs to Export outputs, so Reexport starts unbound
     defs.push(def(CommandRef::new("ui.graph.reexport"), "Reexport outputs", &app, None));
     for (id, label) in EXPLORER_ONLY {
         defs.push(def(CommandRef::new(*id), label, &app, None));
@@ -249,7 +250,7 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
         defs.push(def(CommandRef::new(*id), label, &scope(*home), *chord));
     }
     for spec in materialcraft_engine::command_specs() {
-        // The dialogs own these keys. Clearing a binding must not expose the raw engine command.
+        // Clearing a dialog shortcut must not expose the raw engine command
         let shortcut = if matches!(spec.id, "file.new" | "file.export") { None } else { spec.shortcut };
         defs.push(def(CommandRef::new(spec.id), spec.label, &app, shortcut));
     }
@@ -270,8 +271,7 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
     let mut keys = BTreeSet::new();
     defs.retain(|def| keys.insert(def.command.key()));
 
-    // The canvases' Hand takes a focused canvas's Space first; production binds Space to the node search and the 2D
-    // tiling and has no Space pan
+    // Reserve Space for node search and 2D tiling instead of panning
     let delete = menus::shortcut_of("edit.delete").and_then(menus::parse_shortcut).map(Binding::new);
     let redo = menus::shortcut_of("edit.redo").and_then(menus::parse_shortcut).map(Binding::new);
     built(defs, generation)
@@ -284,7 +284,7 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
         .replace_defaults(RawDevelopCommands::PasteSettings.id(), Vec::new())
         .replace_defaults("edit.redo", redo.into_iter().collect())
         .replace_defaults(craft_ui::canvas::MomentaryCommands::Hand.id(), Vec::new())
-        // The shared Delete command also binds Backspace. MaterialCraft reserves it for Delete and relink.
+        // Backspace is reserved for Delete and relink
         .replace_defaults("edit.delete", delete.into_iter().collect())
 }
 
@@ -317,6 +317,8 @@ struct Now {
     /// Whether the pointer is over the open graph editor's canvas: Tab opens the node search only there, and walks
     /// the focus on elsewhere, as main's canvas did.
     over_canvas: bool,
+    /// For the checks that cache by frame, such as whether a package is read-only.
+    ctx: egui::Context,
 }
 
 impl Now {
@@ -335,6 +337,7 @@ impl Now {
             selected,
             available: crate::function::library::available_operations(app),
             over_canvas,
+            ctx: ctx.clone(),
         }
     }
 }
@@ -398,7 +401,7 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
     }
 
     if let Some(target) = crate::explorer::row_target(&command.params) {
-        return explorer_enabled(app, &target, id);
+        return explorer_enabled(app, now, &target, id);
     }
 
     if crate::explorer::package_shortcut(id).is_some() {
@@ -436,7 +439,11 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
 /// Whether the row `id` of `target`'s Explorer menu can run now: paste needs the Explorer clipboard, reload and
 /// show-in-folder a package file on disk, open-dependencies a linked package file, and the output rows a material
 /// graph (for a package, one of its graphs).
-fn explorer_enabled(app: &MaterialCraftApp, target: &crate::explorer::ExplorerTarget, id: &str) -> bool {
+fn explorer_enabled(app: &MaterialCraftApp, now: &Now, target: &crate::explorer::ExplorerTarget, id: &str) -> bool {
+    if crate::explorer::unavailable_reason(app, &now.ctx, target, id).is_some() {
+        return false;
+    }
+
     let session = &app.session;
     let package = session.package(target.document()).ok();
     match id {
@@ -474,7 +481,15 @@ fn checked(app: &MaterialCraftApp, id: &str) -> Option<bool> {
 pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tracked<CommandStates>) {
     let modality = Modality::capture(app, ctx);
     let now = Now::of(app, ctx);
-    let explorer = app.ui.explorer.selected.as_ref().map_or_else(Vec::new, |target| crate::explorer::row_commands(app, target));
+    let mut explorer = app.ui.explorer.selected.as_ref().map_or_else(Vec::new, |target| crate::explorer::row_commands(app, target));
+
+    // The catalog covers active Save and the package menu supplies its own targeted Save
+    if !matches!(app.ui.explorer.selected, Some(crate::explorer::ExplorerTarget::Package { .. }))
+        && let Some((_, save)) = crate::explorer::inactive_package_save(app)
+    {
+        explorer.push(save);
+    }
+
     let wanted: Vec<(&CommandRef, CommandState)> = app
         .catalog
         .defs()
@@ -490,6 +505,7 @@ pub(crate) fn states(app: &MaterialCraftApp, ctx: &egui::Context, into: &mut Tra
             (command, state)
         })
         .collect();
+
     if wanted.iter().any(|(command, state)| into.get(command) != Some(state)) {
         into.edit(|states| {
             *states = CommandStates::new();

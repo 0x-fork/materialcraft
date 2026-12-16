@@ -1287,8 +1287,8 @@ fn the_quick_node_icons_are_no_smaller_than_the_add_node_menu_icons() {
     let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Blend");
     let menu = icon_side_in(&frames, row);
     assert!(menu > 0.0, "the menu row {row:?} shows an icon");
-    // An icon is drawn on whole pixels inside its control's bounds, so a control at a fractional position draws it up to
-    // a pixel smaller.
+
+    // Whole-pixel rounding may shrink an icon by one pixel
     assert!(toolbar + 1.0 >= menu && toolbar < button.height(), "the toolbar's icon is {toolbar} points, the menu's {menu}, the tile {button:?}");
 }
 

@@ -120,10 +120,12 @@ pub struct Session {
     pub(crate) history: crate::document_history::DocumentHistory,
     group: Option<(Snapshot, bool)>,
     decoded: Arc<Mutex<crate::decoded_images::DecodedImages>>,
+
     // The live document decides which resources may remain cached after workers finish
     owns_decoded_resources: bool,
     /// Counts document changes and undo/redo restores; not saved.
     revision: u64,
+    package_generation: u64,
     /// Counts installs of the library or of linked sources.
     library_generation: u64,
     /// The library's entries, beside what they were resolved against: the library and each `sbs://` source, by address.
@@ -140,6 +142,17 @@ impl Session {
     /// sees a change a later edit back to the same content would hide.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Identifies replacements that reuse a document id, graph path and local node ids.
+    pub fn package_generation(&self) -> u64 {
+        self.package_generation
+    }
+
+    pub(crate) fn package_replaced(&mut self) {
+        self.graph_tabs.package_replaced(self.document_id);
+        self.package_generation = self.package_generation.wrapping_add(1);
+        self.document_switched();
     }
 
     /// Another document became active. Its content can have changed while it was inactive (an edit, undo or a linked
@@ -227,6 +240,7 @@ impl Session {
             decoded: Arc::new(Mutex::new(crate::decoded_images::DecodedImages::default())),
             owns_decoded_resources: true,
             revision: 0,
+            package_generation: 0,
             library_generation: 0,
             library_entries: Mutex::new(None),
         };

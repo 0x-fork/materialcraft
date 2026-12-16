@@ -62,6 +62,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     crate::annotation::activate(app, crate::annotation::target(app));
     super::toolbar::show(app, ui);
     super::graph_filter::update(app);
+
     // The material graph has row 1's search field instead of the Find bar
     if app.function_editor.is_some() || crate::pattern::active(app) {
         super::find::show(app, ui);
@@ -226,12 +227,12 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut wire_selection = app.graph.selected_wires.clone();
     let queued = app.graph.pending_views.clone();
 
-    // Use the current viewport to keep the camera's top-left point on resize
-    // Apply fit padding in graph units to preserve the 0.4.1 fit behavior
+    // Keep the top-left point on resize and apply fit padding in graph units
     let framed = if list.extent.area() > 0.0 { list.extent.inflate(FIT_PAD, FIT_PAD) } else { list.extent };
+
     // The view export's extent: this, with the comments and pins as the node graph laid them out this pass
     app.graph.extent = framed;
-    app.graph.extent_graph = Some((app.session.document_id, app.session.graph));
+    app.graph.extent_graph = Some(super::view_export::scene(app));
     let target = ViewTarget::unbounded(framed).fit_ceiling(FIT_CAP * f64::from(pixels_per_point)).fit_margin(0.0);
 
     // Fit Layers uses the whole graph when the selection is empty
@@ -245,7 +246,8 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let shown_key = super::shown_key(app, &ui.ctx().clone());
 
     let exporting = app.graph.view_export.is_some();
-    // What the search does not match fades; an export of the view draws every node as it is
+
+    // Exports show all nodes at full opacity
     let faded: Option<Vec<bool>> =
         app.graph.filter.matches().filter(|_| !exporting).map(|matches| list.topology.ids.iter().map(|id| !matches.contains(id)).collect());
 
@@ -272,6 +274,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     .view(Bind::given(given))
                     .show(ui, |ui, body| {
                         let space = canvas_space(&body.env)?;
+
                         // An export of the view draws the nodes alone, over its plain grounds
                         if !exporting {
                             let _ = CanvasGrid::new(tr("Grid"))
@@ -306,13 +309,15 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             let node = Node::new(*id, kinds[at]);
                             node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
                         });
-                        if let Some(faded) = &faded {
+                        if let Some(faded) = &faded
+                            && faded.iter().any(|node| *node)
+                        {
                             let port = |port: PortRef| {
                                 let (rect, kind) = (list.positions.get(port.node.0 as usize)?, list.kinds.get(port.node.0 as usize)?);
                                 Some(rect.min + kind.port_offset(port.port, rect.size()))
                             };
                             let origin = response.collection.response.rect.min.to_vec2();
-                            super::node_fade::Fade::new(&list.positions, faded, &list.topology.wires, port, origin).apply(ui);
+                            super::node_fade::NodeFade::new(&list.positions, faded, &list.topology.wires, port, origin).apply(ui);
                         }
                         Some((response, space.view))
                     })

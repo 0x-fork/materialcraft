@@ -65,6 +65,7 @@ fn reset_computed(session: &mut Session, _: &J) -> Result<J> {
     session.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     session.clear_preview_results();
     session.dirty = true;
+
     // Results a running cook still delivers belong to the old epoch and are dropped
     session.cook_epoch = session.cook_epoch.wrapping_add(1);
     Ok(json!({}))
@@ -75,6 +76,7 @@ pub(crate) fn node_name(node: &Node) -> String {
     if !node.label.is_empty() {
         return node.label.clone();
     }
+
     node.instance
         .as_ref()
         .map(|instance| instance.graph.clone())
@@ -88,10 +90,12 @@ fn remove_unused(session: &mut Session, parameters: &J) -> Result<J> {
     if graph.function.is_some() {
         return Err(bad("graph.removeUnused", "a function graph has no output nodes to keep"));
     }
+
     let outputs: Vec<NodeId> = graph.nodes.iter().filter(|node| node.def == "output").map(|node| node.id).collect();
     if outputs.is_empty() {
         return Err(bad("graph.removeUnused", "the graph has no output node, so every node would count as unused"));
     }
+
     let index = materialcraft_core::GraphIndex::new(graph);
     let used: std::collections::HashSet<NodeId> = outputs.iter().flat_map(|output| index.upstream(*output)).chain(outputs.iter().copied()).collect();
     let unused: std::collections::HashSet<NodeId> = graph.nodes.iter().map(|node| node.id).filter(|id| !used.contains(id)).collect();
@@ -99,6 +103,7 @@ fn remove_unused(session: &mut Session, parameters: &J) -> Result<J> {
     if unused.is_empty() && function_nodes == 0 {
         return Ok(json!({"nodes": 0, "functionNodes": 0}));
     }
+
     let graph_name = graph.display_name().to_string();
     let lines: Vec<String> = graph
         .nodes

@@ -38,10 +38,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 fn tabs(app: &MaterialCraftApp) -> Vec<DocumentTab<GraphTarget>> {
     let session = &app.session;
     let packages = session.open_packages();
-    let closable = session.graph_tabs().len() > 1;
-    session
-        .graph_tabs()
-        .into_iter()
+    let tabs = session.graph_tabs();
+    let closable = tabs.len() > 1;
+
+    tabs.into_iter()
         .filter_map(|target| {
             let (_, package, _, modified) = packages.iter().find(|entry| entry.0 == target.document)?;
             let graph = package.graphs.get(target.graph)?;

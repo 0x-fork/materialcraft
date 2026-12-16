@@ -3,15 +3,7 @@
 use craft_psd::{GroupSpec, LayerSpec, PixelData, PsdBuilder};
 use craft_texture::{Image, Kind, linear_to_srgb};
 
-use crate::{FormatError, Result};
-
-/// A layer or a folder of layers of a layered PSD.
-pub enum PsdItem<'a> {
-    /// An image as a layer at the document's top left.
-    Layer { name: String, image: &'a Image },
-    /// A folder and its items, top first.
-    Group { name: String, items: Vec<PsdItem<'a>> },
-}
+use crate::{FormatError, PsdItem, Result};
 
 /// A layered PSD of `items`, top first as a layers list shows them, as large as the largest layer. Colour images are
 /// written through the sRGB curve, grayscale ones as stored; the merged image is the layers over each other.
@@ -20,11 +12,15 @@ pub fn encode_layered_psd(items: &[PsdItem<'_>]) -> Result<Vec<u8>> {
     if width == 0 || height == 0 {
         return Err(FormatError::Image("a layered PSD needs at least one layer".into()));
     }
+
     let mut builder = PsdBuilder::new(width, height);
     let mut merged = vec![[0.0_f32; 4]; width as usize * height as usize];
     push(&mut builder, items, &mut merged, width as usize)?;
+
     let quantize = |value: f32| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    builder.composite(PixelData::Rgba8(merged.iter().flat_map(|pixel| pixel.map(quantize)).collect()));
+
+    // Release the float canvas before the encoder builds its channel buffers
+    builder.composite(PixelData::Rgba8(merged.into_iter().flat_map(|pixel| pixel.map(quantize)).collect()));
     builder.to_bytes().map_err(|error| FormatError::Image(error.to_string()))
 }
 
@@ -89,6 +85,7 @@ fn over(merged: &mut [[f32; 4]], stride: usize, pixels: &[u8], width: usize) {
         if alpha <= 0.0 {
             continue;
         }
+
         let mix = |top: f32, bottom: f32| (top * a + bottom * below[3] * (1.0 - a)) / alpha;
         *below = [mix(r, below[0]), mix(g, below[1]), mix(b, below[2]), alpha];
     }

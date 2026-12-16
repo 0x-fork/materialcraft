@@ -109,6 +109,7 @@ fn removing_the_open_graph_keeps_its_package_active() {
     run(&mut session, "file.newPackage", json!({"name": "Second"}));
     run(&mut session, "graph.open", json!({"document": first, "graph": 2}));
     run(&mut session, "graph.tab.close", json!({"graph": 1}));
+
     // Tabs: the first package's graph 0, the second package's graph, then the first package's graph 2 (open)
     assert_eq!(session.graph_tabs().iter().map(|tab| tab.document == first).collect::<Vec<_>>(), [true, false, true]);
     let neighbour = session.package(first).unwrap().graphs[0].sbs_path();
@@ -130,4 +131,26 @@ fn removing_the_open_graph_opens_its_neighbour_tab_even_when_another_tab_takes_i
 
     run(&mut session, "graph.delete", json!({}));
     assert_eq!(session.pkg.graphs[session.graph].sbs_path(), neighbour, "the tab beside the removed one opens, not the graph moved into its index");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn reloading_the_same_number_of_graphs_follows_paths_and_drops_removed_tabs() {
+    let mut session = four_graphs();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("replacement.mcraft");
+    let mut replacement = four_graphs();
+    replacement.pkg.graphs.swap(1, 2);
+    replacement.pkg.graphs[3].name = "Different".into();
+    run(&mut replacement, "file.saveAs", json!({"path": path}));
+    run(&mut session, "graph.open", json!({"graph": 1}));
+    run(&mut session, "graph.open", json!({"graph": 3}));
+    run(&mut session, "graph.open", json!({"graph": 0}));
+    let names = tab_names(&session);
+    session.path = Some(path.display().to_string());
+
+    run(&mut session, "file.reload", json!({"discard": true}));
+
+    assert_eq!(tab_names(&session), names[..2]);
+    assert_eq!(session.graph_tabs()[1].graph, 2);
 }

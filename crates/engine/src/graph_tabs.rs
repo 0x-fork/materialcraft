@@ -6,46 +6,14 @@
 use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, bad};
+use crate::graph_tab::GraphTab;
 use crate::{GraphTarget, Result, Session, cmd};
-use materialcraft_core::Package;
-
-/// One tab: the graph it shows, with what the graph looked like when the tabs were last brought up to date, so a tab
-/// follows its graph when graphs before it are removed, restored by undo, or renamed.
-#[derive(Clone, Debug)]
-struct Tab {
-    target: GraphTarget,
-    path: String,
-    graphs: usize,
-}
-
-impl Tab {
-    fn new(target: GraphTarget, package: &Package) -> Option<Self> {
-        let path = package.graphs.get(target.graph)?.sbs_path();
-        Some(Tab { target, path, graphs: package.graphs.len() })
-    }
-
-    /// The tab after its package changed: at the graph of its path, else, while the package holds as many graphs as
-    /// before, at its index under the graph's new name; `None` once its graph is gone.
-    fn follow(mut self, package: &Package) -> Option<Self> {
-        let count = package.graphs.len();
-        let same = |index: usize| package.graphs.get(index).is_some_and(|graph| graph.sbs_path() == self.path);
-        if !same(self.target.graph) {
-            match package.graphs.iter().position(|graph| graph.sbs_path() == self.path) {
-                Some(index) => self.target.graph = index,
-                None if count == self.graphs && self.target.graph < count => self.path = package.graphs[self.target.graph].sbs_path(),
-                None => return None,
-            }
-        }
-        self.graphs = count;
-        Some(self)
-    }
-}
 
 /// The graph tabs and the graph the session showed when they were last brought up to date. While a package with a graph
 /// is open, the open graph always has a tab: the last tab does not close.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GraphTabs {
-    tabs: Vec<Tab>,
+    tabs: Vec<GraphTab>,
     /// The open graph at the last update: when its tab closes with its graph or package, the tab beside it opens.
     shown: Option<GraphTarget>,
 }
@@ -96,9 +64,10 @@ fn close(session: &mut Session, parameters: &Value) -> Result<Value> {
     session.sync_graph_tabs();
     let target = GraphTarget::resolve(session, parameters)?;
     let at = session.graph_tabs.tabs.iter().position(|tab| tab.target == target).ok_or_else(|| bad("graph.tab.close", "no tab shows that graph"))?;
+
     session.graph_tabs.tabs.remove(at);
     if session.active_graph() == Some(target) {
-        // The nearest tab of the same package after the closed one, then before it; another package's only when none is left
+        // Prefer another tab of this package so undo stays in the same history
         let tabs = &session.graph_tabs.tabs;
         let same = tabs[at..].iter().chain(tabs[..at].iter().rev()).find(|tab| tab.target.document == target.document);
         if let Some(next) = same.or_else(|| tabs.get(at)).or_else(|| tabs.last()).map(|tab| tab.target) {
@@ -106,6 +75,7 @@ fn close(session: &mut Session, parameters: &Value) -> Result<Value> {
         }
     }
     session.graph_tabs.shown = session.active_graph();
+
     Ok(json!({"tabs": session.graph_tabs.tabs.len()}))
 }
 
@@ -119,8 +89,10 @@ fn step(session: &mut Session, by: isize, command: &str) -> Result<Value> {
         None => 0,
     };
     let target = tabs.get(next as usize).map(|tab| tab.target).ok_or_else(|| bad(command, "no graph tab is open"))?;
+
     session.show_graph(target)?;
     session.sync_graph_tabs();
+
     Ok(json!({"document": target.document, "graph": target.graph}))
 }
 
@@ -140,6 +112,7 @@ impl Session {
         if !self.document_open || target.document != self.document_id {
             self.switch_document(target.document)?;
         }
+
         self.package(target.document)?.graph(target.graph)?;
         self.open_graph_index(target.graph);
         Ok(())
@@ -159,7 +132,7 @@ impl Session {
     pub(crate) fn add_graph_tab(&mut self) {
         if let Some(active) = self.active_graph()
             && !self.graph_tabs.tabs.iter().any(|tab| tab.target == active)
-            && let Some(tab) = Tab::new(active, &self.pkg)
+            && let Some(tab) = GraphTab::new(active, &self.pkg)
         {
             self.graph_tabs.tabs.push(tab);
         }
@@ -172,7 +145,8 @@ impl Session {
     /// active, so undo keeps acting on it; when it closed with its package, the tab in its place opens.
     pub(crate) fn sync_graph_tabs(&mut self) {
         let shown = self.graph_tabs.shown;
-        let mut kept: Vec<Tab> = Vec::with_capacity(self.graph_tabs.tabs.len());
+        let mut kept: Vec<GraphTab> = Vec::with_capacity(self.graph_tabs.tabs.len());
+
         // Where the shown graph's tab was among the kept tabs, when it closed
         let mut reopen = None;
         for tab in std::mem::take(&mut self.graph_tabs.tabs) {
@@ -190,8 +164,8 @@ impl Session {
             self.graph_tabs.shown = None;
             return;
         };
-        // The session still at the closed graph's place (its index now holds another graph, which may have a tab of
-        // its own), or at a graph without a tab, opens the tab beside the closed one; a graph a command opened stays
+
+        // Prefer a neighbour when deletion reuses the shown index or leaves no active tab
         if let (Some(at), Some(gone)) = (reopen, shown)
             && (active == gone || !self.graph_tabs.tabs.iter().any(|tab| tab.target == active))
         {
@@ -205,26 +179,28 @@ impl Session {
                 let _ = self.show_graph(next);
             }
         }
+
         self.add_graph_tab();
     }
 
     /// The graph tabs as `session.inspect` lists them.
     pub(crate) fn inspect_graph_tabs(&self) -> Value {
         let active = self.active_graph();
-        json!(
+        let packages = self.open_packages();
+
+        Value::Array(
             self.graph_tabs
                 .tabs
                 .iter()
                 .filter_map(|tab| {
-                    let package = self.package(tab.target.document).ok()?;
+                    let (_, package, _, modified) = packages.iter().find(|entry| entry.0 == tab.target.document)?;
                     let graph = package.graphs.get(tab.target.graph)?;
-                    let modified = self.open_packages().into_iter().find(|entry| entry.0 == tab.target.document).is_some_and(|entry| entry.3);
                     Some(json!({
                         "document": tab.target.document, "graph": tab.target.graph, "name": graph.name, "path": graph.sbs_path(),
                         "active": active == Some(tab.target), "modified": modified,
                     }))
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>(),
         )
     }
 }

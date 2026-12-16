@@ -801,6 +801,7 @@ impl MaterialCraftApp {
         commands::menu_bar(self, modality);
 
         self.reconcile_editors();
+        graph::view_export::cancel_if_unavailable(self);
         self.publish_clipboard(ctx);
         for toast in std::mem::take(&mut self.toasts) {
             let tone = if toast.error { craft_theme::variant::Tone::Bad } else { craft_theme::variant::Tone::Neutral };

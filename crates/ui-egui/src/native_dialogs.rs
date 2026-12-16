@@ -66,7 +66,7 @@ pub(crate) enum Then {
     ExportView(GraphRef),
     /// The layered PSD panel's file
     #[cfg(not(target_arch = "wasm32"))]
-    PsdFile,
+    PsdFile(GraphRef),
     /// A download with no follow-up beyond its toast (the browser build's exports).
     #[cfg(any(target_arch = "wasm32", test))]
     Download,
@@ -76,13 +76,19 @@ pub(crate) enum Then {
 #[derive(Clone, PartialEq)]
 pub(crate) struct GraphRef {
     document: u64,
+    generation: u64,
     graph: usize,
     path: String,
 }
 
 impl GraphRef {
     pub(crate) fn active(app: &MaterialCraftApp) -> GraphRef {
-        GraphRef { document: app.session.document_id, graph: app.session.graph, path: app.session.graph().map(|g| g.sbs_path()).unwrap_or_default() }
+        GraphRef {
+            document: app.session.document_id,
+            generation: app.session.package_generation(),
+            graph: app.session.graph,
+            path: app.session.graph().map(|g| g.sbs_path()).unwrap_or_default(),
+        }
     }
 }
 
@@ -275,13 +281,17 @@ fn downloaded(app: &mut MaterialCraftApp, then: Then) {
 /// A browser open: the picked file's name and bytes. Only opens of a package, a bitmap, a resource or a mesh are
 /// answered with contents in the browser
 fn chosen_bytes(app: &mut MaterialCraftApp, then: Then, name: &str, bytes: Vec<u8>) {
+    let vector_pick = matches!(then, Then::ImportVector(_));
     match then {
         Then::OpenPackage => crate::web_files::load(app, name, bytes, false),
         Then::ImportBitmap(target) | Then::ImportVector(target) => {
-            if GraphRef::active(app) == target {
-                crate::web_files::load(app, name, bytes, true);
-            } else {
-                not_applied(app);
+            if GraphRef::active(app) != target {
+                return not_applied(app);
+            }
+
+            match materialcraft_engine::file_cmds::validate_resource_extension(name, vector_pick) {
+                Ok(()) => crate::graph::import_bitmap_bytes(app, name, bytes),
+                Err(error) => app.toast(error.to_string(), true),
             }
         }
         Then::LoadMesh { document } => {
@@ -393,8 +403,15 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
                 crate::graph::view_export::request(app, Some(picked));
             }
         }
-        Then::PsdFile => crate::graph::psd_export::picked_file(app, picked),
+        Then::PsdFile(target) => {
+            if GraphRef::active(app) != target {
+                not_applied(app);
+            } else {
+                crate::graph::psd_exporter::picked_file(app, picked);
+            }
+        }
         then @ Then::DownloadPackage { .. } => downloaded(app, then),
+
         // The host wrote the bytes where the user picked
         #[cfg(any(target_arch = "wasm32", test))]
         Then::Download => app.toast(format!("{} {picked}", tr("Saved")), false),

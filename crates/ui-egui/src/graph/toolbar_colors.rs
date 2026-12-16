@@ -89,19 +89,19 @@ impl ToolbarColors {
             "curve" => (self.curve, dark),
             "levels" => (self.levels, dark),
             "hsl" => (self.hsl, dark),
-            "gradient_map" => (self.gradient_map, light),
+            "gradient_map" => (self.gradient_map, dark),
             "gradient_dynamic" => (self.gradient_dynamic, light),
-            "warp" => (self.warp, light),
-            "directional_warp" => (self.directional_warp, light),
+            "warp" => (self.warp, dark),
+            "directional_warp" => (self.directional_warp, dark),
             "transformation" => (self.transformation, dark),
-            "normal" => (self.normal, light),
-            "bitmap" => (self.bitmap, light),
-            "text" => (self.text, light),
-            "svg" => (self.svg, light),
-            "uniform" => (self.uniform, light),
+            "normal" => (self.normal, dark),
+            "bitmap" => (self.bitmap, dark),
+            "text" => (self.text, dark),
+            "svg" => (self.svg, dark),
+            "uniform" => (self.uniform, dark),
             "emboss" => (self.emboss, dark),
-            "blur" => (self.blur, light),
-            "directional_blur" => (self.directional_blur, light),
+            "blur" => (self.blur, dark),
+            "directional_blur" => (self.directional_blur, dark),
             "sharpen" => (self.sharpen, dark),
             "distance" => (self.distance, dark),
             "input_color" | "input_grayscale" | "input_value" | "output" => (self.port, dark),
@@ -117,5 +117,27 @@ impl ToolbarColors {
     /// The colour of the grips between the groups of row 2.
     pub(super) fn grip(&self) -> Rgba {
         self.grip
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ToolbarColors;
+    use craft_theme::{Appearance, Contrast, Mode, Size, TextSize, builtins, contrast_ratio, non_text_contrast_min, resolve};
+
+    #[test]
+    fn quick_node_glyphs_have_control_contrast_in_both_modes() {
+        let minimum = non_text_contrast_min(Contrast::Standard);
+        for mode in [Mode::Light, Mode::Dark] {
+            let appearance = Appearance { mode, contrast: Contrast::Standard, size: Size::default(), text_size: TextSize::default(), reduced_motion: false };
+            let colors = ToolbarColors::derive(&resolve(&builtins()[0], appearance, None).tokens);
+
+            for (definition, _) in super::super::toolbar::ATOMIC_QUICK.iter().flat_map(|group| group.iter()) {
+                if let Some((tone, ink)) = colors.quick(definition) {
+                    let ratio = contrast_ratio(tone, ink);
+                    assert!(ratio >= minimum, "{definition} in {mode:?}: {ratio} below {minimum}");
+                }
+            }
+        }
     }
 }

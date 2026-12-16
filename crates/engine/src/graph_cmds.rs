@@ -109,18 +109,20 @@ fn seed(session: &mut Session, parameters: &J) -> Result<J> {
     })
 }
 
-fn open(s: &mut Session, p: &J) -> Result<J> {
-    let i = match p.get("document") {
-        None | Some(J::Null) => graph_index(s, p)?,
+fn open(session: &mut Session, parameters: &J) -> Result<J> {
+    let index = match parameters.get("document") {
+        None | Some(J::Null) => graph_index(session, parameters)?,
         Some(_) => {
-            let target = crate::GraphTarget::resolve(s, p)?;
-            s.switch_document(target.document)?;
+            let target = crate::GraphTarget::resolve(session, parameters)?;
+            session.switch_document(target.document)?;
             target.graph
         }
     };
-    s.open_graph_index(i);
-    s.add_graph_tab();
-    Ok(json!({"document": s.document_id, "graph": i, "name": s.pkg.graphs.get(i).map(|g| g.name.clone())}))
+
+    session.open_graph_index(index);
+    session.add_graph_tab();
+
+    Ok(json!({"document": session.document_id, "graph": index, "name": session.pkg.graphs.get(index).map(|graph| graph.name.clone())}))
 }
 
 fn delete(s: &mut Session, p: &J) -> Result<J> {

@@ -39,7 +39,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let center = crate::annotation::camera(app).center;
 
     {
-        // The tools and the trailing breadcrumb are both held by the bar for the pass, and each runs on its own.
+        // The bar holds both callbacks but runs them separately
         let shared = std::cell::RefCell::new(&mut *app);
         let _ = Bar::new(tr("Graph tools"), BarKind::Tool)
             .control_size(ControlSize::Md)
@@ -50,7 +50,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
             });
     }
     if !app.ui.prefs.show_node_toolbar {
-        // The Bitmap or SVG menu shows over the quick nodes: hidden with them, it does not wait to open later
+        // Discard the import menu when its anchor is hidden
         app.graph.import_menu = None;
     }
     let prefs = &app.ui.prefs;
@@ -58,11 +58,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         return;
     }
 
-    let groups = if function {
-        function_items(app)
-    } else {
-        vec![materialcraft_engine::core::PatternNodeKind::ALL.iter().map(|kind| (kind.native_id(), None)).collect()]
-    };
     let mut annotations = vec![
         ("map-pin", CommandRef::with_params("graph.pin.add", json!({"at": [center.x as f32, center.y as f32]})), "Pin"),
         ("note", CommandRef::with_params("graph.comment.add", json!({})), "Comment"),
@@ -73,14 +68,21 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         super::quick_strip::show(app, ui, annotations);
         return;
     }
+
+    let groups = if function {
+        function_items(app)
+    } else {
+        vec![materialcraft_engine::core::PatternNodeKind::ALL.iter().map(|kind| (kind.native_id(), None)).collect()]
+    };
     let shared = std::cell::RefCell::new(&mut *app);
     let bar = Bar::new(tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Md).pad_edges(PadEdges::Inline);
-    // The annotation buttons lead the bar's end group: they are used most, so they stay on the row while the quick
-    // nodes before them scroll in a narrow panel
+
+    // Keep annotations visible when quick nodes scroll
     let _ = bar.trailing(|ui, _| node_tools(&mut shared.borrow_mut(), ui, &annotations)).show(ui, |ui, _| {
         if !shared.borrow().ui.prefs.show_node_toolbar {
             return;
         }
+
         let items = groups.iter().enumerate().flat_map(|(section, group)| {
             group.iter().map(move |(def, text)| {
                 let item = BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16);
@@ -90,7 +92,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 }
             })
         });
-        // Tool-sized icons, as large as the Add node menu rows' (review on #347).
         BarItems::new(items.collect()).glyphs(craft_ui::style::GlyphRole::Tool).show(ui);
     });
 }
@@ -122,7 +123,6 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         app.graph.focus_search = false;
     }
 
-    let types = node_types(app);
     let filtered = app.graph.filter.kind.is_some();
     let label = tr("Node type");
     let button = IconButton::new(IconSpec::svg(IconId::new("funnel-fill")))
@@ -137,9 +137,9 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         if MenuItem::new(tr("All node types")).radio_mark(!filtered).show(ui).ran {
             app.graph.filter.kind = None;
         }
-        for (def, name) in &types {
-            if MenuItem::new(name.clone()).radio_mark(app.graph.filter.kind.as_deref() == Some(def)).show(ui).ran {
-                app.graph.filter.kind = Some(def.clone());
+        for (def, name) in node_types(app) {
+            if MenuItem::new(name).radio_mark(app.graph.filter.kind.as_deref() == Some(&def)).show(ui).ran {
+                app.graph.filter.kind = Some(def);
             }
         }
     });
@@ -181,18 +181,18 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
 /// The node types of the open graph, by their names, for the Node type filter.
 fn node_types(app: &MaterialCraftApp) -> Vec<(String, String)> {
     let Ok(graph) = app.session.graph() else { return Vec::new() };
+    let mut seen = std::collections::HashSet::new();
     let mut types: Vec<(String, String)> = graph
         .nodes
         .iter()
+        .filter(|node| seen.insert(node.def.as_str()))
         .map(|node| {
-            // The filter keeps a definition's nodes, so its entry carries the definition's name (every graph instance
-            // shares one), not one node's
+            // Instances share a definition even when their labels differ
             let name = materialcraft_engine::nodes::find(&node.def).map(|definition| tr(definition.label).to_string());
             (node.def.clone(), name.unwrap_or_else(|| node.def.clone()))
         })
         .collect();
     types.sort_by(|a, b| a.1.cmp(&b.1));
-    types.dedup_by(|a, b| a.0 == b.0);
     types
 }
 
@@ -234,7 +234,7 @@ fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let icon = |name: &'static str| IconSpec::svg(IconId::new(name));
     let frame = tr("Focus the view on the selection or on the whole scene if the selection is empty");
     if IconButton::new(icon("corners-out-bold")).label(frame).tooltip(frame).glyphs(GlyphRole::ToolRail).show(ui).clicked() {
-        // The whole scene, frames included, without a selection; the selected nodes with one
+        // Include frames when fitting the whole scene
         let function = app.function_editor.is_some();
         let pattern = !function && crate::pattern::active(app);
         let fit = if selection(app, function, pattern).is_empty() { ViewCommands::FitOnScreen } else { ViewCommands::FitLayers };
@@ -381,7 +381,7 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let material = material_graph(app);
     let (mut clean, mut reexport, mut psd) = (false, false, false);
     Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
-        // Clean removes the nodes that feed no output, as Remove unused nodes > This graph only does, without a message
+        // Clean uses the single-graph action without the report dialog
         clean = MenuItem::new(tr("Clean")).enabled(material).show(ui).ran;
         Divider::horizontal().show(ui);
         if MenuItem::new(tr("Export outputs...")).show(ui).ran {
@@ -391,7 +391,9 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
             reexport = true;
         }
         Divider::horizontal().show(ui);
-        if MenuItem::new(tr("Export layered PSD...")).enabled(material).show(ui).ran {
+        if cfg!(target_arch = "wasm32") {
+            soon(ui, "Export layered PSD...");
+        } else if MenuItem::new(tr("Export layered PSD...")).enabled(material).show(ui).ran {
             psd = true;
         }
     });
@@ -402,7 +404,7 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         crate::export::reexport(app);
     }
     if psd {
-        super::psd_export::open(app);
+        super::psd_exporter::open(app);
     }
 }
 
@@ -499,7 +501,8 @@ fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
 
 pub(super) fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let Ok(graph) = app.session.graph() else { return };
-    // A size read from a file may lie past the largest entry; it shows as the largest
+
+    // Clamp sizes from files to the largest offered entry
     let [width, height] = graph.size.map(|level| level.min(MAX_SIZE_LOG2));
     let entries: Vec<_> = (MIN_SIZE_LOG2..=MAX_SIZE_LOG2).map(|level| Entry::new(level, (1u32 << level).to_string())).collect();
     Row::new().show(ui, |ui, _| {
@@ -542,15 +545,21 @@ fn annotation_frame(app: &MaterialCraftApp, selection: &[u64]) -> serde_json::Va
     if selection.is_empty() {
         return json!({});
     }
+
     let picked: std::collections::HashSet<_> = selection.iter().copied().collect();
     let bounds = app.graph.rects.iter().filter(|(id, _)| picked.contains(&id.0)).fold(egui::Rect::NOTHING, |bounds, (_, rect)| bounds.union(*rect));
     if !bounds.is_finite() {
         return json!({});
     }
+
+    // Allow extra space for the frame title above the selected cards
+    const PADDING: f32 = 24.0;
+    const TOP_PADDING: f32 = 44.0;
     let view = crate::annotation::camera(app);
     let start = view.to_doc(bounds.min);
     let size = bounds.size() / view.zoom as f32;
-    json!({"rect": [start.x as f32 - 24.0, start.y as f32 - 44.0, size.x + 48.0, size.y + 68.0]})
+
+    json!({"rect": [start.x as f32 - PADDING, start.y as f32 - TOP_PADDING, size.x + 2.0 * PADDING, size.y + PADDING + TOP_PADDING]})
 }
 
 /// The quick atomic nodes and their icons, by toolbar section, in the reference toolbar's order; the command catalog

@@ -477,6 +477,7 @@ fn graph_search_fades_the_other_nodes_while_typing_and_leaves_the_view() {
     let faded = |harness: &Harness<'static, MaterialCraftApp>| ["Dither", "Disc", "Moss"].map(|title| title_alpha(harness, title) < plain);
 
     press(&mut harness, Modifiers::COMMAND, Key::F);
+
     // The material graph finds with row 1's search field
     assert!(harness.get_by_label("Search in the graph").accesskit_node().is_focused());
     harness.event(Event::Text("di".into()));

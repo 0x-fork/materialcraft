@@ -174,7 +174,8 @@ mod title_bar_tests {
         let native = decision(TitleBarPref::System);
         assert_eq!(native.frame, Frame::Native);
         let shown = labels(native);
-        // A graph tab's close button is "Close <graph>"; the window's own buttons are the bare words
+
+        // Match bare window controls to exclude graph tab close buttons
         let is = |label: &str, button: &str| if button == "Close" { label == button } else { label.starts_with(button) };
         let window_buttons = ["Minimize", "Maximize", "Close"];
         assert!(!shown.iter().any(|label| window_buttons.iter().any(|button| is(label, button))), "the system draws the window buttons: {shown:?}");

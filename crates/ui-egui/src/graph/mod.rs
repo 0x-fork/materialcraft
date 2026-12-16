@@ -12,6 +12,7 @@ mod frames;
 #[cfg(test)]
 mod function_search_tests;
 pub(crate) mod graph_filter;
+mod graph_filter_query;
 pub(crate) mod graph_parent;
 mod graph_view;
 mod instance_context_menu;
@@ -61,8 +62,14 @@ mod navigation;
 #[cfg(test)]
 mod node_look_tests;
 mod node_style;
-pub(crate) mod psd_export;
+mod psd_entry;
+mod psd_export_action;
+pub(crate) mod psd_exporter;
+mod psd_layer;
+mod quick_node_tile;
 mod quick_strip;
+mod quick_strip_plan;
+mod quick_strip_widths;
 pub(crate) mod search;
 pub(crate) mod selection_commands;
 pub(crate) mod tabs;

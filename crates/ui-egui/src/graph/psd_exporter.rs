@@ -12,25 +12,13 @@ use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
 use craft_ui::text::TextField;
 use egui::Ui;
-use materialcraft_engine::core::{Node, NodeId};
+use materialcraft_engine::core::Node;
 use serde_json::{Value, json};
 
+use super::{psd_entry::PsdEntry, psd_export_action::PsdExportAction, psd_layer::PsdLayer};
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
-
-/// A layer: a node's first output image, under the node's name.
-#[derive(Clone)]
-struct Layer {
-    node: NodeId,
-    name: String,
-}
-
-/// An entry of the layer list, top first: a layer, or a folder of layers.
-#[derive(Clone)]
-enum Entry {
-    Layer(Layer),
-    Group { name: String, layers: Vec<Layer> },
-}
+use crate::native_dialogs::GraphRef;
 
 /// A row of the list: an entry, and the layer inside it when the entry is a folder.
 type RowKey = (usize, Option<usize>);
@@ -39,20 +27,14 @@ type RowKey = (usize, Option<usize>);
 /// nodes the layers are (node ids are per graph, and a removed graph's index passes to the next one).
 pub(crate) struct PsdExporter {
     file: String,
-    entries: Vec<Entry>,
+    entries: Vec<PsdEntry>,
     selected: Option<RowKey>,
-    graph: (u64, usize, String),
-}
-
-/// The open graph as the panel names it: its package, index and path.
-fn open_graph(app: &MaterialCraftApp) -> (u64, usize, String) {
-    let path = app.session.graph().map(|graph| graph.sbs_path()).unwrap_or_default();
-    (app.session.document_id, app.session.graph, path)
+    graph: GraphRef,
 }
 
 /// Opens the panel for the open graph; it keeps its layers while it stays on that graph.
 pub(crate) fn open(app: &mut MaterialCraftApp) {
-    let graph = open_graph(app);
+    let graph = GraphRef::active(app);
     if app.graph.psd_export.as_ref().is_none_or(|panel| panel.graph != graph) {
         app.graph.psd_export = Some(PsdExporter { file: String::new(), entries: Vec::new(), selected: None, graph });
     }
@@ -69,11 +51,13 @@ pub(crate) fn picked_file(app: &mut MaterialCraftApp, path: String) {
 /// Draws the panel while it is open on the open graph; another graph closes it.
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let Some(mut panel) = app.graph.psd_export.take() else { return };
-    if panel.graph != open_graph(app) {
+    if panel.graph != GraphRef::active(app) {
         return;
     }
+
     let mut open = true;
     let mut action = None;
+
     // The panel's export, or another, runs on a worker: Export waits for it
     #[cfg(not(target_arch = "wasm32"))]
     let busy = app.material_export.busy();
@@ -83,26 +67,27 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         action = body(ui, &mut panel, busy);
     });
     match action {
-        Some(Action::AddGroup) => {
-            let name = format!("{} {}", tr("Group"), panel.entries.iter().filter(|entry| matches!(entry, Entry::Group { .. })).count() + 1);
-            panel.entries.insert(0, Entry::Group { name, layers: Vec::new() });
+        Some(PsdExportAction::AddGroup) => {
+            let name = format!("{} {}", tr("Group"), panel.entries.iter().filter(|entry| matches!(entry, PsdEntry::Group { .. })).count() + 1);
+            panel.entries.insert(0, PsdEntry::Group { name, layers: Vec::new() });
             panel.selected = Some((0, None));
         }
-        Some(Action::AddSelection) => add_selection(app, &mut panel),
-        Some(Action::RemoveSelection) => remove_selected(&mut panel),
-        Some(Action::RemoveAll) => {
+        Some(PsdExportAction::AddSelection) => add_selection(app, &mut panel),
+        Some(PsdExportAction::RemoveSelection) => remove_selected(&mut panel),
+        Some(PsdExportAction::RemoveAll) => {
             panel.entries.clear();
             panel.selected = None;
         }
-        Some(Action::Browse) => {
+        Some(PsdExportAction::Browse) => {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let name = app.session.graph().map(|graph| graph.name.clone()).unwrap_or_default();
                 let request = craft_host::PickRequest::save("psd").title(tr("Export layered PSD")).file_name(format!("{name}.psd")).filter(tr("PSD"), &["psd"]);
-                crate::native_dialogs::ask(app, request, crate::native_dialogs::Then::PsdFile);
+                let target = GraphRef::active(app);
+                crate::native_dialogs::ask(app, request, crate::native_dialogs::Then::PsdFile(target));
             }
         }
-        Some(Action::Export) => export(app, &panel),
+        Some(PsdExportAction::Export) => export(app, &panel),
         None => {}
     }
     if open {
@@ -110,24 +95,14 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
-/// What the panel's controls asked for this pass.
-enum Action {
-    AddGroup,
-    AddSelection,
-    RemoveSelection,
-    RemoveAll,
-    Browse,
-    Export,
-}
-
 /// The file row, the layer tools, the layer list and the Export button.
-fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<Action> {
+fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<PsdExportAction> {
     let mut action = None;
     Row::new().show(ui, |ui, _| {
         Text::new(tr("File:")).shade(Shade::Muted).show(ui);
         let _ = TextField::new(tr("File"), Bind::bound(&mut panel.file)).show(ui);
         if clicked(&Button::new("...").show(ui)) {
-            action = Some(Action::Browse);
+            action = Some(PsdExportAction::Browse);
         }
     });
 
@@ -135,7 +110,7 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<Action> {
         Text::new(tr("Layers")).shade(Shade::Muted).show(ui);
         let group = tr("Add group");
         if IconButton::new(IconSpec::svg(IconId::new("folder"))).label(group).tooltip(group).show(ui).clicked() {
-            action = Some(Action::AddGroup);
+            action = Some(PsdExportAction::AddGroup);
         }
         let add = tr("Add layer");
         let button = IconButton::new(IconSpec::svg(IconId::new("plus"))).label(add).tooltip(add).popup(PopupKind::Menu).show(ui);
@@ -143,26 +118,26 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<Action> {
             // Which image a layer added alone takes is not known yet
             let _ = MenuItem::new(format!("{} ({})", tr("Add layer"), tr("Not available yet"))).enabled(false).show(ui);
             if MenuItem::new(tr("Add layers from graph selection")).show(ui).ran {
-                action = Some(Action::AddSelection);
+                action = Some(PsdExportAction::AddSelection);
             }
         });
         let remove = tr("Remove");
         let button = IconButton::new(IconSpec::svg(IconId::new("trash"))).label(remove).tooltip(remove).popup(PopupKind::Menu).show(ui);
         Menu::new(remove).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
             if MenuItem::new(tr("Remove selection")).enabled(panel.selected.is_some()).show(ui).ran {
-                action = Some(Action::RemoveSelection);
+                action = Some(PsdExportAction::RemoveSelection);
             }
             if MenuItem::new(tr("Remove all layers")).enabled(!panel.entries.is_empty()).show(ui).ran {
-                action = Some(Action::RemoveAll);
+                action = Some(PsdExportAction::RemoveAll);
             }
         });
     });
 
     let rows = rows(&panel.entries);
-    let source = keyed(&rows, |row: &(RowKey, String, bool)| row.0);
-    let response = List::new(tr("Layers")).select(SelectMode::Single).natural_height(true).show_items(ui, &source, &mut |key, _| {
-        let (name, group) = rows.iter().find(|row| row.0 == *key).map_or((String::new(), false), |row| (row.1.clone(), row.2));
-        let row = ListRow::new(name).depth(usize::from(key.1.is_some()));
+    let source = keyed(&rows, |row: &(RowKey, &str, bool)| row.0);
+    let response = List::new(tr("Layers")).select(SelectMode::Single).natural_height(true).show_items(ui, &source, &mut |key, item| {
+        let (_, name, group) = rows[item.at];
+        let row = ListRow::new(name.to_owned()).depth(usize::from(key.1.is_some()));
         if group { row.icon(IconSpec::svg(IconId::new("folder"))) } else { row }
     });
     for event in response.events {
@@ -174,7 +149,7 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<Action> {
     let ready = !busy && !cfg!(target_arch = "wasm32") && !panel.file.trim().is_empty() && layer_count(&panel.entries) > 0;
     Row::new().show(ui, |ui, _| {
         if clicked(&Button::new(tr("Export")).enabled(ready).show(ui)) {
-            action = Some(Action::Export);
+            action = Some(PsdExportAction::Export);
         }
         if busy {
             Spinner::new().show(ui);
@@ -186,26 +161,26 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<Action> {
 
 /// The list's rows, top first: each entry, and under a folder its layers. Each row: its key, its name, and whether it
 /// is a folder.
-fn rows(entries: &[Entry]) -> Vec<(RowKey, String, bool)> {
+fn rows(entries: &[PsdEntry]) -> Vec<(RowKey, &str, bool)> {
     let mut rows = Vec::new();
     for (at, entry) in entries.iter().enumerate() {
         match entry {
-            Entry::Layer(layer) => rows.push(((at, None), layer.name.clone(), false)),
-            Entry::Group { name, layers } => {
-                rows.push(((at, None), name.clone(), true));
-                rows.extend(layers.iter().enumerate().map(|(inner, layer)| ((at, Some(inner)), layer.name.clone(), false)));
+            PsdEntry::Layer(layer) => rows.push(((at, None), layer.name.as_str(), false)),
+            PsdEntry::Group { name, layers } => {
+                rows.push(((at, None), name.as_str(), true));
+                rows.extend(layers.iter().enumerate().map(|(inner, layer)| ((at, Some(inner)), layer.name.as_str(), false)));
             }
         }
     }
     rows
 }
 
-fn layer_count(entries: &[Entry]) -> usize {
+fn layer_count(entries: &[PsdEntry]) -> usize {
     entries
         .iter()
         .map(|entry| match entry {
-            Entry::Layer(_) => 1,
-            Entry::Group { layers, .. } => layers.len(),
+            PsdEntry::Layer(_) => 1,
+            PsdEntry::Group { layers, .. } => layers.len(),
         })
         .sum()
 }
@@ -214,18 +189,18 @@ fn layer_count(entries: &[Entry]) -> usize {
 /// at the top of the list.
 fn add_selection(app: &MaterialCraftApp, panel: &mut PsdExporter) {
     let Ok(graph) = app.session.graph() else { return };
-    let layers: Vec<Layer> =
-        app.session.selection.iter().filter_map(|id| graph.node(*id).ok()).map(|node| Layer { node: node.id, name: layer_name(node) }).collect();
+    let layers: Vec<PsdLayer> =
+        app.session.selection.iter().filter_map(|id| graph.node(*id).ok()).map(|node| PsdLayer { node: node.id, name: layer_name(node) }).collect();
     match panel.selected.map(|(at, _)| at) {
-        Some(at) if matches!(panel.entries.get(at), Some(Entry::Group { .. })) => {
-            if let Some(Entry::Group { layers: inside, .. }) = panel.entries.get_mut(at) {
+        Some(at) if matches!(panel.entries.get(at), Some(PsdEntry::Group { .. })) => {
+            if let Some(PsdEntry::Group { layers: inside, .. }) = panel.entries.get_mut(at) {
                 let below = std::mem::replace(inside, layers);
                 inside.extend(below);
             }
         }
         _ => {
             let below = std::mem::take(&mut panel.entries);
-            panel.entries = layers.into_iter().map(Entry::Layer).chain(below).collect();
+            panel.entries = layers.into_iter().map(PsdEntry::Layer).chain(below).collect();
             panel.selected = None;
         }
     }
@@ -236,16 +211,18 @@ fn layer_name(node: &Node) -> String {
     if !node.label.is_empty() {
         return node.label.clone();
     }
+
     if let Some(instance) = &node.instance {
         return if instance.label.is_empty() { instance.graph.clone() } else { instance.label.clone() };
     }
+
     materialcraft_engine::nodes::find(&node.def).map_or_else(|| node.def.clone(), |definition| tr(definition.label).to_string())
 }
 
 fn remove_selected(panel: &mut PsdExporter) {
     match panel.selected.take() {
         Some((at, Some(inner))) => {
-            if let Some(Entry::Group { layers, .. }) = panel.entries.get_mut(at)
+            if let Some(PsdEntry::Group { layers, .. }) = panel.entries.get_mut(at)
                 && inner < layers.len()
             {
                 layers.remove(inner);
@@ -266,13 +243,14 @@ fn export(app: &mut MaterialCraftApp, panel: &PsdExporter) {
         app.toast(tr("An AI agent can't export from this window: it writes outside the agent folders"), true);
         return;
     }
-    let layer = |layer: &Layer| json!({"node": layer.node.0, "name": layer.name});
+
+    let layer = |layer: &PsdLayer| json!({"node": layer.node.0, "name": layer.name});
     let layers: Vec<Value> = panel
         .entries
         .iter()
         .map(|entry| match entry {
-            Entry::Layer(item) => layer(item),
-            Entry::Group { name, layers } => json!({"group": name, "layers": layers.iter().map(layer).collect::<Vec<_>>()}),
+            PsdEntry::Layer(item) => layer(item),
+            PsdEntry::Group { name, layers } => json!({"group": name, "layers": layers.iter().map(layer).collect::<Vec<_>>()}),
         })
         .collect();
     #[cfg(not(target_arch = "wasm32"))]
@@ -281,4 +259,31 @@ fn export(app: &mut MaterialCraftApp, panel: &PsdExporter) {
     }
     #[cfg(target_arch = "wasm32")]
     let _ = layers;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_package_cannot_inherit_layers_or_the_destination() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let id = app.session.graph_mut().unwrap().add_node("blur", [0.0; 2]);
+        app.session.selection.push(id);
+        open(&mut app);
+        let mut panel = app.graph.psd_export.take().unwrap();
+        add_selection(&app, &mut panel);
+        assert_eq!(layer_count(&panel.entries), 1);
+        panel.file = "original.psd".into();
+        app.graph.psd_export = Some(panel);
+
+        let mut replacement = materialcraft_engine::new_session();
+        assert_eq!(replacement.graph_mut().unwrap().add_node("uniform", [0.0; 2]), id);
+        materialcraft_engine::file_cmds::replace_package(&mut app.session, replacement.pkg, None);
+        open(&mut app);
+
+        let panel = app.graph.psd_export.unwrap();
+        assert!(panel.entries.is_empty());
+        assert!(panel.file.is_empty());
+    }
 }

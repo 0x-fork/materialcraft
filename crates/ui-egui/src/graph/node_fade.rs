@@ -2,7 +2,7 @@
 //! node whole and takes no opacity for one, so the fade lowers the opacity of the shapes the graph painted this pass.
 
 use craft_ui::graph::Wire;
-use egui::{Color32, LayerId, Pos2, Rect, Shape, Ui, Vec2, epaint::ClippedShape};
+use egui::{Color32, LayerId, Pos2, Rect, Shape, Ui, Vec2};
 use std::{collections::HashMap, sync::Arc};
 
 /// What a faded node keeps of its colours, and what its links keep.
@@ -11,8 +11,13 @@ const LINK_OPACITY: f32 = 0.2;
 /// How far a node's own shapes reach past its card: its ports and its edge, in graph units.
 const REACH: f32 = 12.0;
 
+// Allow for rounding of the painted card, wire endpoints and centred text in layer coordinates
+const CARD_TOLERANCE: f32 = 0.5;
+const LINK_TOLERANCE: f32 = 1.0;
+const CAPTION_TOLERANCE: f32 = 2.0;
+
 /// The nodes of one pass: their cards in the graph layer's space, and which of them fade.
-pub(super) struct Fade<'a> {
+pub(super) struct NodeFade<'a> {
     cards: Vec<Rect>,
     faded: &'a [bool],
     /// The node of each card, by its rounded top left corner; several nodes may share one
@@ -33,7 +38,7 @@ fn near(at: Pos2) -> impl Iterator<Item = [i64; 2]> {
     (-1..=1).flat_map(move |dx| (-1..=1).map(move |dy| [x.saturating_add(dx), y.saturating_add(dy)]))
 }
 
-impl<'a> Fade<'a> {
+impl<'a> NodeFade<'a> {
     /// The fade of the nodes at `positions` (graph units) that `faded` marks, and of the `wires` on them, whose ends
     /// `port` gives; `origin` is the graph's top left in its layer.
     pub(super) fn new(positions: &[Rect], faded: &'a [bool], wires: &[Wire], port: impl Fn(craft_ui::graph::PortRef) -> Option<Pos2>, origin: Vec2) -> Self {
@@ -42,6 +47,7 @@ impl<'a> Fade<'a> {
         for (node, card) in cards.iter().enumerate() {
             at.entry(cell(card.min)).or_default().push(node);
         }
+
         let mut links: HashMap<[i64; 2], Vec<Pos2>> = HashMap::new();
         let fades = |node: craft_ui::graph::NodeId| faded.get(node.0 as usize).copied().unwrap_or(false);
         for wire in wires.iter().filter(|wire| fades(wire.from.node) || fades(wire.to.node)) {
@@ -49,6 +55,7 @@ impl<'a> Fade<'a> {
                 links.entry(cell(from + origin)).or_default().push(to + origin);
             }
         }
+
         Self { cards, faded, at, links, current: None }
     }
 
@@ -70,11 +77,12 @@ impl<'a> Fade<'a> {
     fn shape(&mut self, shape: &mut Shape) {
         match shape {
             Shape::Vec(shapes) => shapes.iter_mut().for_each(|shape| self.shape(shape)),
+
             // A chunk is shared with the pass it was recorded in, which keeps its own colours
             Shape::PaintChunk(shapes) => {
-                let mut own: Vec<ClippedShape> = shapes.to_vec();
-                own.iter_mut().for_each(|clipped| self.shape(&mut clipped.shape));
-                *shapes = Arc::from(own);
+                for clipped in Arc::make_mut(shapes) {
+                    self.shape(&mut clipped.shape);
+                }
             }
             leaf => {
                 if let Some(opacity) = self.opacity(leaf) {
@@ -88,18 +96,22 @@ impl<'a> Fade<'a> {
     fn opacity(&mut self, shape: &Shape) -> Option<f32> {
         if let Shape::Path(path) = shape
             && let (Some(first), Some(last)) = (path.points.first(), path.points.last())
-            && near(*first).filter_map(|cell| self.links.get(&cell)).flatten().any(|end| end.distance(*last) < 1.0)
+            && near(*first).filter_map(|cell| self.links.get(&cell)).flatten().any(|end| end.distance(*last) < LINK_TOLERANCE)
         {
             return Some(LINK_OPACITY);
         }
+
         if let Some(node) = self.card(shape) {
             self.current = Some(node);
         }
+
         let bounds = shape.visual_bounding_rect();
         if !bounds.is_finite() {
             return None;
         }
+
         let owner = self.current.filter(|node| self.cards.get(*node).is_some_and(|card| card.expand(REACH).contains_rect(bounds)));
+
         // The captions follow all the cards, each under its own
         owner.or_else(|| self.caption(shape, bounds)).and_then(|node| self.faded.get(node)).is_some_and(|faded| *faded).then_some(NODE_OPACITY)
     }
@@ -111,11 +123,12 @@ impl<'a> Fade<'a> {
             Shape::Circle(circle) => Rect::from_center_size(circle.center, Vec2::splat(circle.radius * 2.0)),
             _ => return None,
         };
+
         near(rect.min)
             .filter_map(|cell| self.at.get(&cell))
             .flatten()
             .copied()
-            .find(|node| self.cards.get(*node).is_some_and(|card| card.min.distance(rect.min) < 0.5 && card.max.distance(rect.max) < 0.5))
+            .find(|node| self.cards.get(*node).is_some_and(|card| card.min.distance(rect.min) < CARD_TOLERANCE && card.max.distance(rect.max) < CARD_TOLERANCE))
     }
 
     /// The node whose caption `shape` is: text centred right under the card.
@@ -123,8 +136,10 @@ impl<'a> Fade<'a> {
         if !matches!(shape, Shape::Text(_)) {
             return None;
         }
+
         self.cards.iter().position(|card| {
-            (card.center().x - bounds.center().x).abs() < 2.0 && (card.bottom()..=card.bottom() + super::node_kind::FOOTER_HEIGHT).contains(&bounds.center().y)
+            (card.center().x - bounds.center().x).abs() < CAPTION_TOLERANCE
+                && (card.bottom()..=card.bottom() + super::node_kind::FOOTER_HEIGHT).contains(&bounds.center().y)
         })
     }
 }

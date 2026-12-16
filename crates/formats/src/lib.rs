@@ -14,6 +14,7 @@ mod format_error;
 mod guard;
 mod image;
 mod layered_psd;
+mod psd_item;
 
 pub use depth::Depth;
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,7 +23,8 @@ pub use file::{output_name, safe_file_name};
 pub use format_error::FormatError;
 pub(crate) use guard::guard;
 pub use image::{decode, decode_with_color_space, encode};
-pub use layered_psd::{PsdItem, encode_layered_psd};
+pub use layered_psd::encode_layered_psd;
+pub use psd_item::PsdItem;
 
 pub type Result<T> = std::result::Result<T, FormatError>;
 pub(crate) const MAX_RESOURCE: u64 = 256 << 20;

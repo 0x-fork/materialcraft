@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use materialcraft_engine::{CameraPrefs, CookResources, HistoryPrefs, LibraryCachePrefs};
 
+use super::LibraryIcons;
+
 /// Preferences (Edit ▸ Preferences)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -19,6 +21,10 @@ pub struct Prefs {
     pub grid_size: u32,
     /// Library tiles: large icons or a list
     pub library_list: bool,
+    /// The size of the Library's tiles
+    pub library_icons: LibraryIcons,
+    /// The Library's tiles show their names (Toggle icon label)
+    pub library_labels: bool,
     /// Open the home screen when the app starts
     pub show_home: bool,
     /// 3D view camera: pan limit and speed
@@ -94,6 +100,8 @@ impl Default for Prefs {
             snap_to_grid: true,
             grid_size: materialcraft_engine::graph_grid::GRID_SPACING,
             library_list: false,
+            library_icons: LibraryIcons::default(),
+            library_labels: true,
             show_home: true,
             camera: CameraPrefs::default(),
             default_view3d: None,

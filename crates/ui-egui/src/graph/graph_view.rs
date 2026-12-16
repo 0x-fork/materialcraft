@@ -68,7 +68,7 @@ pub struct GraphView {
     /// Find nodes asked for the search field's focus
     pub(crate) focus_search: bool,
     /// Row 2's group widths, as they last showed
-    pub(super) strip: super::quick_strip::StripWidths,
+    pub(super) strip: super::quick_strip_widths::QuickStripWidths,
     /// Row 2's parent size popover, open from its group's "more" button
     pub(super) parent_size_open: bool,
     /// Row 2's alignment panel, open from its group's "more" button, and the search field's variable list
@@ -82,10 +82,10 @@ pub struct GraphView {
     pub(crate) shown_graph: Option<(u64, usize)>,
     /// The package and graph `extent` belongs to, and a view export waiting for the canvas to frame the open graph,
     /// with its path
-    pub(crate) extent_graph: Option<(u64, usize)>,
-    pub(crate) export_pending: Option<((u64, usize), Option<String>)>,
+    pub(crate) extent_graph: Option<(materialcraft_engine::GraphTarget, u64)>,
+    pub(crate) export_pending: Option<((materialcraft_engine::GraphTarget, u64), Option<String>)>,
     /// Tools > Export layered PSD...'s panel, while it is open
-    pub(crate) psd_export: Option<super::psd_export::PsdExporter>,
+    pub(crate) psd_export: Option<super::psd_exporter::PsdExporter>,
 }
 
 /// The frames', comments' and pins' ids and rects on screen, in that order.
