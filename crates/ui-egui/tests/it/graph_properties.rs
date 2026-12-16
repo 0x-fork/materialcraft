@@ -168,6 +168,10 @@ fn close_with_focused_graph_text(native_close: bool) {
     package.graphs.push(function);
     let app = MaterialCraftApp::headless(Session::new(package), UiState::default());
     let mut harness = app_harness(app, false);
+    if !native_close {
+        harness.state_mut().ui.shortcut_overrides.insert("window.quit", vec!["Cmd+Q".into()]);
+        harness.state_mut().apply_prefs();
+    }
     select(&mut harness, "Helper");
     type_field(&mut harness, "Label", "Pending label");
     assert!(!harness.state().session.modified);
@@ -196,6 +200,13 @@ fn close_with_focused_graph_text(native_close: bool) {
     assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_some());
     assert_eq!(harness.state().session.graph().unwrap().attributes.label, "Pending label");
     assert!(harness.state().session.modified);
+
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(3);
+
+    assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_none());
+    assert!(harness.state().session.modified);
+    assert_eq!(harness.state().session.graph().unwrap().attributes.label, "Pending label");
 }
 
 #[test]
@@ -272,4 +283,80 @@ fn graph_properties_screenshot() {
     harness.state_mut().ui.windows.preferences = true;
     harness.run_steps(5);
     harness.render().unwrap().save(directory.join("history-preferences.png")).unwrap();
+}
+
+#[test]
+fn explorer_marks_the_bundled_package_read_only_until_save_as() {
+    use egui_kittest::kittest::NodeT;
+
+    let name = "clouds_3.mcraft";
+    let mut session = materialcraft_engine::new_session();
+    session.path = Some(materialcraft_engine::formats::sbs::library::root().join(name).to_string_lossy().into_owned());
+    let mut harness = app_harness(MaterialCraftApp::headless(session, UiState::default()), false);
+    let read_only = |h: &Harness<'_, MaterialCraftApp>| {
+        let package = h.get(By::new().role(egui::Role::TreeItem).label(name));
+        package.accesskit_node().description().is_some_and(|description| description.contains("Read-only"))
+    };
+    assert!(read_only(&harness));
+
+    let directory = tempfile::tempdir().unwrap();
+    harness.state_mut().run("file.saveAs", json!({"path": directory.path().join(name)})).unwrap();
+    harness.run_steps(4);
+
+    assert!(!read_only(&harness));
+}
+
+#[test]
+fn activating_an_explorer_output_centers_it_without_changing_zoom() {
+    let mut package = Package::new("Source");
+    let mut graph = Graph::new("Outputs");
+    let mask = graph.add_node("output", [0.0, 0.0]);
+    graph.node_mut(mask).unwrap().label = "Mask".into();
+    let output = graph.add_node("output", [4000.0, 3000.0]);
+    graph.node_mut(output).unwrap().label = "Finish".into();
+    package.graphs = vec![Graph::new("Start"), graph];
+    let mut harness = app_harness(MaterialCraftApp::headless(Session::new(package), UiState::default()), false);
+    harness.state_mut().ui.graph_camera.zoom = 0.45;
+    harness.run_steps(3);
+    let camera = harness.state().ui.graph_camera;
+
+    select(&mut harness, "Finish");
+    assert_eq!(harness.state().ui.graph_camera, camera);
+    select(&mut harness, "Finish");
+
+    let centered = |app: &MaterialCraftApp, node| {
+        assert_eq!(app.session.selection, [node]);
+        assert_eq!(app.session.view2d.node, Some(node));
+        let card = app.graph.rects.iter().find(|(id, _)| *id == node).unwrap().1;
+        assert!(card.center().distance(app.graph.view.center()) < 1.0, "{card:?} in {:?}", app.graph.view);
+        assert_eq!(app.ui.graph_camera.zoom, camera.zoom);
+    };
+    centered(harness.state(), output);
+
+    // Keyboard activation pans within the open graph
+    select(&mut harness, "Mask");
+    harness.key_press(Key::Enter);
+    harness.run_steps(4);
+    centered(harness.state(), mask);
+}
+
+#[test]
+fn quitting_with_unsaved_edits_keeps_the_graph_camera() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap();
+    app.run("graph.node.add", json!({"def": "output", "at": [4000, 0]})).unwrap();
+    let mut harness = app_harness(app, false);
+    harness.state_mut().ui.graph_camera.zoom = 1.25;
+    harness.run_steps(3);
+    let camera = harness.state().ui.graph_camera;
+
+    harness.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
+    harness.run_steps(4);
+
+    assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_some());
+    assert_eq!(harness.state().ui.graph_camera, camera);
+    harness.get(By::new().role(egui::Role::Button).label("Cancel")).click();
+    harness.run_steps(4);
+    assert!(materialcraft_ui_egui::unsaved::held(harness.state()).is_none());
+    assert_eq!(harness.state().ui.graph_camera, camera);
 }
