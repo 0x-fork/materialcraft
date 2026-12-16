@@ -47,6 +47,14 @@ images, materials, sample graphs, presets, environments) may ever be added.
 | `assets/sbs/resources/moss01_bmp.bmp` | Moss texture | Nick Rose | Original artwork supplied by the contributor; [artist website](https://www.artstation.com/nrose3d) | CC0-1.0 ([license](assets/sbs/resources/LICENSE_NICK_ROSE.txt)) |
 | `assets/sbs/resources/perm.png` | Horizontal Bar Noise | Nick Rose | Original artwork supplied by the contributor; [artist website](https://www.artstation.com/nrose3d) | CC0-1.0 ([license](assets/sbs/resources/LICENSE_NICK_ROSE.txt)) |
 
+## Windows installer test fixtures
+
+`packaging/windows/test-install-policy.ps1` generates each non-executable fixture from
+literal placeholder text in the script and the repository's Windows icon listed above.
+The test writes the fixtures to the designated output directory. The test harness was adapted
+from [AniCraft v0.3.0](https://github.com/storytold/anicraft/tree/e2e8a68d6791d088553fb295d6820f2eb72015b7/packaging/windows)
+under MIT. See [NOTICE](NOTICE) for its copyright and license.
+
 ## Third-party assets compiled into the binary
 
 These come from Rust crate dependencies or the optional craft-fonts build input (not font files

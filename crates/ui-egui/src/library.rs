@@ -204,11 +204,9 @@ pub(crate) fn entries(app: &mut MaterialCraftApp) -> Arc<Vec<LibraryEntry>> {
     app.session.library_entries()
 }
 
-/// The size of a tile's picture in each view, in points, as the reference sizes them: Large and Medium pictures with
-/// their names under them, Small and Tiny cells with the name painted beside the picture, in columns. Without labels
-/// a Small or Tiny cell is the picture alone.
-fn picture_size(icons: LibraryIcons, labels: bool) -> egui::Vec2 {
-    const LARGE_PICTURE_POINTS: f32 = 100.0;
+/// The size of a tile's picture in each view, in points. Large follows the theme's large thumbnail token
+/// and Medium has a fixed picture size. Small and Tiny cells include room beside the picture when labels are shown.
+fn picture_size(icons: LibraryIcons, labels: bool, large_points: f32) -> egui::Vec2 {
     const MEDIUM_PICTURE_POINTS: f32 = 52.0;
     const SMALL_PICTURE_POINTS: f32 = 30.0;
     const TINY_PICTURE_POINTS: f32 = 20.0;
@@ -216,7 +214,8 @@ fn picture_size(icons: LibraryIcons, labels: bool) -> egui::Vec2 {
     const TINY_LABELED_CELL_POINTS: egui::Vec2 = vec2(146.0, TINY_PICTURE_POINTS);
 
     match (icons, labels) {
-        (LibraryIcons::Large, _) => egui::Vec2::splat(LARGE_PICTURE_POINTS),
+        // Keep Large a full point above Medium even when the theme specifies a smaller size
+        (LibraryIcons::Large, _) => egui::Vec2::splat(large_points.max(MEDIUM_PICTURE_POINTS + 1.0)),
         (LibraryIcons::Medium, _) => egui::Vec2::splat(MEDIUM_PICTURE_POINTS),
         (LibraryIcons::Small, true) => SMALL_LABELED_CELL_POINTS,
         (LibraryIcons::Small, false) => egui::Vec2::splat(SMALL_PICTURE_POINTS),
@@ -230,17 +229,14 @@ fn names_beside(icons: LibraryIcons) -> bool {
     matches!(icons, LibraryIcons::Small | LibraryIcons::Tiny)
 }
 
-/// The grid of library tiles, before its entries and events, sized for `icons`; `labels` is the Toggle icon label
-/// setting.
-fn tile_grid<'a>(icons: LibraryIcons, labels: bool) -> TileGrid<'a, String> {
-    let size = picture_size(icons, labels);
-
-    // Zoom preserves wide labels beyond the maximum thumbnail size
-    let base = size.x.min(f32::from(ThumbPoints::MAX));
+/// The grid of library tiles, before its entries and events, with the picture size and captions for the chosen view.
+fn tile_grid<'a>(icons: LibraryIcons, labels: bool, size: egui::Vec2) -> TileGrid<'a, String> {
+    // Zoom preserves fractional theme sizes and wide cells beyond the maximum thumbnail size
+    let base = ThumbPoints::new(size.x.round() as u16);
 
     let grid = TileGrid::<String>::new(tr("Library entries"))
-        .thumb_size(ThumbSize::Custom(ThumbPoints::new(base.round() as u16)))
-        .zoom(GridZoom::Fixed(f64::from(size.x / base)))
+        .thumb_size(ThumbSize::Custom(base))
+        .zoom(GridZoom::Fixed(f64::from(size.x / f32::from(base.get()))))
         .aspect(size.x / size.y);
     if labels && !names_beside(icons) { grid.name_lines(2).caption_type(CaptionType::Body) } else { grid.caption(CaptionPlace::None) }
 }
@@ -248,8 +244,9 @@ fn tile_grid<'a>(icons: LibraryIcons, labels: bool) -> TileGrid<'a, String> {
 /// The room the library's panes need: the tree one control wide, the tiles one tile column.
 fn pane_minimums(ui: &Ui, icons: LibraryIcons, labels: bool) -> (f32, f32) {
     let env = Env::of(ui);
-    let control = StyleCx::of_env(ui.ctx(), &env).control().height;
-    (control, tile_grid(icons, labels).column_width(ui))
+    let cx = StyleCx::of_env(ui.ctx(), &env);
+    let size = picture_size(icons, labels, cx.tokens.size.thumb.lg);
+    (cx.control().height, tile_grid(icons, labels, size).column_width(ui))
 }
 
 /// Draw the shared library tree and search results for the active editor, with the editor strip of the selected row
@@ -982,14 +979,13 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     };
 
     let (icons, labels) = (app.ui.prefs.library_icons, app.ui.prefs.library_labels);
-    let size = picture_size(icons, labels);
     let ctx = ui.ctx().clone();
     let env = Env::of(ui);
     let cx = StyleCx::of_env(&ctx, &env);
+    let size = picture_size(icons, labels, cx.tokens.size.thumb.lg);
     let (nodes, categories) = (cx.token_group::<NodeColors>(), cx.token_group::<CategoryColors>());
 
     // Request the displayed height even when a label widens the cell
-
     let picture_side = if app.ui.prefs.library_list { LIST_ROW } else { size.y };
     let request = ThumbRequest::for_cell(picture_side, ctx.pixels_per_point());
     let pictures = Pictures { thumbs: &app.thumbs, ctx: ctx.clone(), source: app.thumbs.library_source(&app.session.library), request };
@@ -1065,7 +1061,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     } else {
         let beside = labels && names_beside(icons);
         let lines = if icons == LibraryIcons::Small { 2 } else { 1 };
-        let out = tile_grid(icons, labels)
+        let out = tile_grid(icons, labels, size)
             .select(SelectMode::Single)
             .selection(Bind::given(selection))
             .empty(empty)

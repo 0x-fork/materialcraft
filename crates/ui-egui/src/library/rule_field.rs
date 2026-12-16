@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RuleField {
-    /// The last part of the entry's id: a node's definition, a graph's name.
+    /// The item's unqualified name, shared by every placement.
     #[default]
     BaseName,
     /// The entry's id.
@@ -65,7 +65,17 @@ impl RuleField {
     /// The value of this field on `entry`.
     pub fn of(self, entry: &LibraryEntry) -> &str {
         match self {
-            RuleField::BaseName => entry.id.rsplit(['#', '/', ':']).next().unwrap_or(&entry.id),
+            RuleField::BaseName => match &entry.item {
+                LibraryItem::Node { def } => def,
+                LibraryItem::Operation { operation } => operation,
+                LibraryItem::Pattern { kind } => kind.native_id(),
+                LibraryItem::Comment => "comment",
+                LibraryItem::Frame => "frame",
+                LibraryItem::Pin => "pin",
+                LibraryItem::Instance { graph: path, .. } | LibraryItem::FunctionInstance { graph: path, .. } | LibraryItem::Bitmap { resource: path } => {
+                    path.rsplit('/').next().unwrap_or(path)
+                }
+            },
             RuleField::Url => &entry.id,
             RuleField::Category => &entry.category,
             RuleField::Description => &entry.description,

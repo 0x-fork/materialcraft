@@ -90,7 +90,9 @@ fn node(map: Option<&craft_keymap::Keymap>, target: &ExplorerTarget, row: &Row, 
     let mut item = Item::new(command(target, row, path), tr(row.label)).english(row.label);
 
     if row.id == menus::EXPLORER_UNAVAILABLE {
-        item = item.enabled(false).tooltip(tr("Not available yet"));
+        let reason = tr("Not available yet");
+        item = item.enabled(false);
+        item = if row.sub == Some("Link") { item.disabled_reason(reason) } else { item.tooltip(reason) };
     }
     if bundled && super::requires_writable_package(row.id) {
         item = item.disabled_reason(tr(super::read_only_package::READ_ONLY_HINT));
@@ -132,8 +134,8 @@ fn nodes(map: Option<&craft_keymap::Keymap>, target: &ExplorerTarget, path: Opti
         let end = rows[at..].iter().position(|entry| entry.sub != Some(label)).map_or(rows.len(), |len| at + len);
         let children = rows[at..end].iter().map(|entry| node(map, target, &Row { shortcut: None, ..*entry }, path, bundled)).collect();
 
-        // Keep disabled Import rows reachable so their tooltips can explain why
-        nodes.push(Node::submenu(tr(label), children).english(label).open_with_disabled_children(bundled && label == "Import"));
+        // Bundled-package users can open Import and Link to read why their actions are disabled
+        nodes.push(Node::submenu(tr(label), children).english(label).open_with_disabled_children(bundled && matches!(label, "Import" | "Link")));
         at = end;
     }
     nodes

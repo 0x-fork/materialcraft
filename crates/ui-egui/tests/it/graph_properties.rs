@@ -338,6 +338,31 @@ fn bundled_package_import_menu_explains_why_both_actions_are_disabled() {
 }
 
 #[test]
+fn bundled_package_link_menu_explains_why_both_actions_are_disabled() {
+    use egui_kittest::kittest::NodeT;
+
+    let mut session = materialcraft_engine::new_session();
+    session.path = Some("sbs://functions.sbs".into());
+    let mut harness = app_harness(MaterialCraftApp::headless(session, UiState::default()), false);
+
+    harness.get(By::new().role(egui::Role::TreeItem).label("functions.sbs")).click_secondary();
+    harness.run_steps(3);
+    let link = harness.get(By::new().role(egui::Role::MenuItem).label("Link"));
+    assert!(!link.accesskit_node().is_disabled(), "the Link submenu is reachable");
+    link.focus();
+    harness.step();
+    assert!(harness.get(By::new().role(egui::Role::MenuItem).label("Link")).is_focused());
+    harness.key_press(Key::ArrowRight);
+    harness.run_steps(3);
+
+    for label in ["Bitmap", "Vector graphics"] {
+        let action = harness.get(By::new().role(egui::Role::MenuItem).label(label));
+        assert!(action.accesskit_node().is_disabled());
+        assert_eq!(action.accesskit_node().description().as_deref(), Some("Not available yet"));
+    }
+}
+
+#[test]
 fn explorer_marks_the_bundled_package_read_only_until_save_as() {
     use egui_kittest::kittest::NodeT;
 

@@ -328,12 +328,49 @@ mod panel {
 
 #[test]
 fn each_view_is_smaller_than_the_one_before() {
-    let sides: Vec<f32> =
-        [LibraryIcons::Large, LibraryIcons::Medium, LibraryIcons::Small, LibraryIcons::Tiny].into_iter().map(|icons| picture_size(icons, false).y).collect();
+    for large_points in [40.0, 68.0, 83.25] {
+        for labels in [false, true] {
+            let sides =
+                [LibraryIcons::Large, LibraryIcons::Medium, LibraryIcons::Small, LibraryIcons::Tiny].map(|icons| picture_size(icons, labels, large_points).y);
 
-    assert!(sides.windows(2).all(|pair| pair[0] > pair[1]), "Large, Medium, Small and Tiny shrink in turn: {sides:?}");
-    assert_eq!(picture_size(LibraryIcons::Medium, true), egui::vec2(52.0, 52.0), "Medium is the reference's 52 point picture");
-    assert!(picture_size(LibraryIcons::Small, true).x > picture_size(LibraryIcons::Small, false).x, "a labelled Small cell holds its name beside the picture");
+            assert!(sides.windows(2).all(|pair| pair[0] > pair[1]), "Large, Medium, Small and Tiny shrink in turn: {sides:?}");
+        }
+        assert_eq!(picture_size(LibraryIcons::Medium, true, large_points), egui::vec2(52.0, 52.0), "Medium is the reference's 52 point picture");
+        assert!(
+            picture_size(LibraryIcons::Small, true, large_points).x > picture_size(LibraryIcons::Small, false, large_points).x,
+            "a labelled Small cell holds its name beside the picture"
+        );
+    }
+}
+
+#[test]
+fn large_library_tiles_follow_the_thumbnail_token() {
+    use craft_ui::runtime::frame::{self, FrameInput};
+
+    let ctx = egui::Context::default();
+    MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
+    let measure = |large_points| {
+        let mut root = crate::appearance::root_env(&crate::state::Prefs::default());
+        let sizes = format!(r#"{{"all": {{"size.thumb.lg": {large_points}}}}}"#);
+        root.sizes = Arc::new(craft_theme::AppSizes::parse(sizes.as_bytes()).expect("thumbnail size override"));
+        frame::set_input(&ctx, FrameInput::new(root));
+        let mut widths = [0.0; 2];
+
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            widths = [LibraryIcons::Large, LibraryIcons::Medium].map(|icons| pane_minimums(ui, icons, false).1);
+        });
+        output.textures_delta.clear();
+        widths
+    };
+
+    let [large, medium] = measure(68.0);
+    let [larger, same_medium] = measure(83.25);
+    let [clamped_large, low_medium] = measure(40.0);
+
+    assert!(larger > large && large > clamped_large, "only Large follows the token");
+    assert_eq!(larger - large, 83.25 - 68.0, "the column widens by the same amount as the token");
+    assert_eq!(medium, same_medium);
+    assert!(clamped_large > low_medium, "a low override must keep Large wider than Medium");
 }
 
 #[test]
@@ -411,6 +448,56 @@ fn rules_compare_fields_without_case() {
     assert!(!rule(RuleField::Category, RuleMatch::NotEqual, &blur.category).passes(blur, false));
     assert!(!FilterRule { scope: RuleScope::Favorites, ..FilterRule::default() }.passes(blur, false), "Favorites takes starred entries only");
     assert!(FilterRule { scope: RuleScope::Favorites, ..FilterRule::default() }.passes(blur, true));
+}
+
+#[test]
+fn base_name_rules_keep_every_placement_of_a_tagged_function() {
+    use materialcraft_engine::core::{FunctionGraph, Graph, Package};
+
+    let mut app = app();
+    let name = "Tagged";
+    let mut graph = Graph::new(name);
+    graph.folder = "Functions/Math".into();
+    graph.function = Some(FunctionGraph::default());
+    graph.attributes.tags = "Comparison; Easing".into();
+    let mut source = Package::new("Tagged functions");
+    source.graphs.push(graph);
+    app.session.pkg.dependencies.insert("sbs://tagged-functions.sbs".into(), Arc::new(source));
+    let entries = app.session.library_entries();
+    let placements: Vec<_> = entries.iter().filter(|entry| entry.label == name).collect();
+    assert_eq!(placements.len(), 2);
+    assert!(placements.iter().any(|entry| entry.id.contains("@Functions/Easings")));
+
+    set_base_name_filter(&mut app, name);
+
+    assert_eq!(labels(&mut app), [name, name]);
+}
+
+#[test]
+fn base_name_rules_preserve_punctuation_in_graph_names() {
+    use materialcraft_engine::core::{Graph, Package};
+
+    let mut app = app();
+    let name = "Material@v2:#end";
+    let mut graph = Graph::new(name);
+    graph.folder = "Materials/Metal".into();
+    graph.attributes.label = "Polished Metal".into();
+    graph.add_node("output", [0.0; 2]);
+    let mut source = Package::new("Materials");
+    source.graphs.push(graph);
+    app.session.pkg.dependencies.insert("sbs://materials.sbs".into(), Arc::new(source));
+
+    set_base_name_filter(&mut app, name);
+
+    assert_eq!(labels(&mut app), ["Polished Metal"]);
+}
+
+fn set_base_name_filter(app: &mut MaterialCraftApp, name: &str) {
+    let folder = app.ui.library_user.add_folder("Folder").expect("folder");
+    let category = app.ui.library_user.add_filter(&folder, "Matching names").expect("filter");
+    app.ui.library_user.rules_mut(&category).expect("rules")[0] =
+        FilterRule { field: RuleField::BaseName, matching: RuleMatch::Equal, value: name.into(), ..FilterRule::default() };
+    app.ui.library_category = category;
 }
 
 #[test]
