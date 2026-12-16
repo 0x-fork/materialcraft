@@ -7,6 +7,11 @@ The ArtCraft name, wordmark and logos in docs/brand/ are trademarks of the ArtCr
 not open source and are not covered by the license above; their terms are in
 docs/brand/LICENSE-brand.txt.
 
+The shared Windows installer policy and fixture scripts were adapted from AniCraft v0.3.0.
+Copyright (c) 2026 ArtCraft Team and the AniCraft contributors
+MIT License (permission notice and disclaimer in LICENSE-MIT).
+Source: https://github.com/storytold/anicraft/tree/e2e8a68d6791d088553fb295d6820f2eb72015b7/packaging/windows
+
 Third-party material
 
 This product bundles third-party material under its own licenses, listed below. The per-file
