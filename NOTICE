@@ -140,3 +140,14 @@ source distributions include the original license texts and notices.
 
 The contributor credits build uses serde_json and toml, each available under
 MIT OR Apache-2.0. Their sources are listed in ATTRIBUTION.md.
+
+FreeBSD runtime packages
+
+The FreeBSD package manifest declares the system packages listed in ATTRIBUTION.md.
+FreeBSD pkg installs them separately. Their license files stay with their packages.
+
+The FreeBSD dbus package (devel/dbus) is catalogued as GPLv2. Its LICENSE and GPLv2
+files are in /usr/local/share/licenses/dbus-<package-version>/.
+fontconfig, libX11, libXcursor, libXi, libxkbcommon, mesa-dri, mesa-libs and wayland
+are catalogued as MIT. libglvnd is catalogued as Apache-2.0 AND MIT, and
+vulkan-loader as Apache-2.0.

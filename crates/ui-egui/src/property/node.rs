@@ -222,6 +222,7 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
 
 #[cfg(test)]
 mod tests {
+    use super::super::input::install_decimal_point_runtime;
     use super::*;
     use egui_kittest::{
         Harness,
@@ -296,6 +297,9 @@ mod tests {
 
     #[test]
     fn instance_properties_show_current_source_values_and_local_overrides() {
+        // Keep rounding tolerance below the exposed float's default step of 0.01
+        const DISPLAY_TOLERANCE: f64 = 1e-3;
+
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         app.session.graph_mut().unwrap().name = "Source".into();
         app.run("graph.node.add", json!({"def": "output"})).unwrap();
@@ -303,30 +307,26 @@ mod tests {
         app.run("graph.exposed.set", json!({"id": "amount", "value": 0.75})).unwrap();
         app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
         let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
-        let mut harness = Harness::builder()
-            .with_size(egui::vec2(420.0, 200.0))
-            .with_context_setup(|ctx| {
-                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
-            })
-            .build_ui_state(
-                move |ui, app: &mut MaterialCraftApp| {
-                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
-                    instance_params(app, ui, &node);
-                },
-                app,
-            );
-        harness.run();
-        let shown = |harness: &Harness<'_, MaterialCraftApp>| {
+        let mut harness = Harness::builder().with_size(egui::vec2(420.0, 200.0)).with_context_setup(install_decimal_point_runtime).build_ui_state(
+            move |ui, app: &mut MaterialCraftApp| {
+                let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                instance_params(app, ui, &node);
+            },
+            app,
+        );
+        let shown_amount = |harness: &Harness<'_, MaterialCraftApp>| {
             let field = harness.get(By::new().role(egui::accesskit::Role::SpinButton).label("Amount"));
             field.value().and_then(|text| text.parse::<f64>().ok())
         };
 
-        assert!((shown(&harness).unwrap() - 0.75).abs() < 1e-3);
+        harness.run();
+
+        assert!((shown_amount(&harness).unwrap() - 0.75).abs() < DISPLAY_TOLERANCE);
 
         harness.state_mut().run("graph.node.param", json!({"id": instance, "param": "amount", "value": 0.5})).unwrap();
         harness.run();
 
-        assert!((shown(&harness).unwrap() - 0.5).abs() < 1e-3);
+        assert!((shown_amount(&harness).unwrap() - 0.5).abs() < DISPLAY_TOLERANCE);
     }
 
     /// The node properties of a fresh Blur in a harness.
@@ -334,18 +334,14 @@ mod tests {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         let id = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
         app.session.modified = false;
-        Harness::builder()
-            .with_size(egui::vec2(320.0, 1200.0))
-            .with_context_setup(|ctx| {
-                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
-            })
-            .build_ui_state(
-                move |ui, app: &mut MaterialCraftApp| {
-                    let node = app.session.graph().unwrap().node(id).unwrap().clone();
-                    show(app, ui, &node);
-                },
-                app,
-            )
+
+        Harness::builder().with_size(egui::vec2(320.0, 1200.0)).with_context_setup(install_decimal_point_runtime).build_ui_state(
+            move |ui, app: &mut MaterialCraftApp| {
+                let node = app.session.graph().unwrap().node(id).unwrap().clone();
+                show(app, ui, &node);
+            },
+            app,
+        )
     }
 
     /// Guards the review's parameter layout (#347): a parameter's caption sits above its control, and a slider's track
@@ -353,7 +349,9 @@ mod tests {
     #[test]
     fn a_parameter_caption_sits_above_its_slider_and_the_track_left_of_its_number() {
         let mut harness = blur_harness();
+
         harness.run();
+
         let caption =
             harness.get_all(By::new().label("Intensity")).find(|node| node.accesskit_node().role() == egui::accesskit::Role::Label).expect("caption").rect();
         let track = harness.get_all(By::new().role(egui::accesskit::Role::Slider).label("Intensity")).next().expect("slider").rect();
@@ -382,8 +380,10 @@ mod tests {
         let mut harness = blur_harness();
         harness.run();
         let id = harness.state().session.graph().unwrap().nodes.last().map(|node| node.id).unwrap();
+
         harness.state_mut().run("graph.node.param", json!({"id": id.0, "param": "intensity", "value": 3.0})).unwrap();
         harness.run();
+
         let number = harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Intensity")).next().expect("number");
         let text = number.value().unwrap_or_default();
         assert!(text.split_once('.').is_some_and(|(_, decimals)| !decimals.is_empty()), "the number shows its decimals: {text}");
@@ -395,16 +395,21 @@ mod tests {
     fn an_edited_parameter_shows_the_unsaved_mark_until_a_save() {
         let mut harness = blur_harness();
         harness.run();
+
         let shows = |harness: &Harness<'_, MaterialCraftApp>, label: &str| harness.query_all(By::new().label(label)).next().is_some();
         assert!(!shows(&harness, "Intensity *"), "a saved value carries no mark");
+
         let id =
             harness.state().session.selection.first().copied().or_else(|| harness.state().session.graph().unwrap().nodes.last().map(|node| node.id)).unwrap();
         harness.state_mut().run("graph.node.param", json!({"id": id.0, "param": "intensity", "value": 3.0})).unwrap();
         harness.run();
+
         assert!(shows(&harness, "Intensity *"), "the edited parameter is marked");
         assert!(shows(&harness, "Specific parameters *") || shows(&harness, "SPECIFIC PARAMETERS *"), "and so is its section");
+
         harness.state_mut().session.modified = false;
         harness.run();
+
         assert!(!shows(&harness, "Intensity *"), "a save clears the mark");
     }
 }
