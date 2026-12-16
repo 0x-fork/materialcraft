@@ -106,7 +106,7 @@ fn ranges(exposed: &ExposedParameter, value: f64) -> (RangeInclusive<f64>, Optio
     }
     // Reversed limits are ordered here so that widening keeps a track.
     let (low, high) = (min.min(max), min.max(max));
-    (low.min(value)..=high.max(value), Some(f64::MIN..=f64::MAX))
+    (low.min(value)..=high.max(value), Some(f64::NEG_INFINITY..=f64::INFINITY))
 }
 
 /// The input's step as the decimal it was written as: an `f32` step widened as is reads 0.1 as 0.100000001490116, and
@@ -171,6 +171,24 @@ fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, num
     field.show(ui).edit.events.map(|typed| typed.unwrap_or(number))
 }
 
+/// Pins number formatting to `en-US` for `build_ui_state` harnesses, which keep this input across passes.
+#[cfg(test)]
+pub(super) fn install_decimal_point_runtime(ctx: &egui::Context) {
+    crate::MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+
+    let (i18n, problems) = craft_i18n::I18n::from_owned(std::iter::empty(), &[]);
+    assert!(problems.is_empty(), "{problems:?}");
+    i18n.set_format(craft_i18n::Format::from_tag("en-US"));
+    let info = craft_host::AppInfo { id: "materialcraft", name: "MaterialCraft", version: materialcraft_engine::VERSION };
+    let host = std::sync::Arc::new(craft_host::Host::builder(info).i18n(std::sync::Arc::new(i18n)).build());
+
+    craft_ui::shell::embed::before_input(ctx, |_| {
+        let mut input = craft_ui::runtime::frame::FrameInput::new(craft_ui::runtime::env::RootEnv::default());
+        input.host = Some(host);
+        input
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,23 +214,19 @@ mod tests {
             }))
             .unwrap();
             let state = State { app: MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), value: Value::Float(0.5) };
-            let mut harness = Harness::builder()
-                .with_step_dt(1.0 / 60.0)
-                .with_context_setup(|ctx| {
-                    MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
-                })
-                .build_ui_state(
-                    |ui, state: &mut State| {
-                        let State { app, value } = state;
-                        let shown = value.clone();
-                        input_editor(app, ui, &input, &shown, false, &mut |_| {}, |_, events| {
-                            for event in events.iter() {
-                                event.apply(value);
-                            }
-                        });
-                    },
-                    state,
-                );
+            let mut harness = Harness::builder().with_step_dt(1.0 / 60.0).with_context_setup(install_decimal_point_runtime).build_ui_state(
+                |ui, state: &mut State| {
+                    let State { app, value } = state;
+                    let shown = value.clone();
+                    input_editor(app, ui, &input, &shown, false, &mut |_| {}, |_, events| {
+                        for event in events.iter() {
+                            event.apply(value);
+                        }
+                    });
+                },
+                state,
+            );
+
             harness.run();
 
             let field = harness
@@ -238,19 +252,17 @@ mod tests {
         }))
         .unwrap();
         let state = State { app: MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), value: Value::Float2([1.0, 1.0]) };
-        let mut harness = Harness::builder()
-            .with_context_setup(|ctx| {
-                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
-            })
-            .build_ui_state(
-                |ui, state: &mut State| {
-                    let State { app, value } = state;
-                    let shown = value.clone();
-                    input_editor(app, ui, &input, &shown, false, &mut |_| {}, |_, _| {});
-                },
-                state,
-            );
+        let mut harness = Harness::builder().with_context_setup(install_decimal_point_runtime).build_ui_state(
+            |ui, state: &mut State| {
+                let State { app, value } = state;
+                let shown = value.clone();
+                input_editor(app, ui, &input, &shown, false, &mut |_| {}, |_, _| {});
+            },
+            state,
+        );
+
         harness.run();
+
         let shown: Vec<String> =
             harness.get_all(By::new().label("X")).filter_map(|node| node.accesskit_node().value().map(|value| value.to_string())).collect();
         assert!(shown.iter().any(|value| value == "1.0"), "the X field shows 1.0 for a step of 0.1: {shown:?}");

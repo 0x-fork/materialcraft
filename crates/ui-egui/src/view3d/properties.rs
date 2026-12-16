@@ -262,8 +262,6 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "transparency", &checkbox(ui, "Transparency (alpha)", view.transparency, true));
         set(app, "displacement", &checkbox(ui, "Raise the mesh by the height output", view.displacement, true));
     });
-
-    section(ui, "view3d-preview", tr("Preview resolution"), |ui| crate::preview_resolution::show(app, ui));
 }
 
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
@@ -292,7 +290,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
     });
 
     // The assigned outputs, by usage: a parameter with one shows where its image comes from
-    let assigned: Vec<&str> = app.session.material_maps().into_iter().map(|(usage, _)| usage).collect();
+    let assigned: Vec<&str> = app.session.material_outputs().into_iter().map(|(usage, _)| usage).collect();
     let listed: Vec<&MaterialParameter> = PARAMETERS.iter().filter(|parameter| parameter.applies_to(view.shader)).collect();
     let groups: Vec<&str> = listed.iter().map(|parameter| parameter.group).fold(Vec::new(), |mut groups, name| {
         if !groups.contains(&name) {

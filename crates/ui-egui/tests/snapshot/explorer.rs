@@ -13,16 +13,16 @@ fn explorer_can_close_the_last_package_and_all_packages() {
     settle(&mut harness, 4);
     harness.get(By::new().role(Role::TreeItem).label("Untitled package")).click_secondary();
     settle(&mut harness, 3);
-    harness.get(By::new().role(Role::MenuItem).label("Close package")).click();
+    harness.get(By::new().role(Role::MenuItem).label("Close package(s)")).click();
     settle(&mut harness, 4);
 
     assert!(harness.state().session.open_packages().is_empty());
     assert_eq!(harness.query_all(By::new().role(Role::TreeItem)).count(), 0);
-    assert!(harness.get(By::new().label("Save package")).accesskit_node().is_disabled());
+    assert!(harness.get_all(By::new().role(Role::Button).label("Save")).all(|button| button.accesskit_node().is_disabled()));
 
     save(&mut harness, &directory, "explorer-no-open-projects");
 
-    harness.get_by_label("New graph...").click();
+    harness.get(By::new().role(Role::Button).label("Graph...")).click();
     settle(&mut harness, 3);
     harness.get_by_label("Create").click();
     settle(&mut harness, 5);
@@ -63,7 +63,7 @@ fn explorer_resources_drag_into_the_graph() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     app.run("file.newPackage", json!({"name": "Drag resources"})).unwrap();
     app.run("file.new", json!({"template": "empty"})).unwrap();
-    app.session.preview_size = Some(16);
+    app.session.graph_mut().unwrap().size = [4; 2];
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>"#;
     file_cmds::add_resource(&mut app.session, "Mask.svg", svg.to_vec(), None).unwrap();
     let bitmap = formats::encode(&formats::decode(svg, false).unwrap(), "png", formats::Depth::U8, true).unwrap();

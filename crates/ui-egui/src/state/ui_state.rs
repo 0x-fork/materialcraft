@@ -12,6 +12,8 @@ pub struct UiState {
     #[serde(skip)]
     pub explorer: crate::explorer::ExplorerState,
     pub graph_camera: GraphCamera,
+    /// Editing either parent dimension in the graph toolbar also sets the other.
+    pub parent_size_linked: bool,
     pub image_camera: ImageCamera,
     /// Library: the selected category path ("" = all) and the search text
     pub library_category: String,
@@ -28,6 +30,21 @@ pub struct UiState {
     pub library_selected: Option<String>,
     /// Width of the Library's category tree, set by dragging its divider; 0 = automatic
     pub library_tree_width: f32,
+    /// The Library's own folders and filters
+    pub library_user: crate::library::LibraryUserItems,
+    /// Whether the Library's editor strip shows under its panes
+    pub library_editor: bool,
+    /// The graph types the Library's Filter by type keeps
+    pub library_types: crate::library::LibraryTypes,
+    /// The Library's list view sorts its names from Z to A
+    pub library_descending: bool,
+    /// The tree row whose menu is open, which the memoized tree reads so it runs while the menu shows
+    #[serde(skip)]
+    pub library_tree_menu: Option<String>,
+    /// A tree row to scroll into view once the passes left reach zero: a folder or filter just added, revealed after
+    /// the editor strip that opens with it has taken its room
+    #[serde(skip)]
+    pub library_reveal: Option<(String, u8)>,
     /// Recently opened or saved packages, newest first
     pub recent: Vec<String>,
     /// New graph dialog fields
@@ -60,7 +77,7 @@ pub struct UiState {
     pub frame_all: bool,
     /// The Preferences window's open page (`"general"`, `"graph"`, ...)
     pub preferences_page: String,
-    /// The user's changes to the node-creation shortcuts, over the app catalog's defaults
+    /// The user's changes to application and node creation shortcuts, over the app catalog's defaults
     pub shortcut_overrides: craft_keymap::Overrides,
     /// The Export outputs groups closed this session
     #[serde(skip)]
@@ -75,6 +92,7 @@ impl Default for UiState {
             windows: Windows::default(),
             explorer: Default::default(),
             graph_camera: GraphCamera::default(),
+            parent_size_linked: true,
             image_camera: ImageCamera::default(),
             library_category: String::new(),
             library_search: String::new(),
@@ -84,12 +102,18 @@ impl Default for UiState {
             library_show_other: true,
             library_selected: None,
             library_tree_width: 0.0,
+            library_user: Default::default(),
+            library_editor: true,
+            library_types: Default::default(),
+            library_descending: false,
+            library_tree_menu: None,
+            library_reveal: None,
             recent: Vec::new(),
             new_graph_kind: materialcraft_engine::core::GraphKind::Material,
             new_graph_template: "pbr".into(),
             new_graph_name: "New_graph".into(),
-            new_graph_size: 1024,
-            new_graph_height: 1024,
+            new_graph_size: materialcraft_engine::core::DEFAULT_PARENT_SIZE,
+            new_graph_height: materialcraft_engine::core::DEFAULT_PARENT_SIZE,
             new_graph_linked: true,
             new_graph_category: None,
             new_graph_package: None,

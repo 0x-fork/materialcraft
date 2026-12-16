@@ -161,8 +161,8 @@ pub(crate) fn param_row_with(
     actions: Actions<'_>,
 ) {
     let label = tr(parameter.label);
-    // A check box names itself beside its box on the caption line; every other control has the caption over it. The
-    // check box's label is its accessible name too, so it carries no unsaved mark.
+
+    // The checkbox uses its visible caption as its accessible name, without an unsaved mark
     match &current {
         Value::Bool(value) => {
             let events = line(ui, |ui| Checkbox::new(Bind::given(*value)).label(label).show(ui).events, &mut *actions).unwrap_or_default();
@@ -185,19 +185,27 @@ pub(crate) fn param_row_with(
             line(ui, |ui| caption(ui, label, unsaved), &mut *actions);
         }
     }
+
     match current {
         Value::Float(value) => {
-            // An angle shows degrees and is stored in turns.
-            let per_unit = if parameter.angle { 360.0 } else { 1.0 };
-            let range = if parameter.angle { -360.0..=360.0 } else { f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value)) };
+            const DEGREES_PER_TURN: f64 = 360.0;
+
+            // Display angles in degrees and store them in turns
+            let (display_scale, range) = if parameter.angle {
+                (DEGREES_PER_TURN, -DEGREES_PER_TURN..=DEGREES_PER_TURN)
+            } else {
+                (1.0, f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value)))
+            };
             let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
-            let events = slider(label, f64::from(value) * per_unit, range, decimals).show(ui).edit.events;
-            send(app, out, &events, |shown| json!((shown / per_unit) as f32));
+
+            let events = slider(label, f64::from(value) * display_scale, range, decimals).show(ui).edit.events;
+            send(app, out, &events, |shown| json!((shown / display_scale) as f32));
         }
         Value::Int(integer) => {
             let range = f64::from(parameter.min).min(f64::from(integer))..=f64::from(parameter.max).max(f64::from(integer));
             let events = slider(label, f64::from(integer), range, 0).show(ui).edit.events;
-            // Every event is sent, `Begin` included, so each gesture closes the previous undo step; an unchanged value is a no-op command.
+
+            // Send Begin to close the previous undo step even when the value has not changed
             send(app, out, &events, |shown| json!(shown.round() as i32));
         }
         Value::Float2(value) => {
@@ -229,7 +237,8 @@ pub(crate) fn param_row_with(
         }
         Value::Color(color) => {
             let events = ColorPopover::new(label, Bind::given(to_picked(color))).wide().show(ui).events;
-            // The picker edits colour only; the parameter keeps its alpha.
+
+            // Keep the parameter's alpha when the picker edits its colour
             send(app, out, &events, |picked| {
                 let [r, g, b] = from_picked(picked);
                 json!([r, g, b, color[3]])
@@ -243,22 +252,26 @@ pub(crate) fn param_row_with(
         Value::Text(text) if parameter.resource => {
             let entries: Vec<Entry<String>> =
                 app.session.pkg.resources.iter().map(|resource| Entry::new(resource.name.clone(), resource.name.clone())).collect();
-            let events = Select::new(label, Bind::given(text.clone()), &entries).placeholder(tr("(checker)")).sizing(Sizing::FillWidth).show(ui).events;
+            let events = Select::new(label, Bind::given(text), &entries).placeholder(tr("(checker)")).sizing(Sizing::FillWidth).show(ui).events;
             send(app, out, &events, |shown| json!(shown));
-            if Button::new(tr("Import bitmap...")).icon(IconId::new("image")).show(ui).clicked() {
-                crate::menus::invoke(app, ui.ctx(), "file.importBitmap");
+
+            let is_svg_node = app.session.graph().ok().and_then(|graph| graph.node(node).ok()).is_some_and(|node| node.def == "svg");
+            let (import_label, import_command) =
+                if is_svg_node { (tr("Import SVG..."), "file.importVector") } else { (tr("Import bitmap..."), "file.importBitmap") };
+            if Button::new(import_label).icon(IconId::new("image")).show(ui).clicked() {
+                crate::menus::invoke(app, ui.ctx(), import_command);
             }
         }
         Value::Text(text) => {
-            let events = TextField::new(label, Bind::given(text.clone())).sizing(Sizing::FillWidth).show(ui).events;
+            let events = TextField::new(label, Bind::given(text)).sizing(Sizing::FillWidth).show(ui).events;
             send(app, out, &events, |shown| json!(shown));
         }
         Value::Curve(curve) => {
             let level = CURVE_LEVELS as f32;
             let shape = CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect());
-            // One value curve: the accent line with round handles, under the row's caption.
             let channels = [CurveChannel::new(label, ChannelColor::Accent)];
-            let events = CurveEditor::new(label, Bind::given(shape.clone()))
+
+            let events = CurveEditor::new(label, Bind::given(shape))
                 .channels(&channels)
                 .handles(PointHandles::Round)
                 .fields(false)
@@ -269,6 +282,7 @@ pub(crate) fn param_row_with(
                 .show(ui)
                 .edit
                 .events;
+
             let saved = gesture_start(ui.ctx(), egui::Id::unique(("curve gesture", node.0, parameter.id)), &curve, &events);
             send(app, out, &events, |shown| {
                 serde_json::to_value(Value::Curve(with_saved_handles(&saved, shown.points().unwrap_or_default(), level))).unwrap_or_default()
@@ -285,7 +299,8 @@ pub(crate) fn param_row_with(
                     })
                     .collect(),
             );
-            let events = GradientEditor::new(label, Bind::given(stops.clone()))
+
+            let events = GradientEditor::new(label, Bind::given(stops))
                 .rules(StopRules::new(StopRows::Combined))
                 .midpoints(false)
                 .opacity_midpoints(false)

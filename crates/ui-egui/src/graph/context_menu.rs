@@ -69,17 +69,17 @@ fn rows(app: &MaterialCraftApp, node: Option<NodeId>, at: Pos2) -> Vec<craft_men
     if let Some(node) = node {
         rows.extend(crate::material_preview_menu::rows(app, app.session.graph, node));
     } else {
-        rows.push(item("ui.graph.viewOutputs", "View outputs in 3D view", Value::Null));
+        rows.push(item("ui.graph.viewOutputs", "View Outputs In 3D View", Value::Null));
         rows.push(item("ui.graph.resetViewOutputs", "Reset and view outputs in 3D view", Value::Null));
     }
     rows.extend(output_rows(app, node));
     rows.extend([
         item("ui.graph.computeThumbnails", "Compute nodes thumbnails", Value::Null),
-        item("ui.graph.clearThumbnails", "Clear nodes thumbnails", Value::Null),
+        item("ui.graph.clearThumbnails", "Rebuild node thumbnails", Value::Null),
         item("file.save", "Save package", Value::Null),
     ]);
     rows.extend(super::edit_menu::selection_rows(json!({"at": point})));
-    if let Some(row) = super::wire_actions::swap_row(app, None) {
+    if let Some(row) = super::wire_actions::swap_row(app, &app.graph.selected_wire_refs(), None) {
         rows.push(row);
     }
     rows

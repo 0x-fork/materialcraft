@@ -365,15 +365,17 @@ fn explorer_menu(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> 
         if !crate::explorer::exists(app, &target) {
             return Err(NO_ITEM.into());
         }
-        // `invoke` refuses the renames with the message that points to `ui.explorer.rename`.
-        crate::explorer::invoke(app, target, command)?;
+
+        crate::explorer::invoke(app, ctx, target, command)?;
         return Ok(Some(Value::Null));
     }
+
     let row = explorer_row(app, &target)?;
     input(ctx, "ui.click", json!({"control": row, "button": "secondary"}))?;
     if let Some(label) = p.get("open").and_then(Value::as_str) {
         wait_for(app, Pending::Hover(tr(label).to_owned()));
     }
+
     Ok(None)
 }
 
@@ -783,6 +785,34 @@ mod tests {
         h.run_steps(2);
     }
 
+    #[test]
+    fn explorer_menu_picks_refuse_save_and_import_for_read_only_packages() {
+        let mut h = harness();
+        h.state_mut().session.path = Some("sbs://functions.sbs".into());
+        let target = json!({"kind": "package"});
+
+        for pick in ["file.save", "file.importBitmap", "file.importVector"] {
+            refused(&call(&mut h, "ui.explorer.menu", json!({"target": target, "pick": pick})), "Read-only");
+            assert!(h.state().picks.is_empty(), "{pick} opened a dialog");
+        }
+    }
+
+    #[test]
+    fn explorer_materialx_pick_requires_a_material_graph() {
+        let mut h = harness();
+        h.state_mut().run("file.new", json!({"kind": "function", "name": "Helper", "template": "empty"})).unwrap();
+        let function = h.state().session.graph;
+        let pick = |index| json!({"target": {"kind": "graph", "index": index}, "pick": crate::menus::EXPLORER_EXPORT_MATERIALX});
+
+        refused(&call(&mut h, "ui.explorer.menu", pick(function)), "material graph");
+        assert!(!h.state().ui.windows.export);
+
+        assert_eq!(call(&mut h, "ui.explorer.menu", pick(0))["ok"], true);
+        assert!(h.state().ui.windows.export);
+        assert_eq!(h.state().ui.export_tab, crate::export::ExportTab::MaterialX);
+        assert_eq!(h.state().session.graph, 0);
+    }
+
     /// The rename hook selects a graph's row and starts its rename with the name typed.
     #[test]
     fn explorer_rename_selects_the_row() {
@@ -857,17 +887,23 @@ mod tests {
         let mut h = harness();
         h.state_mut().ui.library_search = "blur".into();
         h.run_steps(3);
+
         assert_eq!(call(&mut h, "ui.library.select", json!({"entry": "node:blur", "menu": true})), json!("afterInput"));
         h.run_steps(4);
+
         assert_eq!(h.state().ui.library_selected.as_deref(), Some("node:blur"));
+
         let nodes = h.state().session.graph().expect("graph").nodes.len();
         h.get(By::new().role(egui::accesskit::Role::MenuItem).label("Add to graph")).click();
         h.run_steps(3);
+
         assert_eq!(h.state().session.graph().expect("graph").nodes.len(), nodes + 1);
+
         assert_eq!(call(&mut h, "ui.library.select", json!({"entry": "node:blur", "menu": true})), json!("afterInput"));
         h.run_steps(4);
-        h.get(By::new().role(egui::accesskit::Role::MenuItem).label("Add to Favorites")).click();
+        h.get(By::new().role(egui::accesskit::Role::MenuItem).label("Add To Favorites")).click();
         h.run_steps(3);
+
         assert!(h.state().ui.library_favorites.iter().any(|id| id == "node:blur"));
     }
 

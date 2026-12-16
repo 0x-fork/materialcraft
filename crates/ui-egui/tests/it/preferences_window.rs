@@ -7,7 +7,7 @@ use egui_kittest::kittest::{By, Queryable};
 use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 
 fn app() -> MaterialCraftApp {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     app.ui.windows.home = false;
     app
 }
@@ -48,6 +48,13 @@ fn open(harness: &mut Harness<'static, MaterialCraftApp>) {
     harness.run_steps(4);
 }
 
+fn open_shortcuts() -> Harness<'static, MaterialCraftApp> {
+    let mut harness = app_harness(app());
+    harness.state_mut().ui.preferences_page = "shortcuts".into();
+    open(&mut harness);
+    harness
+}
+
 fn click(harness: &mut Harness<'static, MaterialCraftApp>, role: Role, label: &str) {
     harness.get(By::new().role(role).label(label)).click();
     harness.run_steps(4);
@@ -65,14 +72,6 @@ fn type_number(harness: &mut Harness<'static, MaterialCraftApp>, label: &str, te
 }
 
 /// Picks `option` on the choice row named `row`, a segment or an entry of its drop-down.
-fn choose(harness: &mut Harness<'static, MaterialCraftApp>, row: &str, option: &str) {
-    if harness.query(By::new().role(Role::Button).label(option)).is_none() {
-        click(harness, Role::ComboBox, row);
-    }
-    harness.get_by_label(option).click();
-    harness.run_steps(4);
-}
-
 #[test]
 fn draft_limits_preserve_recents_and_undo_until_applied() {
     let mut harness = window_harness(app());
@@ -104,25 +103,25 @@ fn draft_limits_preserve_recents_and_undo_until_applied() {
 }
 
 #[test]
-fn draft_preview_size_reaches_the_session_only_on_apply_or_ok() {
+fn draft_cook_cache_budget_reaches_the_session_only_on_apply_or_ok() {
     let mut harness = window_harness(app());
-    let initial = harness.state().session.preview_size;
-    assert_ne!(initial, Some(1024), "the trial picks a size the session does not have");
+    let initial = harness.state().session.cook_resources.cache_mib;
+    assert_ne!(initial, 1024, "the trial picks a size the session does not have");
     open(&mut harness);
-    choose(&mut harness, "Preview size while editing", "1024 px");
-    assert_eq!(harness.state().session.preview_size, initial, "the pick reached the session before Apply");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "1024");
+    assert_eq!(harness.state().session.cook_resources.cache_mib, initial, "the pick reached the session before Apply");
     click(&mut harness, Role::Button, "Cancel");
-    assert_eq!(harness.state().session.preview_size, initial);
+    assert_eq!(harness.state().session.cook_resources.cache_mib, initial);
 
     open(&mut harness);
-    choose(&mut harness, "Preview size while editing", "1024 px");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "1024");
     click(&mut harness, Role::Button, "Apply");
-    assert_eq!(harness.state().session.preview_size, Some(1024));
+    assert_eq!(harness.state().session.cook_resources.cache_mib, 1024);
 
-    choose(&mut harness, "Preview size while editing", "Full size");
-    assert_eq!(harness.state().session.preview_size, Some(1024), "a second pick reached the session before OK");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "0");
+    assert_eq!(harness.state().session.cook_resources.cache_mib, 1024, "a second pick reached the session before OK");
     click(&mut harness, Role::Button, "OK");
-    assert_eq!(harness.state().session.preview_size, None);
+    assert_eq!(harness.state().session.cook_resources.cache_mib, 0);
 }
 
 /// board-q151: in the whole app, Enter in a Preferences number field commits the typed value into the draft and the
@@ -152,9 +151,8 @@ fn node_overrides(harness: &Harness<'static, MaterialCraftApp>) -> Vec<(String, 
 
 #[test]
 fn a_shortcut_is_captured_refused_when_taken_and_adds_its_node_over_the_graph() {
-    let mut harness = app_harness(app());
-    harness.state_mut().ui.preferences_page = "shortcuts".into();
-    open(&mut harness);
+    let mut harness = open_shortcuts();
+    click(&mut harness, Role::Tab, "Node creation shortcuts");
 
     click(&mut harness, Role::Button, "Shortcut for Blur");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
@@ -231,14 +229,14 @@ fn a_users_f6_node_shortcut_wins_over_the_pane_move() {
 #[test]
 fn apply_keeps_a_preference_a_command_changed_while_open() {
     let mut harness = window_harness(app());
-    let initial = harness.state().session.preview_size;
+    let initial = harness.state().session.cook_resources.cache_mib;
     assert_ne!(harness.state().ui.prefs.grid_size, 48, "the trial sets a size the preferences do not have");
     open(&mut harness);
-    choose(&mut harness, "Preview size while editing", "1024 px");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "1024");
     harness.state_mut().run("graph.grid.size", serde_json::json!({"size": 48})).unwrap();
     assert_eq!(harness.state().ui.prefs.grid_size, 48, "the command set the committed size");
     click(&mut harness, Role::Button, "Apply");
-    assert_ne!(harness.state().session.preview_size, initial, "the user's edit applied");
+    assert_ne!(harness.state().session.cook_resources.cache_mib, initial, "the user's edit applied");
     assert_eq!(harness.state().ui.prefs.grid_size, 48, "Apply put back the grid size the window opened with");
     assert_eq!(harness.state().session.grid_size, 48);
 }
@@ -254,15 +252,336 @@ fn ui_set_keeps_the_open_preferences_draft() {
         harness.run_steps(4);
     };
     open(&mut harness);
-    choose(&mut harness, "Preview size while editing", "1024 px");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "1024");
     set(&mut harness, serde_json::json!({"preferencesPage": "graph"}));
     set(&mut harness, serde_json::json!({"preferencesPage": "general"}));
     click(&mut harness, Role::Button, "Apply");
-    assert_eq!(harness.state().session.preview_size, Some(1024), "the staged pick survived the patches");
+    assert_eq!(harness.state().session.cook_resources.cache_mib, 1024, "the staged pick survived the patches");
 
-    choose(&mut harness, "Preview size while editing", "Full size");
+    type_number(&mut harness, "Cook cache limit (MiB, 0 = off)", "0");
     set(&mut harness, serde_json::json!({"windows": {"preferences": false}}));
     open(&mut harness);
     click(&mut harness, Role::Button, "OK");
-    assert_eq!(harness.state().session.preview_size, Some(1024), "closing through ui.set dropped the staged pick");
+    assert_eq!(harness.state().session.cook_resources.cache_mib, 1024, "closing through ui.set dropped the staged pick");
+}
+
+#[test]
+fn application_shortcuts_apply_cancel_persist_and_reset() {
+    let mut harness = open_shortcuts();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run_steps(3);
+    assert!(!harness.state().ui.windows.new_graph, "Preferences owns the keyboard even between recordings");
+    let record = |harness: &mut Harness<'static, MaterialCraftApp>, key| {
+        click(harness, Role::Button, "Shortcut for New graph");
+        harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, key);
+        harness.run_steps(3);
+    };
+    record(&mut harness, Key::K);
+    assert!(harness.state().ui.shortcut_overrides.get("ui.newGraph").is_none());
+    click(&mut harness, Role::Button, "Apply");
+    let applied = harness.state().ui.shortcut_overrides.clone();
+    assert!(applied.get("ui.newGraph").is_some());
+
+    record(&mut harness, Key::J);
+    click(&mut harness, Role::Button, "Cancel");
+    assert_eq!(harness.state().ui.shortcut_overrides, applied);
+    let mut restored = app();
+    let stored = serde_json::to_vec(&harness.state().ui).unwrap();
+    restored.ui = serde_json::from_slice(&stored).unwrap();
+    restored.apply_prefs();
+    let mut harness = app_harness(restored);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run_steps(3);
+    assert!(!harness.state().ui.windows.new_graph);
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    harness.run_steps(3);
+    assert!(harness.state().ui.windows.new_graph);
+    harness.state_mut().ui.windows.new_graph = false;
+    harness.run_steps(3);
+    open(&mut harness);
+    click(&mut harness, Role::Button, "Reset shortcut for New graph");
+    click(&mut harness, Role::Button, "OK");
+    assert!(harness.state().ui.shortcut_overrides.get("ui.newGraph").is_none());
+}
+
+#[test]
+fn creating_nodes_reuses_a_shortcut_across_graph_types() {
+    let mut harness = open_shortcuts();
+    click(&mut harness, Role::Tab, "Node creation shortcuts");
+    for (kind, node) in [("Compositing graph", "Blur"), ("Function graph", "Add"), ("FX-Map graph", "Switch")] {
+        click(&mut harness, Role::Tab, kind);
+        harness.get(By::new().label("Search")).click();
+        harness.step();
+        harness.event(Event::Text(node.into()));
+        harness.run_steps(3);
+        click(&mut harness, Role::Button, &format!("Shortcut for {node}"));
+        harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
+        harness.run_steps(3);
+    }
+    click(&mut harness, Role::Button, "Apply");
+    let assigned = |harness: &Harness<'static, MaterialCraftApp>| {
+        harness.state().ui.shortcut_overrides.iter().filter(|(key, texts)| key.starts_with("node.") && !texts.is_empty()).count()
+    };
+    assert_eq!(assigned(&harness), 3);
+    click(&mut harness, Role::Button, "Remove all node shortcuts for this graph type");
+    click(&mut harness, Role::Button, "OK");
+    assert_eq!(assigned(&harness), 2, "only FX-Map assignments were cleared");
+}
+
+#[test]
+fn an_unassigned_mouse_gesture_survives_reopening_and_can_be_reset() {
+    let mut harness = app_harness(app());
+    let original = harness.state().ui.prefs.clone();
+    harness.state_mut().ui.preferences_page = "shortcuts".into();
+    open(&mut harness);
+    click(&mut harness, Role::Tab, "Mouse");
+    click(&mut harness, Role::Button, "Remove shortcut 2 for Pan");
+    click(&mut harness, Role::Button, "Shortcut for Pan");
+    harness.key_press(Key::Backspace);
+    harness.run_steps(3);
+    assert_eq!(harness.state().ui.prefs, original, "the change is staged");
+    click(&mut harness, Role::Button, "OK");
+    assert_ne!(harness.state().ui.prefs, original);
+
+    let saved = serde_json::to_vec(&harness.state().ui).unwrap();
+    let restored = MaterialCraftApp::headless(materialcraft_engine::new_session(), serde_json::from_slice(&saved).unwrap());
+    let mut harness = app_harness(restored);
+    open(&mut harness);
+    click(&mut harness, Role::Tab, "Mouse");
+    click(&mut harness, Role::Button, "Reset shortcut for Pan");
+    click(&mut harness, Role::Button, "OK");
+    assert_eq!(harness.state().ui.prefs, original, "the stored override was removed");
+}
+
+#[test]
+fn adding_an_alternative_keeps_the_original_until_only_that_slot_is_cleared() {
+    let mut harness = open_shortcuts();
+    click(&mut harness, Role::Button, "Add shortcut for New graph");
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    harness.run_steps(3);
+    click(&mut harness, Role::Button, "Apply");
+    click(&mut harness, Role::Button, "Shortcut 2 for New graph");
+    harness.key_press(Key::Backspace);
+    harness.run_steps(3);
+    click(&mut harness, Role::Button, "OK");
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    harness.run_steps(4);
+    assert!(!harness.state().ui.windows.new_graph);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run_steps(4);
+    assert!(harness.state().ui.windows.new_graph);
+}
+
+#[test]
+fn apply_refuses_a_conflicting_assignment_added_after_recording() {
+    let mut h = open_shortcuts();
+    click(&mut h, Role::Button, "Add shortcut for New graph");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    h.run_steps(3);
+    let patch = serde_json::json!({"shortcutOverrides": {"ui.newFunctionGraph": ["Cmd+Shift+K"]}});
+    let reply = materialcraft_ui_egui::control::handle(h.state_mut(), &egui::Context::default(), "ui.set", &patch);
+    assert!(reply.get("error").is_none(), "{reply}");
+    h.run_steps(3);
+    // Recording an unrelated key must not absorb the new holder into the draft
+    click(&mut h, Role::Button, "Add shortcut for Save");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::J);
+    h.run_steps(3);
+    click(&mut h, Role::Button, "OK");
+    assert!(h.state().ui.windows.preferences);
+    assert!(h.state().ui.shortcut_overrides.get("ui.newGraph").is_none());
+    assert!(h.state().ui.shortcut_overrides.get("ui.newFunctionGraph").is_some());
+    assert!(h.query_all_by_label_contains("is already the shortcut of").next().is_some());
+    click(&mut h, Role::Button, "Remove shortcut 2 for New graph");
+    click(&mut h, Role::Button, "OK");
+    assert!(!h.state().ui.windows.preferences);
+}
+
+#[test]
+fn a_mouse_conflict_added_by_automation_keeps_the_draft_and_both_committed_stores_intact() {
+    let mut h = open_shortcuts();
+    click(&mut h, Role::Button, "Shortcut for New graph");
+    let pos = h.get_by_label("OK").rect().center();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT });
+        h.run_steps(2);
+    }
+    let pointer = serde_json::json!({"button": "Left", "key": null, "mods": {"cmd": false, "ctrl": false, "alt": false, "shift": true}});
+    let patch = serde_json::json!({"prefs": {"pointerShortcuts": {"ui.newFunctionGraph": [pointer]}}});
+    let reply = materialcraft_ui_egui::control::handle(h.state_mut(), &egui::Context::default(), "ui.set", &patch);
+    assert!(reply.get("error").is_none(), "{reply}");
+    h.run_steps(3);
+    let saved = h.state().ui.prefs.clone();
+    click(&mut h, Role::Button, "OK");
+    assert!(h.state().ui.windows.preferences);
+    assert!(h.query_all_by_label_contains("is already the shortcut of Function").next().is_some());
+    assert_eq!(h.state().ui.prefs, saved);
+    assert!(h.state().ui.shortcut_overrides.get("ui.newGraph").is_none());
+
+    click(&mut h, Role::Button, "Shortcut for New graph");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    h.run_steps(3);
+    click(&mut h, Role::Button, "OK");
+    assert!(!h.state().ui.windows.preferences);
+    assert_eq!(h.state().ui.prefs, saved);
+    assert!(h.state().ui.shortcut_overrides.get("ui.newGraph").is_some());
+}
+
+#[test]
+fn deleting_a_displayed_pointer_shortcut_keeps_keys_added_by_automation() {
+    let mut h = open_shortcuts();
+    click(&mut h, Role::Button, "Add shortcut for New graph");
+    let pos = h.get_by_label("OK").rect().center();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT });
+        h.run_steps(2);
+    }
+    click(&mut h, Role::Button, "Apply");
+    let patch = serde_json::json!({"shortcutOverrides": {"ui.newGraph": ["Cmd+N", "Cmd+Shift+K"]}});
+    let reply = materialcraft_ui_egui::control::handle(h.state_mut(), &egui::Context::default(), "ui.set", &patch);
+    assert!(reply.get("error").is_none(), "{reply}");
+    h.run_steps(3);
+    click(&mut h, Role::Button, "Remove shortcut 2 for New graph");
+    click(&mut h, Role::Button, "OK");
+    assert_eq!(h.state().ui.shortcut_overrides.get("ui.newGraph").unwrap().len(), 2);
+    let pos = h.state().graph.view.center();
+    h.hover_at(pos);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT });
+        h.run_steps(2);
+    }
+    assert!(!h.state().ui.windows.new_graph);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    h.run_steps(3);
+    assert!(h.state().ui.windows.new_graph);
+}
+
+#[test]
+fn apply_refuses_competing_gestures_until_the_independent_edit_uses_a_different_button() {
+    let mut h = open_shortcuts();
+    click(&mut h, Role::Button, "Add shortcut for New graph");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::K);
+    h.run_steps(3);
+    click(&mut h, Role::Tab, "Mouse");
+    click(&mut h, Role::Button, "Shortcut 2 for Pan");
+    let pos = h.get_by_label("OK").rect().center();
+    let modifiers = Modifiers::SHIFT | Modifiers::ALT;
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers });
+        h.run_steps(2);
+    }
+
+    let set_zoom = |h: &mut Harness<'static, MaterialCraftApp>, button: &str| {
+        let input = serde_json::json!({"button": button, "key": null, "mods": {"cmd": false, "ctrl": false, "alt": true, "shift": true}});
+        let patch = serde_json::json!({"prefs": {"gestures": {"zoom": [input]}}});
+        let reply = materialcraft_ui_egui::control::handle(h.state_mut(), &egui::Context::default(), "ui.set", &patch);
+        assert!(reply.get("error").is_none(), "{reply}");
+        h.run_steps(3);
+    };
+    set_zoom(&mut h, "Left");
+    let saved = h.state().ui.prefs.clone();
+    click(&mut h, Role::Button, "OK");
+
+    assert!(h.state().ui.windows.preferences);
+    assert!(h.query_all_by_label_contains("is already the shortcut of Zoom").next().is_some());
+    assert_eq!(h.state().ui.prefs, saved);
+    assert!(h.state().ui.shortcut_overrides.get("ui.newGraph").is_none());
+
+    set_zoom(&mut h, "Right");
+    click(&mut h, Role::Button, "OK");
+    assert!(!h.state().ui.windows.preferences);
+    let prefs = serde_json::to_value(&h.state().ui.prefs).unwrap();
+    assert_eq!(prefs["gestures"]["pan"][1]["button"], "Left");
+    assert_eq!(prefs["gestures"]["zoom"][0]["button"], "Right");
+    assert!(h.state().ui.shortcut_overrides.get("ui.newGraph").is_some());
+}
+
+#[test]
+fn a_recorded_mouse_alternative_pans_without_clicking_through_preferences() {
+    let mut harness = open_shortcuts();
+    click(&mut harness, Role::Tab, "Mouse");
+    click(&mut harness, Role::Button, "Shortcut 2 for Pan");
+    let pos = harness.get_by_label("OK").rect().center();
+    let button = |pos, pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT | Modifiers::ALT };
+    for key in [Key::AltLeft, Key::ShiftLeft] {
+        harness.event(Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::ALT | Modifiers::SHIFT });
+    }
+    for pressed in [true, false] {
+        harness.event(button(pos, pressed));
+        harness.run_steps(3);
+    }
+    assert!(harness.state().ui.windows.preferences);
+    click(&mut harness, Role::Button, "OK");
+    let start = harness.state().graph.view.center();
+    let end = start + vec2(40.0, 25.0);
+    harness.hover_at(start);
+    harness.run_steps(3);
+    let before = harness.state().ui.graph_camera;
+    harness.event(button(start, true));
+    harness.step();
+    harness.hover_at(end);
+    harness.step();
+    harness.event(button(end, false));
+    harness.run_steps(4);
+    assert_ne!(harness.state().ui.graph_camera.pan, before.pan);
+    assert_eq!(harness.state().ui.graph_camera.zoom, before.zoom);
+}
+
+fn click_primary(harness: &mut Harness<'static, MaterialCraftApp>, pos: egui::Pos2, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers });
+        harness.run_steps(2);
+    }
+}
+
+#[test]
+fn clicking_ok_while_recording_keeps_plain_clicks_and_the_original_shortcut() {
+    let mut harness = open_shortcuts();
+    click(&mut harness, Role::Button, "Shortcut for New graph");
+    let ok = harness.get_by_label("OK").rect().center();
+    click_primary(&mut harness, ok, Modifiers::NONE);
+    assert!(!harness.state().ui.windows.preferences, "OK should work on the first click");
+
+    let canvas = harness.state().graph.view.center();
+    harness.hover_at(canvas);
+    harness.run_steps(2);
+    click_primary(&mut harness, canvas, Modifiers::NONE);
+    assert!(!harness.state().ui.windows.new_graph, "a canvas click must still select");
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run_steps(4);
+    assert!(harness.state().ui.windows.new_graph);
+}
+
+#[test]
+fn a_saved_plain_click_command_does_not_intercept_the_canvas() {
+    let mut harness = app_harness(app());
+    let pointer = serde_json::json!({"button": "Left", "key": null, "mods": {"cmd": false, "ctrl": false, "alt": false, "shift": false}});
+    let patch = serde_json::json!({"prefs": {"pointerShortcuts": {"ui.newGraph": [pointer]}}});
+    let reply = materialcraft_ui_egui::control::handle(harness.state_mut(), &egui::Context::default(), "ui.set", &patch);
+    assert!(reply.get("error").is_none(), "{reply}");
+
+    let canvas = harness.state().graph.view.center();
+    harness.hover_at(canvas);
+    harness.run_steps(2);
+    click_primary(&mut harness, canvas, Modifiers::NONE);
+
+    assert!(!harness.state().ui.windows.new_graph);
+}
+
+#[test]
+fn a_mouse_shortcut_can_replace_an_application_key() {
+    let mut harness = open_shortcuts();
+    click(&mut harness, Role::Button, "Shortcut for New graph");
+    let record = harness.get_by_label("OK").rect().center();
+    click_primary(&mut harness, record, Modifiers::SHIFT);
+    assert!(!harness.state().ui.windows.new_graph);
+    click(&mut harness, Role::Button, "OK");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run_steps(4);
+    assert!(!harness.state().ui.windows.new_graph);
+    let canvas = harness.state().graph.view.center();
+    harness.hover_at(canvas);
+    harness.run_steps(2);
+    click_primary(&mut harness, canvas, Modifiers::SHIFT);
+    assert!(harness.state().ui.windows.new_graph);
 }

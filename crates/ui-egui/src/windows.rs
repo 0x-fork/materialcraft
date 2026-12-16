@@ -9,7 +9,7 @@ use craft_ui::contract::{Pad, Scroll, ShowContainer as _};
 use craft_ui::display::Text;
 use craft_ui::layout_components::Stack;
 use craft_ui::list::EventLevel;
-use craft_ui::patterns::form_dialogs::{AboutDialog, AboutInfo, AboutLink, Credits};
+use craft_ui::patterns::form_dialogs::{AboutDialog, AboutInfo, AboutLink};
 use craft_ui::patterns::panels::{HistoryEvent, HistoryKey, HistoryPanel, HistoryRow};
 use craft_ui::style::TypeRole;
 use egui::Ui;
@@ -38,6 +38,9 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
     if app.ui.windows.shortcuts {
         crate::shortcuts_list::show(app, ui);
+    } else {
+        // Closing through ui.set also discards an uncommitted edit
+        app.shortcuts = None;
     }
     if app.ui.windows.home {
         crate::home_screen::show(app, ui);
@@ -53,35 +56,39 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     crate::updates_ui::show(app, ui);
 }
 
-/// Help ▸ About: the version, with the build's commit on a Nightly, the app's links, and on a Nightly a way to report
-/// a problem
+/// Help ▸ About: the version, app links, and contributor and model credits.
+/// Nightly builds also show the build commit and a link to report problems.
 fn about(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let identity = crate::os_window::identity();
     let nightly = identity == crate::os_window::LaunchIdentity::NightlyV1;
     let version = if nightly {
-        // The exact commit the feed names, when the build recorded one. Nothing is invented.
+        // Use the recorded commit so the version matches the update feed
         let commit = if app.build_commit.is_empty() { tr("unavailable") } else { app.build_commit.as_str() };
         format!("{} ({commit})", app.build_version)
     } else {
         app.build_version.clone()
     };
+
     let mut links = vec![
         AboutLink::new("getartcraft.com/apps/materialcraft", "https://getartcraft.com/apps/materialcraft"),
         AboutLink::new("discord.gg/artcraft", "https://discord.gg/artcraft"),
     ];
     if nightly {
-        // Opens only after a click. No diagnostics, paths or documents are sent automatically.
+        // Opening the issue form leaves diagnostics and documents local
         links.push(AboutLink::new(tr("Report a problem"), "https://github.com/storytold/materialcraft/issues/new"));
     }
+
     let blurb =
         format!("{} {}", tr("Node-based procedural materials, built in pure Rust."), tr("An open-source Crafting App by the ArtCraft team and community."));
     let info = AboutInfo::new(crate::os_window::name_for(identity), blurb, version).links(links).built_with("MIT OR Apache-2.0");
 
     let mut open = true;
-    let shown = AboutDialog::new(&info, &Credits::default()).opened(Bind::bound(&mut open)).show(ui);
+    let shown = AboutDialog::new(&info, crate::credits_data::embedded()).opened(Bind::bound(&mut open)).show(ui);
+
     if let Some(url) = shown.link {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
+
     app.ui.windows.about = open;
 }
 
@@ -159,9 +166,11 @@ pub(crate) fn package_filters(open: bool, archive: bool) -> Vec<(&'static str, &
 /// gets that format's extension
 pub(crate) fn package_dialog(open: bool, archive: bool) -> PickRequest {
     let request = if open { PickRequest::open("document") } else { PickRequest::save("document").suggested_extension(if archive { "mcraft" } else { "sbs" }) };
+
     // Browser SBS downloads wrap the XML and its resources in a transport ZIP, which opens as the package
     let download: Option<(&'static str, &'static [&'static str])> =
         (open && cfg!(target_arch = "wasm32")).then_some(("SBS Package Download (*.zip)", &["zip"][..]));
+
     package_filters(open, archive).into_iter().chain(download).fold(request, |request, (name, extensions)| request.filter(name, extensions))
 }
 
@@ -221,7 +230,7 @@ pub fn file_action(app: &mut MaterialCraftApp, id: &str) -> bool {
         "file.importVector" => import_resource(app, true),
         "file.exportMaterial" => crate::export::open(app, crate::export::ExportTab::Mcmat),
         #[cfg(not(target_arch = "wasm32"))]
-        "file.save" if has_local_path(app) => {
+        "file.save" if writable_package_path(app).is_some() => {
             if let Some(r) = app.run("file.save", json!({})) {
                 let path = r["path"].as_str().unwrap_or_default().to_string();
                 app.ui.add_recent(&path);
@@ -246,6 +255,7 @@ pub fn file_action(app: &mut MaterialCraftApp, id: &str) -> bool {
         "file.saveCopyAs" => crate::web_files::save_copy(app),
         _ => return false,
     }
+
     true
 }
 
@@ -279,9 +289,9 @@ fn save_all(app: &mut MaterialCraftApp) {
     app.toast_only(message, !failures.is_empty());
 }
 
-/// Whether File ▸ Save writes straight to the package's path (a package opened from a URL has none to write to)
-pub(crate) fn has_local_path(app: &MaterialCraftApp) -> bool {
-    app.session.path.as_ref().is_some_and(|path| !path.contains("://"))
+/// Save asks for a destination when the package is new or belongs to the app
+pub(crate) fn writable_package_path(app: &MaterialCraftApp) -> Option<&str> {
+    app.session.path.as_deref().filter(|path| materialcraft_engine::file_cmds::check_save_path(path).is_ok())
 }
 
 /// Open a package from a path (recent list, command line)
