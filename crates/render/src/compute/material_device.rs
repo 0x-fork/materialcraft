@@ -1,4 +1,5 @@
 mod levels_tables;
+mod pipelines;
 
 use super::blur_device::{BlurDevice, WORKGROUP_SIDE};
 use super::blur_source::BlurSource;
@@ -33,10 +34,10 @@ fn material_samples(image: &Image) -> (u32, &[u8]) {
 }
 
 pub(super) struct MaterialDevice {
-    module: wgpu::ShaderModule,
+    module: OnceLock<wgpu::ShaderModule>,
     scalar: super::function_device::FunctionDevice,
     distance: OnceLock<DistanceDevice>,
-    pipeline: wgpu::ComputePipeline,
+    pipelines: pipelines::Pipelines,
     empty: wgpu::Buffer,
     uploads: Vec<(ImageBacking, wgpu::Buffer)>,
     levels: levels_tables::LevelsTables,
@@ -144,31 +145,13 @@ impl MaterialDevice {
         self.levels.trim(limit - bytes)
     }
 
-    fn new(device: &wgpu::Device) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Material blend, gradient and normal"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("material.wgsl"),
-                    include_str!("text.wgsl"),
-                    include_str!("material_adjust.wgsl"),
-                    include_str!("pixel_math.wgsl"),
-                    include_str!("distance.wgsl"),
-                    include_str!("normalized_address.wgsl"),
-                    include_str!("normalized.wgsl")
-                )
-                .into(),
-            ),
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("Material blend, gradient and normal"),
-            layout: None,
-            module: &module,
-            entry_point: Some("material"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-
+    pub(super) fn new(device: &wgpu::Device, metal: bool) -> Self {
+        let module = OnceLock::new();
+        let pipelines = if metal {
+            pipelines::Pipelines::metal()
+        } else {
+            pipelines::Pipelines::fused(device, module.get_or_init(|| pipelines::module(device, pipelines::SOURCE.into())))
+        };
         // A fourth lane gives each coefficient triple the array stride required by WGSL uniforms
         let coefficients = materialcraft_nodes::function::gpu_reciprocal_coefficients().map(|[a, b, c]| [a, b, c, 0]);
         let reciprocal = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -180,7 +163,7 @@ impl MaterialDevice {
             module,
             scalar: Default::default(),
             distance: OnceLock::new(),
-            pipeline,
+            pipelines,
             empty: buffer(device, "Unused material input", 16, Usage::STORAGE),
             uploads: Vec::new(),
             levels: Default::default(),
@@ -457,7 +440,7 @@ impl BlurDevice {
             _ => None,
         };
         let previous = [input(0).and_then(previous), input(1).and_then(previous), input(2).and_then(previous)];
-        let material = self.material_device.get_or_insert_with(|| MaterialDevice::new(device));
+        let material = self.material_device.get_or_insert_with(|| MaterialDevice::new(device, self.opened.info.backend == wgpu::Backend::Metal));
         material.uploads.retain(|(backing, _)| backing.is_live());
         let mut uploaded = 0;
         let mut reused = 0;
@@ -641,22 +624,24 @@ impl BlurDevice {
         }
 
         let (mask, coefficients, dispatches, storage) = if let MaterialPass::Distance { jumps, .. } = pass {
-            let distance = material.distance.get_or_init(|| DistanceDevice::new(device, &material.module));
+            let module = material.module.get_or_init(|| pipelines::module(device, pipelines::SOURCE.into()));
+            let distance = material.distance.get_or_init(|| DistanceDevice::new(device, module));
             let sites = distance.propagate(device, &mut encoder, &a, &self.normalized, settings, jumps, cancelled)?;
             let bytes = output.size() + 2 * sites.size();
             (sites, &distance.roots, 2 + jumps.len() as u32, bytes)
         } else {
             (mask, &material.reciprocal, 1 + parameter_passes, output.size())
         };
+        let pipeline = material.pipelines.for_operation(device, operation[0])?;
         let bound = [&uniform, &a, &b, &mask, &output, &self.normalized, coefficients];
         let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Material filter inputs"),
-            layout: &material.pipeline.get_bind_group_layout(0),
+            layout: &pipeline.get_bind_group_layout(0),
             entries: &std::array::from_fn::<_, 7, _>(|slot| wgpu::BindGroupEntry { binding: slot as u32, resource: bound[slot].as_entire_binding() }),
         });
         {
             let mut compute = encoder.begin_compute_pass(&Default::default());
-            compute.set_pipeline(&material.pipeline);
+            compute.set_pipeline(pipeline);
             compute.set_bind_group(0, &binding, &[]);
             compute.dispatch_workgroups(size[0].div_ceil(WORKGROUP_SIDE), size[1].div_ceil(WORKGROUP_SIDE), 1);
         }
