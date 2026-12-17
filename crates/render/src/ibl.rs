@@ -1,4 +1,4 @@
-//! Image-based lighting, computed on the CPU: procedural HDR environments (no image assets),
+//! Image-based lighting, computed on the CPU: HDR panoramas, procedural lighting,
 //! a GGX-prefiltered mip chain for specular, and 9 spherical-harmonics coefficients for
 //! diffuse.
 //!
@@ -16,6 +16,21 @@ pub struct EnvImage {
     pub width: u32,
     pub height: u32,
     pub data: Vec<[f32; 3]>,
+}
+
+/// Decode the selected equirectangular photograph in linear HDR at its native resolution.
+pub fn panorama(name: &str) -> Option<EnvImage> {
+    let (_, filename) = materialcraft_geom::view::environment_asset(name)?;
+    macro_rules! embedded {
+        ($($file:literal),+) => { match filename {
+            $($file => include_bytes!(concat!("../../../assets/hdr/", $file)).as_slice(),)+
+            _ => return None,
+        }};
+    }
+    let bytes = embedded!("brown_photostudio_02_1k.exr", "spiaggia_di_mondello_1k.exr", "monochrome_studio_02_1k.exr", "metro_noord_1k.exr");
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::OpenExr).ok()?.into_rgb32f();
+    let (width, height) = image.dimensions();
+    Some(EnvImage { width, height, data: image.pixels().map(|pixel| pixel.0).collect() })
 }
 
 /// Built-in environments, in menu order.

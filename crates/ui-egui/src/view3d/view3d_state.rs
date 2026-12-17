@@ -47,6 +47,10 @@ pub struct View3dState {
     /// Index of the quality level of the last moving frame
     pub(super) move_level: usize,
     pub tool: Tool,
+    /// A primary click picks the mesh while dragging still operates the camera or light
+    pub selection_tool: bool,
+    /// The backdrop to restore when the environment button is switched off
+    pub(super) previous_background: materialcraft_engine::geom::view::Background,
     /// What the Properties panel shows of the 3D view, with what else was inspected when it was
     /// chosen: picking a node or a graph afterwards takes the panel back
     pub(super) inspected: Option<(Subject, u64)>,
@@ -58,7 +62,9 @@ pub struct View3dState {
     pub(super) naming_material: Option<super::material_name_dialog::MaterialNameDialog>,
     /// The scene browser is open beside the view
     pub scene_browser: bool,
-    /// The display buttons of the tool strip are folded away
+    pub(super) browser: super::scene_browser::Browser,
+    pub(super) property_colors: super::property_colors::PropertyColors,
+    /// The display helpers of the tool strip are explicitly hidden
     pub display_tools_hidden: bool,
     /// The mesh is selected
     pub selected: bool,
@@ -87,6 +93,9 @@ impl View3dState {
 
         if removed_or_shifted || replaced || self.material_index > remaining {
             self.material_index = 0;
+        }
+        if command == "view.3d.material.remove" || replaced {
+            self.browser = super::scene_browser::Browser::default();
         }
     }
 

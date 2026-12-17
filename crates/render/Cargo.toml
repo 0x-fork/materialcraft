@@ -18,6 +18,7 @@ test-support = []
 materialcraft-core = { workspace = true }
 materialcraft-geom = { workspace = true }
 craft-texture = { workspace = true }
+image.workspace = true
 rayon = { workspace = true }
 
 materialcraft-nodes.workspace = true

@@ -75,6 +75,8 @@ impl Maps {
 pub struct Scene {
     pub mesh: Arc<Mesh>,
     pub bvh: Arc<Bvh>,
+    /// Axis-aligned bounds of the prepared mesh, including any displacement.
+    pub bounds: (Vec3, Vec3),
     pub radius: f32,
     /// Center of the mesh bounds (the camera orbits it).
     pub center: Vec3,
@@ -101,7 +103,7 @@ impl Scene {
         let center = (lo + hi) * 0.5;
         let radius = ((hi - lo).length() * 0.5).max(1e-3);
 
-        Scene { mesh, bvh: Arc::new(bvh), radius, center, floor: lo.y }
+        Scene { mesh, bvh: Arc::new(bvh), bounds: (lo, hi), radius, center, floor: lo.y }
     }
 
     /// A built-in scene (`rounded_cube`, `sphere`, …); unknown ids give the rounded cube.
@@ -206,14 +208,18 @@ pub fn builtin_mesh(id: &str) -> Mesh {
 /// Prefiltered environment lighting.
 pub struct Lighting {
     pub name: String,
+    /// The original panorama for the visible sky; specular prefiltering uses a smaller copy
+    pub panorama: Option<EnvImage>,
     pub specular: Vec<EnvImage>,
     pub sh: [[f32; 3]; 9],
 }
 
 impl Lighting {
     pub fn new(id: &str) -> Lighting {
-        let env = ibl::environment(ibl::by_id(id), 256);
-        Lighting { name: id.into(), specular: ibl::prefilter(&env, 6), sh: ibl::sh9(&env) }
+        let panorama = ibl::panorama(id);
+        // The bundled panoramas are 1K. Integrate lighting at 256 wide while retaining the original sky.
+        let env = panorama.as_ref().map_or_else(|| ibl::environment(ibl::by_id(id), 256), |photo| photo.half().half());
+        Lighting { name: id.into(), panorama, specular: ibl::prefilter(&env, 6), sh: ibl::sh9(&env) }
     }
 
     fn diffuse(&self, n: Vec3) -> Vec3 {
@@ -1058,7 +1064,7 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
     let exposure = 2f32.powf(s.exposure);
     let k = if output == Output::Lit { exposure } else { 1.0 };
     let mixed_exposure = (output == Output::Mixed).then_some(exposure);
-    let environment = light.specular.first();
+    let environment = light.panorama.as_ref().or_else(|| light.specular.first());
 
     // Key light from the camera's upper left, a little in front of the subject
     let fwd = cam.forward();
@@ -1111,7 +1117,7 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
                 let miss = match (s.background, environment) {
                     (Background::Studio, _) => behind(backdrop(Vec2::new(px, py), studio)),
                     (Background::Color, _) => uniform,
-                    (Background::Environment, Some(e)) if s.env_light => behind(e.sample(rotate_y(ray.dir, -s.env_rotation)) * exposure),
+                    (Background::Environment, Some(e)) => behind(e.sample(rotate_y(ray.dir, -s.env_rotation)) * exposure),
                     (Background::Environment, _) => Vec3::ZERO,
                 };
                 acc += trace(scene, maps, light, s, origin, ray.dir, reach, &p, k, miss);
@@ -1147,6 +1153,28 @@ fn quantized(value: f32) -> u8 {
 mod tests {
     use super::*;
     use craft_texture::Kind;
+
+    #[test]
+    fn the_studio_panorama_is_visible_with_lighting_off_and_rotates_behind_the_mesh() {
+        let scene = Scene::builtin("sphere");
+        let light = Lighting::new("studio");
+        let maps = Maps::default();
+        let settings = Settings { background: Background::Environment, env_light: false, supersample: 1, ..Settings::default() };
+        let photo = ibl::panorama(&light.name).expect("bundled studio EXR");
+        let frame = render(&scene, &maps, &light, &settings, 64, 48);
+        let ray = camera(&scene, &settings).ray(Vec2::new(1.0 / 64.0 - 1.0, 1.0 - 1.0 / 48.0), 64.0 / 48.0);
+        let expected = photo
+            .sample(rotate_y(ray.dir, -settings.env_rotation))
+            .to_array()
+            .map(|v| quantized(linear_to_srgb(tone_map(settings.color_space, v * 2f32.powf(settings.exposure)))));
+        assert_eq!(&frame[..3], &expected);
+        let rotated = render(&scene, &maps, &light, &Settings { env_rotation: settings.env_rotation + 90.0, ..settings }, 64, 48);
+        assert_ne!(&frame[..64 * 4], &rotated[..64 * 4]);
+        let studio = render(&scene, &maps, &light, &Settings { background: Background::Studio, ..settings }, 64, 48);
+        let center = (24 * 64 + 32) * 4;
+        assert_ne!(&frame[..64 * 4], &studio[..64 * 4]);
+        assert_eq!(&frame[center..center + 4], &studio[center..center + 4]);
+    }
 
     #[test]
     fn renders_a_material_on_every_scene() {

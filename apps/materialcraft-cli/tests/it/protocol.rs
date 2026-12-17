@@ -45,7 +45,7 @@ fn serve_ends_quietly_and_mcp_reports_it_when_stdin_is_closed() {
     let output = binary().arg("serve").stdin(Stdio::null()).output().unwrap();
     assert_eq!((output.status.code(), output.stdout.is_empty(), output.stderr.is_empty()), (Some(0), true, true));
 
-    // Supply both required roots so the request reaches the MCP handshake
+    // Supply both required roots so the server reaches the handshake
     let root = std::env::temp_dir();
     let output =
         binary().args(["mcp", "--automation-read-root"]).arg(&root).args(["--automation-write-root"]).arg(&root).stdin(Stdio::null()).output().unwrap();

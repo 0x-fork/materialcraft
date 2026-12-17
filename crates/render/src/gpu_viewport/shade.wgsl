@@ -11,10 +11,13 @@ fn env_direction(d: vec3<f32>) -> vec3<f32> {
     return vec3(d.x * cos_y + d.z * sin_y, d.y, -d.x * sin_y + d.z * cos_y);
 }
 
-fn environment(d: vec3<f32>, rough: f32) -> vec3<f32> {
+fn environment_uv(d: vec3<f32>) -> vec2<f32> {
     let direction = env_direction(d);
-    let uv = vec2(atan2(direction.z, direction.x) / (2.0 * PI), acos(clamp(direction.y, -1.0, 1.0)) / PI);
-    return textureSampleLevel(env_map, env_sampler, uv, rough * p[31].w).rgb;
+    return vec2(atan2(direction.z, direction.x) / (2.0 * PI), acos(clamp(direction.y, -1.0, 1.0)) / PI);
+}
+
+fn environment(d: vec3<f32>, rough: f32) -> vec3<f32> {
+    return textureSampleLevel(env_map, env_sampler, environment_uv(d), rough * p[31].w).rgb;
 }
 
 fn irradiance(normal: vec3<f32>) -> vec3<f32> {

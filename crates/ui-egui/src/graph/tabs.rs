@@ -48,6 +48,7 @@ pub(crate) fn strip(app: &mut MaterialCraftApp, ui: &mut Ui, views: &[(usize, St
     let height = env.tokens.size.panel_header;
     let native = ui.ctx().viewport_id() != egui::ViewportId::ROOT && view_tabs::is_floating(app, selected);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), if native { egui::Sense::drag() } else { egui::Sense::hover() });
+    let rect = title_controls::pixel_rect(ui, ui.layer_id(), rect);
     let rail = craft_ui::style::rgba_color(env.tokens.color.surface.background);
     // BarKind::Tool uses the Chrome surface for the graph tools directly below the breadcrumb.
     let selected_fill = craft_ui::style::rgba_color(env.tokens.color.surface.chrome);

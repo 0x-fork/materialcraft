@@ -72,6 +72,7 @@ impl RuleField {
                 LibraryItem::Comment => "comment",
                 LibraryItem::Frame => "frame",
                 LibraryItem::Pin => "pin",
+                LibraryItem::Environment { file } => file,
                 LibraryItem::Instance { graph: path, .. } | LibraryItem::FunctionInstance { graph: path, .. } | LibraryItem::Bitmap { resource: path } => {
                     path.rsplit('/').next().unwrap_or(path)
                 }
@@ -83,7 +84,8 @@ impl RuleField {
             RuleField::Extension => match &entry.item {
                 LibraryItem::Instance { package: source, .. }
                 | LibraryItem::FunctionInstance { package: source, .. }
-                | LibraryItem::Bitmap { resource: source } => std::path::Path::new(source).extension().and_then(|extension| extension.to_str()).unwrap_or(""),
+                | LibraryItem::Bitmap { resource: source }
+                | LibraryItem::Environment { file: source } => std::path::Path::new(source).extension().and_then(|extension| extension.to_str()).unwrap_or(""),
                 _ => "",
             },
             RuleField::Group => entry.category.split('/').next().unwrap_or(""),

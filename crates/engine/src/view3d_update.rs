@@ -8,7 +8,7 @@ use materialcraft_geom::view::{
 use serde_json::Value as J;
 
 use crate::commands::{bad, boolp, f32p, strp, u64p};
-use crate::view_cmds::{ENVIRONMENTS, SCENES};
+use crate::view_cmds::SCENES;
 use crate::view3d_state_file::View3dStateFile;
 use crate::{EngineError, Result, Session};
 
@@ -32,6 +32,17 @@ fn numbers<const N: usize>(parameters: &J, key: &str) -> Result<Option<[f32; N]>
 /// A linear RGB color under `key`, each channel held within 0..1
 fn color(parameters: &J, key: &str) -> Result<Option<[f32; 3]>> {
     Ok(numbers::<3>(parameters, key)?.map(|channels| channels.map(|channel| channel.clamp(0.0, 1.0))))
+}
+
+fn render_scale(value: &J) -> Result<u32> {
+    View3d::RENDER_SCALES
+        .into_iter()
+        .find(|scale| Some(u64::from(*scale)) == value.as_u64())
+        .ok_or_else(|| rejected("render scale must be 25, 50, 66, 100 or 200"))
+}
+
+fn render_size(parameters: &J, key: &str) -> Result<Option<[u32; 2]>> {
+    Ok(numbers::<2>(parameters, key)?.map(|size| size.map(|side| (side.round() as u32).clamp(View3d::MIN_RENDER_SIDE, View3d::MAX_RENDER_SIDE))))
 }
 
 /// One of a list of named choices under `key`
@@ -58,6 +69,7 @@ fn point_light(parameters: &J, key: &str, light: PointLight) -> Result<PointLigh
     Ok(PointLight {
         enabled: boolp(given, "enabled").unwrap_or(light.enabled),
         color: color(given, "color")?.unwrap_or(light.color),
+        alpha: f32p(given, "alpha").unwrap_or(light.alpha),
         intensity: f32p(given, "intensity").unwrap_or(light.intensity),
         yaw: f32p(given, "yaw").unwrap_or(light.yaw),
         pitch: f32p(given, "pitch").unwrap_or(light.pitch),
@@ -167,11 +179,8 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
         view.scene = scene.into();
     }
     if let Some(environment) = strp(parameters, "environment") {
-        if !ENVIRONMENTS.iter().any(|(id, _)| *id == environment) {
-            return Err(rejected(format!("unknown environment `{environment}`")));
-        }
-
-        view.environment = environment.into();
+        let (id, _) = materialcraft_geom::view::environment_asset(environment).ok_or_else(|| rejected(format!("unknown environment `{environment}`")))?;
+        view.environment = id.into();
     }
     if parameters.get("target").is_some() {
         let target = numbers::<3>(parameters, "target").map_err(|_| rejected("`target` is [x, y, z]"))?;
@@ -191,7 +200,10 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     view.distance = number("distance", view.distance, View3d::DISTANCE);
     view.exposure = number("exposure", view.exposure, View3d::EXPOSURE);
     view.height_scale = number("heightScale", view.height_scale, View3d::HEIGHT_SCALE);
-    view.height_level = number("heightLevel", view.height_level, 0.0..=1.0);
+    if parameters.get("heightScaleFactor").is_some() {
+        view.height_scale = number("heightScaleFactor", view.height_scale_factor(), View3d::HEIGHT_SCALE_FACTOR) * View3d::BASE_HEIGHT_SCALE;
+    }
+    view.height_level = number("heightLevel", view.height_level, View3d::HEIGHT_LEVEL);
     view.focal_length = number("focalLength", view.focal_length, View3d::FOCAL_LENGTH);
     view.tessellation = number("tessellation", view.tessellation, View3d::TESSELLATION);
     view.ground_height = number("groundHeight", view.ground_height, View3d::GROUND_HEIGHT);
@@ -203,24 +215,39 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     view.near_clip = number("nearClip", view.near_clip, View3d::CLIP);
     view.far_clip = number("farClip", view.far_clip, View3d::CLIP).max(view.near_clip);
     view.yaw = f32p(parameters, "yaw").map_or(view.yaw, |yaw| yaw.rem_euclid(360.0));
-    view.env_rotation = f32p(parameters, "envRotation").map_or(view.env_rotation, |rotation| rotation.rem_euclid(360.0));
+    if let Some(rotation) = f32p(parameters, "envRotation") {
+        view.env_rotation = View3d::environment_angle(rotation);
+    }
     view.shadow_opacity = number("shadowOpacity", view.shadow_opacity, 0.0..=1.0);
     view.shadow_samples =
         u64p(parameters, "shadowSamples").map_or(view.shadow_samples, |samples| samples.clamp(1, u64::from(View3d::MAX_SHADOW_SAMPLES)) as u32);
     view.samples = u64p(parameters, "samples").map_or(view.samples, |samples| samples.clamp(1, u64::from(View3d::MAX_SAMPLES)) as u32);
     view.ambient_occlusion =
         u64p(parameters, "ambientOcclusion").map_or(view.ambient_occlusion, |rays| rays.min(u64::from(View3d::MAX_AMBIENT_OCCLUSION)) as u32);
-    if let Some(scale) = u64p(parameters, "renderScale") {
-        view.render_scale =
-            View3d::RENDER_SCALES.into_iter().find(|allowed| u64::from(*allowed) == scale).ok_or_else(|| rejected("`renderScale` is 25, 50, 100 or 200"))?;
+    if let Some(scale) = parameters.get("renderScale") {
+        view.render_scale = render_scale(scale)?;
     }
-    if let Some(resolution) = numbers::<2>(parameters, "renderResolution")? {
-        view.render_resolution = resolution.map(|side| (side.round() as u32).clamp(View3d::MIN_RENDER_SIDE, View3d::MAX_RENDER_SIDE));
+    if let Some(size) = render_size(parameters, "renderResolution")? {
+        view.render_resolution = size;
+    }
+    if object(parameters, "rendererResolution")?.is_some() {
+        let given = &parameters["rendererResolution"];
+        let resolution = &mut view.renderer_resolution;
+        if let Some(mode) = given.get("viewport") {
+            resolution.viewport = mode.as_bool().ok_or_else(|| rejected("rendererResolution.viewport must be a boolean"))?;
+        }
+        if let Some(size) = render_size(given, "size")? {
+            resolution.size = size;
+        }
+        if let Some(scale) = given.get("scale") {
+            resolution.scale = render_scale(scale)?;
+        }
     }
     if let Some(scale) = numbers::<2>(parameters, "uvScale")? {
         view.uv_scale = scale.map(|repeats| repeats.clamp(*View3d::REPEATS.start(), *View3d::REPEATS.end()));
     }
     view.background_color = color(parameters, "backgroundColor")?.unwrap_or(view.background_color);
+    view.background_alpha = number("backgroundAlpha", view.background_alpha, 0.0..=1.0);
 
     for (key, flag) in [
         ("normalYFlip", &mut view.normal_y_flip),
@@ -264,8 +291,11 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
 
     if object(parameters, "ambient")?.is_some() {
         let given = &parameters["ambient"];
-        view.ambient =
-            AmbientLight { enabled: boolp(given, "enabled").unwrap_or(view.ambient.enabled), color: color(given, "color")?.unwrap_or(view.ambient.color) };
+        view.ambient = AmbientLight {
+            enabled: boolp(given, "enabled").unwrap_or(view.ambient.enabled),
+            color: color(given, "color")?.unwrap_or(view.ambient.color),
+            alpha: f32p(given, "alpha").unwrap_or(view.ambient.alpha).clamp(0.0, 1.0),
+        };
     }
     view.lights = [point_light(parameters, "light1", view.lights[0])?, point_light(parameters, "light2", view.lights[1])?];
 

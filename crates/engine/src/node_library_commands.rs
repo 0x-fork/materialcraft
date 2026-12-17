@@ -17,7 +17,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Library categories",
             [],
             None,
-            "{filter?, category? (Top or Top/Sub), canvas? (material|function|pattern)} the library tree and its entries: id, label, category, type, canvas, missing (not addable yet), warning",
+            "{filter?, category? (Top or Top/Sub), canvas? (material|function|pattern|view3d)} the library tree and its entries: id, label, category, type, canvas, missing (not addable yet), warning",
             always,
             tree
         ),
@@ -26,7 +26,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Add library entry",
             [],
             None,
-            "{entry (id from library.tree), at? [x, y], snapToGrid?, function?: FunctionGraphTarget, pattern?: owner node id} adds a library entry to the open graph (function entries to a Function canvas)",
+            "{entry (id from library.tree), at? [x, y], snapToGrid?, function?: FunctionGraphTarget, pattern?: owner node id} adds a graph item to its canvas or assigns an HDR environment to the 3D view",
             has_graph,
             add
         ),
@@ -65,14 +65,15 @@ fn tree(session: &mut Session, parameters: &Value) -> Result<Value> {
         Some("material") => Some(LibraryCanvas::Material),
         Some("function") => Some(LibraryCanvas::Function),
         Some("pattern") => Some(LibraryCanvas::Pattern),
-        Some(other) => return Err(bad("library.tree", format!("unknown canvas `{other}`: material, function or pattern"))),
+        Some("view3d") => Some(LibraryCanvas::View3d),
+        Some(other) => return Err(bad("library.tree", format!("unknown canvas `{other}`: material, function, pattern or view3d"))),
     };
 
     let catalog = session.library_entries();
     let entries: Vec<_> = catalog
         .iter()
         .filter(|entry| category.is_empty() || entry.category == category || entry.category.strip_prefix(category).is_some_and(|rest| rest.starts_with('/')))
-        .filter(|entry| canvas.is_none_or(|canvas| entry.canvas == LibraryCanvas::Any || entry.canvas == canvas))
+        .filter(|entry| canvas.is_none_or(|canvas| entry.canvas == canvas || entry.canvas == LibraryCanvas::Any && canvas != LibraryCanvas::View3d))
         .filter(|entry| filter.is_empty() || entry.label.to_lowercase().contains(&filter) || entry.id.to_lowercase().contains(&filter))
         .collect();
     let categories: Vec<_> = CATEGORIES.iter().map(|(name, subcategories)| json!({"name": name, "subcategories": subcategories})).collect();
@@ -86,6 +87,10 @@ fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     let entry = session.library_entries().iter().find(|entry| entry.id == id).cloned().ok_or_else(|| bad(ADD, format!("no library entry `{id}`")))?;
     if let Some(missing) = &entry.missing {
         return Err(bad(ADD, format!("{}: {missing}", entry.label)));
+    }
+    if let LibraryItem::Environment { file } = &entry.item {
+        let result = crate::execute(session, "view.3d", &json!({"environment": file}))?;
+        return Ok(json!({"entry": entry.id, "result": result}));
     }
 
     let at = point(parameters, "at").unwrap_or([0.0, 0.0]);

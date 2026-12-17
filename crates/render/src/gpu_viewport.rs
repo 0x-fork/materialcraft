@@ -38,6 +38,7 @@ pub struct GpuViewport {
     sampler: wgpu::Sampler,
     environment_sampler: wgpu::Sampler,
     environment: Option<(std::sync::Weak<Lighting>, wgpu::TextureView)>,
+    panorama: Option<wgpu::TextureView>,
     frames: [Option<ViewportFrame>; 2],
     /// The path tracer's running sum per pixel (RGB and the ray count) and the frame size it is for
     accumulation: Option<PathAccumulation>,
@@ -65,7 +66,7 @@ impl GpuViewport {
             && adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
             && limits.max_storage_buffers_per_shader_stage >= 5
             && limits.max_storage_textures_per_shader_stage >= 1
-            && limits.max_sampled_textures_per_shader_stage >= (CHANNELS + 1) as u32
+            && limits.max_sampled_textures_per_shader_stage >= (CHANNELS + 2) as u32
             && limits.max_samplers_per_shader_stage >= 2
             && limits.max_compute_invocations_per_workgroup >= WORKGROUP_SIDE * WORKGROUP_SIDE
     }
@@ -111,6 +112,7 @@ impl GpuViewport {
             sampler: sampler(wgpu::AddressMode::Repeat),
             environment_sampler: sampler(wgpu::AddressMode::ClampToEdge),
             environment: None,
+            panorama: None,
             frames: [None, None],
             accumulation: None,
             no_accumulation: device.create_buffer(&wgpu::BufferDescriptor {
@@ -237,15 +239,27 @@ impl GpuViewport {
         let lighting = Arc::downgrade(light);
         if self.environment.as_ref().is_none_or(|(owner, _)| !owner.ptr_eq(&lighting)) {
             self.environment = None;
+            self.panorama = None;
             let first = light.specular.first().ok_or(RenderError::Unsupported)?;
             let texture = map_texture::texture(&self.device, [first.width, first.height], light.specular.len() as u32);
             for (mip, level) in light.specular.iter().enumerate() {
-                let pixels: Vec<u16> = level.data.iter().flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 1.0].map(map_texture::half)).collect();
-                map_texture::upload(&self.queue, &texture, mip as u32, 0, [level.width, level.height], &pixels);
+                map_texture::upload_environment(&self.queue, &texture, mip as u32, level);
             }
             self.environment = Some((lighting, texture.create_view(&Default::default())));
         }
         let (_, environment) = self.environment.as_ref().ok_or(RenderError::Unsupported)?;
+        let backdrop = if settings.background == materialcraft_geom::view::Background::Environment
+            && let Some(panorama) = &light.panorama
+        {
+            self.panorama.get_or_insert_with(|| {
+                let size = [panorama.width, panorama.height];
+                let texture = map_texture::texture(&self.device, size, 1);
+                map_texture::upload_environment(&self.queue, &texture, 0, panorama);
+                texture.create_view(&Default::default())
+            })
+        } else {
+            environment
+        };
         if settings.path.is_some() && self.accumulation.is_none() {
             let bytes = Self::path_buffer_size(size).ok_or(RenderError::Unsupported)?;
             let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -292,6 +306,7 @@ impl GpuViewport {
             }))
             .chain(std::iter::once(materials.as_entire_binding()))
             .chain(std::iter::once(self.accumulation.as_ref().map_or(&self.no_accumulation, |sum| &sum.buffer).as_entire_binding()))
+            .chain(std::iter::once(wgpu::BindingResource::TextureView(backdrop)))
             .enumerate()
             .map(|(index, resource)| wgpu::BindGroupEntry { binding: index as u32, resource })
             .collect();
@@ -559,6 +574,29 @@ mod tests {
 
         assert!(original == changed_pane, "an invisible pane contributed light");
         assert!(original != changed_emitter, "the receiver did not see the emitter");
+    }
+
+    #[test]
+    fn viewport_panorama_follows_the_cpu_when_switching_environments_with_lighting_off() {
+        use materialcraft_geom::view::Background;
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        for &(id, file) in materialcraft_geom::view::ENVIRONMENTS {
+            let light = Arc::new(Lighting::new(id));
+            let photo = light.panorama.as_ref().expect(file);
+            assert!(photo.width > light.specular[0].width && photo.height > light.specular[0].height);
+            for rotation in [0.0, 90.0] {
+                let settings = Settings { env_light: false, background: Background::Environment, env_rotation: rotation, ..Settings::default() };
+                let cpu = crate::render(&scene, &crate::Maps::default(), &light, &settings, 48, 32);
+                let frame = gpu.render(&scene, [None; CHANNELS], &light, &settings, [48, 32]).unwrap().read_rgba8().unwrap();
+                // The top row sees only the backdrop. GPU texture filtering and half-float texels can round differently.
+                let error: u32 = frame[..48 * 4].iter().zip(&cpu).map(|(gpu, cpu)| u32::from(gpu.abs_diff(*cpu))).sum();
+                assert!(error < 48 * 3 * 2, "{file} background error {error} at {rotation} degrees");
+            }
+        }
     }
 
     #[test]

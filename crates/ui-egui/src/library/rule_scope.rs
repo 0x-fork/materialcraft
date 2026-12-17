@@ -65,7 +65,7 @@ impl RuleScope {
                 matches!(&entry.item, LibraryItem::Node { def } if def != "dot")
                     || matches!(entry.item, LibraryItem::Operation { .. } | LibraryItem::Pattern { .. })
             }
-            RuleScope::Bitmap => matches!(entry.item, LibraryItem::Bitmap { .. }),
+            RuleScope::Bitmap => matches!(entry.item, LibraryItem::Bitmap { .. } | LibraryItem::Environment { .. }),
             RuleScope::Favorites => favorite,
             RuleScope::Function => matches!(entry.item, LibraryItem::FunctionInstance { .. }),
             RuleScope::Graph => matches!(entry.item, LibraryItem::Instance { .. }),

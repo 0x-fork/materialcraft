@@ -92,7 +92,7 @@ impl CanvasTool for ViewTool<'_> {
 
         if active(Gesture::Environment) {
             let view = &mut self.app.session.view3d;
-            view.env_rotation = (view.env_rotation + delta.x * ENVIRONMENT_SPEED).rem_euclid(360.0);
+            view.env_rotation = materialcraft_engine::View3d::environment_angle(view.env_rotation + delta.x * ENVIRONMENT_SPEED);
         } else if on_light && primary || active(Gesture::LightOrbit) {
             turn_light(self.app, delta);
         } else if on_light && secondary || active(Gesture::LightDistance) {
@@ -114,7 +114,7 @@ impl CanvasTool for ViewTool<'_> {
             return;
         }
         let input = press.chord(pointer);
-        if self.app.view3d.tool == Tool::Select && pointer.button == PointerButton::Primary
+        if self.app.view3d.selection_tool && pointer.button == PointerButton::Primary
             || Gesture::SelectMesh.matches(&self.app.ui.prefs, craft_ui::runtime::windows::os_of(&self.ctx), input)
         {
             self.app.view3d.selected = hits_mesh(self.app, pointer.pos, self.area);
@@ -167,16 +167,20 @@ fn pan(app: &mut MaterialCraftApp, delta: Vec2, area: Rect) {
     app.session.view3d.target = preferences.clamp_target(target);
 }
 
-/// Turn the first point light around the scene, switching it on so the drag shows
+/// Turn the first point light around the scene
 fn turn_light(app: &mut MaterialCraftApp, delta: Vec2) {
     let light = &mut app.session.view3d.lights[0];
-    *light = PointLight { enabled: true, yaw: light.yaw + delta.x * ORBIT_SPEED, pitch: light.pitch - delta.y * ORBIT_SPEED, ..*light }.sanitized();
+    if light.enabled {
+        *light = PointLight { yaw: light.yaw + delta.x * ORBIT_SPEED, pitch: light.pitch - delta.y * ORBIT_SPEED, ..*light }.sanitized();
+    }
 }
 
 /// Move the first point light nearer to the scene or farther from it
 fn move_light(app: &mut MaterialCraftApp, delta: Vec2) {
     let light = &mut app.session.view3d.lights[0];
-    *light = PointLight { enabled: true, distance: light.distance + delta.y * LIGHT_DISTANCE_SPEED, ..*light }.sanitized();
+    if light.enabled {
+        *light = PointLight { distance: light.distance + delta.y * LIGHT_DISTANCE_SPEED, ..*light }.sanitized();
+    }
 }
 
 /// The ray from the camera through the pointer meets the mesh
@@ -202,7 +206,7 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) -
         "view3d.resetSelected" => reset_selected(app),
         "view3d.saveRender" => super::output::save_render(app, ctx),
         "view3d.copyRender" => super::output::copy_render(app, ctx),
-        "view3d.tool.select" => app.view3d.tool = Tool::Select,
+        "view3d.tool.select" => app.view3d.selection_tool = !app.view3d.selection_tool,
         "view3d.tool.camera" => app.view3d.tool = Tool::Camera,
         "view3d.tool.light" => app.view3d.tool = Tool::Light,
         _ => return false,

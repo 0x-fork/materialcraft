@@ -77,6 +77,22 @@ fn entries(session: &mut Session, parameters: Value) -> Vec<Value> {
     execute(session, "library.tree", &parameters).unwrap()["entries"].as_array().unwrap().clone()
 }
 
+#[test]
+fn library_environments_assign_the_named_exr_without_editing_the_graph() {
+    let mut session = fixture::session();
+    let before = session.graph().unwrap().nodes.len();
+    let environments = entries(&mut session, json!({"canvas": "view3d"}));
+    assert_eq!(environments.len(), materialcraft_engine::geom::view::ENVIRONMENTS.len());
+    for entry in environments {
+        let file = entry["label"].as_str().unwrap();
+        let (id, filename) = materialcraft_engine::geom::view::environment_asset(file).unwrap();
+        assert_eq!(file, filename);
+        execute(&mut session, "library.add", &json!({"entry": entry["id"]})).unwrap();
+        assert_eq!(session.view3d.environment, id);
+    }
+    assert_eq!(session.graph().unwrap().nodes.len(), before);
+}
+
 /// Catalog filters preserve matching entries and reject unknown canvases.
 #[test]
 fn the_library_tree_lists_categories_and_filters_entries() {

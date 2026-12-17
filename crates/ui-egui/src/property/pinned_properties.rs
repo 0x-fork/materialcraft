@@ -67,7 +67,7 @@ impl PinnedProperties {
             }
             Self::Annotation(tab, canvas, selection) => crate::annotation::label_at(tab.target.get(&app.session).ok()?, canvas, *selection)?.into(),
             Self::Folder(_, path) => path.rsplit('/').next()?.into(),
-            Self::View3d(subject) => tr(subject.label()).into(),
+            Self::View3d(subject) => tr(subject.properties_label(app)).into(),
         })
     }
 

@@ -27,6 +27,7 @@ struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
 
 // The path tracer's running sum per pixel: RGB and the rays in it (a tiny stand-in outside a path tracer pass)
 @group(0) @binding(19) var<storage, read_write> accumulation: array<vec4<f32>>;
+@group(0) @binding(20) var backdrop_map: texture_2d<f32>;
 
 const PI = 3.141592653589793;
 
@@ -274,8 +275,8 @@ fn background(ndc: vec2<f32>, ray: Ray) -> vec3<f32> {
     if (p[15].w == 0.0) {
         let edge = clamp(length(ndc) * 0.75, 0.0, 1.0);
         color = vec3(mix(p[16].x, p[16].y, edge * edge * (3.0 - 2.0 * edge)));
-    } else if (flag(6u)) {
-        color = environment(ray.direction, 0.0) * p[4].w;
+    } else {
+        color = textureSampleLevel(backdrop_map, env_sampler, environment_uv(ray.direction), 0.0).rgb * p[4].w;
     }
     if (raw()) { return srgb(tone(color)); }
     if (mixed_output() || p[16].w == 1.0) { return tone(color); }

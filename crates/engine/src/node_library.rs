@@ -250,6 +250,13 @@ impl NodeLibrary {
         }
 
         push(&mut out, entry("node:dot".into(), "Dot node", "Graph items", "A reroute point for wires.", LibraryItem::Node { def: "dot".into() }, None));
+        for (_, filename) in materialcraft_geom::view::ENVIRONMENTS {
+            let item = LibraryItem::Environment { file: (*filename).into() };
+            push(
+                &mut out,
+                entry(format!("environment:{filename}"), filename, "3D view/HDRI environments", "Drop onto the 3D view to set its environment.", item, None),
+            );
+        }
 
         for placement in &self.placements {
             if let LayoutItem::Instance { package, graph, .. } | LayoutItem::FunctionInstance { package, graph } = &placement.item {

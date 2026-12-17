@@ -380,6 +380,15 @@ fn main() {
         os_window::name_for(os_window::identity()),
         options,
         Box::new(move |cc| {
+            #[cfg(windows)]
+            if cc.wgpu_render_state.as_ref().is_some_and(|state| state.adapter.get_info().backend == eframe::wgpu::Backend::Dx12)
+                && let Some(window) = cc.winit_window().filter(|window| !window.is_decorated())
+            {
+                use winit::platform::windows::WindowExtWindows as _;
+                // The undecorated shadow offsets the client area by one pixel. DXGI stretches the surface over that
+                // edge, softening text and small icons progressively down the window.
+                window.set_undecorated_shadow(false);
+            }
             let mut app = MaterialCraftApp::new(cc, session, start);
             app.build_version = BUILT_VERSION.to_owned();
             app.build_commit = BUILD_SHA.to_owned();

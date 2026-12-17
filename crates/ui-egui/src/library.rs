@@ -379,7 +379,7 @@ fn search_start(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget,
     let hint = match target.canvas {
         LibraryCanvas::Function => tr("Search functions"),
         LibraryCanvas::Pattern => tr("Search FX-Map nodes"),
-        LibraryCanvas::Any | LibraryCanvas::Material => tr("Search"),
+        LibraryCanvas::Any | LibraryCanvas::Material | LibraryCanvas::View3d => tr("Search"),
     };
 
     let field = TextField::search(tr("Search the library"), Bind::bound(&mut app.ui.library_search)).placeholder(hint);
@@ -769,7 +769,9 @@ fn visible(app: &mut MaterialCraftApp, entries: &Arc<Vec<LibraryEntry>>, target:
         .iter()
         .enumerate()
         .filter(|(_, entry)| {
-            if (!show_missing && entry.missing.is_some()) || canvas.is_some_and(|canvas| entry.canvas != LibraryCanvas::Any && entry.canvas != canvas) {
+            if (!show_missing && entry.missing.is_some())
+                || canvas.is_some_and(|canvas| !matches!(entry.canvas, LibraryCanvas::Any | LibraryCanvas::View3d) && entry.canvas != canvas)
+            {
                 return false;
             }
 
@@ -854,7 +856,7 @@ impl ItemSource<String> for EntryRows<'_> {}
 /// What dragging `entry` from the library carries for the library canvases, when the open graph takes it.
 fn library_payload(target: &LibraryTarget, entry: &LibraryEntry) -> Option<LibraryDrag> {
     match &entry.item {
-        LibraryItem::Operation { .. } | LibraryItem::FunctionInstance { .. } | LibraryItem::Pattern { .. } => None,
+        LibraryItem::Operation { .. } | LibraryItem::FunctionInstance { .. } | LibraryItem::Pattern { .. } | LibraryItem::Environment { .. } => None,
         _ => target.takes(entry).then(|| LibraryDrag(entry.id.clone())),
     }
 }
@@ -890,6 +892,7 @@ impl Pictures<'_> {
         let key = match &entry.item {
             LibraryItem::Node { def } if entry.missing.is_none() && def != "dot" => LibraryThumb::Node(def.clone()),
             LibraryItem::Instance { package, graph } if entry.missing.is_none() => LibraryThumb::Graph { package: package.clone(), graph: graph.clone() },
+            LibraryItem::Environment { file } => LibraryThumb::Environment(file.clone()),
             _ => return None,
         };
         let store = self.thumbs.library_thumbs(&self.ctx);
@@ -1002,6 +1005,10 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
         move |drag: &ListDrag<String>| for_canvas.iter().find(|entry| entry.id == drag.grabbed).and_then(|entry| library_payload(&canvas_target, entry));
     let function_drag =
         move |drag: &ListDrag<String>| for_function.iter().find(|entry| entry.id == drag.grabbed).and_then(|entry| function_payload(&function_target, entry));
+    let environment_drag = |drag: &ListDrag<String>| {
+        let (_, file) = materialcraft_engine::geom::view::environment_asset(drag.grabbed.strip_prefix("environment:")?)?;
+        Some(crate::view3d::EnvironmentDrag(file))
+    };
     let favorites = &app.ui.library_favorites;
 
     let (add, favorite, sorted) = if app.ui.prefs.library_list {
@@ -1019,6 +1026,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
             .empty(empty)
             .drag_payload(library_drag)
             .drag_payload(function_drag)
+            .drag_payload(environment_drag)
             .show_items(ui, &rows, &mut |id, _| {
                 let Some(entry) = rows.get(id) else { return ListRow::new("") };
                 let url = match &entry.item {
@@ -1067,6 +1075,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
             .empty(empty)
             .drag_payload(library_drag)
             .drag_payload(function_drag)
+            .drag_payload(environment_drag)
             .show_items(ui, &rows, &mut |id, _| {
                 let Some(entry) = rows.get(id) else { return Tile::new("") };
                 let tint = DataColor::new(rgba_color(hue(entry)));
@@ -1158,6 +1167,9 @@ pub(crate) fn add_entry(app: &mut MaterialCraftApp, entry: &LibraryEntry) {
     }
 
     match &entry.item {
+        LibraryItem::Environment { file } => {
+            app.run("view.3d", serde_json::json!({"environment": file}));
+        }
         LibraryItem::Operation { operation } => crate::function::library::add(app, &FunctionLibraryDrag::Operation(operation.clone())),
         LibraryItem::FunctionInstance { package, graph } => {
             crate::function::library::add(app, &FunctionLibraryDrag::Instance { package: package.clone(), graph: graph.clone() })

@@ -58,10 +58,10 @@ reference category tree (Favorites, Graph items, Atomic nodes, FX-Map
 nodes, Function nodes, Texture generators, Filters, Material filters, Mesh-based generators, Spline &
 Path tools, MCF functions, Functions, 3D view, PBR materials, Values). It lists what MaterialCraft
 has: the atomic nodes, the function operations, the 171 bundled functions (sorted into the Functions
-sub-categories) and the FX-Map nodes. Texture generators, Filters, Material filters, Mesh-based
-generators, Spline & Path tools, MCF functions, 3D view, PBR materials and Values stay empty until
-library packages for them are added to `assets/sbs`; the CC0 environments in `assets/hdr` are not
-listed yet.
+sub-categories) and the FX-Map nodes. The 3D view category lists the four bundled EXR panoramas
+under HDRI environments. Texture generators, Filters, Material filters, Mesh-based generators,
+Spline & Path tools, MCF functions, PBR materials and Values stay empty until library packages for
+them are added to `assets/sbs`.
 
 > **Last reviewed:** 2026-11-02 · **Last updated:** 2026-11-18 · **Change:** procedural MCMAT publishing and baking are available over MCP · **Target:** the professional node-based material workflow
 

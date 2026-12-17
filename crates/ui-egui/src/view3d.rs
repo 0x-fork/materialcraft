@@ -13,9 +13,9 @@ mod frame_job;
 mod frame_scene;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_view;
-mod grip;
 mod material_name;
 mod material_name_dialog;
+pub(crate) mod property_colors;
 pub(crate) use material_name_dialog::is_open as material_name_dialog_open;
 pub(crate) use material_name_dialog::show as show_material_name_dialog;
 mod menus;
@@ -37,6 +37,7 @@ mod sight;
 mod subject;
 mod tool;
 mod tool_strip;
+use crate::viewport_toolbars::{self, Toolbar};
 mod view3d_state;
 #[cfg(not(target_arch = "wasm32"))]
 mod viewport_job;
@@ -57,6 +58,9 @@ use serde_json::json;
 pub use subject::Subject;
 pub use tool::Tool;
 pub use view3d_state::View3dState;
+
+#[derive(Clone)]
+pub(crate) struct EnvironmentDrag(pub &'static str);
 
 use crate::MaterialCraftApp;
 use crate::commands::VIEW3D_SCOPE;
@@ -88,6 +92,17 @@ pub fn renderer_label(app: &MaterialCraftApp) -> Option<&'static str> {
         backend => backend,
     };
     RENDERERS.iter().find(|(id, _)| *id == backend).map(|(_, label)| *label)
+}
+
+/// The editing target stays selected while a preview or fallback draws an individual frame
+fn selected_renderer(app: &MaterialCraftApp) -> &'static str {
+    if !app.viewport_gpu_available() {
+        "CPU ray tracer"
+    } else if app.session.view3d.path_tracer {
+        "GPU path tracer"
+    } else {
+        "GPU ray tracer"
+    }
 }
 
 /// The frame's rect inside the area.
@@ -132,11 +147,8 @@ pub(crate) fn clear_stale_inspection(app: &mut MaterialCraftApp) {
 
 pub(super) fn frame_view(app: &mut MaterialCraftApp) {
     let view = &app.session.view3d;
-    let [width, height] = if view.override_resolution && !view.viewport_resolution {
-        view.render_resolution
-    } else {
-        app.view3d.size.map_or([1, 1], |(width, height)| [width, height])
-    };
+    let resolution = view.effective_resolution();
+    let [width, height] = if resolution.viewport { app.view3d.size.map_or([1, 1], |(width, height)| [width, height]) } else { resolution.size };
     let aspect = width as f32 / height.max(1) as f32;
     app.run("view.3d.frame", json!({"aspect": aspect}));
 }
@@ -154,23 +166,45 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let _ = Stack::new().gap(Gap::None).sizing(Sizing::Fill).show(ui, |ui, _| {
         menus::show(app, ui);
 
-        let _ = Row::new().gap(Gap::None).sizing(Sizing::Fill).show(ui, |ui, _| {
-            tool_strip::show(app, ui);
-            if app.view3d.scene_browser {
-                let browser = Stack::new().sizing(Sizing::FillHeight).width(LeastWidth::SideMenu);
-                let _ = browser.pad(Pad::Control).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
-                    scene_browser::show(app, ui);
-                });
-            }
-            picture(app, ui);
-        });
-        display_bar::show(app, ui);
+        let side = Env::of(ui).tokens.size.control.md;
+        let bars = [(Toolbar::Display, display_bar::floating_width(side)), (Toolbar::Tools, tool_strip::floating_width(side))];
+        viewport_toolbars::show(
+            app,
+            ui,
+            &bars,
+            |bar, app, ui, vertical| {
+                if bar == Toolbar::Tools { tool_strip::show(app, ui, vertical) } else { display_bar::show(app, ui) }
+            },
+            scene,
+        );
+    });
+}
+
+fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let _ = Row::new().gap(Gap::None).sizing(Sizing::Fill).show(ui, |ui, _| {
+        if app.view3d.scene_browser {
+            let browser = Stack::new().sizing(Sizing::FillHeight).width(LeastWidth::SideMenu);
+            let _ = browser.pad(Pad::Control).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
+                scene_browser::show(app, ui);
+            });
+        }
+        picture(app, ui);
     });
 }
 
 /// The picture: the rendered frame on a canvas whose tool gives the gestures, the helpers over it, the notices, and
 /// the drop of a graph that applies its outputs.
 fn picture(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let slot = DropAction::new(|_: &EnvironmentDrag| true).sizing(Sizing::Fill).show(ui, |ui, _| {
+        let accepting_environment = DropAction::<EnvironmentDrag>::accepting(ui);
+        picture_with_graph_drop(app, ui, accepting_environment);
+    });
+    if let Some(environment) = slot.output.dropped {
+        app.run("view.3d", json!({"environment": environment.0}));
+    }
+}
+
+fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_environment: bool) {
     let mut navigation = NavigationOptions::default();
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
     let mut dropped = None;
@@ -178,7 +212,7 @@ fn picture(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let _ = Stack::new().sizing(Sizing::Fill).command_scope(VIEW3D_SCOPE).show(ui, |ui, _| {
         let slot = DropAction::new(|_: &GraphDragPayload| true).sizing(Sizing::Fill).show(ui, |ui, _| {
             let accepting = DropAction::<GraphDragPayload>::accepting(ui);
-            let _ = Canvas::new(tr("3D view")).pasteboard(PasteboardColor::DarkGray).navigation(navigation).show(ui, |ui, body| {
+            let canvas = Canvas::new(tr("3D view")).pasteboard(PasteboardColor::DarkGray).navigation(navigation).show(ui, |ui, body| {
                 // The body runs once more to measure: only the pass with a canvas has a tool host to run.
                 let Some(pass) = tool_pass(&body.env) else { return };
                 let ctx = ui.ctx().clone();
@@ -205,12 +239,12 @@ fn picture(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 let aspect = ThumbAspect::new(area.width().round().clamp(1.0, 65535.0) as u16, area.height().round().clamp(1.0, 65535.0) as u16);
 
                 ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-                    let _ = Picture::painter(tr("Rendered frame"), aspect, |painter, shown| {
+                    let picture = Picture::painter(tr("Rendered frame"), aspect, |painter, shown| {
                         if let Some(texture) = texture {
                             painter.painter.image(texture, shown, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
                         }
                         if let Some(prepared) = &prepared {
-                            overlays::paint(painter, &ink, caption, prepared, rect, area);
+                            overlays::paint(painter, &ink, typography, prepared, rect, area);
                         }
                         let mut top = caption.line_height / 2.0;
                         let mut notice = |text: &str, style: craft_theme::TypeStyle| {
@@ -226,11 +260,25 @@ fn picture(app: &mut MaterialCraftApp, ui: &mut Ui) {
                         if accepting {
                             notice(tr("Drop to apply graph outputs"), body_style);
                         }
+                        if accepting_environment {
+                            notice(tr("Drop to set the environment"), body_style);
+                        }
                     })
-                    .extent(PictureSize::Fill)
-                    .show(ui);
+                    .extent(PictureSize::Fill);
+                    let picture = match &prepared {
+                        Some(prepared) if !prepared.statistics.is_empty() => picture.description(prepared.statistics.join("\n")),
+                        _ => picture,
+                    };
+                    picture.show(ui);
                 });
             });
+            let ended_drag = ui.input(|input| {
+                let button = egui::PointerButton::Secondary;
+                input.pointer.button_released(button) && !input.pointer.button_clicked(button)
+            });
+            if !ended_drag {
+                menus::context(app, ui, &canvas.output.response);
+            }
         });
         dropped = slot.output.dropped;
     });

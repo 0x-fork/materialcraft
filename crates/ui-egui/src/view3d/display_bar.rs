@@ -3,49 +3,61 @@
 
 use craft_behavior::IconId;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{IconButton, PopupMark};
+use craft_ui::buttons::{ActiveLook, IconButton, PopupMark};
 use craft_ui::contract::{Bind, Entry, Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
-use craft_ui::runtime::env::Env;
+use craft_ui::runtime::env::{Env, with_env};
 use craft_ui::style::{GlyphRole, rgba_color};
 use egui::{Rect, Sense, Ui, WidgetInfo, vec2};
 use materialcraft_engine::geom::view::{ColorSpace, DiagnosticMode, ViewChannels};
 use serde_json::json;
 
-use super::grip;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
+use crate::viewport_toolbars::Toolbar;
 
 /// The size of the render progress, in points
 const PROGRESS: egui::Vec2 = vec2(88.0, 18.0);
 /// The width of the color space box, in points
 const COLOR_SPACE_WIDTH: f32 = 128.0;
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+pub(super) fn floating_width(side: f32) -> f32 {
+    COLOR_SPACE_WIDTH + PROGRESS.x + 5.0 * side
+}
+
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
+    let mut moving = false;
     let progress = app.view3d.render_progress();
     let side = Env::of(ui).tokens.size.control.md;
     let bar = Bar::new(tr("3D view display"), BarKind::Tool).gap(Gap::Tight).pad_edges(PadEdges::Inline);
     let _ = bar.trailing(|ui, _| render_progress(ui, side, progress)).show(ui, |ui, _| {
-        grip::before(ui, side);
+        moving = Toolbar::Display.grip(ui, &mut app.ui.view_toolbars);
         shading_menu(app, ui);
         channel_menu(app, ui);
         color_space_menu(app, ui, side);
     });
+    moving
 }
 
 /// A button that opens a menu, its arrow beside the icon; pressed in while the menu's choice is not the usual one
 fn menu_button(ui: &mut Ui, glyph: &'static str, name: &'static str, shown: &'static str, unusual: bool) -> egui::Response {
-    let button = IconButton::new(IconSpec::svg(IconId::new(glyph))).label(tr(name)).description(tr(shown).to_string());
-    button
+    let button = IconButton::new(IconSpec::svg(IconId::new(glyph)))
+        .label(tr(name))
+        .description(tr(shown).to_string())
         .tooltip(format!("{}: {}", tr(name), tr(shown)))
         .selected(unusual)
         .popup(PopupKind::Menu)
         .popup_mark(PopupMark::Beside)
-        .glyphs(GlyphRole::ToolRail)
-        .show(ui)
-        .response
+        .glyphs(GlyphRole::ToolRail);
+    with_env(
+        ui,
+        |scope| {
+            scope.values.set(ActiveLook::Pressed);
+        },
+        |ui| button.show(ui).response,
+    )
 }
 
 /// Choose shading data of the mesh to show in place of the lit material
@@ -54,7 +66,7 @@ fn shading_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let button = menu_button(ui, "stack-fill", "Diagnostic mode", mode.label(), mode != DiagnosticMode::None);
     Menu::new(tr("Diagnostic mode")).values().opened_by(&button, Trigger::Press).show(ui, |ui, _| {
         for &choice in DiagnosticMode::ALL {
-            if MenuItem::new(tr(choice.label())).radio_mark(mode == choice).show(ui).ran {
+            if MenuItem::new(tr(choice.label())).check(mode == choice).show(ui).ran {
                 app.run("view.3d", json!({"diagnosticMode": choice.id()}));
             }
         }
@@ -69,11 +81,11 @@ fn channel_menu(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let button = menu_button(ui, "color-layers", "Channels shown", shown, alpha || channels != ViewChannels::Rgb);
     Menu::new(tr("Channels shown")).values().opened_by(&button, Trigger::Press).show(ui, |ui, _| {
         for &choice in ViewChannels::ALL {
-            if MenuItem::new(tr(choice.label())).radio_mark(!alpha && channels == choice).show(ui).ran {
+            if MenuItem::new(tr(choice.label())).check(!alpha && channels == choice).show(ui).ran {
                 app.run("view.3d", json!({"viewChannels": choice.id(), "alphaView": false}));
             }
         }
-        if MenuItem::new(tr("Alpha")).radio_mark(alpha).show(ui).ran {
+        if MenuItem::new(tr("Alpha")).check(alpha).show(ui).ran {
             app.run("view.3d", json!({"alphaView": true}));
         }
     });

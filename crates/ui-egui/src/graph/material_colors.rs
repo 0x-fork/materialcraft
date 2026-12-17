@@ -13,7 +13,6 @@ macro_rules! node_palette {
             pub(super) unknown: Rgba,
             ink_dark: Rgba,
             pub(super) link: Rgba,
-            pub(super) grip: Rgba,
             $($field: Rgba,)+
         }
 
@@ -24,7 +23,6 @@ macro_rules! node_palette {
                     unknown: Rgba::rgb(83, 86, 94),
                     ink_dark: Rgba::rgb(0x33, 0x33, 0x33),
                     link: Rgba::rgb(0xff, 0xc1, 0x2e),
-                    grip: Rgba::rgb(0x0d, 0x0d, 0x0d),
                     $($field: Rgba::rgb($r, $g, $b),)+
                 }
             }

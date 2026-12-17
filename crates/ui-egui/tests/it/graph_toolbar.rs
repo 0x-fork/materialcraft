@@ -94,3 +94,27 @@ fn the_folded_alignment_panel_stacks_while_stack_is_ticked() {
     harness.run_steps(3);
     assert!(apart(&harness) < materialcraft_engine::NODE_CARD_SIDE);
 }
+
+#[test]
+fn graph_toolbar_groups_float_and_redock_in_the_chosen_order() {
+    let mut harness = harness(2800.0);
+    let grip = |h: &Harness<'_, MaterialCraftApp>, name| h.get_by_role_and_label(Role::Button, name).rect().center();
+    let nodes = "Move quick nodes";
+    let parent = "Move Parent Size toolbar";
+    let stack = "Move Stack and alignment toolbar";
+    let start = grip(&harness, nodes);
+    for group in [parent, stack, nodes] {
+        let from = grip(&harness, group);
+        let graph = harness.get_by_role_and_label(Role::Canvas, "Graph").rect();
+        super::view3d::drag(&mut harness, egui::PointerButton::Primary, egui::Modifiers::NONE, from, graph.center());
+        let floated = grip(&harness, group);
+        assert!(graph.contains(floated), "{group} should float over the graph: {from:?} -> {floated:?}, graph {graph:?}");
+        let target = start - vec2(2.0, 0.0);
+        super::view3d::drag(&mut harness, egui::PointerButton::Primary, egui::Modifiers::NONE, floated, target);
+        let first = grip(&harness, group);
+        assert!(
+            first.y < graph.top() && [parent, stack, nodes].into_iter().all(|other| first.x <= grip(&harness, other).x),
+            "{group} should land at the beginning of the row"
+        );
+    }
+}

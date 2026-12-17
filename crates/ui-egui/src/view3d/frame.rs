@@ -86,7 +86,7 @@ fn frame_rect(rect: Rect, rendered: Option<(u32, u32)>) -> Rect {
 
 /// The view renders at a resolution of its own instead of the size it has on screen
 fn fixed_resolution(view: &View3d) -> bool {
-    view.override_resolution && !view.viewport_resolution
+    !view.effective_resolution().viewport
 }
 
 /// Where a frame of the view's own resolution goes in `rect`: as large as fits, centred, with bars
@@ -96,7 +96,8 @@ pub(super) fn frame_area(view: &View3d, rect: Rect) -> Rect {
         return rect;
     }
 
-    fitted_frame_area(rect, (view.render_resolution[0], view.render_resolution[1]))
+    let [width, height] = view.effective_resolution().size;
+    fitted_frame_area(rect, (width, height))
 }
 
 fn fitted_frame_area(rect: Rect, (width, height): (u32, u32)) -> Rect {
@@ -119,12 +120,9 @@ pub(super) fn shown_rect(app: &MaterialCraftApp, rect: Rect) -> Rect {
 pub(super) fn frame_pixels(view: &View3d, rect: Rect, pixels_per_point: f32) -> (u32, u32) {
     let side = |pixels: f32| (pixels as u32).clamp(View3d::MIN_RENDER_SIDE, View3d::MAX_RENDER_SIDE);
     let on_screen = [rect.width() * pixels_per_point, rect.height() * pixels_per_point];
-    if !view.override_resolution {
-        return (side(on_screen[0]), side(on_screen[1]));
-    }
-
-    let scale = view.render_scale as f32 / 100.0;
-    let [width, height] = if view.viewport_resolution { on_screen } else { view.render_resolution.map(|pixels| pixels as f32) };
+    let resolution = view.effective_resolution();
+    let scale = resolution.scale as f32 / 100.0;
+    let [width, height] = if resolution.viewport { on_screen } else { resolution.size.map(|pixels| pixels as f32) };
     (side(width * scale), side(height * scale))
 }
 
@@ -1039,7 +1037,8 @@ mod resolution_tests {
     #[test]
     fn a_view_with_its_own_resolution_is_fitted_and_rendered_at_that_size() {
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
-        let view = View3d::default();
+        let mut view = View3d::default();
+        view.renderer_resolution.viewport = true;
         assert_eq!(frame_area(&view, rect), rect);
         assert_eq!(frame_pixels(&view, rect, 2.0), (800, 800));
 
@@ -1049,14 +1048,14 @@ mod resolution_tests {
         assert_eq!(frame_pixels(&scaled, rect, 2.0), (400, 400));
 
         // A resolution of its own: bars above and below a wide frame
-        let fixed = View3d { override_resolution: true, viewport_resolution: false, render_resolution: [1920, 1080], render_scale: 50, ..view };
+        let fixed = View3d { override_resolution: true, viewport_resolution: false, render_resolution: [1920, 1080], render_scale: 50, ..view.clone() };
         let area = frame_area(&fixed, rect);
         assert_eq!((area.width(), area.height(), area.center()), (400.0, 225.0, rect.center()));
         assert_eq!(frame_pixels(&fixed, rect, 2.0), (960, 540));
 
         // A frame drawn while the camera moves is no larger than the view shows it
         assert_eq!(moving_pixels(&fixed, rect, 1.0, 0.5), (200, 112));
-        assert_eq!(moving_pixels(&View3d::default(), rect, 1.0, 0.5), (200, 200));
+        assert_eq!(moving_pixels(&view, rect, 1.0, 0.5), (200, 200));
     }
 
     #[test]

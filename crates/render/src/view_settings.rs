@@ -3,7 +3,7 @@ use materialcraft_geom::view::{HeightTechnique, UNITS_PER_MESH_UNIT, View3d};
 use crate::{Light, Look, Maps, Relief, Scene, Settings, VIEW_TRIANGLES};
 
 /// The tessellation setting that subdivides the displaced mesh to [`VIEW_TRIANGLES`]
-const DEFAULT_TESSELLATION: f32 = 4.0;
+const TESSELLATION_AT_VIEW_BUDGET: f32 = 4.0;
 
 impl Settings {
     /// The render settings of a view, for one ray per pixel
@@ -16,7 +16,7 @@ impl Settings {
             tiling: view.tiling,
             uv_scale: view.uv_scale,
             exposure: view.exposure,
-            env_rotation: view.env_rotation,
+            env_rotation: view.env_rotation.rem_euclid(360.0),
             normal_y_flip: view.normal_y_flip,
             supersample: 1,
             ao_rays: view.ambient_occlusion.min(View3d::MAX_AMBIENT_OCCLUSION),
@@ -78,9 +78,12 @@ pub fn raised_height(scene: &Scene, height: &craft_texture::Image, has_normal: b
 
 /// The triangle budget of the view's displaced mesh
 pub fn relief_triangles(view: &View3d) -> usize {
-    let tessellation =
-        if view.tessellation.is_finite() { view.tessellation.clamp(*View3d::TESSELLATION.start(), *View3d::TESSELLATION.end()) } else { DEFAULT_TESSELLATION };
-    (VIEW_TRIANGLES as f32 * tessellation / DEFAULT_TESSELLATION) as usize
+    let tessellation = if view.tessellation.is_finite() {
+        view.tessellation.clamp(*View3d::TESSELLATION.start(), *View3d::TESSELLATION.end())
+    } else {
+        *View3d::TESSELLATION.start()
+    };
+    (VIEW_TRIANGLES as f32 * tessellation / TESSELLATION_AT_VIEW_BUDGET) as usize
 }
 
 #[cfg(test)]
@@ -130,7 +133,7 @@ mod tests {
     #[test]
     fn the_mesh_is_displaced_only_by_tessellation_of_a_shader_that_shows_height() {
         let view = View3d::default();
-        assert_eq!(relief_of(&view), Some(Relief { depth: 0.04, level: 0.0 }));
+        assert_eq!(relief_of(&view), Some(Relief { depth: 0.04, level: 0.5 }));
 
         assert_eq!(relief_of(&View3d { displacement: false, ..view.clone() }), None);
         assert_eq!(relief_of(&View3d { technique: HeightTechnique::Parallax, ..view.clone() }), None);
@@ -138,9 +141,9 @@ mod tests {
         assert_eq!(relief_of(&View3d { disabled: ["height".to_string()].into(), ..view.clone() }), None);
 
         assert_eq!(uv_repeats(&View3d { tiling: 2.0, uv_scale: [1.0, 3.0], ..view.clone() }), [2.0, 6.0]);
-        assert_eq!(relief_triangles(&view), VIEW_TRIANGLES);
+        assert_eq!(relief_triangles(&View3d { tessellation: 4.0, ..view.clone() }), VIEW_TRIANGLES);
         assert_eq!(relief_triangles(&View3d { tessellation: 1.0, ..view.clone() }), VIEW_TRIANGLES / 4);
-        assert_eq!(relief_triangles(&View3d { tessellation: f32::NAN, ..view }), VIEW_TRIANGLES);
+        assert_eq!(relief_triangles(&View3d { tessellation: f32::NAN, ..view.clone() }), relief_triangles(&view));
     }
 
     #[test]

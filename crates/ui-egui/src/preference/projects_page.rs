@@ -1,7 +1,8 @@
 //! Preferences ▸ Projects: the 3D view a new package and a reset start from
 
 use craft_ui::buttons::Button;
-use craft_ui::contract::{Entry, Props as _, Show as _};
+use craft_ui::choice::{Radio, RadioGroup};
+use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::{Shade, Text};
 use craft_ui::patterns::preferences::{GroupSpec, PageSpec, PrefValue, RowKind, RowSpec};
 use craft_ui::style::TypeRole;
@@ -22,17 +23,12 @@ const BUILT_IN: &str = "projects.builtIn";
 
 pub(super) fn page(prefs: &Prefs) -> PageSpec<'_> {
     let view = prefs.initial_view3d();
-    let environment = ENVIRONMENTS.iter().find(|(id, _)| *id == view.environment).map_or("", |(id, _)| *id);
-    let environments = ENVIRONMENTS.iter().map(|(id, label)| Entry::new(*id, tr(label))).collect();
 
     let mut page = PageSpec::new(PROJECTS, tr(PROJECTS_TITLE), Vec::new());
     page.groups = vec![
         GroupSpec::new(
             Some(tr("Default 3D view")),
-            vec![
-                RowSpec::new(STATUS, tr("Default 3D view"), RowKind::CustomRows),
-                RowSpec::new(ENVIRONMENT, tr("Default environment"), RowKind::choice(environment, environments)),
-            ],
+            vec![RowSpec::new(STATUS, tr("Default 3D view"), RowKind::CustomRows), RowSpec::new(ENVIRONMENT, tr("Default environment"), RowKind::CustomRows)],
         ),
         GroupSpec::new(
             Some(tr("Default lighting state")),
@@ -49,11 +45,6 @@ pub(super) fn page(prefs: &Prefs) -> PageSpec<'_> {
 
 pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
     match (key, value) {
-        (ENVIRONMENT, PrefValue::Choice(id)) => {
-            if let Some((id, _)) = ENVIRONMENTS.iter().find(|(known, _)| *known == id) {
-                edit_view(prefs, |view| view.environment = (*id).to_owned());
-            }
-        }
         (AMBIENT, PrefValue::Bool(on)) => edit_view(prefs, |view| view.ambient.enabled = on),
         (LIGHT_1, PrefValue::Bool(on)) => edit_view(prefs, |view| view.lights[0].enabled = on),
         (LIGHT_2, PrefValue::Bool(on)) => edit_view(prefs, |view| view.lights[1].enabled = on),
@@ -63,6 +54,20 @@ pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
 
 pub(super) fn custom_row(prefs: &mut Prefs, ui: &mut Ui, key: &str) -> bool {
     match key {
+        ENVIRONMENT => {
+            let original = prefs.initial_view3d().environment;
+            let mut selected = original.clone();
+            RadioGroup::new(tr("Default environment"), Bind::bound(&mut selected)).show(ui, |ui, _| {
+                for &(id, file) in ENVIRONMENTS {
+                    Radio::new(id.to_owned()).label(file).show(ui);
+                }
+            });
+            if selected == original {
+                return false;
+            }
+            edit_view(prefs, |view| view.environment = selected);
+            true
+        }
         STATUS => {
             let saved = if prefs.default_view3d.is_some() { tr("A saved default is in use") } else { tr("The built-in default is in use") };
             let _ = Text::new(saved).shade(Shade::Muted).show(ui);

@@ -183,34 +183,46 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     Stack::new().fill().show(ui, |ui, _| {
         top_toolbar::show(app, ui, shown.as_ref());
 
-        with_env(
+        let bar = crate::viewport_toolbars::Toolbar::Image;
+        let side = craft_ui::runtime::env::Env::of(ui).tokens.size.control.md;
+        crate::viewport_toolbars::show(
+            app,
             ui,
-            |scope| {
-                scope.values.set(scheme);
+            &[(bar, 18.0 * side)],
+            |_, app, ui, _| {
+                with_env(
+                    ui,
+                    |scope| {
+                        scope.values.set(scheme);
+                    },
+                    |ui| bottom_toolbar::show(app, ui, shown.as_ref()),
+                )
             },
-            |ui| {
-                Row::new().fill().show(ui, |ui, _| {
-                    if information {
-                        tool_strip(ui);
+            |app, ui| {
+                Stack::new().fill().show(ui, |ui, _| {
+                    with_env(
+                        ui,
+                        |scope| {
+                            scope.values.set(scheme);
+                        },
+                        |ui| {
+                            Row::new().fill().show(ui, |ui, _| {
+                                if information {
+                                    tool_strip(ui);
+                                }
+                                // The view's keys (F, Space, C/R/G/B/A) reach the scope while the canvas inside it has the focus.
+                                Stack::new().fill().command_scope(VIEW2D_SCOPE).show(ui, |ui, _| viewport::show(app, ui, shown.as_ref()));
+                            });
+                        },
+                    );
+
+                    if let Some(shown) = &shown
+                        && (information || histogram)
+                    {
+                        panels(app, ui, shown, information, histogram);
                     }
-                    // The view's keys (F, Space, C/R/G/B/A) reach the scope while the canvas inside it has the focus.
-                    Stack::new().fill().command_scope(VIEW2D_SCOPE).show(ui, |ui, _| viewport::show(app, ui, shown.as_ref()));
                 });
             },
-        );
-
-        if let Some(shown) = &shown
-            && (information || histogram)
-        {
-            panels(app, ui, shown, information, histogram);
-        }
-
-        with_env(
-            ui,
-            |scope| {
-                scope.values.set(scheme);
-            },
-            |ui| bottom_toolbar::show(app, ui, shown.as_ref()),
         );
     });
 }

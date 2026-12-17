@@ -48,7 +48,7 @@ impl LibraryTypes {
                 LibraryCanvas::Material => self.compositing,
                 LibraryCanvas::Function => self.functions,
                 LibraryCanvas::Pattern => self.fx_map,
-                LibraryCanvas::Any => false,
+                LibraryCanvas::Any | LibraryCanvas::View3d => false,
             }
     }
 }

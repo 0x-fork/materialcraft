@@ -7,37 +7,38 @@ use craft_behavior::value::EditEvents;
 use craft_behavior::{IconId, Value as BoundValue};
 use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::Srgba;
-use craft_ui::buttons::{Button, IconButton};
-use craft_ui::choice::{Checkbox, Segmented, SegmentedLayout};
+use craft_ui::buttons::Button;
+use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, FieldLayout, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
-use craft_ui::display::{Icon, Shade, Text};
+use craft_ui::display::{Divider, Icon, Picture, PictureSize, Shade, Text};
 use craft_ui::form::{Field, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::{Row, Stack};
+use craft_ui::list::ThumbAspect;
 use craft_ui::pickers::Select;
 use craft_ui::primitives::IconSpec;
+use craft_ui::sections::DropAction;
 use craft_ui::style::TypeRole;
 use craft_ui::text::NumberField;
+use craft_ui::value_drag::{AngleDial, AngleOrientation};
 use egui::Ui;
 use materialcraft_engine::View3d;
 use materialcraft_engine::geom::view::{
     Background, DiagnosticMode, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PARAMETERS, ParameterKind, PointLight, Projection, Shader,
 };
 use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
-use materialcraft_engine::view_cmds::ENVIRONMENTS;
 use serde_json::{Value, json};
 
-use super::{Subject, for_material};
+use super::{Subject, for_material, property_colors::ColorTarget};
 use crate::MaterialCraftApp;
 use crate::i18n::{tr, trf};
 use crate::properties::section;
 
 /// The most repeats a tiling slider reaches; typing or a command goes further
 const TILING_SLIDER_LIMIT: f32 = 16.0;
-const SUBJECTS: [Subject; 5] = [Subject::Material, Subject::Lights, Subject::Camera, Subject::Environment, Subject::Renderer];
 
 /// The panel's title while it shows a part of the 3D view
 pub(crate) fn title(app: &MaterialCraftApp) -> Option<String> {
-    Some(format!("{} - {}", tr(super::inspected(app)?.label()), tr("Properties")))
+    Some(format!("{} - {}", tr(super::inspected(app)?.properties_label(app)), tr("Properties")))
 }
 
 /// Draw the inspected part of the 3D view. Returns false when the panel shows something else
@@ -49,36 +50,21 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
 
 pub(crate) fn show_subject(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject) {
     // The graphs' Properties container, so the panel keeps one inset whatever it shows; the dock tab names the subject.
-    crate::properties::inspect(app, ui, ("view3d", subject.label()), |app, ui| {
-        header(app, ui, subject);
-        match subject {
-            Subject::Material => material(app, ui),
-            Subject::Lights => lights(app, ui),
-            Subject::Camera => camera(app, ui),
-            Subject::Environment => environment(app, ui),
-            Subject::Renderer => renderer(app, ui),
+    crate::properties::inspect(app, ui, ("view3d", subject.label()), |app, ui| match subject {
+        Subject::Mesh => {
+            Text::new(super::scene_label(app)).role(TypeRole::BodyStrong).show(ui);
+            if let Some(frame) = &app.view3d.shown_scene {
+                let mesh = &frame.scene.mesh;
+                Text::new(trf("Faces: {count}", &[("count", &mesh.triangle_count())])).show(ui);
+                Text::new(trf("Vertices: {count}", &[("count", &mesh.vertex_count())])).show(ui);
+            }
         }
+        Subject::Material => material(app, ui),
+        Subject::Lights => lights(app, ui),
+        Subject::Camera => camera(app, ui),
+        Subject::Environment => environment(app, ui),
+        Subject::Renderer => renderer(app, ui),
     });
-}
-
-/// The parts of the 3D view to switch between, and a button that gives the panel back to the graph
-fn header(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject) {
-    let entries: Vec<Entry<Subject>> = SUBJECTS.iter().map(|&part| Entry::new(part, tr(part.label()))).collect();
-    let mut picked = subject;
-    // The switcher stands in the page's column, where it wraps to the panel's width (in a row it keeps one line and
-    // widens every row below); the back button follows it
-    let _ = Segmented::new(tr("3D view part"), Bind::bound(&mut picked), &entries).layout(SegmentedLayout::Wrap).show(ui);
-    let back = IconButton::new(IconId::new("close")).label(tr("Back to the selection's properties")).show(ui).clicked();
-    if picked != subject {
-        if crate::properties::is_pinned(app) {
-            app.pinned_properties = Some(crate::properties::PinnedProperties::View3d(picked));
-        }
-        super::inspect(app, picked);
-    }
-    if back {
-        app.pinned_properties = None;
-        app.view3d.inspected = None;
-    }
 }
 
 /// Sends a control's edits as `view.3d` commands, `params` building each from the edited value. Only what the user
@@ -90,11 +76,6 @@ fn send<T>(app: &mut MaterialCraftApp, events: &EditEvents<T>, params: impl Fn(&
 /// Sends a control's edits of the one `view.3d` setting `parameter`
 fn set<T: serde::Serialize>(app: &mut MaterialCraftApp, parameter: &str, events: &EditEvents<T>) {
     send(app, events, |value| json!({parameter: value}));
-}
-
-/// A row for a setting the view does not have yet: a check box switched off, with a tooltip that says so
-fn unavailable(ui: &mut Ui, label: &'static str) {
-    let _ = Checkbox::new(Bind::given(false)).label(tr(label)).enabled(false).tooltip(tr("Not available yet")).show(ui);
 }
 
 /// A check box and its edits
@@ -191,82 +172,144 @@ fn choice<T: BoundValue>(ui: &mut Ui, label: &'static str, current: &T, entries:
 fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
-    section(ui, "view3d-camera", tr("Camera"), |ui| {
+    section(ui, "view3d-camera-component", tr("Camera Component"), |ui| {
         set(app, "focalLength", &slider(ui, "Focal Length (mm)", view.focal_length, View3d::FOCAL_LENGTH, None, 2, true));
         let projections = Projection::ALL.iter().map(|&projection| Entry::new(projection, tr(projection.label()))).collect();
         set(app, "projection", &choice(ui, "Projection", &view.projection, projections, None, true).map(|projection| projection.id()));
         let backgrounds = Background::ALL.iter().map(|&background| Entry::new(background, tr(background.label()))).collect();
         set(app, "background", &choice(ui, "Background Type", &view.background, backgrounds, None, true).map(|background| background.id()));
-        set(app, "backgroundColor", &color_row(ui, "Background Color", view.background_color, view.background == Background::Color));
-    });
-
-    section(ui, "view3d-resolution", tr("Render resolution"), |ui| {
+        super::property_colors::row(app, ui, ColorTarget::CameraBackground);
+        Divider::horizontal().show(ui);
         set(app, "overrideResolution", &checkbox(ui, "Override Render Resolution", view.override_resolution, true));
         set(app, "viewportResolution", &checkbox(ui, "Use viewport resolution", view.viewport_resolution, view.override_resolution));
-        let sides = (View3d::MIN_RENDER_SIDE as f32)..=(View3d::MAX_RENDER_SIDE as f32);
-        let editable = view.override_resolution && !view.viewport_resolution;
-        let [width, height] = view.render_resolution;
-        let widths = number_row(ui, "Render width", width as f32, sides.clone(), 4.0, editable);
-        send(app, &widths, |width| json!({"renderResolution": [width.round() as u32, height]}));
-        let heights = number_row(ui, "Render height", height as f32, sides, 4.0, editable);
-        send(app, &heights, |height| json!({"renderResolution": [width, height.round() as u32]}));
-        let scales = View3d::RENDER_SCALES.iter().map(|&scale| Entry::new(scale, trf("{scale} %", &[("scale", &scale)]))).collect();
-        set(app, "renderScale", &choice(ui, "Render resolution scale", &view.render_scale, scales, None, view.override_resolution));
-    });
-
-    section(ui, "view3d-clip", tr("Clip planes"), |ui| {
+        resolution_fields(app, ui, &view, view.override_resolution, view.override_resolution && !view.viewport_resolution);
+        Divider::horizontal().show(ui);
         set(app, "autoClip", &checkbox(ui, "Automatic Clip Planes", view.auto_clip, true));
         set(app, "nearClip", &number_row(ui, "Near Clip Plane", view.near_clip, View3d::CLIP, 0.5, !view.auto_clip));
         set(app, "farClip", &number_row(ui, "Far Clip Plane", view.far_clip, View3d::CLIP, 5.0, !view.auto_clip));
     });
 }
 
+fn resolution_fields(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, enabled: bool, editable: bool) {
+    let sides = (View3d::MIN_RENDER_SIDE as f32)..=(View3d::MAX_RENDER_SIDE as f32);
+    let [width, height] = view.render_resolution;
+    let widths = number_row(ui, "Render width", width as f32, sides.clone(), 4.0, editable);
+    send(app, &widths, |width| json!({"renderResolution": [width.round() as u32, height]}));
+    let heights = number_row(ui, "Render height", height as f32, sides, 4.0, editable);
+    send(app, &heights, |height| json!({"renderResolution": [width, height.round() as u32]}));
+    let scales = View3d::RENDER_SCALES.iter().map(|&scale| Entry::new(scale, trf("{scale} %", &[("scale", &scale)]))).collect();
+    let scale = choice(ui, "Render resolution scale", &view.render_scale, scales, None, enabled);
+    send(app, &scale, |value| json!({"renderScale": value, "overrideResolution": true}));
+}
+
 fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
     section(ui, "view3d-ambient", tr("Ambient Light"), |ui| {
-        send(app, &checkbox(ui, "Enabled", view.ambient.enabled, true), |enabled| json!({"ambient": {"enabled": enabled}}));
-        send(app, &color_row(ui, "Color", view.ambient.color, true), |color| json!({"ambient": {"color": color}}));
+        light_properties(app, ui, ColorTarget::Ambient, view.ambient.enabled);
     });
 
-    for (light, parameter, title) in [(view.lights[0], "light1", "Point Light 1"), (view.lights[1], "light2", "Point Light 2")] {
-        section(ui, parameter, tr(title), |ui| point_light(app, ui, parameter, &light));
+    for (target, light, title) in [(ColorTarget::Point1, view.lights[0], "Point Light 1"), (ColorTarget::Point2, view.lights[1], "Point Light 2")] {
+        let key = target.key();
+        section(ui, key, tr(title), |ui| {
+            light_properties(app, ui, target, light.enabled);
+            Divider::horizontal().show(ui);
+            send(
+                app,
+                &slider(ui, "Intensity", light.intensity, 0.0..=PointLight::MAX_INTENSITY, None, 2, light.enabled),
+                |value| json!({key: {"intensity": value}}),
+            );
+        });
     }
 }
 
-/// The controls of one point light; `parameter` is its name in `view.3d`
-fn point_light(app: &mut MaterialCraftApp, ui: &mut Ui, parameter: &str, light: &PointLight) {
-    send(app, &checkbox(ui, "Enabled", light.enabled, true), |enabled| json!({parameter: {"enabled": enabled}}));
-    send(app, &color_row(ui, "Color", light.color, true), |color| json!({parameter: {"color": color}}));
-
-    let numbers = [
-        ("Intensity", "intensity", light.intensity, 0.0..=PointLight::MAX_INTENSITY, 2),
-        ("Angle around the scene", "yaw", light.yaw, 0.0..=360.0, 0),
-        ("Angle above the horizon", "pitch", light.pitch, -89.0..=89.0, 0),
-        ("Distance", "distance", light.distance, PointLight::DISTANCE, 2),
-    ];
-    for (label, field, value, range, decimals) in numbers {
-        send(app, &slider(ui, label, value, range, None, decimals, true), |value| json!({parameter: {field: value}}));
-    }
+fn light_properties(app: &mut MaterialCraftApp, ui: &mut Ui, light: ColorTarget, created: bool) {
+    send(app, &checkbox(ui, "Created", created, true), |value| json!({light.key(): {"enabled": value}}));
+    Divider::horizontal().show(ui);
+    super::property_colors::row(app, ui, light);
 }
 
 fn environment(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
-    section(ui, "view3d-environment", tr("Environment"), |ui| {
-        set(app, "envEnabled", &checkbox(ui, "Enabled", view.env_enabled, true));
-        set(app, "exposure", &slider(ui, "Exposure", view.exposure, View3d::EXPOSURE, None, 2, true));
-        set(app, "envRotation", &slider(ui, "Rotation Angle", view.env_rotation, 0.0..=360.0, None, 0, true));
-        let images = ENVIRONMENTS.iter().map(|(id, label)| Entry::new((*id).to_string(), tr(label))).collect();
-        set(app, "environment", &choice(ui, "Environment image", &view.environment, images, Some(view.environment.clone()), true));
+    set(app, "envEnabled", &checkbox(ui, "Enabled", view.env_enabled, true));
+    Divider::horizontal().show(ui);
+    set(app, "exposure", &slider(ui, "Exposure", view.exposure, View3d::EXPOSURE, None, 2, true));
+    Divider::horizontal().show(ui);
+    Text::new(tr("Rotation Angle")).show(ui);
+    Row::new().show(ui, |ui, _| {
+        // Craft's clockwise dial starts at noon. The panorama starts a quarter turn earlier, on the left.
+        let degrees = f64::from(view.env_rotation);
+        let needle = (degrees - 90.0).rem_euclid(360.0);
+        let dial = AngleDial::new(Bind::given(needle))
+            .label(tr("Rotation Angle"))
+            .orientation(AngleOrientation::Clockwise)
+            .range(0.0..=360.0)
+            .value_text(format!("{}°", view.env_rotation))
+            .show(ui);
+        set(app, "envRotation", &dial.events.map(|next| degrees + (next - needle + 180.0).rem_euclid(360.0) - 180.0));
+        Stack::new().show(ui, |ui, _| {
+            let turns = slider(ui, "Turns", view.env_rotation / 360.0, 0.0..=1.0, None, 3, true);
+            send(app, &turns, |value| json!({"envRotation": f64::from(*value) * 360.0}));
+            set(app, "envRotation", &slider(ui, "Degrees", view.env_rotation, 0.0..=360.0, None, 2, true));
+        });
     });
+    Divider::horizontal().show(ui);
+    if let Some((_, file)) = materialcraft_engine::geom::view::environment_asset(&view.environment) {
+        let store = app.thumbs.environment_previews(ui.ctx());
+        let source = app.thumbs.library_source(&app.session.library);
+        let key = crate::thumbs::LibraryThumb::Environment(file.into());
+        let slot = DropAction::new(|_: &super::EnvironmentDrag| true).sizing(Sizing::FillWidth).show(ui, |ui, _| {
+            Text::new(file).show(ui);
+            Picture::painter(file, ThumbAspect::new(2, 1), |painter, rect| {
+                store.paint_cell(painter, rect, &source, &key, None);
+            })
+            .extent(PictureSize::Fill)
+            .description(tr("Drop an HDR environment here or onto the 3D view"))
+            .show(ui);
+        });
+        if let Some(environment) = slot.output.dropped {
+            app.run("view.3d", json!({"environment": environment.0}));
+        }
+    }
 }
 
 fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
+    let path_tracer = app.viewport_gpu_available() && view.path_tracer;
 
-    section(ui, "view3d-renderer", tr("Renderer"), |ui| {
-        let samples = slider(ui, "Samples", view.samples as f32, 1.0..=View3d::MAX_SAMPLES as f32, None, 0, true);
+    section(ui, "view3d-render-resolution", tr("Resolution"), |ui| {
+        let resolution = view.renderer_resolution;
+        let change = checkbox(ui, "Use viewport resolution", resolution.viewport, true);
+        send(app, &change, |value| json!({"rendererResolution": {"viewport": value}}));
+        Divider::horizontal().show(ui);
+
+        Field::new(tr("Render resolution")).layout(FieldLayout::Above).enabled(!resolution.viewport).show(ui, |ui, _| {
+            Stack::new().fill_width().show(ui, |ui, _| {
+                for (axis, label) in ["Render width", "Render height"].into_iter().enumerate() {
+                    let min = f64::from(View3d::MIN_RENDER_SIDE);
+                    let edit = SliderField::new(tr(label), Bind::given(f64::from(resolution.size[axis])), min..=2048.0)
+                        .layout(SliderFieldLayout::Inline)
+                        .typed_range(min..=f64::from(View3d::MAX_RENDER_SIDE))
+                        .typed_decimals(0)
+                        .step(1.0)
+                        .enabled(!resolution.viewport)
+                        .show(ui);
+                    send(app, &edit.edit.events, |value| {
+                        let mut size = resolution.size;
+                        size[axis] = value.round() as u32;
+                        json!({"rendererResolution": {"size": size}})
+                    });
+                }
+            });
+        });
+        Divider::horizontal().show(ui);
+        let scales = View3d::RENDER_SCALES.iter().map(|&scale| Entry::new(scale, trf("{scale}%", &[("scale", &scale)]))).collect();
+        let scale = choice(ui, "Render resolution scale", &resolution.scale, scales, None, true);
+        send(app, &scale, |value| json!({"rendererResolution": {"scale": value}}));
+    });
+    crate::properties::section_closed(ui, "view3d-renderer", tr("Renderer"), |ui| {
+        let samples = slider(ui, "Samples per pixel", view.samples as f32, 1.0..=View3d::MAX_SAMPLES as f32, None, 0, true);
         set(app, "samples", &samples.map(|samples| samples as u32));
         let opacity = slider(ui, "Ambient occlusion opacity", view.ambient_occlusion_opacity, 0.0..=1.0, None, 2, true);
         set(app, "ambientOcclusionOpacity", &opacity);
@@ -284,12 +327,12 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "shadowSamples", &shadow_rays.map(|rays| rays as u32));
         set(app, "shadowOpacity", &slider(ui, "Shadow opacity", view.shadow_opacity, 0.0..=1.0, None, 2, shadows));
         set(app, "sss", &checkbox(ui, "Enable SSS", view.sss, true));
-        let rays = slider(ui, "Ambient occlusion rays", view.ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true);
+        let rays = slider(ui, "Ambient occlusion rays (CPU)", view.ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true);
         set(app, "ambientOcclusion", &rays.map(|rays| rays as u32));
         set(app, "transparency", &checkbox(ui, "Transparency (alpha)", view.transparency, true));
     });
 
-    section(ui, "view3d-ground", tr("Ground plane"), |ui| {
+    crate::properties::section_closed(ui, "view3d-ground", tr("Ground plane"), |ui| {
         let on = view.ground_plane;
         set(app, "groundPlane", &checkbox(ui, "Enabled", on, true));
         let height = slider(ui, "Height", view.ground_height, -100.0..=100.0, Some(View3d::GROUND_HEIGHT), 2, on);
@@ -298,8 +341,7 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "groundShadowIntensity", &shadow);
 
         // The path tracer's ground also mirrors the scene
-        if view.path_tracer {
-            unavailable(ui, "Enable local lights");
+        if path_tracer {
             let mirrors = view.ground_reflections;
             set(app, "groundReflections", &checkbox(ui, "Enable reflections", mirrors, on));
             set(app, "reflectionsOpacity", &slider(ui, "Reflections opacity", view.reflections_opacity, 0.0..=1.0, None, 2, on && mirrors));
@@ -307,13 +349,10 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
     });
 
-    if view.path_tracer {
+    if path_tracer {
         section(ui, "view3d-path-tracer", tr("GPU path tracer"), |ui| {
-            let samples = slider(ui, "Samples", view.path_samples as f32, 1.0..=1024.0, Some(1.0..=View3d::MAX_PATH_SAMPLES as f32), 0, true);
+            let samples = slider(ui, "Target samples per pixel", view.path_samples as f32, 1.0..=1024.0, Some(1.0..=View3d::MAX_PATH_SAMPLES as f32), 0, true);
             set(app, "pathSamples", &samples.map(|samples| samples as u32));
-            let cycling = vec![Entry::new("blueNoise".to_string(), tr("Blue noise"))];
-            let _ = choice(ui, "Pixel cycling type", &"blueNoise".to_string(), cycling, None, false);
-            unavailable(ui, "View background through transmission");
         });
     }
 }
@@ -367,9 +406,9 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 parameter_row(app, ui, &view, index, parameter, from_graph);
             }
             if name == "Height" {
-                set(app, "heightScale", &slider(ui, "Height scale", view.height_scale, View3d::HEIGHT_SCALE, None, 3, true));
-                set(app, "heightLevel", &slider(ui, "Height level", view.height_level, 0.0..=1.0, None, 2, true));
-                set(app, "tessellation", &slider(ui, "Tessellation", view.tessellation, View3d::TESSELLATION, None, 0, true));
+                set(app, "heightScaleFactor", &slider(ui, "Height scale", view.height_scale_factor(), View3d::HEIGHT_SCALE_FACTOR, None, 3, true));
+                set(app, "heightLevel", &slider(ui, "Height level", view.height_level, View3d::HEIGHT_LEVEL, None, 2, true));
+                set(app, "tessellation", &slider(ui, "Tessellation factor", view.tessellation, View3d::TESSELLATION, None, 0, true));
             }
         });
     }

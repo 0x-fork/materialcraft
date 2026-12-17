@@ -19,13 +19,14 @@ fn view3d_panel_and_menus() {
         save(&mut harness, &directory, &format!("view3d-{name}"));
         let menus: &[&str] = match name {
             "tall" => &["Diagnostic mode", "Channels shown", "Displacement"],
-            "short" => &["Display settings"],
+            "short" => &["Channels shown"],
             _ => &[],
         };
         for label in menus {
             harness.get_all(By::new().role(Role::Button).label(label)).next().unwrap().click();
             settle(&mut harness, 8);
-            save(&mut harness, &directory, &format!("view3d-{}", label.to_lowercase().replace(' ', "-")));
+            let prefix = if name == "short" { "view3d-short" } else { "view3d" };
+            save(&mut harness, &directory, &format!("{prefix}-{}", label.to_lowercase().replace(' ', "-")));
             harness.key_press(egui::Key::Escape);
             settle(&mut harness, 4);
         }

@@ -533,7 +533,8 @@ fn a_state_file_brings_the_view_back_and_a_wrong_file_changes_nothing() {
     let path_text = path.to_str().unwrap();
 
     let mut session = new_session();
-    execute(&mut session, "view.3d", &json!({"scene": "torus", "focalLength": 60.0, "wireframe": true, "material": {"coatWeight": 0.7}})).unwrap();
+    let settings = json!({"scene": "torus", "focalLength": 60.0, "backgroundAlpha": 0.375, "wireframe": true, "material": {"coatWeight": 0.7}});
+    execute(&mut session, "view.3d", &settings).unwrap();
     let saved = session.view3d.clone();
     execute(&mut session, "view.3d.saveState", &json!({"path": path_text})).unwrap();
 
