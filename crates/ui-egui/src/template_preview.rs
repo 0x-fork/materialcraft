@@ -13,7 +13,8 @@ use super::{preview_cache_settings::PreviewCacheSettings, preview_disk_cache::Pr
 
 const TEMPLATE_COOK_LOG2_SIDE: u32 = 8;
 const STUDIO_CAMERA_DISTANCE_IN_RADII: f32 = 2.7;
-const STUDIO_SAMPLES_PER_AXIS: u32 = 2;
+/// Rays per pixel: the 2 × 2 grid the cards always had
+const STUDIO_RAYS_PER_PIXEL: u32 = 4;
 
 // Built-in templates never change within a run
 pub(super) const TEMPLATE_REVISION: Revision = Revision::new(0);
@@ -82,7 +83,16 @@ impl TemplatePreview {
             return None;
         }
 
-        let settings = Settings { distance: STUDIO_CAMERA_DISTANCE_IN_RADII, supersample: STUDIO_SAMPLES_PER_AXIS, ..Default::default() };
+        // Keep the cards independent of new viewport lighting and display defaults
+        let settings = Settings {
+            distance: STUDIO_CAMERA_DISTANCE_IN_RADII,
+            supersample: STUDIO_RAYS_PER_PIXEL,
+            background: materialcraft_engine::geom::view::Background::Studio,
+            color_space: materialcraft_engine::geom::view::ColorSpace::Aces,
+            shadows: false,
+            ao_opacity: 1.0,
+            ..Default::default()
+        };
         let mut session = materialcraft_engine::Session::new(materialcraft_engine::core::Package::new("t"));
         session.pkg.graphs.push(graph);
         session.material_preview = materialcraft_engine::MaterialPreview::for_graph(&session.pkg, 0);

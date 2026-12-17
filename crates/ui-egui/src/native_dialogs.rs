@@ -34,6 +34,8 @@ pub(crate) enum Then {
     SaveRender(Box<(u32, u32, std::sync::Arc<Vec<u8>>)>),
     /// The mesh the 3D view shows, to write as an OBJ file
     ExportGeometry(std::sync::Arc<materialcraft_engine::geom::Mesh>),
+    /// The mesh the 3D view shows, to write as an OBJ file with a group per part and an MTL library beside it
+    ExportLayers(std::sync::Arc<materialcraft_engine::geom::Mesh>),
     SaveViewState,
     /// Apply a saved 3D view state, also switching to its mesh when `with_mesh` is set
     LoadViewState {
@@ -347,6 +349,12 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
                 app.toast(format!("{} {picked}", tr("Saved")), false);
             }
         }
+        Then::ExportLayers(mesh) => {
+            let snapshot = materialcraft_engine::DisplaySnapshot::geometry_to(mesh, path.to_path_buf());
+            if app.run_with_display_snapshot("view.3d.exportLayers", json!({}), snapshot).0.is_some() {
+                app.toast(format!("{} {picked}", tr("Saved")), false);
+            }
+        }
         Then::ExportLog(text) => match materialcraft_engine::formats::write_atomic(path, text.as_bytes()) {
             Ok(()) => app.toast_only(format!("{} {picked}", tr("Saved")), false),
             Err(error) => app.toast_only(format!("{}: {error}", tr("The log could not be saved")), true),
@@ -372,6 +380,7 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
             app.run("graph.input.bind", parameters);
         }
         then @ Then::DownloadPackage { .. } => downloaded(app, then),
+
         // The host wrote the bytes where the user picked
         #[cfg(any(target_arch = "wasm32", test))]
         Then::Download => app.toast(format!("{} {picked}", tr("Saved")), false),

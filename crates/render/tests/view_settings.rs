@@ -24,9 +24,25 @@ fn brightness(color: [u8; 3]) -> u32 {
     color.iter().map(|&channel| channel as u32).sum()
 }
 
-/// A new view in front of one color, so that every pixel beside the mesh is the same
+/// A new view in front of one color, so that every pixel beside the mesh is the same, with the
+/// faces that point away hidden
 fn plain() -> View3d {
-    View3d { background: Background::Color, ..View3d::default() }
+    View3d { background: Background::Color, backface_culling: true, shadows: false, ..View3d::default() }
+}
+
+#[test]
+fn the_plane_mesh_remains_visible_when_it_shares_the_floors_height() {
+    let maps = Maps { base_color: Some(Image::filled(2, 2, Kind::Color, [0.8, 0.05, 0.01, 1.0])), ..Maps::default() };
+    let mut view = View3d { shader: Shader::Lambert, pitch: 50.0, ..plain() };
+    let without_ground = frame("plane", &maps, &view);
+    view.ground_plane = true;
+
+    let with_ground = frame("plane", &maps, &view);
+
+    assert_ne!(with_ground, without_ground, "the floor must be visible around the mesh");
+    let reference = center(&without_ground);
+    assert!(reference[0] > reference[1], "the center must show the red mesh");
+    assert_eq!(center(&with_ground), reference, "the coplanar floor must not replace the mesh");
 }
 
 /// How many pixels differ from the top-left corner, which always shows the background
@@ -73,7 +89,9 @@ fn the_default_studio_separates_the_two_visible_cube_faces() {
         left.abs_diff(right)
     };
     let studio = View3d::default();
-    let front_lit = View3d { env_rotation: 0.0, ..studio.clone() };
+
+    // Turned back by the angle that puts the key behind the starting camera
+    let front_lit = View3d { env_rotation: 315.0, ..studio.clone() };
     assert!(faces(&studio) > 2 * faces(&front_lit));
 }
 
@@ -89,9 +107,8 @@ fn the_uniform_background_shows_as_chosen_in_either_color_space() {
 }
 
 #[test]
-fn a_new_view_stands_in_front_of_a_gray_backdrop_that_darkens_toward_the_corners() {
-    let view = View3d::default();
-    assert_eq!(view.background, Background::Studio);
+fn the_studio_backdrop_is_gray_and_darkens_toward_the_corners() {
+    let view = View3d { background: Background::Studio, ..View3d::default() };
 
     let shown = frame("sphere", &Maps::default(), &view);
     let (corner, beside) = (pixel(&shown, 0, 0), pixel(&shown, 6, HEIGHT / 2));
@@ -107,12 +124,13 @@ fn a_new_view_stands_in_front_of_a_gray_backdrop_that_darkens_toward_the_corners
 #[test]
 fn the_environment_background_differs_from_the_uniform_one_and_turns_with_the_environment() {
     let uniform = frame("sphere", &Maps::default(), &plain());
-    // Aim toward the studio softbox. Its rotation is visible even after display quantization.
-    let environment = View3d { background: Background::Environment, yaw: -165.0, pitch: -30.0, env_rotation: 0.0, ..plain() };
+
+    // Aim toward the studio softbox so rotation survives display quantization
+    let environment = View3d { background: Background::Environment, yaw: -165.0, pitch: -30.0, env_rotation: 315.0, ..plain() };
     let shown = frame("sphere", &Maps::default(), &environment);
     assert_ne!(pixel(&shown, 0, 0), pixel(&uniform, 0, 0));
 
-    let turned = frame("sphere", &Maps::default(), &View3d { env_rotation: 120.0, ..environment.clone() });
+    let turned = frame("sphere", &Maps::default(), &View3d { env_rotation: 75.0, ..environment.clone() });
     assert_ne!(pixel(&turned, 2, 2), pixel(&shown, 2, 2));
 
     // Without the environment nothing is behind the mesh and nothing lights it
@@ -238,7 +256,7 @@ fn the_channel_choice_shows_one_channel_as_gray_and_the_color_space_changes_brig
     }
 
     let exposed = View3d { exposure: 2.0, ..plain() };
-    let filmic = center(&frame("sphere", &red, &exposed));
+    let filmic = center(&frame("sphere", &red, &View3d { color_space: ColorSpace::Aces, ..exposed.clone() }));
     let plain = center(&frame("sphere", &red, &View3d { color_space: ColorSpace::Srgb, ..exposed }));
     assert_ne!(filmic, plain);
 }

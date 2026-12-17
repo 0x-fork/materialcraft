@@ -190,7 +190,7 @@ impl Walk<'_> {
                 PackageItem::Resource(resource) => rows.push(Row {
                     target: ExplorerTarget::Resource { document, name: resource.name.clone() },
                     name: resource.name.clone(),
-                    icon: "image",
+                    icon: if resource.is_mesh() { "cube-transparent" } else { "image" },
                     depth,
                     has_children: false,
                     open: false,
@@ -376,7 +376,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> Output {
                 ExplorerTarget::Graph { .. } => out.action = Some((target, "graph.open")),
                 ExplorerTarget::Package { .. } | ExplorerTarget::Folder { .. } => out.action = Some((target, "activate")),
                 ExplorerTarget::Node { document, graph, node } => out.opened_node = Some((document, graph, node)),
-                ExplorerTarget::Resource { .. } => {}
+
+                // A 3D resource shows in the 3D view; an image has no double-click action
+                ExplorerTarget::Resource { document, ref name } => {
+                    if session.package(document).is_ok_and(|package| package.resource(name).is_some_and(materialcraft_engine::core::Resource::is_mesh)) {
+                        out.action = Some((target, "view.3d.useResource"));
+                    }
+                }
             },
             CollectionEvent::Open(change) => {
                 if change.open {

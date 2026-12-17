@@ -41,13 +41,15 @@ pub(super) struct Prepared {
     statistics: Vec<String>,
     resolution: Option<String>,
     rate: Vec<String>,
+    /// The samples and the render time of the shown frame, over the resolution
+    render: Vec<String>,
 }
 
 /// Resolves the overlays for the frame shown in `area` and keeps the overlay cache; `None` when no helper is on.
 pub(super) fn prepare(app: &mut MaterialCraftApp, area: Rect, view_rect: Rect, pixels_per_point: f32) -> Option<Prepared> {
     let view = app.session.view3d.clone();
     let helpers = view.show_grid || view.bounding_box || view.light_helpers || view.vertex_tangent_space || app.view3d.selected;
-    if !(helpers || view.show_axis || view.scene_stats || view.show_resolution || view.fps) {
+    if !(helpers || view.show_axis || view.scene_stats || view.show_resolution || view.fps || view.render_time || view.show_samples) {
         app.view3d.overlay = None;
         return None;
     }
@@ -82,18 +84,25 @@ pub(super) fn prepare(app: &mut MaterialCraftApp, area: Rect, view_rect: Rect, p
         let (width, height) = app.view3d.shown_size().unwrap_or_else(|| super::frame::frame_pixels(&view, view_rect, pixels_per_point));
         trf("{width} × {height} px", &[("width", &width), ("height", &height)])
     });
+    let milliseconds = app.view3d.render_ms.max(0.0);
     let rate = if view.fps {
-        let milliseconds = app.view3d.render_ms.max(0.0);
         let rate = if milliseconds > 0.0 { 1000.0 / milliseconds } else { 0.0 };
-        vec![
-            format!("{}: {rate:.1}", tr("Frames per second")),
-            trf("{label}: {ms} ms", &[("label", &tr("Render time")), ("ms", &format!("{milliseconds:.0}"))]),
-        ]
+        vec![format!("{}: {rate:.1}", tr("Frames per second"))]
     } else {
         Vec::new()
     };
+    let mut render = Vec::new();
+    if view.show_samples {
+        // Rays per pixel of the shown frame's settings
+        let samples = shown_view.samples.max(1);
+        render.push(trf("{label}: {samples}", &[("label", &tr("Samples")), ("samples", &samples)]));
+    }
+    if view.render_time {
+        let seconds = format!("{:.3}", milliseconds / 1000.0);
+        render.push(trf("{label}: {seconds} s", &[("label", &tr("Render Time")), ("seconds", &seconds)]));
+    }
 
-    Some(Prepared { overlay, scene, view: shown_view, aspect, show_axis: view.show_axis, statistics, resolution, rate })
+    Some(Prepared { overlay, scene, view: shown_view, aspect, show_axis: view.show_axis, statistics, resolution, rate, render })
 }
 
 /// Draws the helpers over the frame through the picture's painter, clipped to `view_rect` and `area`.
@@ -127,8 +136,12 @@ pub(super) fn paint(painter: &ContentPainterCx<'_>, ink: &ViewportInk, style: Ty
             let at = view_rect.left_top() + vec2(MARGIN, MARGIN + row as f32 * style.line_height);
             write(painter, ink, at, Align2::LEFT_TOP, line, style, true);
         }
-        if let Some(resolution) = &prepared.resolution {
-            write(painter, ink, view_rect.right_bottom() - vec2(MARGIN, MARGIN), Align2::RIGHT_BOTTOM, resolution, style, true);
+
+        // From the lower right corner upward: the resolution, then the render time and the samples
+        let bottom = prepared.resolution.iter().chain(prepared.render.iter().rev());
+        for (row, line) in bottom.enumerate() {
+            let at = view_rect.right_bottom() - vec2(MARGIN, MARGIN + row as f32 * style.line_height);
+            write(painter, ink, at, Align2::RIGHT_BOTTOM, line, style, true);
         }
         for (row, line) in prepared.rate.iter().enumerate() {
             let at = view_rect.right_top() + vec2(-MARGIN, MARGIN + row as f32 * style.line_height);

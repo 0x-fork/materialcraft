@@ -121,6 +121,46 @@ fn geometry_command_writes_only_the_captured_mesh() {
 }
 
 #[test]
+fn layered_export_rejects_a_destination_that_is_also_its_material_library() {
+    let mut session = new_session();
+    let mesh = Arc::new(geom::primitives::cube(1.0));
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("scene.mtl");
+    session.begin_display_handoff(DisplaySnapshot::geometry(mesh));
+
+    let result = execute(&mut session, "view.3d.exportLayers", &json!({"path": output}));
+
+    assert!(result.is_err(), "layered export must use distinct files for the geometry and materials");
+    assert!(!output.exists(), "neither file should be written on a destination error");
+}
+
+#[test]
+fn layered_export_keeps_the_previous_library_when_the_obj_is_a_directory() {
+    let mut session = new_session();
+    let mesh = Arc::new(geom::primitives::cube(1.0));
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("scene.obj");
+    let library = output.with_extension("mtl");
+    std::fs::create_dir(&output).unwrap();
+    std::fs::write(&library, "newmtl OldMaterial\n").unwrap();
+    session.begin_display_handoff(DisplaySnapshot::geometry(mesh.clone()));
+
+    let result = execute(&mut session, "view.3d.exportLayers", &json!({"path": output}));
+
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_to_string(&library).unwrap(), "newmtl OldMaterial\n");
+    assert_eq!(Arc::strong_count(&mesh), 1);
+
+    std::fs::remove_dir(&output).unwrap();
+    session.begin_display_handoff(DisplaySnapshot::geometry(mesh));
+    execute(&mut session, "view.3d.exportLayers", &json!({"path": output})).unwrap();
+
+    assert!(std::fs::read_to_string(output).unwrap().contains("mtllib scene.mtl"));
+    assert!(!std::fs::read_to_string(library).unwrap().contains("OldMaterial"));
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+}
+
+#[test]
 fn copy_command_returns_the_same_display_buffer_and_alpha_mode() {
     let mut session = new_session();
     let pixels = Arc::new(vec![64, 0, 0, 128]);
