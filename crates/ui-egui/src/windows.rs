@@ -51,6 +51,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     crate::graph::psd_exporter::show(app, ui);
     crate::unsaved::show(app, ui);
     crate::properties::ExposeParameterDialog::show(app, ui);
+    crate::view3d::show_material_name_dialog(app, ui);
     #[cfg(target_arch = "wasm32")]
     crate::web_files::save_dialog(app, ui);
     #[cfg(not(target_arch = "wasm32"))]

@@ -29,19 +29,22 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
         tool(app, ui, "mouse_pointer_2", "Select: click the mesh (Shift+click with any tool)", Tool::Select);
         tool(app, ui, "video-camera", "Camera: drag to orbit, pan and zoom", Tool::Camera);
-        tool(app, ui, "lightbulb", "Light: drag to move the first point light, which switches it on", Tool::Light);
         Divider::vertical().show(ui);
 
         let view = app.session.view3d.clone();
         let environment_shown = view.background == Background::Environment;
-        if button(ui, "globe-hemisphere-west", "Show the environment behind the mesh", environment_shown).1 {
-            let background = if environment_shown { Background::default() } else { Background::Environment };
+        if button(ui, "globe-hemisphere-west", "Show environment as background", environment_shown).1 {
+            let background = if environment_shown { View3d::default().background } else { Background::Environment };
             app.run("view.3d", json!({"background": background.id()}));
         }
-        if button(ui, "adjustments", "Renderer settings", false).1 {
+
+        tool(app, ui, "lightbulb", "Light: drag to move the first point light, which switches it on", Tool::Light);
+        if button(ui, "adjustments", "Edit the Renderer properties", false).1 {
             super::inspect(app, Subject::Renderer);
         }
-        setting(app, ui, "sun-horizon", "The point lights cast shadows", "shadows", view.shadows);
+        setting(app, ui, "sphere", "Enable path tracer", "pathTracer", view.path_tracer);
+        setting(app, ui, "sun-horizon", "Enable shadows", "shadows", view.shadows);
+        setting(app, ui, "rows", "Enable ground plane", "groundPlane", view.ground_plane);
         displacement(app, ui, body, &view);
         Divider::vertical().show(ui);
 

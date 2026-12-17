@@ -20,13 +20,13 @@ use craft_ui::text::NumberField;
 use egui::Ui;
 use materialcraft_engine::View3d;
 use materialcraft_engine::geom::view::{
-    Background, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PARAMETERS, ParameterKind, PointLight, Projection, Shader,
+    Background, DiagnosticMode, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PARAMETERS, ParameterKind, PointLight, Projection, Shader,
 };
 use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 use materialcraft_engine::view_cmds::ENVIRONMENTS;
 use serde_json::{Value, json};
 
-use super::Subject;
+use super::{Subject, for_material};
 use crate::MaterialCraftApp;
 use crate::i18n::{tr, trf};
 use crate::properties::section;
@@ -83,6 +83,11 @@ fn send<T>(app: &mut MaterialCraftApp, events: &EditEvents<T>, params: impl Fn(&
 /// Sends a control's edits of the one `view.3d` setting `parameter`
 fn set<T: serde::Serialize>(app: &mut MaterialCraftApp, parameter: &str, events: &EditEvents<T>) {
     send(app, events, |value| json!({parameter: value}));
+}
+
+/// A row for a setting the view does not have yet: a check box switched off, with a tooltip that says so
+fn unavailable(ui: &mut Ui, label: &'static str) {
+    let _ = Checkbox::new(Bind::given(false)).label(tr(label)).enabled(false).tooltip(tr("Not available yet")).show(ui);
 }
 
 /// A check box and its edits
@@ -254,21 +259,69 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let view = app.session.view3d.clone();
 
     section(ui, "view3d-renderer", tr("Renderer"), |ui| {
-        let samples = slider(ui, "Samples per pixel side", view.samples as f32, 1.0..=View3d::MAX_SAMPLES as f32, None, 0, true);
+        let samples = slider(ui, "Samples", view.samples as f32, 1.0..=View3d::MAX_SAMPLES as f32, None, 0, true);
         set(app, "samples", &samples.map(|samples| samples as u32));
+        let opacity = slider(ui, "Ambient occlusion opacity", view.ambient_occlusion_opacity, 0.0..=1.0, None, 2, true);
+        set(app, "ambientOcclusionOpacity", &opacity);
+        set(app, "displacement", &checkbox(ui, "Enable displacement", view.displacement, true));
+        set(app, "backfaceCulling", &checkbox(ui, "Enable backface culling", view.backface_culling, true));
+        let modes = DiagnosticMode::ALL.iter().map(|&mode| Entry::new(mode, tr(mode.label()))).collect();
+        set(app, "diagnosticMode", &choice(ui, "Diagnostic mode", &view.diagnostic_mode, modes, None, true).map(|mode| mode.id()));
+
+        // The point lights' shadows: off, or traced toward each light on the GPU (the CPU fallback traces the same)
+        let shadows = view.shadows;
+        let modes = [("none", "No shadows"), ("rayTraced", "Ray traced")].into_iter().map(|(id, label)| Entry::new(id.to_string(), tr(label))).collect();
+        let mode = if shadows { "rayTraced" } else { "none" }.to_string();
+        set(app, "shadows", &choice(ui, "Shadow mode", &mode, modes, None, true).map(|mode| mode == "rayTraced"));
+        let shadow_rays = slider(ui, "Shadow sample count", view.shadow_samples as f32, 1.0..=View3d::MAX_SHADOW_SAMPLES as f32, None, 0, shadows);
+        set(app, "shadowSamples", &shadow_rays.map(|rays| rays as u32));
+        set(app, "shadowOpacity", &slider(ui, "Shadow opacity", view.shadow_opacity, 0.0..=1.0, None, 2, shadows));
+        set(app, "sss", &checkbox(ui, "Enable SSS", view.sss, true));
         let rays = slider(ui, "Ambient occlusion rays", view.ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true);
         set(app, "ambientOcclusion", &rays.map(|rays| rays as u32));
-        set(app, "shadows", &checkbox(ui, "Shadows", view.shadows, true));
         set(app, "transparency", &checkbox(ui, "Transparency (alpha)", view.transparency, true));
-        set(app, "displacement", &checkbox(ui, "Raise the mesh by the height output", view.displacement, true));
     });
+
+    section(ui, "view3d-ground", tr("Ground plane"), |ui| {
+        let on = view.ground_plane;
+        set(app, "groundPlane", &checkbox(ui, "Enabled", on, true));
+        let height = slider(ui, "Height", view.ground_height, -100.0..=100.0, Some(View3d::GROUND_HEIGHT), 2, on);
+        set(app, "groundHeight", &height);
+        let shadow = slider(ui, "Shadow intensity", view.ground_shadow_intensity, 0.0..=1.0, None, 2, on);
+        set(app, "groundShadowIntensity", &shadow);
+
+        // The path tracer's ground also mirrors the scene
+        if view.path_tracer {
+            unavailable(ui, "Enable local lights");
+            let mirrors = view.ground_reflections;
+            set(app, "groundReflections", &checkbox(ui, "Enable reflections", mirrors, on));
+            set(app, "reflectionsOpacity", &slider(ui, "Reflections opacity", view.reflections_opacity, 0.0..=1.0, None, 2, on && mirrors));
+            set(app, "reflectionsRoughness", &slider(ui, "Reflections roughness", view.reflections_roughness, 0.0..=1.0, None, 2, on && mirrors));
+        }
+    });
+
+    if view.path_tracer {
+        section(ui, "view3d-path-tracer", tr("GPU path tracer"), |ui| {
+            let samples = slider(ui, "Samples", view.path_samples as f32, 1.0..=1024.0, Some(1.0..=View3d::MAX_PATH_SAMPLES as f32), 0, true);
+            set(app, "pathSamples", &samples.map(|samples| samples as u32));
+            let cycling = vec![Entry::new("blueNoise".to_string(), tr("Blue noise"))];
+            let _ = choice(ui, "Pixel cycling type", &"blueNoise".to_string(), cycling, None, false);
+            unavailable(ui, "View background through transmission");
+        });
+    }
 }
 
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let view = app.session.view3d.clone();
+    // Edit the selected material through the same fields as the default
+    let index = app.view3d.material_index.min(app.session.view3d.materials.len());
+    let Some(view) = app.session.view3d.as_material(index) else { return };
+    if let Some(added) = index.checked_sub(1).and_then(|added| app.session.view3d.materials.get(added)) {
+        let _ = Text::new(added.name.clone()).role(TypeRole::BodyStrong).show(ui);
+    }
 
     let shaders = Shader::ALL.iter().map(|&shader| Entry::new(shader, tr(shader.label()))).collect();
-    set(app, "shader", &choice(ui, "Shader", &view.shader, shaders, None, true).map(|shader| shader.id()));
+    let shader = choice(ui, "Shader", &view.shader, shaders, None, true);
+    send(app, &shader, |shader| for_material(index, json!({"shader": shader.id()})));
     if view.shader == Shader::MeshInfo {
         let shown = MeshInfo::ALL.iter().map(|&shown| Entry::new(shown, tr(shown.label()))).collect();
         set(app, "meshInfo", &choice(ui, "Shown on the mesh", &view.mesh_info, shown, None, true).map(|shown| shown.id()));
@@ -303,7 +356,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
         section(ui, &format!("view3d-material-{name}"), tr(name), |ui| {
             for parameter in listed.iter().filter(|parameter| parameter.group == name) {
                 let from_graph = parameter.usage.is_some_and(|usage| assigned.contains(&usage));
-                parameter_row(app, ui, &view, parameter, from_graph);
+                parameter_row(app, ui, &view, index, parameter, from_graph);
             }
             if name == "Height" {
                 set(app, "heightScale", &slider(ui, "Height scale", view.height_scale, View3d::HEIGHT_SCALE, None, 3, true));
@@ -318,25 +371,30 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
     Row::new().show(ui, |ui, _| {
         if Button::new(tr("Reset Common Parameters")).show(ui).clicked() {
-            app.run("view.3d.resetMaterial", json!({"common": true}));
+            app.run("view.3d.resetMaterial", for_material(index, json!({"common": true})));
         }
         if Button::new(tr("Reset Material")).show(ui).clicked() {
-            app.run("view.3d.resetMaterial", json!({}));
-            app.run("view.3d.clear", json!({}));
+            app.run("view.3d.resetMaterial", for_material(index, json!({})));
+
+            // Every material shares the assigned outputs: only the default's reset clears them
+            if index == 0 {
+                app.run("view.3d.clear", json!({}));
+            }
         }
     });
 }
 
 /// One material parameter: a check box that switches it on and its control. One fed by a graph
 /// output shows that in place of the control, since the image replaces the value
-fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, parameter: &MaterialParameter, from_graph: bool) {
+fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: usize, parameter: &MaterialParameter, from_graph: bool) {
     let enabled = !view.disabled.contains(parameter.id);
     let value = view.value(parameter.id).unwrap_or_else(|| parameter.kind.default());
     let name = trf("Use {group} {label}", &[("group", &tr(parameter.group)), ("label", &tr(parameter.label))]);
 
     let mut switched = EditEvents::default();
     let mut changed = EditEvents::default();
-    // Production's row: the check box at the start, the control filling the rest.
+
+    // Match the row layout so the control gets the space left by the checkbox
     Row::new().show(ui, |ui, _| {
         Field::new(name.clone()).side(SideLabel::new().kind(LabelKind::Hidden)).sizing(Sizing::Content).show(ui, |ui, _| {
             switched = Checkbox::new(Bind::given(enabled)).tooltip(tr("Use this parameter; off reads as if the material had none")).show(ui).events;
@@ -355,8 +413,8 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, paramet
             }
         });
     });
-    send(app, &switched, |on| json!({"channels": {parameter.id: on}}));
-    send(app, &changed, |value| json!({"material": {parameter.id: value}}));
+    send(app, &switched, |on| for_material(index, json!({"channels": {parameter.id: on}})));
+    send(app, &changed, |value| for_material(index, json!({"material": {parameter.id: value}})));
 }
 
 /// The control of a material parameter, and its edits

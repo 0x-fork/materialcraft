@@ -49,6 +49,12 @@ pub struct View3dState {
     /// What the Properties panel shows of the 3D view, with what else was inspected when it was
     /// chosen: picking a node or a graph afterwards takes the panel back
     pub(super) inspected: Option<(Subject, u64)>,
+    /// The material the Material page edits: 0 the default, 1 onward the added ones
+    pub(super) material_index: usize,
+    /// The GPU path tracer's frame so far: its view's key, the rays per pixel summed and the time all its passes took
+    pub(super) path_progress: Option<(u64, u32, f32)>,
+    /// Materials ▸ Add's name dialog, while it is open
+    pub(super) naming_material: Option<super::material_name_dialog::MaterialNameDialog>,
     /// The scene browser is open beside the view
     pub scene_browser: bool,
     /// The display buttons of the tool strip are folded away
@@ -89,6 +95,7 @@ impl View3dState {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn release_gpu(&mut self) {
+        self.path_progress = None;
         if let Some(gpu) = &mut self.gpu {
             if gpu.texture().is_some() {
                 self.key = None;

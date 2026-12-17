@@ -379,7 +379,10 @@ fn logical_label(app: &MaterialCraftApp, panel: Panel) -> String {
     match panel {
         Panel::Properties => crate::properties::title(app),
         Panel::Graph => app.session.graph().map(|g| format!("{} - {}", g.name, tr("Graph"))).unwrap_or_else(|_| tr("Graph").into()),
-        Panel::View3d => format!("{} - {}", crate::view3d::scene_label(app), tr("3D View")),
+        Panel::View3d => match crate::view3d::renderer_label(app) {
+            Some(renderer) => format!("{} - {} - {}", crate::view3d::scene_label(app), tr(renderer), tr("3D View")),
+            None => format!("{} - {}", crate::view3d::scene_label(app), tr("3D View")),
+        },
         Panel::View2d => crate::view2d::title(app),
         p => tr(p.name()).to_string(),
     }

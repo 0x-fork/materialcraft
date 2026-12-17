@@ -13,11 +13,15 @@ mod frame_job;
 mod frame_scene;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_view;
+mod material_name;
+mod material_name_dialog;
+pub(crate) use material_name_dialog::show as show_material_name_dialog;
 mod menus;
 mod navigation;
 mod output;
+pub(crate) use output::displayed_mesh;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use output::{RenderExport, displayed_mesh, poll_render};
+pub(crate) use output::{RenderExport, poll_render};
 mod overlay;
 mod overlay_line;
 mod overlay_mark;
@@ -71,6 +75,19 @@ pub fn scene_label(app: &MaterialCraftApp) -> String {
     SCENES.iter().find(|(scene, _)| scene == id).map_or(id.as_str(), |(_, label)| label).to_string()
 }
 
+/// The renderers the 3D view picks between, in menu order: (backend, English label)
+pub(crate) const RENDERERS: [(&str, &str); 3] = [("gpu", "GPU ray tracer"), ("gpuPath", "GPU path tracer"), ("cpu", "CPU ray tracer")];
+
+/// The English label of the renderer that drew the shown frame, `None` before the first frame
+pub fn renderer_label(app: &MaterialCraftApp) -> Option<&'static str> {
+    // A path tracer pass drew the shown GPU frame; a moving camera's frames come from the ray tracer
+    let backend = match app.view3d.backend() {
+        "gpu" if app.view3d.shown_scene.as_ref().is_some_and(|scene| scene.view.path_tracer) => "gpuPath",
+        backend => backend,
+    };
+    RENDERERS.iter().find(|(id, _)| *id == backend).map(|(_, label)| *label)
+}
+
 /// What the Properties panel shows besides the 3D view: when it changes, the panel goes back to it
 fn panel_context(app: &MaterialCraftApp) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -89,6 +106,15 @@ pub(crate) fn picture_rect(app: &MaterialCraftApp, area: Rect) -> Rect {
 }
 
 pub(crate) use navigation::fired;
+
+/// `view.3d` parameters `params` for material `index`: the default (0) takes them as they are, an added one (1 onward)
+/// with its index
+fn for_material(index: usize, mut params: serde_json::Value) -> serde_json::Value {
+    if index > 0 {
+        params["materialIndex"] = serde_json::json!(index);
+    }
+    params
+}
 
 /// Show a part of the 3D view in the Properties panel, until something else is selected
 pub(crate) fn inspect(app: &mut MaterialCraftApp, subject: Subject) {

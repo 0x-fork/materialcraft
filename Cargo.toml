@@ -72,6 +72,10 @@ bytemuck = "1"
 
 # external
 thiserror = "2"
+# The command line of materialcraft-cli (RFC-0018); the generators are dev-dependencies, for the man pages and completions.
+clap = { version = "4", features = ["derive", "string"] }
+clap_complete = "4"
+clap_mangen = "0.2"
 serde = { version = "1", features = ["derive"] }
 # Preserve decimal parameter values before converting them to the graph's storage type.
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -57,6 +57,37 @@ fn frame_key_fits_a_portrait_viewport() {
     assert!(view(&harness).distance > view(&harness).framing_distance());
 }
 
+#[test]
+fn selection_shortcut_changes_the_tool_in_the_focused_3d_view() {
+    let mut harness = app_harness(vec2(1400.0, 900.0));
+    harness.state_mut().view3d.tool = Tool::Camera;
+    harness.get_by_role_and_label(Role::Canvas, "3D view").click();
+    harness.run_steps(2);
+
+    harness.key_press(Key::V);
+    harness.run_steps(2);
+
+    assert_eq!(harness.state().view3d.tool, Tool::Select);
+}
+
+#[test]
+fn the_renderer_menu_marks_only_the_cpu_renderer_when_the_cpu_drew_the_frame() {
+    use egui::accesskit::Toggled;
+    use egui_kittest::kittest::NodeT as _;
+
+    let mut harness = harness();
+    if harness.state().view3d.shown.is_none() {
+        harness.state_mut().view3d.shown = Some((1, 1, std::sync::Arc::new(vec![0, 0, 0, 255])));
+    }
+
+    choose(&mut harness, &["Renderer"]);
+
+    for (label, shown) in [("CPU ray tracer", true), ("GPU ray tracer", false), ("GPU path tracer", false)] {
+        let row = harness.get_by_role_and_label(Role::MenuItemRadio, label);
+        assert_eq!(row.accesskit_node().data().toggled(), Some(if shown { Toggled::True } else { Toggled::False }), "{label}");
+    }
+}
+
 fn view<'harness>(harness: &'harness Harness<'static, MaterialCraftApp>) -> &'harness View3d {
     &harness.state().session.view3d
 }

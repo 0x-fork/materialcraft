@@ -46,8 +46,21 @@ fn selecting_4k_cooks_and_displays_4k_material_maps() {
     let mut h = harness();
     h.input_mut().max_texture_side = Some(4096);
 
+    // The split view folds the parent size controls into a popover
+    h.get(By::new().role(Role::Button).label("Show the parent size")).click();
+    h.run_steps(2);
+
     // Open the popup and lay out its options before targeting the row
     h.get(By::new().role(Role::ComboBox).label("Parent width")).click();
+    h.run_steps(2);
+    h.get(By::new().role(Role::ListBox).label("Parent width")).hover();
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: vec2(0.0, -4.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
     h.run_steps(2);
     h.get(By::new().role(Role::ListBoxOption).label("4096")).click();
     h.step();

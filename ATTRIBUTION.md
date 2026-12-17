@@ -48,6 +48,12 @@ images, materials, sample graphs, presets, environments) may ever be added.
 | `assets/sbs/resources/moss01_bmp.bmp` | Moss texture | Nick Rose | Original artwork supplied by the contributor; [artist website](https://www.artstation.com/nrose3d) | CC0-1.0 ([license](assets/sbs/resources/LICENSE_NICK_ROSE.txt)) |
 | `assets/sbs/resources/perm.png` | Horizontal Bar Noise | Nick Rose | Original artwork supplied by the contributor; [artist website](https://www.artstation.com/nrose3d) | CC0-1.0 ([license](assets/sbs/resources/LICENSE_NICK_ROSE.txt)) |
 
+## Mesh import test fixtures
+
+`crates/formats/src/mesh.rs`, `crates/engine/tests/it/view_settings.rs` and
+`crates/automation/src/headless.test.rs` construct the material-group and vertex-color
+OBJ and glTF inputs from original test-code literals under the repository's MIT OR Apache-2.0 license.
+
 ## Windows installer test fixtures
 
 `packaging/windows/test-install-policy.ps1` generates each non-executable fixture from
