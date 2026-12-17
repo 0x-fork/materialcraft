@@ -294,7 +294,9 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     }
 
     view.swap_material(index);
-    if index > 0 || parameters.get("material").is_some() || parameters.get("channels").is_some() {
+
+    // Ordinary settings can grow a state file when added materials already fill its budget
+    if !view.materials.is_empty() || parameters.get("material").is_some() || parameters.get("channels").is_some() {
         View3dStateFile::write(&view, session.custom_mesh_sha256(), std::io::sink()).map_err(rejected)?;
     }
 

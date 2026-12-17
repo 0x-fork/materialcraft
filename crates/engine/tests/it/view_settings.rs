@@ -52,6 +52,38 @@ fn material_edits_reject_unsavable_names_and_parts_before_mutating_the_view() {
 }
 
 #[test]
+fn ordinary_view_edits_respect_the_saved_state_budget() {
+    const STATE_LIMIT_BYTES: usize = 1 << 20;
+    let directory = tempfile::tempdir().unwrap();
+    let params = json!({"path": directory.path().join("view.mcview")});
+    let mut session = new_session();
+    execute(&mut session, "view.3d", &json!({"backfaceCulling": false})).unwrap();
+    execute(&mut session, "view.3d", &json!({"backfaceCulling": true})).unwrap();
+    execute(&mut session, "view.3d.material.add", &json!({"name": "x"})).unwrap();
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+    let path = directory.path().join("view.mcview");
+    let bytes = std::fs::metadata(&path).unwrap().len() as usize;
+    let name = "x".repeat(STATE_LIMIT_BYTES - bytes + 1);
+    execute(&mut session, "view.3d", &json!({"materialIndex": 1, "materialName": name})).unwrap();
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(before.len(), STATE_LIMIT_BYTES);
+
+    // The false spelling would add one byte at the limit
+    let result = execute(&mut session, "view.3d", &json!({"backfaceCulling": false}));
+
+    assert!(result.is_err_and(|error| error.to_string().contains("too large")), "the oversized edit was accepted");
+    assert!(session.view3d.backface_culling);
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+    assert!(std::fs::read(&path).unwrap() == before);
+
+    execute(&mut session, "view.3d", &json!({"materialIndex": 1, "materialName": "paint"})).unwrap();
+    execute(&mut session, "view.3d", &json!({"backfaceCulling": false})).unwrap();
+    assert!(!session.view3d.backface_culling);
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+}
+
+#[test]
 fn saved_material_assignments_require_the_original_mesh_even_when_group_names_match() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("custom.mcview");

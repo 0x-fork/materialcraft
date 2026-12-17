@@ -599,7 +599,9 @@ fn start_gpu(
 fn continue_path(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, (key, content): (u64, u64), size: (u32, u32)) {
     let view = &app.session.view3d;
     let shown_path = app.view3d.shown_scene.as_ref().is_some_and(|scene| scene.view.path_tracer);
-    if !view.path_tracer || !shown_path || app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.busy()) {
+
+    // A CPU fallback is complete even though the displayed view still requests path tracing
+    if !view.path_tracer || !shown_path || app.view3d.shown.is_some() || app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.busy()) {
         return;
     }
 
@@ -708,6 +710,50 @@ fn show_frame(app: &mut MaterialCraftApp, ctx: &egui::Context, frame: Frame, key
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn completed_cpu_path_fallback_is_reused_until_the_view_changes() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.view3d.path_tracer = true;
+        app.session.view3d.displacement = false;
+        app.session.view3d.samples = 1;
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
+        render(&mut app, &ctx, rect, false);
+        let job = app.view3d.job.take().unwrap();
+        let frame = job.rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        show_frame(&mut app, &ctx, frame, job.key, true, job.size);
+
+        render(&mut app, &ctx, rect, false);
+
+        assert_eq!(app.view3d.backend(), "cpu");
+        assert!(app.view3d.job.is_none(), "an unchanged view scheduled another CPU render");
+
+        app.session.view3d.yaw += 10.0;
+        render(&mut app, &ctx, rect, false);
+        assert!(app.view3d.job.is_some());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_partial_path_frame_can_fall_back_after_losing_gpu_progress() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.view3d.path_tracer = true;
+        app.session.view3d.displacement = false;
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
+        let size = view_size(rect);
+        let key = content_key(&app, size, frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point()), None).0;
+        let (scene, _, _) = scene_inputs(&mut app, 1, true).unwrap();
+
+        // A failed GPU pass can leave its prior path frame visible after clearing the sample count
+        app.view3d.shown_scene = Some(scene);
+        app.view3d.key = Some((key, true));
+        render(&mut app, &ctx, rect, false);
+
+        assert!(app.view3d.job.is_some(), "the partial frame must still qualify for CPU fallback");
+    }
 
     #[test]
     fn an_unreadable_assigned_map_prevents_an_incomplete_cpu_frame() {

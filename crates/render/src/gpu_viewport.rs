@@ -466,6 +466,55 @@ mod tests {
         check_secondary_visibility(false);
     }
 
+    #[test]
+    fn transmission_replaces_diffuse_light_on_bounce_hits() {
+        use materialcraft_geom::primitives::plane;
+        use materialcraft_geom::view::{MaterialValue, SceneMaterial, Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        // Backface culling hides the two upper planes from the camera while the receiver sees their undersides
+        let mut mesh = plane(2.0, 1);
+        for (name, height) in [("Pane", 0.1), ("Emitter", 0.2)] {
+            let mut layer = plane(2.0, 1);
+            layer.materials[0] = name.into();
+            layer.positions.iter_mut().for_each(|point| point.y = height);
+            layer.indices.reverse();
+            mesh.append(&layer);
+        }
+
+        let mut view = View3d { pitch: 60.0, env_enabled: false, ..Default::default() };
+        view.ambient.enabled = true;
+        view.ambient.color = [0.25; 3];
+        view.lights.iter_mut().for_each(|light| light.enabled = false);
+        let mut pane = SceneMaterial { parts: vec!["Pane".into()], shader: Shader::OpenPbr, ..Default::default() };
+        pane.material.insert("baseColor".into(), MaterialValue::Color([1.0; 3]));
+        let mut emitter = SceneMaterial { parts: vec!["Emitter".into()], shader: Shader::Unlit, ..Default::default() };
+        emitter.material.insert("baseColor".into(), MaterialValue::Color([0.25; 3]));
+        view.materials.extend([pane, emitter]);
+        let scene = Arc::new(Scene::new(mesh));
+        let light = Arc::new(Lighting::new("studio"));
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let path = crate::PathPass { done: 0, target: 4, reflections: 0.0, roughness: 0.0 };
+        let mut draw = |opacity, transmission, emission| {
+            let pane = &mut view.materials[0].material;
+            for (parameter, value) in [("geometryOpacity", opacity), ("transmissionWeight", transmission), ("emissionLuminance", emission)] {
+                pane.insert(parameter.into(), MaterialValue::Number(value));
+            }
+
+            let settings = Settings { path: Some(path), supersample: 4, materials: crate::MeshMaterials::of(&view, &scene.mesh), ..Settings::for_view(&view) };
+            gpu.render(&scene, [None; CHANNELS], &light, &settings, [16, 16]).unwrap().read_rgba8().unwrap()
+        };
+
+        let invisible = draw(0.0, 1.0, 0.0);
+        let transmitting = draw(1.0, 1.0, 0.0);
+        let emissive = draw(1.0, 1.0, 1.0);
+
+        assert!(invisible == transmitting, "a white transmitting pane added diffuse light to the return");
+        assert!(emissive.iter().zip(&transmitting).any(|(emitted, plain)| emitted > plain), "transmission suppressed the pane's emission");
+    }
+
     fn check_secondary_visibility(reflection: bool) {
         use materialcraft_geom::primitives::plane;
         use materialcraft_geom::view::{MaterialValue, SceneMaterial, Shader, View3d};

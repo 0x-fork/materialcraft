@@ -520,11 +520,12 @@ impl DockPanels<Panel> for Panels<'_> {
     /// The 3D view's title row ends with its own float, maximize and close buttons; a floating window has the dock's.
     fn group_header(&mut self, panels: &[Panel], active: usize, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
         let dock = &mut self.app.ui.dock;
-        let Some(&panel) = panels.get(active).filter(|panel| **panel == Panel::View3d && !dock.is_floating(**panel)) else { return };
+        let maximized = dock.is_maximized();
+        let Some(&panel) = panels.get(active).filter(|panel| **panel == Panel::View3d && (maximized || !dock.is_floating(**panel))) else { return };
 
         let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
             for (button, icon, name) in TitleButton::ALL {
-                let name = tr(if button == TitleButton::Maximize && dock.is_maximized() { "Restore view size" } else { name });
+                let name = tr(if button == TitleButton::Maximize && maximized { "Restore view size" } else { name });
                 if IconButton::new(IconId::new(icon)).label(name).tooltip(name).glyphs(GlyphRole::Tool).show(ui).clicked() {
                     dock.asked = Some((panel, button));
                 }

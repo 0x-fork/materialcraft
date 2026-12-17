@@ -518,6 +518,7 @@ impl MaterialCraftApp {
             }
         }
 
+        let previous_document = self.session.has_package().then_some(self.session.document_id);
         match cook::execute_guarded(&mut self.session, id, &params) {
             Ok(v) => {
                 // The desktop sends no Paste event while the system clipboard is empty, so Copy and Cut fill it
@@ -536,7 +537,7 @@ impl MaterialCraftApp {
                     self.ui.dock.focus(docking::Panel::Properties);
                 }
 
-                self.sync_after_command(id, &params);
+                self.sync_after_command(id, &params, previous_document);
                 self.close_subgraph_after(id);
                 if id == "graph.node.function.edit"
                     && let Ok(target) = serde_json::from_value::<materialcraft_engine::FunctionGraphTarget>(v["target"].clone())
@@ -565,7 +566,12 @@ impl MaterialCraftApp {
     }
 
     /// Keep inspection and persisted preferences in sync after a successful command on either route.
-    pub(crate) fn sync_after_command(&mut self, id: &str, params: &Value) {
+    /// The previous document distinguishes a no-op activation from a switch.
+    pub(crate) fn sync_after_command(&mut self, id: &str, params: &Value, previous_document: Option<u64>) {
+        if id == "package.activate" && previous_document == Some(self.session.document_id) {
+            return;
+        }
+
         self.view3d.reconcile_material(id, params, self.session.view3d.materials.len());
 
         let prefs = &mut self.ui.prefs;

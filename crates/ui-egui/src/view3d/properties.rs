@@ -478,6 +478,50 @@ mod tests {
         assert_eq!(app.view3d.material_index, 0);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_material_selection_after_activation(use_control: bool) {
+        use serde_json::json;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let other = app.session.document_id;
+        app.run("view.3d.material.add", json!({"name": "Other paint"})).unwrap();
+        app.run("file.newPackage", json!({"name": "Second"})).unwrap();
+        app.run("view.3d.material.add", json!({"name": "Paint"})).unwrap();
+        let active = app.session.document_id;
+        app.view3d.material_index = 1;
+        let ctx = egui::Context::default();
+
+        let activate = |app: &mut MaterialCraftApp, document| {
+            let params = json!({"document": document});
+            if use_control {
+                let reply = crate::control::handle(app, &ctx, "command.run", &json!({"id": "package.activate", "params": params}));
+                assert_eq!(reply["ok"], true, "{reply}");
+            } else {
+                assert!(app.run("package.activate", params).is_some());
+            }
+        };
+
+        activate(&mut app, active);
+        assert_eq!(app.view3d.material_index, 1, "the active package still owns the selected material");
+
+        activate(&mut app, other);
+        assert_eq!(app.session.document_id, other);
+        assert_eq!(app.session.view3d.materials.len(), 1);
+        assert_eq!(app.view3d.material_index, 0, "the same slot now belongs to another material");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn activating_the_active_package_keeps_the_selected_material() {
+        check_material_selection_after_activation(false);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn control_activation_of_the_active_package_keeps_the_selected_material() {
+        check_material_selection_after_activation(true);
+    }
+
     /// The 3D view's Camera page lays out inside the window: its part switcher, values and dropdown labels all show, each
     /// caption above its control.
     #[test]

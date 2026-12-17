@@ -688,11 +688,12 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 return Some(displayed_command(app, ctx, id, &params));
             }
 
+            let previous_document = app.session.has_package().then_some(app.session.document_id);
             match crate::cook::guard("command request", || {
                 Ok(materialcraft_engine::commands::execute_request(&mut app.session, id, &params).map_err(|error| error.to_string()))
             }) {
                 Ok(Ok(v)) => {
-                    app.sync_after_command(id, &params);
+                    app.sync_after_command(id, &params, previous_document);
                     app.close_subgraph_after(id);
                     ok(v)
                 }

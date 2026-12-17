@@ -258,9 +258,12 @@ fn bounce_layer(ray: Ray, hit: Hit) -> Shaded {
     if (has_map(3u)) { metalness = gray(textureSampleLevel(metal_map, map_sampler, uv, 0.0)); }
     var emission = q[4].rgb * q[4].w;
     if (has_map(5u)) { emission = textureSampleLevel(emissive_map, map_sampler, uv, 0.0).rgb * select(1.0, q[4].w, q[4].w > 0.0); }
+    let dielectric = 1.0 - clamp(metalness, 0.0, 1.0);
+    let transmitted = select(0.0, q[12].w * dielectric, q[5].w == 0.0 || q[5].w == 4.0);
+
     var radiance = base.rgb * q[0].w + emission;
     if (q[5].w != 1.0) {
-        let albedo = base.rgb * q[0].w * (1.0 - clamp(metalness, 0.0, 1.0));
+        let albedo = base.rgb * q[0].w * dielectric * (1.0 - transmitted);
         let at = ray.origin + direction * hit.distance;
         var arriving = p[14].rgb;
         if (flag(6u)) { arriving += irradiance(normal); }
@@ -276,10 +279,7 @@ fn bounce_layer(ray: Ray, hit: Hit) -> Shaded {
         }
     }
 
-    var through = vec3(1.0 - opacity);
-    if (q[5].w == 0.0 || q[5].w == 4.0) {
-        through += q[12].rgb * q[12].w * (1.0 - clamp(metalness, 0.0, 1.0)) * opacity;
-    }
+    let through = vec3(1.0 - opacity) + q[12].rgb * transmitted * opacity;
     return Shaded(radiance, opacity, through);
 }
 

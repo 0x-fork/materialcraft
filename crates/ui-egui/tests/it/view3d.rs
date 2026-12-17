@@ -133,6 +133,31 @@ fn the_title_buttons_maximize_float_and_close_the_view() {
     assert!(!harness.state().ui.dock.is_open(Panel::View3d));
 }
 
+#[test]
+fn a_maximized_floating_view_can_be_restored_from_its_title() {
+    use materialcraft_ui_egui::docking::Panel;
+
+    let mut harness = app_harness(vec2(1440.0, 900.0));
+    click(&mut harness, Role::Button, "Float view");
+    let floating = harness.state().ui.dock.workspace().layout().floating.iter().any(|window| window.column.panels().any(|panel| *panel == Panel::View3d));
+    assert!(floating);
+    assert!(harness.query_by_label("Maximize view").is_none());
+
+    let floated_picture = picture(&harness);
+    harness.hover_at(floated_picture.center());
+    harness.run_steps(2);
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::Space);
+    harness.run_steps(4);
+    let maximized_width = picture(&harness).width();
+    assert!(maximized_width > floated_picture.width());
+    click(&mut harness, Role::Button, "Restore view size");
+
+    let floating = harness.state().ui.dock.workspace().layout().floating.iter().any(|window| window.column.panels().any(|panel| *panel == Panel::View3d));
+    assert!(floating);
+    assert!(picture(&harness).width() < maximized_width);
+    assert!(harness.query_by_label("Restore view size").is_none());
+}
+
 fn view<'harness>(harness: &'harness Harness<'static, MaterialCraftApp>) -> &'harness View3d {
     &harness.state().session.view3d
 }
