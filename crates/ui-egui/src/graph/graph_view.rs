@@ -7,8 +7,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct GraphView {
     /// The displayed breadcrumb can extend beyond the editor currently shown.
-    pub(super) header_path: Vec<super::graph_header::Segment>,
-    pub(super) visited_paths: Vec<Vec<super::graph_header::Segment>>,
+    pub(super) header_path: Vec<super::graph_header_segment::GraphHeaderSegment>,
+    pub(super) visited_paths: Vec<Vec<super::graph_header_segment::GraphHeaderSegment>>,
     pub(super) header_revision: Option<(u64, u64)>,
     pub(super) material_topology: Option<std::sync::Arc<super::canvas_topology::CanvasTopology>>,
     pub(super) material_view: Option<craft_behavior::CanvasView>,

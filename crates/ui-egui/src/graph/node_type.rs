@@ -17,6 +17,7 @@ impl NodeType<'_> {
             Self::Function(op) => crate::function::library::operation_icon(op),
             Self::Pattern(kind) => crate::pattern::kind::icon_name(kind),
         };
+
         Some(craft_behavior::IconId::new(name))
     }
 }

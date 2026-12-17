@@ -64,6 +64,7 @@ impl NodeSearch {
             Some(instance) if !instance.package.is_empty() => registry.dependencies.get(&instance.package).map(AsRef::as_ref),
             _ => Some(current),
         };
+
         let Some((package, (index, graph))) = source.zip(instanced(node)).and_then(|(package, name)| Some((package, package.graph_by_name(name)?))) else {
             return false;
         };
@@ -145,6 +146,7 @@ fn parameter_functions(value: &Value) -> Vec<&FunctionGraph> {
     fn function(value: &Value) -> Option<&FunctionGraph> {
         if let Value::Function(function) = value { Some(function.as_ref()) } else { None }
     }
+
     match value {
         Value::PatternGraph(pattern) => pattern.nodes.iter().flat_map(|node| node.parameters.values()).filter_map(function).collect(),
         value => function(value).into_iter().collect(),

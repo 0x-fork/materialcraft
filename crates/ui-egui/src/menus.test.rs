@@ -453,6 +453,7 @@ fn title_alpha(harness: &Harness<'static, MaterialCraftApp>, text: &str) -> u8 {
             _ => {}
         }
     }
+
     let mut found = Vec::new();
     let view = harness.state().graph.view;
     for clipped in harness.output().shapes.iter().filter(|clipped| view.intersects(clipped.clip_rect)) {
@@ -470,6 +471,7 @@ fn graph_search_fades_the_other_nodes_while_typing_and_leaves_the_view() {
         let id = app.run("graph.node.add", json!({"def": "uniform", "at": at})).unwrap()["id"].as_u64().unwrap();
         app.run("graph.node.rename", json!({"id": id, "label": label})).unwrap();
     }
+
     app.run("graph.select", json!({"ids": []})).unwrap();
     let mut harness = harness_of(app);
     let (before, camera) = (nodes(&harness), harness.state().ui.graph_camera);
@@ -482,9 +484,11 @@ fn graph_search_fades_the_other_nodes_while_typing_and_leaves_the_view() {
     assert!(harness.get_by_label("Search in the graph").accesskit_node().is_focused());
     harness.event(Event::Text("di".into()));
     harness.run_steps(3);
+
     assert_eq!(faded(&harness), [false, false, true]);
     harness.event(Event::Text("s".into()));
     harness.run_steps(3);
+
     assert_eq!(faded(&harness), [true, false, true]);
     press(&mut harness, Modifiers::NONE, Key::Enter);
     harness.run_steps(3);
@@ -495,6 +499,7 @@ fn graph_search_fades_the_other_nodes_while_typing_and_leaves_the_view() {
 
     harness.state_mut().graph.filter.text.clear();
     harness.run_steps(3);
+
     assert_eq!(faded(&harness), [false; 3]);
 }
 
@@ -512,16 +517,19 @@ fn graph_search_takes_a_listed_variable_and_its_options() {
     harness.run_steps(3);
     harness.get(By::new().role(egui::accesskit::Role::MenuItem).label("$size")).click();
     harness.run_steps(3);
+
     assert_eq!(harness.state().graph.filter.text, "$size");
     assert_eq!(matches(&harness), 0);
 
     harness.state_mut().graph.filter.text = "bld".into();
     harness.run_steps(2);
+
     assert_eq!(matches(&harness), 0);
     harness.get(By::new().role(egui::accesskit::Role::Button).label("Search options")).click();
     harness.run_steps(3);
     harness.get(By::new().role(egui::accesskit::Role::MenuItemCheckBox).label("Search in fuzzy mode")).click();
     harness.run_steps(3);
+
     assert_eq!(matches(&harness), 1);
 }
 
@@ -545,6 +553,7 @@ fn graph_search_finds_and_frames_nodes_in_each_subgraph_editor() {
                 app.function_editor = Some(FunctionEditor::new(app.session.graph, owner, FunctionTarget::Parameter("function".into())));
             }
         }
+
         let (label, other_label, matched) = if canvas == "fx_map" {
             crate::pattern::library::add_at(&mut app, PatternNodeKind::Switch, [0.0; 2]);
             let added = app.pattern_editor.as_ref().unwrap().selection[0];
@@ -557,6 +566,7 @@ fn graph_search_finds_and_frames_nodes_in_each_subgraph_editor() {
             let definition = materialcraft_engine::nodes::function::definition;
             (definition("add").unwrap().label, definition("abs").unwrap().label, added)
         };
+
         let picked = |app: &MaterialCraftApp| {
             app.function_editor
                 .as_ref()
@@ -565,6 +575,7 @@ fn graph_search_finds_and_frames_nodes_in_each_subgraph_editor() {
                 .unwrap()
                 .clone()
         };
+
         let mut harness = harness_of(app);
         let before = picked(harness.state());
         let plain = title_alpha(&harness, other_label);
@@ -572,6 +583,7 @@ fn graph_search_finds_and_frames_nodes_in_each_subgraph_editor() {
         assert!(harness.get_by_label("Search in the graph").accesskit_node().is_focused(), "{canvas}");
         harness.event(Event::Text(label.into()));
         harness.run_steps(3);
+
         assert!(harness.state().graph.filter.matches().unwrap().contains(&NodeId(u64::from(matched))), "{canvas}");
         assert!(!harness.state().graph.filter.matches().unwrap().contains(&NodeId(u64::from(before[0]))), "{canvas}");
         assert_eq!(picked(harness.state()), before, "{canvas}");
@@ -583,9 +595,11 @@ fn graph_search_finds_and_frames_nodes_in_each_subgraph_editor() {
         harness.run_steps(3);
         harness.get(By::new().role(egui::accesskit::Role::MenuItemRadio).label(other_label)).click();
         harness.run_steps(3);
+
         assert!(harness.state().graph.filter.matches().unwrap().is_empty(), "{canvas} combines the text and type filters");
         harness.state_mut().graph.filter.text.clear();
         harness.run_steps(3);
+
         assert!(harness.state().graph.filter.matches().unwrap().contains(&NodeId(u64::from(before[0]))), "{canvas}");
     }
 }
@@ -608,10 +622,12 @@ fn graph_search_matches_the_graph_open_in_the_view() {
     press(&mut harness, Modifiers::COMMAND, Key::F);
     harness.event(Event::Text("violet".into()));
     harness.run_steps(2);
+
     assert_eq!(matches(&harness), 1);
 
     harness.state_mut().run("graph.open", json!({"graph": 1})).unwrap();
     harness.run_steps(2);
+
     assert_eq!(matches(&harness), 0);
 }
 

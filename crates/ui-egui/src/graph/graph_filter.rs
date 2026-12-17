@@ -32,6 +32,7 @@ pub(super) fn target(app: &MaterialCraftApp) -> Option<SelectionTarget> {
     if let Some(editor) = &app.function_editor {
         return editor.command_target().map(SelectionTarget::Function);
     }
+
     app.pattern_editor.as_ref().map(|editor| SelectionTarget::Pattern(editor.node))
 }
 
@@ -60,6 +61,7 @@ pub(super) fn update(app: &mut MaterialCraftApp) {
         editor,
         revision: app.session.revision(),
     };
+
     if app.graph.filter.found.as_ref().is_some_and(|(held, _)| *held == query) {
         return;
     }
@@ -126,6 +128,7 @@ mod tests {
             library::add(&mut app, &library::FunctionLibraryDrag::Operation(operation.into()));
             app.function_editor.take().unwrap()
         };
+
         let pixel = editor_for("pixel_processor", "add");
         let value = editor_for("value_processor", "abs");
         app.function_editor = Some(pixel);

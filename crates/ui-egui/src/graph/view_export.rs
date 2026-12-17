@@ -34,6 +34,7 @@ pub(crate) struct ViewExport {
     tile_count: usize,
     tile: [usize; 2],
     view: egui::Rect,
+    viewport: egui::ViewportId,
     pixels_per_point: f32,
     next: usize,
     /// Frames left before the next capture, the capture awaited, and the tile's capture over the black ground while
@@ -106,18 +107,32 @@ pub(crate) fn cancel_if_unavailable(app: &mut MaterialCraftApp) {
     }
 
     let material = app.function_editor.is_none() && !crate::pattern::active(app) && app.session.graph().is_ok_and(|graph| graph.function.is_none());
-    if material && app.ui.dock.is_shown(crate::docking::Panel::Graph) {
+    let floating = super::view_tabs::is_floating(app, app.view_tabs.active_id());
+    if material && (floating || app.ui.dock.is_shown(crate::docking::Panel::Graph)) {
         return;
     }
 
-    app.graph.export_pending = None;
-    if let Some(export) = app.graph.view_export.take()
-        && export.graph == GraphTarget::active(&app.session)
-        && export.generation == app.session.package_generation()
-    {
-        app.ui.graph_camera = export.camera;
+    cancel(app);
+}
+
+/// A pinned view may be saved before navigation succeeds and the export is cancelled.
+pub(super) fn saved_camera(app: &MaterialCraftApp) -> GraphCamera {
+    app.graph
+        .view_export
+        .as_ref()
+        .filter(|export| export.graph == GraphTarget::active(&app.session) && export.generation == app.session.package_generation())
+        .map_or(app.ui.graph_camera, |export| export.camera)
+}
+
+/// Restore the outgoing view before its camera is saved for a tab switch.
+pub(super) fn cancel(app: &mut MaterialCraftApp) {
+    if app.graph.view_export.is_none() && app.graph.export_pending.is_none() {
+        return;
     }
 
+    app.ui.graph_camera = saved_camera(app);
+    app.graph.export_pending = None;
+    app.graph.view_export = None;
     app.toast(tr("The graph view export stopped: the material graph canvas is no longer visible"), true);
 }
 
@@ -150,6 +165,7 @@ fn start(app: &mut MaterialCraftApp, path: Option<String>) {
         tile_count: 0,
         tile: [0; 2],
         view: egui::Rect::NOTHING,
+        viewport: egui::ViewportId::ROOT,
         pixels_per_point: 0.0,
         next: 0,
         settle: SETTLE_FRAMES,
@@ -184,7 +200,9 @@ pub(crate) fn ground(app: &MaterialCraftApp) -> Option<egui::Color32> {
 pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let Some(export) = app.graph.view_export.as_mut() else { return };
     ctx.request_repaint();
+    let viewport = ctx.viewport_id();
     let pixels_per_point = ctx.pixels_per_point();
+
     if export.graph != GraphTarget::active(&app.session) || export.generation != app.session.package_generation() {
         // Leave the replacement graph’s camera alone
         app.graph.view_export = None;
@@ -198,7 +216,7 @@ pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         return app.toast(tr("The graph view export stopped: the graph changed while it was captured"), true);
     }
 
-    if export.tile_count > 0 && (export.view != app.graph.view || export.pixels_per_point != pixels_per_point) {
+    if export.tile_count > 0 && (export.viewport != viewport || export.view != app.graph.view || export.pixels_per_point != pixels_per_point) {
         if export.next == 0 && export.dark.is_none() && export.capture.is_none() {
             // Before the first capture it is safe to recompute tile geometry
             export.tile_count = 0;
@@ -208,12 +226,14 @@ pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
             let camera = export.camera;
             app.graph.view_export = None;
             app.ui.graph_camera = camera;
-            return app.toast(tr("The graph view export stopped: the graph view changed size"), true);
+            return app.toast(tr("The graph view export stopped: the canvas moved or changed size"), true);
         }
     }
+
     if export.tile_count == 0 {
         let view = app.graph.view;
         export.view = view;
+        export.viewport = viewport;
         export.pixels_per_point = pixels_per_point;
         let [width, height] = export.size;
         let side = |points: f32| ((points * pixels_per_point).floor() as usize).saturating_sub(2 * INSET).max(1);
@@ -239,7 +259,7 @@ pub(crate) fn step(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     }
 
     let Some(capture) = &export.capture else {
-        export.capture = Some(WindowHost::of(ctx).screenshot(egui::ViewportId::ROOT, MAX_CAPTURE_BYTES));
+        export.capture = Some(WindowHost::of(ctx).screenshot(viewport, MAX_CAPTURE_BYTES));
         return;
     };
 
@@ -415,6 +435,96 @@ mod tests {
     }
 
     #[test]
+    fn a_detached_canvas_remains_available_for_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = start_capture(&directory.path().join("detached.png"));
+        let id = app.view_tabs.active_id();
+        assert!(crate::graph::view_tabs::toggle_float(&mut app, id));
+        assert!(!app.ui.dock.is_shown(crate::docking::Panel::Graph));
+
+        super::cancel_if_unavailable(&mut app);
+
+        assert!(app.graph.view_export.is_some());
+    }
+
+    #[test]
+    fn a_detached_canvas_requests_its_own_viewport_for_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, ctx) = start_capture(&directory.path().join("detached.png"));
+        let viewport_id = egui::ViewportId::from_hash_of("detached canvas");
+        let mut input = egui::RawInput { viewport_id, ..Default::default() };
+        input.viewports.insert(viewport_id, egui::ViewportInfo::default());
+
+        let requested = (0..8).find_map(|_| {
+            let mut output = ctx.run_ui(input.clone(), |ui| super::step(&mut app, ui.ctx()));
+            output.textures_delta.clear();
+            output.viewport_output.into_iter().find_map(|(viewport, output)| {
+                output.commands.iter().any(|command| matches!(command, egui::ViewportCommand::Screenshot(_))).then_some(viewport)
+            })
+        });
+
+        assert_eq!(requested, Some(viewport_id));
+    }
+
+    #[test]
+    fn a_detached_canvas_cancels_export_after_the_first_capture_in_another_window() {
+        use std::sync::Arc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("moved.png");
+        let (mut app, ctx) = start_capture(&path);
+        let camera = app.ui.graph_camera;
+        let callback = (0..8).find_map(|_| capture_frame(&mut app, &ctx)).unwrap();
+        let dark = Arc::new(egui::ColorImage::filled([100, 100], egui::Color32::BLACK));
+        let first = Arc::downgrade(&dark);
+        callback.complete(dark);
+        capture_frame(&mut app, &ctx);
+        assert!(first.upgrade().is_some());
+
+        let viewport_id = egui::ViewportId::from_hash_of("detached canvas");
+        let mut input = egui::RawInput { viewport_id, ..Default::default() };
+        input.viewports.insert(viewport_id, egui::ViewportInfo::default());
+        let mut output = ctx.run_ui(input, |ui| super::step(&mut app, ui.ctx()));
+        output.textures_delta.clear();
+
+        assert!(app.graph.view_export.is_none());
+        assert!(first.upgrade().is_none());
+        assert_eq!(app.ui.graph_camera, camera);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn switching_views_of_one_graph_cancels_the_capture_and_preserves_both_cameras() {
+        use crate::graph::view_tabs;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("switched.png");
+        let (mut app, ctx) = start_capture(&path);
+        let first = app.view_tabs.active_id();
+        let camera = app.ui.graph_camera;
+        assert!(view_tabs::duplicate_current(&mut app));
+        assert!(app.graph.view_export.is_none());
+        app.ui.graph_camera.pan = [700.0, -900.0];
+        let second_camera = app.ui.graph_camera;
+        let second = app.view_tabs.active_id();
+        assert!(view_tabs::activate(&mut app, first));
+        super::request(&mut app, Some(path.display().to_string()));
+        let callback = (0..8).find_map(|_| capture_frame(&mut app, &ctx)).unwrap();
+        callback.complete(std::sync::Arc::new(egui::ColorImage::filled([100, 100], egui::Color32::BLACK)));
+        capture_frame(&mut app, &ctx);
+        assert_ne!(app.ui.graph_camera, camera);
+
+        assert!(view_tabs::activate(&mut app, second));
+        capture_frame(&mut app, &ctx);
+
+        assert!(app.graph.view_export.is_none());
+        assert_eq!(app.ui.graph_camera, second_camera);
+        assert!(view_tabs::activate(&mut app, first));
+        assert_eq!(app.ui.graph_camera, camera);
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn a_capture_stops_when_the_package_is_replaced_at_the_same_index() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("old.png");
@@ -447,6 +557,7 @@ mod tests {
 
         app.ui.dock.hovered = Some(crate::docking::Panel::Explorer);
         app.ui.dock.toggle_maximized();
+
         assert!(!app.ui.dock.is_shown(crate::docking::Panel::Graph));
         app.step(&ctx);
 

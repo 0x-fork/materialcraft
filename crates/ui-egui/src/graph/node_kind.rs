@@ -82,12 +82,15 @@ impl NodeKind<()> for MaterialKind {
         let kind = self.ins.get(port).or_else(|| self.outs.get(port.saturating_sub(self.ins.len())))?.kind;
         Some(DataColor::new(craft_ui::style::rgba_color(cx.token_group::<NodeColors>().port(kind))))
     }
+
     fn header(&self, cx: &StyleCx<'_>) -> Option<NodeHeader> {
         if self.dot {
             return None;
         }
+
         let header = node_header(NodePalette::from_style(cx).tone(NodeType::Material(&self.def)), cx);
-        // Over a picture the band lies on its top and clears under the pointer, so the whole picture shows.
+
+        // Hide the overlay on hover to reveal the entire picture
         Some(if self.texture.get().is_some_and(Option::is_some) { header.overlay() } else { header })
     }
     fn footer(&self) -> Option<NodeFooter<'_>> {
@@ -99,6 +102,7 @@ impl NodeKind<()> for MaterialKind {
     fn tooltip(&self) -> Option<String> {
         self.tooltip.clone()
     }
+
     fn paint_body(&self, draw: &Draw<'_>, rect: egui::Rect, cx: &StyleCx<'_>) {
         if self.dot {
             let tone = NodePalette::from_style(cx).tone(NodeType::Material(&self.def));
@@ -147,12 +151,13 @@ impl MaterialKind {
         let format = image
             .filter(|_| app.ui.prefs.display_node_format)
             .map(|([w, h], kind)| format!("{w}x{h} - {}{bits}", if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" }));
-        // Information ▸ Display timings: the node's last compute time leads the caption, so a narrow card still shows it
+        // Lead with the last cook time so it survives caption clipping
         let timing = result.filter(|_| app.ui.prefs.display_timings).map(|r| format!("{:.1} ms", r.ms));
         let footer = match (format, timing) {
             (Some(format), Some(timing)) => Some(format!("{timing} · {format}")),
             (format, timing) => format.or(timing),
         };
+
         let value = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::ready_value).map(super::value_text::value_text);
         let status = result
             .map(|r| if r.error.is_some() { "warning".to_string() } else { "".to_string() })
@@ -195,6 +200,7 @@ impl MaterialKind {
             if !super::node_style::shows_preview(&self.outs) {
                 return None;
             }
+
             output.image_info()?;
             let key = NodeThumb { cook: result.key, port: 0 };
             let state = app.thumbs.node_face(ctx, store, &key, output);

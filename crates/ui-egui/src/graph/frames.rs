@@ -145,6 +145,7 @@ impl Frames {
             });
             assert!(found, "the {glyph} glyph should be painted in its contrast ink inside {square:?}");
         }
+
         assert!(expected.all_entries().any(|shape| matches!(&shape.shape, egui::Shape::Mesh(_))), "the icon set draws {glyph}");
     }
 

@@ -1,4 +1,4 @@
-use super::{OwnerProperties, breadcrumb, folder, graph, inspect, pattern_graph};
+use super::{OwnerProperties, breadcrumb_properties, folder, graph, inspect, pattern_graph};
 use crate::{
     MaterialCraftApp,
     graph::{editor_target::EditorTarget, node_selection},
@@ -22,35 +22,42 @@ impl PinnedProperties {
         if let Some(subject) = crate::view3d::inspected(app) {
             return Some(Self::View3d(subject));
         }
+
         if let Some((document, path)) = &app.inspected_folder {
             return Some(Self::Folder(*document, path.clone()));
         }
+
         let target = app.inspected_graph.unwrap_or_else(|| GraphTarget::active(&app.session));
         let graph = GraphTab::new(target, target.package(&app.session).ok()?)?;
         if app.inspected_graph.is_some() {
-            return Some(match breadcrumb::owner(app) {
+            return Some(match breadcrumb_properties::owner(app) {
                 Some(owner) => Self::Owner(graph, owner.clone()),
                 None => Self::Graph(graph),
             });
         }
+
         if EditorTarget::annotation_active(app) {
             return Some(Self::Annotation(graph, app.graph.annotation_target.clone(), app.session.annotation_selection?));
         }
+
         if let Some(editor) = &app.function_editor {
             if let Some(node) = node_selection::inspected(&editor.selection, editor.inspected_node) {
                 return Some(Self::Owner(graph, OwnerProperties::Function { target: editor.command_target()?, node }));
             }
+
             return Some(match editor.node {
                 Some(owner) => Self::Owner(graph, OwnerProperties::Material(owner)),
                 None => Self::Graph(graph),
             });
         }
+
         if let Some(editor) = &app.pattern_editor {
             return Some(match node_selection::inspected(&editor.selection, editor.inspected_node) {
                 Some(node) => Self::Owner(graph, OwnerProperties::Pattern { owner: editor.node, node }),
                 None => Self::Pattern(graph, editor.node),
             });
         }
+
         Some(match node_selection::inspected(&app.session.selection, app.graph.inspected_node) {
             Some(id) => Self::Owner(graph, OwnerProperties::Material(id)),
             None => Self::Graph(graph),
@@ -100,18 +107,55 @@ pub(crate) fn toggle_pin(app: &mut MaterialCraftApp) -> bool {
 /// Keep the graph identity across structural edits, releasing the pin when its target disappears.
 pub(crate) fn refresh_pin(app: &mut MaterialCraftApp, command: &str) {
     let Some(mut pin) = app.pinned_properties.take() else { return };
+
+    let graph_only = matches!(pin, PinnedProperties::Graph(_));
     match &mut pin {
         PinnedProperties::Graph(tab) | PinnedProperties::Owner(tab, _) | PinnedProperties::Annotation(tab, _, _) | PinnedProperties::Pattern(tab, _) => {
             if command == "file.reload" && tab.target.document == app.session.document_id {
+                // Only a graph path identifies a target across reloads
+                if !graph_only {
+                    return;
+                }
+
                 tab.package_replaced();
             }
-            let Some(updated) = tab.target.package(&app.session).ok().and_then(|pkg| tab.clone().follow(pkg)) else { return };
+
+            let Some(updated) = tab.target.package(&app.session).ok().and_then(|package| tab.clone().follow(package)) else { return };
             *tab = updated;
         }
         PinnedProperties::Folder(document, path) if !app.session.package(*document).is_ok_and(|pkg| pkg.folder_paths().contains(path)) => return,
         _ => {}
     }
+
     if pin.label(app).is_some() {
         app.pinned_properties = Some(pin);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reloading_the_pinned_graph_does_not_inspect_a_replacement_node() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("replacement.mcraft");
+        let mut replacement = materialcraft_engine::new_session();
+        let other = replacement.graph_mut().unwrap().add_node("blur", [0.0; 2]);
+        materialcraft_engine::commands::execute_request(&mut replacement, "file.saveAs", &json!({"path": path})).unwrap();
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let original = app.session.graph_mut().unwrap().add_node("uniform", [0.0; 2]);
+        assert_eq!(original, other);
+        app.session.path = Some(path.display().to_string());
+        app.run("graph.select", json!({"ids":[original]})).unwrap();
+
+        assert!(toggle_pin(&mut app));
+
+        app.run("file.reload", json!({})).unwrap();
+
+        assert_eq!(app.session.graph().unwrap().node(other).unwrap().def, "blur");
+        assert!(!is_pinned(&app));
     }
 }

@@ -32,9 +32,11 @@ impl Shown {
         if graph == materialcraft_engine::GraphTarget::active(&app.session) {
             return picture(app, node, port);
         }
+
         if graph.document != app.session.document_id {
             return None;
         }
+
         Some((app.session.preview_cooked(graph.graph)?.nodes.get(&node)?, PictureSource::Accepted))
     }
 
@@ -48,6 +50,7 @@ impl Shown {
         if !app.cooker.suspended {
             app.view2d.suspended_preview = None;
         }
+
         let Some((node, port)) = super::pinned_image::target(app) else { return };
         let Some((result, _)) = Self::picture(app, node, port) else { return };
         if let Some(output @ NodeOutput::Device(image)) = result.outputs.get(Self::image_port(&result.outputs, port))
@@ -88,6 +91,7 @@ impl Shown {
             }
             output => (ShownImage::Host(output.ready_image()?.clone()), false),
         };
+
         let pixels = image.size();
         let base = result.output_base(port)?;
         let format = base.format;
@@ -123,6 +127,7 @@ impl Shown {
         } else {
             (pixels, None)
         };
+
         Some(Shown { node, image, size, key, levels, bits: format.bits(), refining_to, draft: thumbnail || source == PictureSource::Draft })
     }
 

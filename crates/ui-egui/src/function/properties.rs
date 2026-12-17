@@ -41,12 +41,14 @@ pub(crate) fn show_at(
     let source = node.source.clone();
     let missing = node.missing.is_some();
     let output = materialcraft_engine::nodes::function::output_node(graph).is_some_and(|n| n.id == id);
-    // The material panel's container, so every graph type's Properties keep one inset; the dock tab names the node.
+
+    // Match the material panel inset and leave the node name to the title
     let salt = (document_graph, target, "function-node", id);
     crate::properties::inspect(app, ui, salt, |app, ui| {
         if output {
             let _ = craft_ui::display::Text::new(tr("Output node")).show(ui);
         }
+
         if let Some(instance) = &instance {
             let package = if instance.package.is_empty() { tr("This package") } else { tr(&instance.package) };
             let _ = craft_ui::display::Text::new(format!("{}: {package}", tr("Source"))).show(ui);
@@ -55,21 +57,26 @@ pub(crate) fn show_at(
                 let _ = craft_ui::display::Text::new(error.clone()).tone(craft_theme::variant::Tone::Bad).show(ui);
             }
         }
+
         if missing {
             let _ = craft_ui::display::Text::new(tr("Missing function operation")).tone(craft_theme::variant::Tone::Bad).show(ui);
             return;
         }
+
         let Some(value) = &value else { return };
         if document_graph != materialcraft_engine::GraphTarget::active(&app.session) {
             crate::properties::caption::caption(ui, tr("Value"), false);
             let _ = craft_ui::display::Text::new(crate::graph::value_text::value_text(value)).show(ui);
             return;
         }
+
         let getter = (op.starts_with("get_") || op == "isdefined") && matches!(value, Value::Text(_));
-        // Each value has its caption over its control, as the material panel's parameters do; a check box names itself.
+
+        // Check boxes carry their own labels
         if !matches!(value, Value::Bool(_)) {
             crate::properties::caption::caption(ui, if getter { tr("Variable name") } else { tr("Value") }, false);
         }
+
         let events = if getter && let Value::Text(name) = value {
             let entries: Vec<_> = target
                 .variables(&app.session, id)
@@ -87,6 +94,7 @@ pub(crate) fn show_at(
         } else {
             crate::value_editor::show(ui, value)
         };
+
         let _ = crate::edit_commit::send(
             app,
             &events,

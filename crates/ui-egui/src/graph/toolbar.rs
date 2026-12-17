@@ -49,10 +49,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 Row::new().show(ui, |ui, _| graph_tools(&mut shared.borrow_mut(), ui));
             });
     }
+
     if !app.ui.prefs.show_node_toolbar {
         // Discard the import menu when its anchor is hidden
         app.graph.import_menu = None;
     }
+
     let prefs = &app.ui.prefs;
     if !prefs.show_node_toolbar && !prefs.show_parent_toolbar && !prefs.show_align_tools && !prefs.show_thumbs_toolbar {
         return;
@@ -110,10 +112,12 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         if navigate {
             field = field.submits().tooltip(tr("Search for a node name, variable or UID. Press Enter to find the next match."));
         }
+
         if let Some(count) = found {
             // Fading alone would not tell a screen reader what the search found
             field = field.description(format!("{count} {}", tr("matching node(s)")));
         }
+
         let field = field.show(ui);
         if navigate && field.submitted {
             super::find::submit(app, ui.ctx());
@@ -138,6 +142,7 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         if MenuItem::new(tr("All node types")).radio_mark(!filtered).show(ui).ran {
             app.graph.filter.kind = None;
         }
+
         for (def, name) in node_types(app) {
             if MenuItem::new(name).radio_mark(app.graph.filter.kind.as_deref() == Some(&def)).show(ui).ran {
                 app.graph.filter.kind = Some(def);
@@ -164,6 +169,7 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
     if arrow.clicked() || field.has_focus() && ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown)) {
         app.graph.variables_open = !app.graph.variables_open;
     }
+
     if !app.graph.variables_open {
         return;
     }
@@ -201,6 +207,7 @@ fn node_types(app: &MaterialCraftApp) -> Vec<(String, String)> {
                 .or_insert_with(|| materialcraft_engine::nodes::find(&node.def).map_or_else(|| node.def.clone(), |def| tr(def.label).to_owned()));
         }
     }
+
     let mut types: Vec<_> = types.into_iter().map(|(id, label)| (id.to_owned(), label)).collect();
     types.sort_by(|a, b| a.1.cmp(&b.1));
     types
@@ -223,6 +230,7 @@ pub(super) fn import_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, strip: 
     if from_file || !open || shown.output.closed.is_some() {
         app.graph.import_menu = None;
     }
+
     if from_file {
         crate::windows::import_node(app, vector);
     }
@@ -250,10 +258,12 @@ fn graph_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         let fit = if selection(app, function, pattern).is_empty() { ViewCommands::FitOnScreen } else { ViewCommands::FitLayers };
         super::actions::request_view(app, ViewRequest::Command(fit));
     }
+
     let zoom = tr("Reset zoom to 1");
     if IconButton::new(icon("zoom-one")).label(zoom).tooltip(zoom).glyphs(GlyphRole::ToolRail).show(ui).clicked() {
         super::actions::request_view(app, ViewRequest::Command(ViewCommands::ActualPixels));
     }
+
     let export = tr("Export the full graph view at 1:1 resolution");
     IconButton::command(icon("camera-fill"), "ui.graph.exportView").label(export).tooltip(export).glyphs(GlyphRole::ToolRail).show(ui);
     information_menu(app, ui);
@@ -368,6 +378,7 @@ fn remove_unused_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         if MenuItem::new(tr("This graph only")).enabled(material).show(ui).ran {
             functions = Some(false);
         }
+
         if MenuItem::new(tr("This graph and parameter functions")).enabled(material).show(ui).ran {
             functions = Some(true);
         }
@@ -397,6 +408,7 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         if MenuItem::new(tr("Export outputs...")).show(ui).ran {
             crate::menus::invoke(app, &ui.ctx().clone(), "ui.export");
         }
+
         if MenuItem::new(tr("Reexport outputs")).enabled(material).show(ui).ran {
             reexport = true;
         }
@@ -410,9 +422,11 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     if clean {
         app.run("graph.removeUnused", json!({"functions": false}));
     }
+
     if reexport {
         crate::export::reexport(app);
     }
+
     if psd {
         super::psd_exporter::open(app);
     }
@@ -425,10 +439,12 @@ fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui, annotations: &[(&'s
         if app.ui.prefs.show_node_toolbar {
             annotation_buttons(ui, annotations);
         }
+
         if app.ui.prefs.show_align_tools {
             stack_checkbox(app, ui);
             alignment_tools(ui);
         }
+
         if app.ui.prefs.show_thumbs_toolbar {
             node_image_cache(ui);
         }
@@ -499,6 +515,7 @@ fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
         if super::subgraph_navigation::can_return(app) {
             IconButton::command(IconSpec::svg(IconId::new("return_parent")), "ui.graph.parent").label(crate::i18n::tr("Return to parent graph")).show(ui);
         }
+
         if pattern && app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none()) {
             Text::new(crate::i18n::tr("Set a node as the root")).show(ui);
         }
@@ -527,6 +544,7 @@ pub(super) fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         if !linked && app.ui.parent_size_linked && width != height {
             crate::edit_commit::run_alone(app, "graph.size", json!({"log2": [width, width]}));
         }
+
         let picked = Select::new(tr("Parent height"), Bind::given(height), &entries).show(ui).events;
         let _ = crate::edit_commit::send(app, &picked, "graph.size", |value| json!({"log2": [if linked { *value } else { width }, *value]}));
         let reset = tr("Reset to default value");

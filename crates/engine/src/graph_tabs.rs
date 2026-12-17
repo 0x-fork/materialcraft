@@ -43,7 +43,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "graph.tab.close",
             "Close graph tab",
             [],
-            // On a Mac, Command+W closes the selected package (`ui.explorer.close`), so the tab's key is left to the keymap
+            // Leave Command+W to the package shortcut on macOS
             if cfg!(target_os = "macos") { None } else { desktop("Ctrl+W") },
             "{document?, graph?} closes a graph's tab (default: the open graph's) and leaves its package open; closing the open graph's tab opens the tab beside it; the last tab stays open",
             has_other_tabs,
@@ -90,6 +90,7 @@ fn step(session: &mut Session, by: isize, command: &str) -> Result<Value> {
         None if by < 0 => count - 1,
         None => 0,
     };
+
     let target = tabs.get(next as usize).map(|tab| tab.target).ok_or_else(|| bad(command, "no graph tab is open"))?;
 
     session.show_graph(target)?;
@@ -142,12 +143,14 @@ impl Session {
             let active = self.active_graph();
             self.graph_tabs.tabs.retain(|tab| Some(tab.target) == active);
         }
+
         if let Some(active) = self.active_graph()
             && !self.graph_tabs.tabs.iter().any(|tab| tab.target == active)
             && let Some(tab) = GraphTab::new(active, &self.pkg)
         {
             self.graph_tabs.tabs.push(tab);
         }
+
         self.graph_tabs.shown = self.active_graph();
     }
 
@@ -170,6 +173,7 @@ impl Session {
                 None => {}
             }
         }
+
         self.graph_tabs.tabs = kept;
 
         let Some(active) = self.active_graph() else {
@@ -187,6 +191,7 @@ impl Session {
             } else {
                 tabs.get(at).or_else(|| tabs.last())
             };
+
             if let Some(next) = next.map(|tab| tab.target) {
                 let _ = self.show_graph(next);
             }

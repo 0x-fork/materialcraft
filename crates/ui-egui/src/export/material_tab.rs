@@ -63,6 +63,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut Expor
     if let Some(scale) = scale {
         material.displacement_scale = scale as f32;
     }
+
     if tab == ExportTab::MaterialX {
         let graph = app.session.pkg.graph_by_name(&settings.material.root).map(|(_, graph)| graph);
         outputs::table(ui, settings, &mut app.ui.export_closed, graph.as_slice());

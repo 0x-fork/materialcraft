@@ -11,6 +11,7 @@ pub(super) fn editor_enabled(app: &MaterialCraftApp, editor: &FunctionEditor, co
                 && editor.current(app).zip(editor.selection.first()).and_then(|(graph, id)| graph.node(*id)).is_some_and(|node| node.instance.is_some()),
         );
     }
+
     let target = editor.command_target().map(materialcraft_engine::SelectionTarget::Function);
     if let Some(enabled) = crate::graph::wire_actions::enabled(app, command, || editor.selected_wire_refs(app), target.as_ref()) {
         return Some(enabled && editor.current(app).is_some());
@@ -19,6 +20,7 @@ pub(super) fn editor_enabled(app: &MaterialCraftApp, editor: &FunctionEditor, co
     if app.session.annotation_selection.is_some() && matches!(command, "edit.delete" | "edit.deleteRelink") {
         return None;
     }
+
     if let Some(target) = editor.command_target()
         && let Some(enabled) = materialcraft_engine::selection_commands::enabled_for(
             &app.session,
@@ -29,11 +31,14 @@ pub(super) fn editor_enabled(app: &MaterialCraftApp, editor: &FunctionEditor, co
     {
         return Some(enabled && editor.current(app).is_some());
     }
+
     match command {
         "edit.undo" | "edit.redo" | "edit.finish" | "graph.cook" | "graph.align" | "ui.graph.snapToGrid" => None,
         "ui.graph.previousPin" | "ui.graph.nextPin" | "graph.comment.add" | "graph.frame.add" | "graph.pin.add" => None,
+
         // The graph handler resolves the operation from the command parameters
         "ui.graph.quickAdd" => None,
+
         // The canvas keys (Space, Tab, F) run here as in the material graph
         "ui.graph.find" | "ui.graph.resetZoom" | "ui.graph.nodeSearch" | "ui.graph.frame" => None,
         command if command.starts_with("graph.") || command.starts_with("ui.graph.") || command.starts_with("edit.") => Some(false),

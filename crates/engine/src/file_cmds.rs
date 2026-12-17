@@ -70,6 +70,7 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
     } else {
         TEMPLATES.iter().find(|entry| entry.0 == template_id).map_or("Graph", |entry| entry.1)
     };
+
     let width = u64p(parameters, "size").unwrap_or(u64::from(materialcraft_core::DEFAULT_PARENT_SIZE));
     let height = u64p(parameters, "height").unwrap_or(width);
     let [width_log2, height_log2] = [width, height].map(Graph::parent_size_log2);
@@ -106,6 +107,7 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
     } else {
         template(template_id, &name, width_log2)?
     };
+
     if kind == materialcraft_core::GraphKind::Material {
         graph.size = [width_log2, height_log2];
     }
@@ -236,6 +238,7 @@ fn open_package_bytes(
     for (path, source) in &session.pkg.dependencies {
         read.pkg.dependencies.entry(path.clone()).or_insert_with(|| source.clone());
     }
+
     let link_warnings = load(session, &mut read.pkg);
     let (path, recovery_origin) = if read.warnings.is_empty() { (name, None) } else { (None, name) };
     read.warnings.extend(link_warnings);

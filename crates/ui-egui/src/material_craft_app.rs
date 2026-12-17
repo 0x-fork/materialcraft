@@ -468,9 +468,7 @@ impl MaterialCraftApp {
 
     /// Run an engine command, reporting errors as toasts. Returns the result on success
     pub fn run(&mut self, id: &str, mut params: Value) -> Option<Value> {
-        // What an agent's clicks and shortcuts start may not read or write files outside the agent
-        // folders (File > Save to the package's own file, Open Recent, Send to TextureCraft): the same
-        // rule as for its command_run
+        // Agent clicks and shortcuts must respect the same file roots as command.run
         #[cfg(not(target_arch = "wasm32"))]
         if self.agent_driven()
             && let Err(error) = materialcraft_automation::workspace::authorize_command(id, &params)
@@ -478,8 +476,8 @@ impl MaterialCraftApp {
             self.toast(format!("{} ({id}): {error}", crate::i18n::tr("An AI agent can't do this")), true);
             return None;
         }
-        // Text held in a graph or folder field commits first, against the target it was typed for: a later command
-        // can delete, rename or save that target
+
+        // Commit pending text before a command can delete, rename or save its target
         crate::edit_commit::flush_pending_text(self);
         if let Some(result) = graph::view_tabs::run(self, id, &params) {
             return match result {
@@ -490,6 +488,7 @@ impl MaterialCraftApp {
                 }
             };
         }
+
         if id.starts_with("graph.annotation.")
             || id.starts_with("graph.frame.")
             || id.starts_with("graph.comment.")
@@ -499,6 +498,7 @@ impl MaterialCraftApp {
             if params.is_null() {
                 params = serde_json::json!({});
             }
+
             if let (Some(parameters), Some(target)) = (params.as_object_mut(), self.graph.annotation_target.parameters().as_object()) {
                 for (name, value) in target {
                     parameters.entry(name).or_insert_with(|| value.clone());
@@ -510,6 +510,7 @@ impl MaterialCraftApp {
             if params.is_null() {
                 params = serde_json::json!({});
             }
+
             if let Some(parameters) = params.as_object_mut() {
                 parameters.entry("document").or_insert_with(|| Value::from(crate::history::document(self)));
             }
@@ -555,9 +556,7 @@ impl MaterialCraftApp {
                     self.ui.dock.focus(docking::Panel::Properties);
                 }
 
-                self.sync_preferences_after_command(id);
-                self.close_subgraph_after(id);
-                graph::view_tabs::after_edit(self, id, view_before_edit);
+                self.after_command(id, &params, view_before_edit);
                 if id == "graph.node.function.edit"
                     && let Ok(target) = serde_json::from_value::<materialcraft_engine::FunctionGraphTarget>(v["target"].clone())
                 {
@@ -566,6 +565,7 @@ impl MaterialCraftApp {
                         materialcraft_engine::FunctionGraphTarget::Dynamic { node, parameter } => Some((node, function::FunctionTarget::Dynamic(parameter))),
                         _ => None,
                     };
+
                     if let Some((node, target)) = target {
                         crate::graph::subgraph_navigation::open_function(self, node, target);
                     }
@@ -597,6 +597,24 @@ impl MaterialCraftApp {
         }
     }
 
+    pub(crate) fn after_command(&mut self, command: &str, params: &Value, before: Option<graph::graph_view_before_edit::GraphViewBeforeEdit>) {
+        self.sync_preferences_after_command(command);
+        self.close_subgraph_after(command);
+        graph::view_tabs::after_edit(self, command, before);
+
+        // Embedded searches return matches without changing the parent selection
+        if command == "graph.find" && params.get("pattern").is_none() && params.get("function").is_none_or(|target| target["kind"] == "graph") {
+            self.graph.selected_wires = Default::default();
+            crate::properties::clear_breadcrumb(self);
+            if let Some(editor) = &mut self.function_editor
+                && matches!(editor.target, function::FunctionTarget::Graph)
+            {
+                editor.selection = self.session.selection.iter().filter_map(|id| u32::try_from(id.0).ok()).collect();
+                editor.selected_wires = Default::default();
+            }
+        }
+    }
+
     pub(crate) fn close_subgraph_after(&mut self, command: &str) {
         crate::properties::refresh_pin(self, command);
         crate::view2d::refresh_pin(self, command);
@@ -605,7 +623,8 @@ impl MaterialCraftApp {
         if matches!(command, "graph.select" | "graph.annotation.select" | "edit.selectAll" | "edit.selectNone") {
             crate::properties::clear_breadcrumb(self);
         }
-        // A tab command that left the open graph as it was (closing a background tab) keeps its editor and view
+
+        // Closing a background tab must preserve the current editor and view
         let shown = (self.session.document_id, self.session.graph);
         let tab_changed = command.starts_with("graph.tab.") && self.graph.shown_graph != Some(shown);
         self.graph.shown_graph = Some(shown);
@@ -625,6 +644,7 @@ impl MaterialCraftApp {
             self.graph.selected_wires = Default::default();
             self.graph.cancel_gesture();
         }
+
         self.reconcile_editors();
         if (materialcraft_engine::selection_commands::supports(command) || matches!(command, "edit.undo" | "edit.redo"))
             && let Some(editor) = &mut self.function_editor
@@ -643,12 +663,15 @@ impl MaterialCraftApp {
         {
             self.inspected_folder = None;
         }
+
         if self.inspected_graph.is_some_and(|target| target.get(&self.session).is_err()) {
             self.inspected_graph = None;
         }
+
         if self.function_editor.as_ref().is_some_and(|editor| editor.current(self).is_none()) {
             self.function_editor = None;
         }
+
         if self.pattern_editor.as_ref().is_some_and(|editor| editor.current(self).is_none()) {
             self.pattern_editor = None;
         }
@@ -767,8 +790,10 @@ impl MaterialCraftApp {
         let now = ctx.input(|i| i.time);
         let dt = (now - self.last_time) as f32;
         if dt > 0.0 {
-            self.fps = self.fps * 0.9 + (1.0 / dt) * 0.1;
+            const SAMPLE_WEIGHT: f32 = 0.1;
+            self.fps = self.fps * (1.0 - SAMPLE_WEIGHT) + (1.0 / dt) * SAMPLE_WEIGHT;
         }
+
         self.last_time = now;
 
         control::poll(self, ctx);
@@ -781,6 +806,7 @@ impl MaterialCraftApp {
             if self.material_export.waiting() {
                 ctx.request_repaint_after(crate::export::RETRY_AFTER);
             }
+
             if self.material_export.quit_after_export && !self.material_export.busy() {
                 self.material_export.quit_after_export = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -828,6 +854,7 @@ impl MaterialCraftApp {
         commands::menu_bar(self, modality);
 
         self.reconcile_editors();
+        graph::view_tabs::release_hidden_previews(self);
         graph::view_export::cancel_if_unavailable(self);
         self.publish_clipboard(ctx);
         for toast in std::mem::take(&mut self.toasts) {

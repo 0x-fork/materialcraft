@@ -41,12 +41,14 @@ mod package_commands;
 mod package_file_commands;
 mod preview_cook;
 mod preview_fingerprint;
+mod preview_targets;
 mod resource_commands;
 mod save_all_commands;
 pub use material_preview::MaterialPreview;
 pub use material_source::MaterialSource;
 pub use open_document::OpenDocument;
 pub use preview_cook::PreviewCook;
+pub use preview_targets::PreviewTargets;
 
 mod alignment_commands;
 mod cook_resources;

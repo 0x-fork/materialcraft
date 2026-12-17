@@ -20,6 +20,7 @@ fn toolbar_can_select_small_rectangular_parents() {
         harness.get_by_label(pixels).click();
         settle(&mut harness, 3);
     }
+
     assert_eq!(harness.state().session.graph().unwrap().size_px(), [1, 8]);
     if let Some(directory) = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from) {
         std::fs::create_dir_all(&directory).unwrap();

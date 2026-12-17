@@ -30,9 +30,11 @@ pub(super) fn node_type(item: &craft_menu::Item) -> Option<NodeType<'_>> {
     if let Some(def) = param("def") {
         return Some(NodeType::Material(def));
     }
+
     if let Some(op) = param("operation") {
         return Some(NodeType::Function(op));
     }
+
     let name = param("kind")?;
     PatternNodeKind::ALL.into_iter().find(|kind| kind.native_id() == name).map(NodeType::Pattern)
 }
@@ -61,6 +63,7 @@ pub(crate) fn show(ui: &mut egui::Ui, rows: &[craft_menu::Node]) {
             }
             _ => continue,
         }
+
         ordinary_start = at + 1;
     }
     craft_menu::context::rows(ui, &rows[ordinary_start..]);

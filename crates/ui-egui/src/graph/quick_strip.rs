@@ -62,12 +62,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
                 for tile in shown {
                     show_tile(ui, tile);
                 }
+
                 if !folded.is_empty() {
                     more_tiles(ui, folded);
                 }
             });
             import_menu(app, ui, &strip.output);
         }
+
         if parent {
             let group = Row::new().gap(Gap::Tight).show(ui, |ui, _| {
                 grip(ui, &palette);
@@ -77,6 +79,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
             let kept = &mut app.graph.strip.parent;
             *(if plan.parent_whole { &mut kept.0 } else { &mut kept.1 }) = width;
         }
+
         if align {
             let group = Row::new().gap(Gap::Tight).show(ui, |ui, _| {
                 grip(ui, &palette);
@@ -87,6 +90,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
             let kept = &mut app.graph.strip.align;
             *(if plan.align_whole { &mut kept.0 } else { &mut kept.1 }) = width;
         }
+
         if thumbs {
             super::toolbar::node_image_cache(ui);
         }
@@ -144,10 +148,12 @@ fn show_tile(ui: &mut Ui, tile: &QuickNodeTile) {
     if let Some(label) = tile.label {
         button = button.label(tr(label)).tooltip(tr(label));
     }
+
     let rect = button.show(ui).response.rect;
     if let Some(tone) = tone {
         ui.painter().set(ground, Shape::rect_filled(rect, 0.0, rgba_color(tone)));
     }
+
     ui.add_space(SEAM);
 }
 
@@ -172,6 +178,7 @@ fn more_tiles(ui: &mut Ui, tiles: &[QuickNodeTile]) {
             if let Some(label) = tile.label {
                 item = item.label(tr(label));
             }
+
             let _ = item.show(ui);
         }
     });
@@ -185,6 +192,7 @@ fn folded_parent_size(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if button.clicked() {
         app.graph.parent_size_open = !app.graph.parent_size_open;
     }
+
     let mut open = app.graph.parent_size_open;
     let _ = Popover::new(tr("Parent size"), Bind::bound(&mut open)).opened_by(&button).show(ui, |ui, _| parent_size(app, ui));
     app.graph.parent_size_open = open;
@@ -197,6 +205,7 @@ fn folded_alignment_tools(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if button.clicked() {
         app.graph.alignment_open = !app.graph.alignment_open;
     }
+
     let mut open = app.graph.alignment_open;
     let _ = Popover::new(tr("Node alignment tools"), Bind::bound(&mut open)).opened_by(&button).show(ui, |ui, _| alignment_panel(app, ui));
     app.graph.alignment_open = open;

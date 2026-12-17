@@ -63,6 +63,32 @@ fn a_new_empty_graph_opens_with_its_origin_at_the_top_left() {
 }
 
 #[test]
+fn window_find_replaces_a_wire_selection_only_on_success() {
+    let mut frames = Frames::new(new_session());
+    let mut ids = Vec::new();
+    for (def, at) in [("uniform", [0, 0]), ("blur", [320, 0]), ("curve", [320, 224])] {
+        ids.push(NodeId(frames.app.run("graph.node.add", json!({"def": def, "at": at})).unwrap()["id"].as_u64().unwrap()));
+    }
+
+    frames.app.run("graph.connect", json!({"from": ids[0], "to": ids[1]})).unwrap();
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    let (wire, curve) = frames.app.graph.wires.iter().find(|(wire, _)| wire.0 == ids[1]).unwrap().clone();
+    frames.click(Frames::wire_midpoint(&curve), Modifiers::NONE);
+
+    let empty = json!({"id": "graph.find", "params": {"query": ""}});
+    assert_eq!(crate::control::handle(&mut frames.app, &frames.ctx, "command.run", &empty)["ok"], false);
+    assert_eq!(frames.app.graph.selected_wire_refs(), [wire]);
+
+    let request = json!({"id": "graph.find", "params": {"type": "curve"}});
+    let reply = crate::control::handle(&mut frames.app, &frames.ctx, "command.run", &request);
+
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(frames.app.session.selection, [ids[2]]);
+    assert!(frames.app.graph.selected_wire_refs().is_empty());
+}
+
+#[test]
 fn delete_key_removes_selected_nodes_and_independent_wires_in_one_edit() {
     let mut frames = Frames::new(new_session());
     let mut ids = Vec::new();
@@ -1325,10 +1351,12 @@ fn fx_wire_drop_adds_and_connects_in_both_directions_as_one_edit() {
         for kind in PatternNodeKind::ALL {
             assert!(has_menu_row(&frames, kind.label()), "{port} should offer {kind:?}");
         }
+
         assert!(!has_menu_row(&frames, "Add Comment"));
         for pressed in [true, false] {
             frames.run(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
         }
+
         assert!(!has_menu_row(&frames, "Switch"));
         assert_eq!(frames.app.session.pkg, original);
 
@@ -1355,6 +1383,7 @@ fn fx_wire_drop_adds_and_connects_in_both_directions_as_one_edit() {
             assert_eq!(original_slot, Some(added.id));
         }
         frames.app.session.undo().unwrap();
+
         assert_eq!(frames.app.session.pkg, original);
     }
 }
@@ -1395,11 +1424,13 @@ fn every_add_node_row_has_an_icon_the_set_draws() {
             super::add_node_menu::node_type(&row("graph.node.add", json!({"def": definition.id}))).and_then(super::NodeType::icon).expect("a material icon");
         assert!(craft_ui::primitives::has_icon(&icon), "{}'s icon {icon:?} is in the set", definition.id);
     }
+
     for operation in materialcraft_engine::nodes::function::FUNCTIONS {
         let icon =
             super::add_node_menu::node_type(&row("ui.function.add", json!({"operation": operation.id}))).and_then(super::NodeType::icon).expect("an icon");
         assert!(craft_ui::primitives::has_icon(&icon), "{}'s icon {icon:?} is in the set", operation.id);
     }
+
     for kind in materialcraft_engine::core::PatternNodeKind::ALL {
         let icon = super::add_node_menu::node_type(&row("ui.pattern.add", json!({"kind": kind.native_id()}))).and_then(super::NodeType::icon).expect("an icon");
         assert!(craft_ui::primitives::has_icon(&icon), "{kind:?}'s icon {icon:?} is in the set");
@@ -1413,8 +1444,8 @@ fn every_add_node_row_has_an_icon_the_set_draws() {
             .find(|at| !frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(16.0).contains(*at)))
             .unwrap();
         open_add_node(&mut frames, at);
-        // A row near the top of the submenu, so it shows: the Function list is long, and a row scrolled out of the
-        // submenu reports empty bounds and draws no icon.
+
+        // Offscreen menu rows have empty bounds and no icon
         let name = if definition == "fx_map" { "Switch" } else { "Float" };
         let item = frames.rect_of(egui::accesskit::Role::MenuItem, name);
         assert!(item.height() > 0.0, "{definition}: the {name} row {item:?} shows in the submenu");

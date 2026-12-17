@@ -226,7 +226,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // Keep the top-left point on resize and apply fit padding in graph units
     let framed = if list.extent.area() > 0.0 { list.extent.inflate(FIT_PAD, FIT_PAD) } else { list.extent };
 
-    // The view export's extent: this, with the comments and pins as the node graph laid them out this pass
+    // Include the laid-out comments and pins in the export extent
     app.graph.extent = framed;
     app.graph.extent_graph = Some(super::view_export::scene(app));
     let target = ViewTarget::unbounded(framed).fit_ceiling(FIT_CAP * f64::from(pixels_per_point)).fit_margin(0.0);
@@ -276,6 +276,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                                 .picture()
                                 .show_at(ui, body.rect);
                         }
+
                         let mut graph = NodeGraph::new(&list.positions, &kinds, &list.topology.wires)
                             .label(tr("Node graph"))
                             .command_scope(crate::graph::editor_target::EditorTarget::Material.node_scope())
@@ -301,6 +302,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             let node = Node::new(*id, kinds[at]);
                             node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
                         });
+
                         // Exports show all nodes at full opacity
                         if !exporting {
                             super::node_fade::fade_unmatched(
@@ -313,6 +315,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                                 &list.topology.wires,
                             );
                         }
+
                         Some((response, space.view))
                     })
             },
@@ -330,6 +333,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let annotations = doc_rect(annotations).inflate(FIT_PAD, FIT_PAD);
             app.graph.extent = if app.graph.extent.area() > 0.0 { app.graph.extent.union(annotations) } else { annotations };
         }
+
         app.graph.pending_views.clear();
         let swept = app.graph.screen_marquee(&ctx, view.zoom, app.session.selection.iter().copied(), None);
         app.graph.selected_wires = wire_selection;
@@ -341,6 +345,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         } else {
             canvas_events::apply(app, ui, &response, &list.topology.ids, &list.topology.rows);
         }
+
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
     }
 

@@ -35,8 +35,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, graph: &craft_ui::gr
         selection.push(node);
         app.run("graph.select", json!({"ids": selection}));
     }
-    // The graph point the right click landed on (`canvas_events::menu_at`), kept while the menu stays open: an empty
-    // canvas's menu has no request after its opening pass, and the rows built then would add at the canvas corner.
+
+    // Keep the original click position after the menu opening event expires
     let at = app.graph.menu_at;
     let instance = target.is_some_and(|id| app.session.graph().ok().and_then(|graph| graph.node(id).ok()).is_some_and(|node| node.def == "graph_instance"));
     let rows = if instance { target.map_or_else(Vec::new, |node| super::instance_context_menu::rows(app, node, at)) } else { rows(app, target, at) };

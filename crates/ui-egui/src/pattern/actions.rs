@@ -93,6 +93,7 @@ pub(crate) fn invoke_ui(app: &mut MaterialCraftApp, command: &str, params: &serd
     if !matches!(command, "ui.pattern.add" | "ui.pattern.setRoot") || !active(app) {
         return false;
     }
+
     let connect = match params.get("connect") {
         Some(port) => {
             let Some(editor) = &app.pattern_editor else { return false };
@@ -105,12 +106,14 @@ pub(crate) fn invoke_ui(app: &mut MaterialCraftApp, command: &str, params: &serd
         }
         None => None,
     };
+
     let Some(mut editor) = app.pattern_editor.take() else { return false };
     if command == "ui.pattern.setRoot" {
         let id = params.get("id").and_then(serde_json::Value::as_u64).and_then(|id| u32::try_from(id).ok());
         if let Some(id) = id {
             editor.edit(app, materialcraft_engine::PatternEdit::Root { id }, false);
         }
+
         app.pattern_editor = Some(editor);
         return id.is_some();
     }
@@ -131,6 +134,7 @@ pub(crate) fn invoke_ui(app: &mut MaterialCraftApp, command: &str, params: &serd
     } else {
         false
     };
+
     app.pattern_editor = Some(editor);
     ran
 }

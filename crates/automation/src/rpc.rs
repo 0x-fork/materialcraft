@@ -328,6 +328,7 @@ mod tests {
             std::os::unix::fs::symlink(&outside, inside.join("link")).unwrap();
             assert!(call(&headless, "command.run", request("link/layered.psd")).is_err());
         }
+
         assert!(!outside.join("layered.psd").exists());
         assert!(!inside.join("layered.psd").exists());
     }

@@ -158,6 +158,7 @@ fn wires_dropped_on_empty_canvas_search_and_connect_the_new_node() {
 
     // A click on a port is not a drop on empty canvas
     frames.click(port(&frames, constant, "output"), Modifiers::NONE);
+
     assert!(search(&frames).is_none());
 }
 

@@ -45,6 +45,7 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
     } else {
         StatusMessage::new(app.status.clone())
     };
+
     let readout = readout(app);
     Bar::new(tr("Status bar"), BarKind::Status)
         .trailing(move |ui, _| {

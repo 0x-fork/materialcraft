@@ -56,9 +56,11 @@ mod tests {
                     assert_eq!(tone(op.id), palette.graph.function_category(op.category));
                 }
             }
+
             for kind in PatternNodeKind::ALL {
                 assert_eq!(palette.tone(NodeType::Pattern(kind)), palette.graph.fx_kind(kind));
             }
+
             let nodes = nodes::catalog().iter().map(|def| NodeType::Material(def.id));
             for node in nodes {
                 let tone = palette.tone(node);
@@ -84,6 +86,7 @@ mod tests {
         for op in ["add", "mul", "dot"] {
             assert_eq!(palette.tone(NodeType::Function(op)), edited);
         }
+
         assert_eq!(palette.tone(NodeType::Material("dot")), routing_dot);
         assert_eq!(palette.tone(NodeType::Function("passthrough")), routing_dot);
     }

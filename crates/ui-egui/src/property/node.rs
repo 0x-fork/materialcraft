@@ -29,6 +29,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         let cx = StyleCx::of_env(ui.ctx(), &env);
         NodePalette::from_style(&cx).tone(NodeType::Material(&node.def))
     };
+
     let label = if node.label.is_empty() { crate::graph::node_label(node) } else { node.label.clone() };
     let events = Row::new()
         .show(ui, |ui, _| {
@@ -43,11 +44,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     {
         let _ = Text::new(definition.description.to_string()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     }
+
     if let Some(response) = app.session.cooked.nodes.get(&node.id)
         && let Some(entry) = &response.error
     {
         let _ = Notice::new(Tone::Bad, entry.to_string()).show(ui);
     }
+
     let saved = super::caption::saved_node(app, node.id).cloned();
     let base_unsaved = |parameter: BaseParameter| saved.as_ref().is_some_and(|saved| parameter.value(&saved.base) != parameter.value(&node.base));
     let title = marked(tr("Base parameters"), BaseParameter::ALL.into_iter().any(base_unsaved));
@@ -61,7 +64,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             crate::value_input_editor::default_value(app, ui, node);
         });
     }
-    // A parameter has unsaved changes while its value differs from the one the saved package holds.
+
+    // Compare against the saved package to mark unsaved parameters
     let unsaved = |id: &str| saved.as_ref().is_some_and(|saved| saved.params.get(id) != node.params.get(id));
     if node.def == "graph_instance" {
         let any = saved.as_ref().is_some_and(|saved| saved.params != node.params);
@@ -80,6 +84,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         if node.def == "levels" {
             crate::levels_editor::show(app, ui, node);
         }
+
         for parameter in &definition.params {
             if node.def == "input_value" && parameter.id == "default" {
                 continue;

@@ -179,6 +179,7 @@ mod title_bar_tests {
             for caption in ["Minimize", "Maximize", "Close"] {
                 assert_eq!(has_button(caption), draws_window_buttons, "window button {caption}: {shown:?}");
             }
+
             for dock_button in ["Maximize Explorer", "Close Explorer"] {
                 assert!(has_button(dock_button), "dock button {dock_button}: {shown:?}");
             }

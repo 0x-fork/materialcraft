@@ -322,7 +322,8 @@ pub(crate) fn handle(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &s
         "ui.drag.release" => drag_release(app, ctx, p),
         _ => return None,
     };
-    // `Ok(None)`: input was queued and the reply waits for it.
+
+    // Queued input defers the reply
     Some(match answer {
         Ok(Some(value)) => Reply::from_result(Ok(value)),
         Ok(None) => Reply::AfterInput,

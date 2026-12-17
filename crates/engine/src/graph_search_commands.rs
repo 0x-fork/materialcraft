@@ -51,10 +51,12 @@ fn find(session: &mut Session, parameters: &J) -> Result<J> {
             graph.nodes.iter().filter(|node| kind_matches(&node.def) && found.contains(&node.id)).map(|node| node.id).collect()
         }
     };
+
     if target.as_ref().is_none_or(SelectionTarget::standalone) {
         session.selection.clone_from(&ids);
         session.annotation_selection = None;
     }
+
     Ok(json!({"ids": ids.iter().map(|id| id.0).collect::<Vec<_>>()}))
 }
 
@@ -147,14 +149,17 @@ fn remove_unused(session: &mut Session, parameters: &J) -> Result<J> {
         if session.view2d.node.is_some_and(|node| unused.contains(&node)) {
             session.view2d.node = None;
         }
+
         Ok(())
     })?;
     for line in lines {
         session.log(line);
     }
+
     if function_nodes > 0 {
         session.log(format!("Removed {function_nodes} unused function node(s) from the parameter functions of {graph_name}"));
     }
+
     Ok(json!({"nodes": unused.len(), "functionNodes": function_nodes}))
 }
 

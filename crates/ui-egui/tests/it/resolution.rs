@@ -76,7 +76,7 @@ fn selecting_4k_cooks_and_displays_4k_material_maps() {
     assert!(maps.iter().all(|(_, img)| (img.width(), img.height()) == (4096, 4096)));
     assert!(h.query_by_label("Preview resolution").is_none());
 
-    // A smaller graphics device still displays the full cooked source.
+    // A smaller graphics device still displays the full cooked source
     h.input_mut().max_texture_side = Some(2048);
     h.step();
     assert_shown(h.state(), (4096, 4096));

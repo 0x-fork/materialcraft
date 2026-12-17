@@ -586,7 +586,10 @@ Pin, Undock, Maximize and Close buttons. Each other view has a Close button. The
 and toolbars remain directly below the title row. Pinning a graph view keeps it open as
 you open other graphs. Pinning Properties holds its current inspection target. Unpinning
 Properties shows the latest selection. The 2D and 3D view pins hold an image port and a
-material respectively.
+material respectively. Reloading their package releases the image, material and
+node or annotation pins. A pinned graph or folder can still follow its saved path.
+Views of the reloaded graph clear their local selections and embedded editors.
+Switching graph views stops an active graph PNG export and restores the original camera.
 The same context menu can show the root graph’s or the child owner’s properties.
 **Clear breadcrumb** removes that child and its descendants from this tab’s history.
 Clearing the active branch returns to its parent.

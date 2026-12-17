@@ -128,6 +128,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
             {
                 pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(snap));
             }
+
             let rect = kind.rect(pos);
             match &carried {
                 Some((nodes, by)) if nodes.contains(&node.id) => rect.translate(*by),
@@ -307,6 +308,7 @@ fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {
             editor.menu_wire = Some(link.0.wire.clone());
         }
     }
+
     if let Some(wire) = &editor.menu_wire {
         let target = materialcraft_engine::SelectionTarget::Pattern(editor.node);
         crate::graph::wire_actions::wire_menu(app, ui, &response.collection.response, wire, editor.menu_at, &editor.selected_wire_refs(app), Some(&target));

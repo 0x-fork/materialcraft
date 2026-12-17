@@ -20,6 +20,7 @@ impl NodeBadge {
     pub(super) fn new(node: NodeType<'_>, palette: &NodePalette, cx: &StyleCx<'_>) -> Self {
         let tone = palette.tone(node);
         let ink = palette.material.glyph_ink(tone, cx.contrast());
+
         // Scale the toolbar's large glyph and standard control together to fit the row
         let glyph_share = (cx.tokens.size.icon.lg / cx.tokens.size.control.md.max(1.0)).min(1.0);
         Self { glyph: node.icon(), tone: rgba_color(tone), ink: rgba_color(ink), glyph_share }

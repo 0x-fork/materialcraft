@@ -27,24 +27,30 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if app.ui.windows.new_graph {
         crate::new_graph_dialog::show(app, ui);
     }
+
     if app.ui.windows.export {
         crate::export::show(app, ui);
     }
+
     if app.ui.windows.preferences {
         crate::preferences::show(app, ui);
     }
+
     if app.ui.windows.about {
         about(app, ui);
     }
+
     if app.ui.windows.shortcuts {
         crate::shortcuts_list::show(app, ui);
     } else {
         // Closing through ui.set also discards an uncommitted edit
         app.shortcuts = None;
     }
+
     if app.ui.windows.home {
         crate::home_screen::show(app, ui);
     }
+
     if app.ui.windows.plugin_manager {
         crate::plugin_manager::show(app, ui);
     }

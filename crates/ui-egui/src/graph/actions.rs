@@ -12,6 +12,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
         super::editor_target::EditorTarget::Function => app.function_editor.as_ref().map_or_else(Vec::new, |editor| editor.selected_wire_refs(app)),
         super::editor_target::EditorTarget::Pattern => app.pattern_editor.as_ref().map_or_else(Vec::new, |editor| editor.selected_wire_refs(app)),
     };
+
     let selection_target = match target {
         super::editor_target::EditorTarget::Function => {
             app.function_editor.as_ref().and_then(|editor| editor.command_target()).map(materialcraft_engine::SelectionTarget::Function)
@@ -19,6 +20,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
         super::editor_target::EditorTarget::Pattern => app.pattern_editor.as_ref().map(|editor| materialcraft_engine::SelectionTarget::Pattern(editor.node)),
         super::editor_target::EditorTarget::Material => None,
     };
+
     if let Some(enabled) = super::wire_actions::enabled(app, command, refs, selection_target.as_ref()) {
         return Some(enabled);
     }
@@ -28,6 +30,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
         super::editor_target::EditorTarget::Function => app.function_editor.as_ref().map_or(0, |editor| editor.selection.len()),
         super::editor_target::EditorTarget::Pattern => app.pattern_editor.as_ref().map_or(0, |editor| editor.selection.len()),
     };
+
     match command {
         "graph.align" => Some(selected > 1),
         "ui.graph.quickAdd" => Some(params.get("def").and_then(Value::as_str).is_some()),
@@ -116,15 +119,18 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
                     mode
                 }
             };
+
             let mut parameters = match target {
                 EditorTarget::Material => json!({"graph": app.session.graph, "ids": app.session.selection.iter().map(|id| id.0).collect::<Vec<_>>() }),
                 EditorTarget::Function => app.function_editor.as_ref().map_or(Value::Null, |editor| editor.selection_parameters(command)),
                 EditorTarget::Pattern => app.pattern_editor.as_ref().map_or(Value::Null, |editor| editor.selection_parameters(command)),
             };
+
             if let Some(object) = parameters.as_object_mut() {
                 object.insert("mode".into(), Value::String(mode.into()));
                 object.insert("stack".into(), Value::Bool(app.ui.prefs.align_stack));
             }
+
             app.run("graph.align", parameters);
             return true;
         }
@@ -162,6 +168,7 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
                         (editor.view, editor.view.rect)
                     }),
             };
+
             if rect.contains(pointer) {
                 let point = view.to_doc(pointer);
                 let at = pos2(point.x as f32, point.y as f32);
@@ -273,6 +280,7 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
                 }
                 _ => {}
             }
+
             app.ui.dock.focus(Panel::Graph);
             return true;
         }

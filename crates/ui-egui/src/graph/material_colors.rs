@@ -70,7 +70,6 @@ node_palette! {
     output: (55, 116, 71),
     dot: (85, 110, 112),
     graph_instance: (147, 71, 95),
-
 }
 
 impl MaterialColors {

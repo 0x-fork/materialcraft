@@ -47,6 +47,7 @@ impl PatternEdit {
                 if let Some(node) = graph.nodes.last_mut() {
                     node.position = crate::graph_grid::snap_position(*at, snap.then_some(grid));
                 }
+
                 match connect {
                     Some(PatternPort::Input { node }) => connect_slot(graph, id, 0, *node)?,
                     Some(PatternPort::Output { node, slot }) => connect_slot(graph, *node, *slot, id)?,
@@ -54,12 +55,14 @@ impl PatternEdit {
                 }
                 return Ok(json!({"id": id}));
             }
+
             Self::Move { ids, by, snap } => {
                 for id in ids {
                     if !graph.nodes.iter().any(|node| node.id == *id) {
                         return Err(format!("no FX-Map node {id}"));
                     }
                 }
+
                 for node in &mut graph.nodes {
                     if ids.contains(&node.id) {
                         node.position = crate::graph_grid::translate(node.position, *by, snap.then_some(grid));
@@ -88,6 +91,7 @@ impl PatternEdit {
                 if !graph.nodes.iter().any(|node| node.id == *id) {
                     return Err("missing root node".into());
                 }
+
                 graph.root = Some(*id);
             }
             Self::Value { id, parameter, value } => {
@@ -96,6 +100,7 @@ impl PatternEdit {
                 if !definition.params.iter().any(|candidate| candidate.id == parameter) {
                     return Err("unknown FX-Map parameter".into());
                 }
+
                 if let Some(value) = value {
                     node.parameters.insert(parameter.clone(), value.clone());
                 } else {
@@ -103,6 +108,7 @@ impl PatternEdit {
                 }
             }
         }
+
         Ok(Json::Null)
     }
 

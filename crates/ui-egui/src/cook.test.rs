@@ -18,6 +18,95 @@ mod cook_tests {
         panic!("background cook never finished");
     }
 
+    fn unpin_background_image(before_delivery: bool) {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let ctx = egui::Context::default();
+        let graph = app.session.graph_mut().unwrap();
+        graph.size = [8; 2];
+        let source = graph.add_node("uniform", [0.0; 2]);
+        app.session.selection = vec![source];
+
+        assert!(crate::view2d::toggle_pin(&mut app));
+        app.run("file.new", json!({"name": "Other", "template": "empty"})).unwrap();
+        let (pinned, _) = crate::view2d::pinned_source(&app).unwrap();
+        assert!(!crate::view3d::cook_graphs(&app).contains(&pinned));
+        let background = app.session.cook_full(pinned);
+        let (owner, bytes, _) = background.image(source, 0).unwrap().pixel_allocation();
+        app.session.cache.lock().unwrap().clear();
+        app.session.dirty = false;
+        app.cooker.epoch = app.session.cook_epoch;
+        let worker = app.cooker.hold_worker();
+
+        if before_delivery {
+            assert!(!crate::view2d::toggle_pin(&mut app));
+        }
+
+        let result = materialcraft_engine::PreviewCook { graph: app.session.graph, materials: [(pinned, background)].into(), ..Default::default() };
+        worker.send(Ok(result)).unwrap();
+        drive(&mut app, &ctx);
+        if !before_delivery {
+            assert!(app.session.preview_cooked(pinned).is_some());
+            assert!(!crate::view2d::toggle_pin(&mut app));
+        }
+
+        eprintln!("unpin before delivery={before_delivery} source bytes={bytes} retained={}", owner.upgrade().is_some());
+        assert!(app.session.preview_cooked(pinned).is_none());
+        assert!(owner.upgrade().is_none());
+    }
+
+    #[test]
+    fn unpin_before_delivery_discards_unused_background_images() {
+        unpin_background_image(true);
+    }
+
+    #[test]
+    fn unpin_after_delivery_discards_unused_background_images() {
+        unpin_background_image(false);
+    }
+
+    #[test]
+    fn a_background_image_pin_cooks_its_dependencies_and_preserves_shared_materials() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let ctx = egui::Context::default();
+        let graph = app.session.graph_mut().unwrap();
+        graph.size = [5; 2];
+        let source = graph.add_node("uniform", [0.0; 2]);
+        let target = graph.add_node("blur", [100.0; 2]);
+        graph.connect(source, "output", target, "input").unwrap();
+        let other = graph.add_node("uniform", [0.0, 200.0]);
+        app.session.selection = vec![target];
+        let expected = app.session.cook_full(app.session.graph).image(target, 0).unwrap().clone();
+        assert!(crate::view2d::toggle_pin(&mut app));
+        app.run("file.new", json!({"name": "Other", "template": "empty"})).unwrap();
+        let (pinned, _) = crate::view2d::pinned_source(&app).unwrap();
+
+        start(&mut app, &ctx);
+        wait_and_drive(&mut app, &ctx);
+
+        let preview = app.session.preview_cooked(pinned).unwrap();
+        assert_eq!(preview.image(target, 0), Some(&expected));
+        assert!(!preview.nodes.contains_key(&other));
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            app.session.retain_background_previews(&Default::default());
+            crate::cook::cook_here(&mut app);
+
+            let fallback = app.session.preview_cooked(pinned).expect("the synchronous fallback must refresh the pinned image");
+            assert_eq!(fallback.image(target, 0), Some(&expected));
+            assert!(!fallback.nodes.contains_key(&other));
+        }
+
+        app.session.material_preview.graph = Some(pinned);
+        start(&mut app, &ctx);
+        wait_and_drive(&mut app, &ctx);
+        assert!(!crate::view2d::toggle_pin(&mut app));
+
+        let shared = app.session.preview_cooked(pinned).unwrap();
+        assert!(shared.image(other, 0).is_some());
+        assert_eq!(shared.image(target, 0), Some(&expected));
+    }
+
     #[test]
     fn cpu_preview_releases_intermediates_and_recovers_selected_pixels_without_history() {
         let mut session = materialcraft_engine::new_session();

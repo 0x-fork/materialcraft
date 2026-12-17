@@ -589,6 +589,7 @@ fn a_batch_of_downloads_is_asked_one_after_another() {
     for name in ["a.png", "b.png", "c.png"] {
         save(&mut app, PickRequest::save("export").file_name(name), vec![1], Then::Download);
     }
+
     assert_eq!(files.requests().len(), 1, "one download is open at a time");
 
     for asked in 2..=3 {
@@ -596,6 +597,7 @@ fn a_batch_of_downloads_is_asked_one_after_another() {
         poll(&mut app);
         assert_eq!(files.requests().len(), asked, "the next download is asked once the open one is answered");
     }
+
     let names: Vec<_> = files.requests().into_iter().filter_map(|request| request.file_name).collect();
     assert_eq!(names, ["a.png", "b.png", "c.png"]);
 

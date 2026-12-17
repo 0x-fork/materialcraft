@@ -75,6 +75,7 @@ fn align(session: &mut Session, parameters: &Json) -> Result<Json> {
             })?;
         }
     }
+
     Ok(Json::Null)
 }
 
@@ -99,6 +100,7 @@ fn align_selected(mut nodes: Vec<AlignedNode<'_>>, ids: &[u64], mode: &str, grid
     if stack && !mode.ends_with("distribute") {
         crate::aligned_node::stack(&mut nodes, 1 - axis, grid);
     }
+
     Ok(())
 }
 
@@ -128,9 +130,11 @@ fn align_positions(mut positions: Vec<&mut [f32; 2]>, mode: &str) -> Result<usiz
             "right" | "bottom" => maximum,
             _ => (minimum + maximum) * 0.5,
         };
+
         for position in positions {
             position[axis] = value;
         }
     }
+
     Ok(axis)
 }

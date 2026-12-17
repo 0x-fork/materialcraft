@@ -90,6 +90,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         Some(PsdExportAction::Export) => export(app, &panel),
         None => {}
     }
+
     if open {
         app.graph.psd_export = Some(panel);
     }
@@ -112,6 +113,7 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<PsdExportAct
         if IconButton::new(IconSpec::svg(IconId::new("folder"))).label(group).tooltip(group).show(ui).clicked() {
             action = Some(PsdExportAction::AddGroup);
         }
+
         let add = tr("Add layer");
         let button = IconButton::new(IconSpec::svg(IconId::new("plus"))).label(add).tooltip(add).popup(PopupKind::Menu).show(ui);
         Menu::new(add).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
@@ -127,6 +129,7 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<PsdExportAct
             if MenuItem::new(tr("Remove selection")).enabled(panel.selected.is_some()).show(ui).ran {
                 action = Some(PsdExportAction::RemoveSelection);
             }
+
             if MenuItem::new(tr("Remove all layers")).enabled(!panel.entries.is_empty()).show(ui).ran {
                 action = Some(PsdExportAction::RemoveAll);
             }
@@ -151,6 +154,7 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<PsdExportAct
         if clicked(&Button::new(tr("Export")).enabled(ready).show(ui)) {
             action = Some(PsdExportAction::Export);
         }
+
         if busy {
             Spinner::new().show(ui);
             Text::new(tr("Exporting...")).shade(Shade::Muted).show(ui);

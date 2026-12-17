@@ -16,6 +16,7 @@ pub fn search_variables(session: &Session, target: Option<&SelectionTarget>) -> 
         Some(SelectionTarget::Pattern(_)) => FunctionScope::FxMap,
         None => FunctionScope::Node,
     };
+
     let mut names: Vec<_> =
         SystemVariable::ALL.into_iter().filter(|variable| variable.available_in(scope)).map(|variable| variable.name().to_owned()).collect();
     if let Ok(graph) = session.graph() {
@@ -28,9 +29,11 @@ pub fn search_variables(session: &Session, target: Option<&SelectionTarget>) -> 
             names.extend(node.input_values.keys().cloned());
         }
     }
+
     let mut add_function = |function: &FunctionGraph| {
         names.extend(function.nodes.iter().filter_map(crate::function_variables::variable_name).map(str::to_owned));
     };
+
     match target {
         Some(SelectionTarget::Function(target)) => {
             if let Ok(function) = target.current(session) {

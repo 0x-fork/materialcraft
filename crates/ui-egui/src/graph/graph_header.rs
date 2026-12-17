@@ -1,6 +1,8 @@
-//! Breadcrumb navigation for the single graph canvas. Each visited route records the instance that led into a linked graph.
+//! Breadcrumb navigation for one graph view. Each visited route records the instance that led into a linked graph.
 
-use super::{NodePalette, graph_destination::GraphDestination, subgraph_navigation};
+use super::{
+    graph_destination::GraphDestination, graph_header_navigation::GraphHeaderNavigation, graph_header_segment::GraphHeaderSegment, subgraph_navigation,
+};
 use crate::{MaterialCraftApp, function::FunctionEditor, i18n::tr, pattern::PatternEditor};
 use craft_behavior::IconId;
 use craft_theme::{Rgba, Variant};
@@ -12,9 +14,9 @@ use craft_ui::{
     menu::{Menu, MenuItem},
     primitives::IconSpec,
     runtime::env::Env,
-    style::{GlyphRole, StyleCx, rgba_color},
+    style::{GlyphRole, StyleCx},
 };
-use materialcraft_engine::{GraphTarget, Session, core::NodeId};
+use materialcraft_engine::{GraphTarget, core::NodeId};
 
 const BREADCRUMB_FACE: Variant =
     Variant::Custom(craft_theme::CustomVariant::new::<<ToggleButton<'static> as Meta>::StyleKey>("materialcraft.breadcrumb", |tokens| {
@@ -25,73 +27,34 @@ const BREADCRUMB_FACE: Variant =
         face
     }));
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct Segment {
-    pub(super) graph: GraphTarget,
-    editor: GraphDestination,
-    instance: Option<NodeId>,
-}
-
-impl Segment {
-    /// The action in the preceding editor that leads to this segment.
-    fn entry(&self) -> GraphDestination {
-        self.instance.map_or_else(|| self.editor.clone(), GraphDestination::Reference)
-    }
-
-    fn label(&self, session: &Session) -> Option<String> {
-        let package = self.graph.package(session).ok()?;
-        Some(self.editor.label(package, package.graph(self.graph.graph).ok()?))
-    }
-
-    fn reachable(&self, parent: &Self, session: &Session) -> bool {
-        let Ok(package) = parent.graph.package(session) else { return false };
-        let Ok(graph) = package.graph(parent.graph.graph) else { return false };
-        if let Some(id) = self.instance {
-            let Some((file, index)) = parent.editor.reference(id, package, graph) else { return false };
-            return index == self.graph.graph
-                && self.graph.get(session).is_ok()
-                && if file.is_empty() {
-                    parent.graph.document == self.graph.document
-                } else {
-                    session.open_packages().iter().any(|(doc, _, path, _)| *doc == self.graph.document && *path == Some(file))
-                };
-        }
-        self.graph == parent.graph && self.editor.exists(graph)
-    }
-
-    fn outline(&self, parent: Option<&Self>, session: &Session, cx: &StyleCx<'_>) -> egui::Stroke {
-        let owner = parent.and_then(|parent| self.entry().owner_type(&parent.editor, parent.graph.get(session).ok()?));
-        let tone = match owner {
-            Some(node) => NodePalette::from_style(cx).tone(node),
-            None if self.graph.get(session).is_ok_and(|graph| graph.function.is_some()) => Rgba::WHITE,
-            None => cx.tokens.color.line.outline,
-        };
-        let ink = craft_theme::ensure_contrast(tone, cx.tokens.color.surface.chrome, craft_theme::non_text_contrast_min(cx.contrast()));
-        egui::Stroke::new(cx.tokens.stroke.medium, rgba_color(ink))
-    }
-}
-
 pub(crate) fn reset(app: &mut MaterialCraftApp, command: &str) {
     app.graph.header_path.clear();
     app.graph.header_revision = None;
 
-    // Replacing a package or removing graphs can reuse local graph indices and node IDs.
+    // Replaced graphs can reuse local indices and node IDs
     if matches!(command, "file.reload" | "graph.delete" | "folder.remove") {
         app.graph.visited_paths.retain(|route| route.iter().all(|segment| segment.graph.document != app.session.document_id));
     }
 }
 
-fn append(path: &mut Vec<Segment>, graph: GraphTarget, instance: Option<NodeId>, function: Option<&FunctionEditor>, pattern: Option<&PatternEditor>) {
-    path.push(Segment { graph, editor: GraphDestination::Root, instance });
+fn append(
+    path: &mut Vec<GraphHeaderSegment>,
+    graph: GraphTarget,
+    instance: Option<NodeId>,
+    function: Option<&FunctionEditor>,
+    pattern: Option<&PatternEditor>,
+) {
+    path.push(GraphHeaderSegment { graph, editor: GraphDestination::Root, instance });
     if let Some(editor) = pattern {
-        path.push(Segment { graph, editor: GraphDestination::Pattern(editor.node), instance: None });
+        path.push(GraphHeaderSegment { graph, editor: GraphDestination::Pattern(editor.node), instance: None });
     }
+
     if let Some((editor, owner)) = function.and_then(|editor| Some((editor, editor.node?))) {
-        path.push(Segment { graph, editor: GraphDestination::Function { owner, target: editor.target.clone() }, instance: None });
+        path.push(GraphHeaderSegment { graph, editor: GraphDestination::Function { owner, target: editor.target.clone() }, instance: None });
     }
 }
 
-fn path(app: &MaterialCraftApp) -> Vec<Segment> {
+fn path(app: &MaterialCraftApp) -> Vec<GraphHeaderSegment> {
     let mut path = Vec::new();
     let mut instance = None;
     for parent in &app.graph_parents {
@@ -108,7 +71,7 @@ pub(super) fn labels(app: &MaterialCraftApp) -> Vec<String> {
 }
 
 /// Keep only reachable descendants. A new editor reached through the canvas also becomes a breadcrumb choice.
-fn remember(app: &mut MaterialCraftApp, live: &[Segment]) {
+fn remember(app: &mut MaterialCraftApp, live: &[GraphHeaderSegment]) {
     let revision = (app.session.revision(), app.session.library_generation());
     if app.graph.header_revision != Some(revision) {
         for route in &mut app.graph.visited_paths {
@@ -118,6 +81,7 @@ fn remember(app: &mut MaterialCraftApp, live: &[Segment]) {
                 route.truncate(invalid + 1);
             }
         }
+
         app.graph.visited_paths.retain(|route| route.len() > 1);
         app.graph.header_revision = Some(revision);
     }
@@ -128,15 +92,7 @@ fn remember(app: &mut MaterialCraftApp, live: &[Segment]) {
     }
 }
 
-enum Navigation {
-    Visit(usize),
-    Open(usize, Segment),
-    OpenTab(usize),
-    Clear(usize),
-    Properties(usize),
-}
-
-fn visit(app: &mut MaterialCraftApp, ctx: &egui::Context, route: &[Segment], active: usize, index: usize) -> bool {
+fn visit(app: &mut MaterialCraftApp, ctx: &egui::Context, route: &[GraphHeaderSegment], active: usize, index: usize) -> bool {
     if index <= active {
         subgraph_navigation::back(app, active - index);
     } else {
@@ -156,6 +112,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         app.graph.visited_paths.clear();
         return;
     }
+
     let (mut route, active) = displayed(app);
     let mut navigation = None;
     Bar::new(tr("Graph path"), BarKind::Tool).compact().gap(Gap::None).show(ui, |ui, _| {
@@ -167,7 +124,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
             let Some(label) = segment.label(&app.session) else { continue };
             let Ok(graph) = segment.graph.get(&app.session) else { continue };
             ui.push_id((segment.graph.document, segment.graph.graph, index), |ui| {
-                // Reserve the outline below the button so its independent keyboard-focus ring paints above it.
+                // Paint the outline below the keyboard focus ring
                 let outline = (index == active).then(|| ui.painter().add(egui::Shape::Noop));
                 let button = ToggleButton::new(label.clone(), Bind::given(index == active))
                     .icon(IconSpec::svg(IconId::new(segment.editor.icon(graph))))
@@ -180,21 +137,24 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                     let rect = button.response.rect.shrink(cx.tokens.stroke.thin);
                     ui.painter().set(outline, egui::Shape::rect_stroke(rect, egui::CornerRadius::ZERO, stroke, egui::StrokeKind::Inside));
                 }
+
                 if button.clicks > 0 {
-                    navigation = Some(Navigation::Visit(index));
+                    navigation = Some(GraphHeaderNavigation::Visit(index));
                 }
                 Menu::context(tr("Breadcrumb actions"), &button.response).show(ui, |ui, _| {
                     if MenuItem::new(tr("Open in new tab")).show(ui).ran {
-                        navigation = Some(Navigation::OpenTab(index));
+                        navigation = Some(GraphHeaderNavigation::OpenTab(index));
                     }
+
                     let properties = if index == 0 { tr("Show graph properties") } else { tr("Show node properties") };
                     if MenuItem::new(properties).show(ui).ran {
-                        navigation = Some(Navigation::Properties(index));
+                        navigation = Some(GraphHeaderNavigation::Properties(index));
                     }
+
                     if index > 0 {
                         Divider::horizontal().show(ui);
                         if MenuItem::new(tr("Clear breadcrumb")).show(ui).ran {
-                            navigation = Some(Navigation::Clear(index));
+                            navigation = Some(GraphHeaderNavigation::Clear(index));
                         }
                     }
                 });
@@ -207,9 +167,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                         choices.push(child);
                     }
                 }
+
                 if choices.is_empty() {
                     return;
                 }
+
                 let menu = format!("{} {label}", tr("Child graphs of"));
                 let caret = IconButton::new(IconSpec::svg(IconId::new("chevron_right")))
                     .label(menu.clone())
@@ -222,33 +184,40 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                     for &child in &choices {
                         let Some(name) = child.label(&app.session) else { continue };
                         if MenuItem::new(name).id_salt(child).show(ui).ran {
-                            navigation =
-                                Some(if route.get(index + 1) == Some(child) { Navigation::Visit(index + 1) } else { Navigation::Open(index, child.clone()) });
+                            navigation = Some(if route.get(index + 1) == Some(child) {
+                                GraphHeaderNavigation::Visit(index + 1)
+                            } else {
+                                GraphHeaderNavigation::Open(index, child.clone())
+                            });
                         }
                     }
                 });
             });
         }
     });
-    if matches!(navigation, Some(Navigation::Visit(_) | Navigation::Open(..) | Navigation::Clear(_))) {
+    if matches!(navigation, Some(GraphHeaderNavigation::Visit(_) | GraphHeaderNavigation::Open(..) | GraphHeaderNavigation::Clear(_))) {
         crate::properties::clear_breadcrumb(app);
     }
+
     match navigation {
-        Some(Navigation::OpenTab(index)) => {
+        Some(GraphHeaderNavigation::OpenTab(index)) => {
             app.graph.header_path = route;
             open_tab(app, ui.ctx(), Some(index));
             return;
         }
-        Some(Navigation::Visit(index)) => {
+
+        Some(GraphHeaderNavigation::Visit(index)) => {
             visit(app, ui.ctx(), &route, active, index);
         }
-        Some(Navigation::Open(index, child)) => {
+
+        Some(GraphHeaderNavigation::Open(index, child)) => {
             if visit(app, ui.ctx(), &route, active, index) {
                 child.entry().open(app, ui.ctx());
                 route = path(app);
             }
         }
-        Some(Navigation::Clear(index)) => {
+
+        Some(GraphHeaderNavigation::Clear(index)) => {
             if active < index || visit(app, ui.ctx(), &route, active, index - 1) {
                 app.graph.visited_paths.retain(|visit| !visit.starts_with(&route[..=index]));
                 route.truncate(index);
@@ -257,10 +226,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 }
             }
         }
-        Some(Navigation::Properties(0)) => {
+
+        Some(GraphHeaderNavigation::Properties(0)) => {
             crate::properties::inspect_graph(app, route[0].graph);
         }
-        Some(Navigation::Properties(index)) => {
+
+        Some(GraphHeaderNavigation::Properties(index)) => {
             let parent = &route[index - 1];
             if let Ok(graph) = parent.graph.get(&app.session)
                 && let Some(owner) = route[index].entry().owner(&parent.editor, graph)
@@ -270,11 +241,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         }
         None => {}
     }
+
     app.graph.header_path = route;
 }
 
 /// The displayed trail can extend past the canvas while its retained descendants still exist.
-fn displayed(app: &mut MaterialCraftApp) -> (Vec<Segment>, usize) {
+fn displayed(app: &mut MaterialCraftApp) -> (Vec<GraphHeaderSegment>, usize) {
     let live = path(app);
     let active = live.len() - 1;
     remember(app, &live);
@@ -296,7 +268,7 @@ pub(crate) fn open_tab(app: &mut MaterialCraftApp, ctx: &egui::Context, depth: O
         return false;
     }
 
-    // The source snapshot needs the entire trail, including any unselected descendants.
+    // Preserve unselected descendants in the source view
     let source = app.view_tabs.active_id();
     if !super::view_tabs::duplicate_current(app) {
         return false;
@@ -420,6 +392,7 @@ mod tests {
         h.run_steps(3);
         h.get(open.clone()).click();
         h.run_steps(3);
+
         assert_eq!(labels(h.state()), original);
         assert_eq!(h.get_all(tab.clone()).count(), 2);
         let panel_headers = egui::Rect::from_min_max(egui::pos2(canvas.left(), dock_caption.top()), egui::pos2(canvas.right(), h.state().graph.view.top()));
@@ -430,6 +403,7 @@ mod tests {
         assert!((h.state().graph.view.top() - canvas.top()).abs() < breadcrumb.height() * 0.5, "opening a tab adds no row above the canvas");
         h.get(root.clone()).click();
         h.run_steps(3);
+
         assert_eq!(labels(h.state()), ["Surface"]);
         assert!(h.query(leaf.clone()).is_some());
         assert_eq!(h.get_all(tab.clone()).count(), 2);
@@ -438,16 +412,19 @@ mod tests {
 
         h.get_all(tab.clone()).next().unwrap().click();
         h.run_steps(3);
+
         assert_eq!(labels(h.state()), original);
         assert_eq!(h.state().function_editor.as_ref().unwrap().selection, selection);
         assert_eq!(h.state().ui.graph_camera, camera);
         h.get_all(tab.clone()).last().unwrap().click();
         h.run_steps(3);
+
         assert_eq!(labels(h.state()), ["Surface"]);
         assert_eq!(h.state().ui.graph_camera, other_camera);
         let close = crate::i18n::trf("Close {title}", &[("title", &"Surface - Graph")]);
         h.get_all(By::new().role(Role::Button).label(&close)).last().unwrap().click();
         h.run_steps(3);
+
         assert_eq!(labels(h.state()), original);
         assert_eq!(h.state().function_editor.as_ref().unwrap().selection, selection);
         assert_eq!(super::super::view_tabs::tabs(h.state()).len(), 1);
@@ -457,12 +434,14 @@ mod tests {
         h.run_steps(3);
         h.get(open).click();
         h.run_steps(3);
+
         assert_eq!(labels(h.state()), ["Surface"]);
         assert!(h.query(leaf).is_none());
         assert!(h.query(By::new().role(Role::Button).label("Child graphs of Surface")).is_none());
         assert_eq!(h.get_all(tab.clone()).count(), 2);
         h.get_all(tab).next().unwrap().click();
         h.run_steps(3);
+
         assert_eq!(labels(h.state()), original);
     }
 
@@ -477,6 +456,7 @@ mod tests {
                 _ => None,
             }
         }
+
         fn caption_ink(shape: &egui::Shape, name: &str, area: egui::Rect) -> Option<egui::Color32> {
             match shape {
                 egui::Shape::Vec(parts) => parts.iter().find_map(|part| caption_ink(part, name, area)),
@@ -488,6 +468,7 @@ mod tests {
                 _ => None,
             }
         }
+
         fn outlined(shape: &egui::Shape, area: egui::Rect, color: Option<egui::Color32>) -> bool {
             match shape {
                 egui::Shape::Vec(parts) => parts.iter().any(|part| outlined(part, area, color)),
@@ -502,6 +483,7 @@ mod tests {
                 _ => false,
             }
         }
+
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
         app.run("graph.rename", json!({"name":"Surface"})).unwrap();
         app.run("file.new", json!({"name":"Detail","template":"empty"})).unwrap();
@@ -516,6 +498,7 @@ mod tests {
             let close = h.get(By::new().role(Role::Button).label(&control("Close {title}", title))).rect();
             assert!((body.right() - close.right()).abs() < close.width(), "the {title} title controls end at the right panel edge: {close:?} vs {body:?}");
         }
+
         let mut button_hover = None;
         for (action, panel) in [("Pin", "Surface - Graph"), ("Pin", "Properties"), ("Undock", "2D View"), ("Pin", "3D View"), ("Close", "Explorer")] {
             let button = h
@@ -535,6 +518,7 @@ mod tests {
             assert_eq!(*button_hover.get_or_insert(fill), fill, "corresponding title buttons share their hover fill");
             assert!(!h.output().shapes.iter().any(|s| outlined(&s.shape, button, None)), "{action} in {panel} has no hover border");
         }
+
         let ctx = h.ctx.clone();
         assert!(open_tab(h.state_mut(), &ctx, None));
         h.state_mut().run("graph.open", json!({"graph":"Detail"})).unwrap();
@@ -550,6 +534,7 @@ mod tests {
                 let inactive = h.query(By::new().role(Role::Button).label(&control(action, background))).is_some();
                 assert_eq!(inactive, action == "Close {title}");
             }
+
             let inactive = h.get(By::new().role(Role::Tab).label_contains(background));
             assert_eq!(inactive.accesskit_node().is_selected(), Some(false));
             let other = inactive.rect();
@@ -562,12 +547,15 @@ mod tests {
                 let painted = h.output().shapes.iter().find_map(|part| caption_ink(&part.shape, label, area.intersect(part.clip_rect)));
                 assert_eq!(painted, Some(ink(expected)), "{label} uses the panel title foreground for its selection state");
             }
+
             let face = |bounds: egui::Rect, fill| {
                 fill == ink(surface.chrome) && bounds.contains(rect.center()) && bounds.contains(active_close.center()) && !bounds.contains(other.center())
             };
+
             let rail = |bounds: egui::Rect, fill| {
                 fill == ink(surface.background) && bounds.height() <= group.height() + 1.0 && bounds.contains_rect(group.shrink(1.0))
             };
+
             assert!(h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &face).is_some()), "one selected face spans the title and its actions");
             assert!(h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &rail).is_some()), "the panel background fills the document tab rail");
             let (first, second) = if rect.left() < other.left() { (current, other) } else { (background, rect) };
@@ -577,6 +565,7 @@ mod tests {
                 let inset = (group.height() - close.height()) / 2.0;
                 assert!((second.left() - close.right() - inset).abs() <= 1.0, "the inactive Close keeps the same gap beside and above its hover face");
             }
+
             let close = h.get(By::new().role(Role::Button).label(&control("Close {title}", background))).rect();
             let margin = egui::pos2(close.right() + (group.height() - close.height()) / 4.0, close.center().y);
             for point in [other.center(), close.center(), margin] {
@@ -587,6 +576,7 @@ mod tests {
                         && [other.center(), close.center(), margin].into_iter().all(|at| bounds.contains(at))
                         && !bounds.contains(rect.center())
                 };
+
                 assert!(
                     h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &hovered).is_some()),
                     "hovering {point:?} fills the entire inactive tab"
@@ -616,9 +606,11 @@ mod tests {
         assert!(h.output().shapes.iter().any(|s| outlined(&s.shape, first.rect(), Some(neutral))), "keyboard navigation shows a neutral focus ring");
         h.key_press(egui::Key::End);
         h.run_steps(3);
+
         assert_eq!(h.get(By::new().role(Role::Tab).label_contains("Detail - Graph")).accesskit_node().is_selected(), Some(true));
         h.get(By::new().role(Role::Button).label(&control("Close {title}", "Surface - Graph"))).click();
         h.run_steps(3);
+
         assert_eq!(labels(h.state()), ["Detail"]);
         let title = crate::properties::title(h.state());
         for action in ["Pin {title}", "Undock {title}", "Maximize {title}", "Close {title}"] {
@@ -628,19 +620,23 @@ mod tests {
         }
         h.get(By::new().role(Role::Button).label(&control("Maximize {title}", &title))).click();
         h.run_steps(3);
+
         assert!(h.state().ui.dock.is_maximized());
         h.get(By::new().role(Role::Button).label(&control("Restore {title}", &title))).click();
         h.run_steps(3);
+
         assert!(!h.state().ui.dock.is_maximized());
 
         h.get(By::new().role(Role::Button).label(&control("Pin {title}", &title))).click();
         h.run_steps(3);
         crate::explorer::select(h.state_mut(), crate::explorer::ExplorerTarget::Graph { document, index: 0 });
         h.run_steps(3);
+
         assert_eq!(h.state().session.graph, detail);
         assert_eq!(crate::properties::title(h.state()), title);
         h.get(By::new().role(Role::Button).label(&control("Unpin {title}", &title))).click();
         h.run_steps(3);
+
         assert_eq!(crate::properties::title(h.state()), "Surface - Properties");
     }
 
@@ -667,6 +663,7 @@ mod tests {
             assert_ne!(rows[0].accesskit_node().id(), rows[1].accesskit_node().id());
             rows[index].click();
             h.run_steps(3);
+
             assert_eq!(h.state().function_editor.as_ref().unwrap().node, Some(id));
         }
     }
@@ -686,10 +683,12 @@ mod tests {
             assert!(!graph.node(owner).unwrap().params.contains_key("function"));
             assert!(GraphDestination::Function { owner, target: FunctionTarget::Parameter("function".into()) }.exists(graph));
         }
+
         let function_label = |id| {
             let definition = materialcraft_engine::nodes::find(id).unwrap();
             format!("{} [{}]", definition.param("function").unwrap().label, definition.label)
         };
+
         let pixel_label = function_label("pixel_processor");
         let value_label = function_label("value_processor");
         let mut h = harness(app);
@@ -704,6 +703,7 @@ mod tests {
         let enter = |app: &mut MaterialCraftApp, id| subgraph_navigation::open_function(app, id, FunctionTarget::Parameter("function".into()));
         enter(h.state_mut(), pixel);
         h.run_steps(3);
+
         assert_eq!(h.state().function_editor.as_ref().unwrap().node, Some(pixel));
         assert_eq!(h.get(alpha.clone()).accesskit_node().data().toggled(), Some(Toggled::False));
         assert_eq!(h.get(pixel_button.clone()).accesskit_node().data().toggled(), Some(Toggled::True));
@@ -712,15 +712,18 @@ mod tests {
 
         h.get(alpha.clone()).click();
         h.run_steps(3);
+
         assert!(h.state().function_editor.is_none());
         assert_eq!(h.get(alpha.clone()).accesskit_node().data().toggled(), Some(Toggled::True));
         assert_eq!(h.get(pixel_button.clone()).accesskit_node().data().toggled(), Some(Toggled::False));
         h.get(caret.clone()).focus();
         h.key_press(egui::Key::Enter);
         h.run_steps(3);
+
         assert!(h.query(By::new().role(Role::MenuItem).label(&value_label)).is_none());
         h.get(By::new().role(Role::MenuItem).label(&pixel_label)).click();
         h.run_steps(3);
+
         assert_eq!(h.state().function_editor.as_ref().unwrap().node, Some(pixel));
 
         h.get(alpha.clone()).click();
@@ -731,12 +734,15 @@ mod tests {
         h.run_steps(3);
         h.get(By::new().role(Role::MenuItem).label(&pixel_label)).click();
         h.run_steps(3);
+
         assert_eq!(h.state().function_editor.as_ref().unwrap().node, Some(pixel));
         h.get(caret.clone()).click();
         h.run_steps(3);
+
         assert!(h.query(By::new().role(Role::MenuItem).label(&pixel_label)).is_some());
         h.get(By::new().role(Role::MenuItem).label(&value_label)).click();
         h.run_steps(3);
+
         assert_eq!(h.state().function_editor.as_ref().unwrap().node, Some(value));
         assert_eq!(labels(h.state()), ["Alpha", value_label.as_str()]);
         assert!(h.query(pixel_button).is_none());
@@ -744,15 +750,18 @@ mod tests {
 
         h.get(alpha.clone()).click_secondary();
         h.run_steps(3);
+
         assert!(h.query(By::new().role(Role::MenuItem).label("Clear breadcrumb")).is_none());
         h.get(By::new().role(Role::MenuItem).label("Show graph properties")).click();
         h.run_steps(3);
+
         assert_eq!(h.state().function_editor.as_ref().unwrap().node, Some(value));
         assert_eq!(crate::properties::title(h.state()), "Alpha - Properties");
         h.get(value_button.clone()).click_secondary();
         h.run_steps(3);
         h.get(By::new().role(Role::MenuItem).label("Show node properties")).click();
         h.run_steps(3);
+
         assert_eq!(h.state().function_editor.as_ref().unwrap().node, Some(value));
         let node_label = crate::graph::node_label(h.state().session.graph().unwrap().node(value).unwrap());
         assert_eq!(crate::properties::title(h.state()), format!("{node_label} - Properties"));
@@ -761,10 +770,12 @@ mod tests {
         h.run_steps(3);
         h.get(By::new().role(Role::MenuItem).label("Clear breadcrumb")).click();
         h.run_steps(3);
+
         assert!(h.state().function_editor.is_none());
         assert!(h.query(value_button.clone()).is_none());
         h.get(caret.clone()).click();
         h.run_steps(3);
+
         assert!(h.query(By::new().role(Role::MenuItem).label(&value_label)).is_none());
         h.get(By::new().role(Role::MenuItem).label(&pixel_label)).click();
         h.run_steps(3);
@@ -772,17 +783,20 @@ mod tests {
         h.run_steps(3);
         h.get(By::new().role(Role::Button).label(&pixel_label)).click();
         h.run_steps(3);
+
         assert_eq!(h.state().function_editor.as_ref().unwrap().node, Some(pixel));
         h.get(alpha.clone()).click();
         h.run_steps(3);
         h.state_mut().run("edit.delete", json!({"ids":[pixel]})).unwrap();
         h.run_steps(3);
+
         assert!(h.query(caret).is_none());
         assert!(h.query(By::new().role(Role::Button).label(&pixel_label)).is_none());
         enter(h.state_mut(), value);
         h.run_steps(3);
         h.state_mut().run("graph.open", json!({"graph": 1})).unwrap();
         h.run_steps(3);
+
         assert_eq!(labels(h.state()), ["Beta"]);
         assert!(h.query(alpha).is_none());
         assert!(h.query(value_button).is_none());

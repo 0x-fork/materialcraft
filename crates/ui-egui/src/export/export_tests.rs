@@ -91,6 +91,7 @@ fn a_queued_image_export_finishes_its_submitted_document_after_the_editor_closes
     assert!(files(directory.path()).is_empty());
     assert!(!export(app, &settings), "an overlapping submission cannot replace the accepted job");
     app.run("package.closeAll", json!({"discard": true})).unwrap();
+
     assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Hold);
     assert!(jobs.run_next());
     poll(app);

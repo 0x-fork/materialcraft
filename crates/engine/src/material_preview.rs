@@ -136,6 +136,8 @@ impl Session {
         if self.cooked_graph == Some(self.graph) {
             return;
         }
+
+        self.preview_generation = self.preview_generation.wrapping_add(1);
         let selected = self.material_cooked.remove(&self.graph);
         let keep = self.material_preview.graphs();
         self.material_cooked.retain(|graph, _| keep.contains(graph));
@@ -143,6 +145,7 @@ impl Session {
         if let Some(graph) = self.cooked_graph.take().filter(|graph| keep.contains(graph)) {
             self.material_cooked.insert(graph, old);
         }
+
         if let Some(cooked) = selected {
             self.cooked = cooked;
             self.cooked_graph = Some(self.graph);
@@ -150,9 +153,24 @@ impl Session {
     }
 
     pub(crate) fn clear_preview_results(&mut self) {
+        self.preview_generation = self.preview_generation.wrapping_add(1);
         self.cooked = Default::default();
         self.cooked_graph = None;
         self.material_cooked.clear();
+    }
+
+    /// Published pixels can change between edits when a background cook finishes.
+    pub fn preview_generation(&self) -> u64 {
+        self.preview_generation
+    }
+
+    /// Release results no longer needed by either preview panel without disturbing the editor.
+    pub fn retain_background_previews(&mut self, graphs: &BTreeSet<usize>) {
+        let previous = self.material_cooked.len();
+        self.material_cooked.retain(|graph, _| graphs.contains(graph));
+        if self.material_cooked.len() != previous {
+            self.preview_generation = self.preview_generation.wrapping_add(1);
+        }
     }
 
     pub fn material_image(&self, source: &MaterialSource) -> Option<&Image> {

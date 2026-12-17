@@ -1035,6 +1035,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                     Some(paint) => row.thumb(ThumbSize::Custom(ThumbPoints::new(LIST_ROW as u16)), paint),
                     None => row.icon(IconSpec::svg(entry_icon(entry))),
                 };
+
                 if !target.takes(entry) {
                     row = row.ink(RowInk::Muted);
                 }
@@ -1043,6 +1044,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                 if favorites.contains(&entry.id) {
                     row = row.trailing_icon(IconId::new("star"), tr("Favorite"));
                 }
+
                 if let Some(warning) = &entry.warning {
                     row = row.trailing_icon(IconId::new("warning"), warning.clone()).trailing_tone(Tone::Warn);
                 }
@@ -1081,12 +1083,15 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                         None => tile.icon(entry_icon(entry)),
                     }
                 };
+
                 if !target.takes(entry) {
                     tile = tile.dimmed();
                 }
+
                 if favorites.contains(&entry.id) {
                     tile = tile.badge(TileBadge::new(BadgeSlot::EndTop, BadgeKind::Glyph(IconId::new("star")), Tone::Neutral, Some(tr("Favorite").into())));
                 }
+
                 if entry.missing.is_some() {
                     tile = tile.badge(TileBadge::new(
                         BadgeSlot::EndTop,
@@ -1095,6 +1100,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
                         Some(tr("Not in MaterialCraft yet").into()),
                     ));
                 }
+
                 match &entry.warning {
                     Some(warning) => tile.status(TileStatus::Offline(Some(warning.clone().into()))),
                     None => tile,
@@ -1112,9 +1118,11 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     if let Some(descending) = sorted {
         app.ui.library_descending = descending;
     }
+
     if let Some(id) = favorite {
         toggle_favorite(app, &id);
     }
+
     if let Some(entry) = add {
         add_entry(app, &entry);
     }

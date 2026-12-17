@@ -14,6 +14,7 @@ pub(super) fn submit(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     } else {
         app.toast(tr("No matching nodes"), false);
     }
+
     app.graph.focus_search = true;
 }
 
@@ -31,10 +32,12 @@ fn select_next(app: &mut MaterialCraftApp) -> bool {
         let Some(id) = next(&graph.nodes, editor.selection.last(), |n| n.id, |n| found(n.id)) else {
             return false;
         };
+
         // The standalone canvas restores its selection from the session on each frame
         if editor.target == crate::function::FunctionTarget::Graph && app.run("graph.select", json!({"ids": [id]})).is_none() {
             return false;
         }
+
         if let Some(editor) = &mut app.function_editor {
             editor.selection = vec![id];
             editor.inspected_node = Some(id);
@@ -45,6 +48,7 @@ fn select_next(app: &mut MaterialCraftApp) -> bool {
         let Some(id) = next(&graph.nodes, editor.selection.last(), |n| n.id, |n| found(n.id)) else {
             return false;
         };
+
         if let Some(editor) = &mut app.pattern_editor {
             editor.selection = vec![id];
             editor.inspected_node = Some(id);
@@ -53,6 +57,7 @@ fn select_next(app: &mut MaterialCraftApp) -> bool {
     } else {
         return false;
     }
+
     app.run("graph.annotation.select", json!({}));
     app.inspected_graph = None;
     app.inspected_folder = None;

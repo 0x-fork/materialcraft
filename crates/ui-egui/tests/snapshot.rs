@@ -1253,6 +1253,7 @@ fn annotations_and_function_graph_creation() {
     for label in ["Float", "Float2", "Multiplication", "Division", "Ceil", "Vector Float2", "Swizzle Integer1", "To Float", "If...Else", "While loop"] {
         assert!(harness.query(By::new().role(egui::accesskit::Role::MenuItem).label(label)).is_some(), "missing {label}");
     }
+
     let labels: Vec<_> = materialcraft_engine::nodes::function::FUNCTIONS
         .iter()
         .filter(|definition| definition.id != "passthrough")
@@ -1426,6 +1427,7 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
                     graph.add(PatternNodeKind::Quadrant).unwrap();
                     graph.nodes.last_mut().unwrap().position = position;
                 }
+
                 app.run("graph.pattern.set", json!({"id": owner, "pattern": graph})).unwrap();
                 app.pattern_editor = Some(materialcraft_ui_egui::pattern::PatternEditor::new(app.session.graph, NodeId(owner)));
             }
@@ -1469,8 +1471,10 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
             }
             _ => graph.nodes.iter().map(|node| node.pos).collect(),
         };
+
         assert_eq!(positions, vec![[0.0, 0.0], [0.0, 160.0]], "{kind} alignment");
         harness.state_mut().session.undo().unwrap();
+
         assert_eq!(harness.state().session.pkg, original);
         let snap = harness.state().ui.prefs.snap_to_grid;
         harness.get(query("Snap to the grid")).click();
@@ -1510,6 +1514,7 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         FunctionGraphTarget,
         core::{FunctionGraph, NodeId, Value},
     };
+
     for definition in ["pixel_processor", "value_processor"] {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
         let owner = NodeId(app.run("graph.node.add", json!({"def": definition, "at": [700, 800]})).unwrap()["id"].as_u64().unwrap());
@@ -1519,6 +1524,7 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
             graph.add_constant(Value::Float(0.5));
             graph.nodes.last_mut().unwrap().pos = position;
         }
+
         app.run("graph.function.set", json!({"target": target, "function": graph})).unwrap();
         let mut harness = harness(app, 1600.0, 960.0);
         settle(&mut harness, 4);
@@ -1534,6 +1540,7 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         {
             assert_eq!(harness.query_all(query(label)).count(), 1, "shared control {label}");
         }
+
         let original = harness.state().session.pkg.clone();
         harness.get(query("Align left")).click();
         settle(&mut harness, 2);
@@ -1579,8 +1586,10 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         for label in ["Sample gray", "Sample color"] {
             assert!(harness.query(menu_item(label)).is_some());
         }
+
         let labels: Vec<_> =
             target.available_operations(&harness.state().session).filter(|operation| operation.id != "passthrough").map(|operation| operation.label).collect();
+
         assert_eq!(labels.len(), materialcraft_engine::nodes::function::FUNCTIONS.iter().filter(|operation| operation.id != "passthrough").count());
         assert!(harness.query(menu_item("Dot")).is_none());
         save(&mut harness, &directory, &format!("{definition}-node-menu"));
@@ -1595,11 +1604,13 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
                     break;
                 }
             }
+
             assert!(harness.query(menu_item(row)).is_none(), "Escape must dismiss the menu containing {row}");
             if row == "Sample gray" {
                 assert!(harness.query(menu_item("Add Dot node")).is_some(), "the first Escape returns to the parent menu");
             }
         }
+
         let parent = harness.get(query("Return to parent graph"));
         assert!(!parent.accesskit_node().is_disabled());
         parent.click();

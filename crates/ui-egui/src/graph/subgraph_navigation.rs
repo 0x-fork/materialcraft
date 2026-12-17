@@ -44,6 +44,7 @@ pub(crate) fn parent(app: &mut MaterialCraftApp) {
         app.graph.framed_graph = Some(parent.graph);
         app.ui.frame_all = false;
     }
+
     app.ui.dock.focus(Panel::Graph);
 }
 
@@ -73,6 +74,7 @@ pub(crate) fn open_external_instance(app: &mut MaterialCraftApp, node: materialc
     } else {
         false
     };
+
     app.graph_parents = parents;
     if opened {
         app.graph_parents.push(parent);

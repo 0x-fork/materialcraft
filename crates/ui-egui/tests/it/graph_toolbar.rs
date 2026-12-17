@@ -34,6 +34,7 @@ fn the_graph_toolbar_aligns_the_selection_and_adds_quick_nodes() {
     let context = harness.ctx.clone();
     menus::invoke(harness.state_mut(), &context, "edit.selectAll");
     harness.run_steps(3);
+
     assert!(harness.state().session.selection.len() > 1, "the sample graph has nodes to align");
 
     click(&mut harness, "Quick nodes", CommandRef::with_params("graph.align", json!({"mode": "left"})));
@@ -54,6 +55,7 @@ fn a_narrow_graph_toolbar_lists_the_hidden_nodes_in_its_more_menu() {
     let button = |harness: &Harness<'static, MaterialCraftApp>| {
         harness.get(By::new().role(Role::Toolbar).label("Quick nodes")).query(By::new().role(Role::Button).label(&output)).is_some()
     };
+
     assert!(!button(&harness), "the last node has no room");
 
     let before = harness.state().session.graph().expect("graph").nodes.len();
@@ -61,6 +63,7 @@ fn a_narrow_graph_toolbar_lists_the_hidden_nodes_in_its_more_menu() {
     harness.run_steps(3);
     harness.get(By::new().role(Role::MenuItem).label(&output)).click();
     harness.run_steps(3);
+
     assert!(harness.state().session.graph().expect("graph").nodes.len() > before, "the menu adds the node");
 }
 
@@ -85,6 +88,7 @@ fn the_folded_alignment_panel_stacks_while_stack_is_ticked() {
     harness.run_steps(3);
     harness.get(By::new().role(Role::Button).label("Align left")).click();
     harness.run_steps(3);
+
     assert!(apart(&harness) >= materialcraft_engine::NODE_CARD_SIDE);
 
     harness.state_mut().session.undo().unwrap();
@@ -92,5 +96,6 @@ fn the_folded_alignment_panel_stacks_while_stack_is_ticked() {
     harness.run_steps(3);
     harness.get(By::new().role(Role::Button).label("Align left")).click();
     harness.run_steps(3);
+
     assert!(apart(&harness) < materialcraft_engine::NODE_CARD_SIDE);
 }

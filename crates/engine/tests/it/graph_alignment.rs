@@ -112,6 +112,7 @@ fn stacked_alignment_moves_only_overlapping_nodes_apart() {
         assert!(stacked.windows(2).all(|pair| pair[1][along] - pair[0][along] >= CARD), "{mode}: {stacked:?}");
         assert_eq!(stacked[3][along], 900.0, "{mode}: a node with room stays");
         session.undo().unwrap();
+
         assert_eq!(session.pkg, original);
 
         execute(&mut session, "graph.align", &json!({"ids": ids, "mode": mode})).unwrap();
