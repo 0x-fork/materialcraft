@@ -31,3 +31,4 @@ log.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 wgpu = { workspace = true, features = ["dx12"] }
+winsafe = { version = "=0.0.29", default-features = false, features = ["version"] }

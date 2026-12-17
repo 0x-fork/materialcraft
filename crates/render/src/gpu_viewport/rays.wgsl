@@ -139,6 +139,7 @@ fn leaf(node: BoxNode, ray: Ray, closest_so_far: Hit) -> Hit {
 
 /// Boxes the nearer-first walk can hold back; a deeper tree takes the walk in stored order
 const HELD = 48u;
+override FORCE_STORED_ORDER: bool = false;
 
 fn closest(ray: Ray, reach: f32) -> Hit {
     var hit = Hit(reach, MISSED, vec3(0.0));
@@ -146,8 +147,8 @@ fn closest(ray: Ray, reach: f32) -> Hit {
     let inverse = reciprocal(ray.direction);
     if (count == 0u || enter(boxes[0], ray.origin, inverse, reach) < 0.0) { return hit; }
 
-    // A tree too deep for the held boxes: every box in stored order, skipping missed subtrees
-    if (boxes[0].span.w == 0u) {
+    // Walk in stored order when the pipeline requires it or the tree is too deep for the held boxes
+    if (FORCE_STORED_ORDER || boxes[0].span.w == 0u) {
         var i = 0u;
         while (i < count) {
             let node = boxes[i];
