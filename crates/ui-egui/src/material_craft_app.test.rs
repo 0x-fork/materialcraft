@@ -127,13 +127,7 @@ mod title_bar_tests {
         decide(Os::Windows, Runtime::Native, Backend::X11, &Desktop::detect(Backend::X11), WindowKind::Main, pref, None)
     }
 
-    /// The accessible labels of the window after two frames of the in-crate frame loop over an app whose runtime was
-    /// installed with `frame`.
-    fn labels(frame: Decision) -> Vec<String> {
-        nodes(frame).into_iter().map(|(_, label, _)| label).collect()
-    }
-
-    /// Each labelled accessible node of the window as `labels` draws it: its role, label and bounds.
+    /// The role, label and bounds of each labelled accessible node after two frames of the app's frame loop.
     fn nodes(frame: Decision) -> Vec<(egui::accesskit::Role, String, egui::Rect)> {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         let ctx = egui::Context::default();
@@ -171,20 +165,23 @@ mod title_bar_tests {
 
     #[test]
     fn the_title_bar_shows_window_buttons_only_when_the_app_draws_the_frame() {
+        use egui::accesskit::Role;
+
         let native = decision(TitleBarPref::System);
         assert_eq!(native.frame, Frame::Native);
-        let shown = labels(native);
-
-        // Match bare window controls to exclude graph tab close buttons
-        let is = |label: &str, button: &str| if button == "Close" { label == button } else { label.starts_with(button) };
-        let window_buttons = ["Minimize", "Maximize", "Close"];
-        assert!(!shown.iter().any(|label| window_buttons.iter().any(|button| is(label, button))), "the system draws the window buttons: {shown:?}");
-
         let integrated = decision(TitleBarPref::Integrated);
         assert!(matches!(integrated.frame, Frame::Integrated(_)));
-        let shown = labels(integrated);
-        for button in window_buttons {
-            assert!(shown.iter().any(|label| is(label, button)), "the app's bar shows {button}: {shown:?}");
+
+        for (frame, draws_window_buttons) in [(native, false), (integrated, true)] {
+            let shown = nodes(frame);
+            let has_button = |name| shown.iter().any(|(role, label, _)| *role == Role::Button && label == name);
+
+            for caption in ["Minimize", "Maximize", "Close"] {
+                assert_eq!(has_button(caption), draws_window_buttons, "window button {caption}: {shown:?}");
+            }
+            for dock_button in ["Maximize Explorer", "Close Explorer"] {
+                assert!(has_button(dock_button), "dock button {dock_button}: {shown:?}");
+            }
         }
     }
 
