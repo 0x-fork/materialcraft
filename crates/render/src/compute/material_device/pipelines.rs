@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+use super::super::function_device::scoped;
+
 pub(super) const SOURCE: &str = concat!(
     include_str!("../material.wgsl"),
     include_str!("../text.wgsl"),
@@ -69,9 +71,14 @@ impl Pipelines {
         if slot.is_none() {
             // Blend keeps the inferred layout used by the measured Metal witness. Some other
             // operations don't read every binding; an explicit layout keeps their host bindings stable.
-            let layout = (operation != BLEND).then(|| &*partitions.layout.get_or_insert_with(|| material_layout(device)));
-            let module = module(device, metal_source(operation)?.into());
-            *slot = Some(pipeline(device, &module, layout));
+            if operation != BLEND && partitions.layout.is_none() {
+                partitions.layout = Some(scoped(device, || Some(material_layout(device)))?);
+            }
+            let layout = partitions.layout.as_ref().filter(|_| operation != BLEND);
+
+            // A failed creation is not cached and leaves the device healthy, so this operation
+            // cooks on the CPU and the others keep the GPU
+            *slot = Some(scoped(device, || Some(pipeline(device, &module(device, metal_source(operation)?.into()), layout)))?);
         }
         slot.as_ref()
     }
@@ -165,3 +172,50 @@ fn metal_material_partitions_are_valid_and_keep_blend_packing() {
     }
     assert!(metal_source(OPERATION_COUNT as u32).is_none());
 }
+
+#[cfg(test)]
+#[test]
+fn a_failed_operation_is_not_cached_and_leaves_the_device_usable() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::task::{Context, Poll, Waker};
+
+    fn ready<F: Future>(future: F) -> F::Output {
+        match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(output) => output,
+            Poll::Pending => panic!("the noop backend answers at once"),
+        }
+    }
+
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = wgpu::Backends::NOOP;
+    descriptor.backend_options.noop = wgpu::NoopBackendOptions::enabled();
+    let instance = wgpu::Instance::new(descriptor);
+    let adapter = ready(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+    // Below the five storage buffers of the explicit material layout; the noop adapter's own limits are
+    // unbounded, which wgpu-core can't use for inferred layouts
+    let required_limits = wgpu::Limits { max_storage_buffers_per_shader_stage: 4, ..wgpu::Limits::default() };
+    let (device, _queue) = ready(adapter.request_device(&wgpu::DeviceDescriptor { required_limits, ..Default::default() })).unwrap();
+    let uncaptured = Arc::new(AtomicBool::new(false));
+    let seen = uncaptured.clone();
+    device.on_uncaptured_error(Arc::new(move |_: wgpu::Error| seen.store(true, Ordering::Relaxed)));
+    let mut pipelines = Pipelines::metal();
+
+    assert!(pipelines.for_operation(&device, UNIFORM).is_none());
+    assert!(pipelines.for_operation(&device, UNIFORM).is_none(), "a failed operation was cached");
+    assert!(!uncaptured.load(Ordering::Relaxed), "a creation failure reached the device as an uncaptured error");
+
+    // The device keeps working for pipelines within its limits
+    let small = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn material() {}".into()),
+    });
+    let _ = pipeline(&device, &small, None);
+    assert!(!uncaptured.load(Ordering::Relaxed), "the device stopped accepting valid pipelines");
+}
+
+#[cfg(test)]
+#[path = "pipelines.test.rs"]
+mod tests;
