@@ -1,0 +1,276 @@
+//! Commands shared by docked panel titles and individual floating graph views.
+
+use super::{Dock, Panel, Workspace, permissions, validate};
+use crate::{MaterialCraftApp, graph::view_tabs};
+use craft_behavior::dock::{Action as LayoutAction, DockPlacement, DockSide, Target as Destination};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    Graph(usize),
+    Properties,
+    Panel(Panel),
+}
+
+impl Target {
+    fn panel(self) -> Panel {
+        match self {
+            Self::Graph(_) => Panel::Graph,
+            Self::Properties => Panel::Properties,
+            Self::Panel(panel) => panel,
+        }
+    }
+}
+
+/// Panel identity on both the dock and the detached window title.
+pub(crate) fn glyph(target: Target) -> &'static str {
+    match target.panel() {
+        Panel::Graph => "tree-structure",
+        Panel::Explorer => "tree-view",
+        Panel::Library => "squares-four-fill",
+        Panel::Properties => "wrench",
+        Panel::View3d => "cube-transparent",
+        Panel::View2d => "image-square-fill",
+        Panel::Console => "code",
+        Panel::History => "clock",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    Pin,
+    Undock,
+    Maximize,
+    Close,
+}
+
+pub(crate) fn is_pinned(app: &MaterialCraftApp, target: Target) -> bool {
+    match target {
+        Target::Graph(id) => app.view_tabs.pinned(id),
+        Target::Properties | Target::Panel(Panel::Properties) => crate::properties::is_pinned(app),
+        Target::Panel(Panel::View2d) => crate::view2d::is_pinned(app),
+        Target::Panel(Panel::View3d) => crate::view3d::is_pinned(app),
+        _ => false,
+    }
+}
+
+pub(crate) fn is_floating(app: &MaterialCraftApp, target: Target) -> bool {
+    if let Target::Graph(id) = target {
+        return view_tabs::is_floating(app, id);
+    }
+    app.ui.dock.workspace.layout().floating.iter().any(|window| window.column.panels().any(|panel| *panel == target.panel()))
+}
+
+pub(crate) fn is_maximized(app: &MaterialCraftApp, target: Target) -> bool {
+    if let Target::Graph(id) = target {
+        if is_floating(app, target) {
+            return view_tabs::maximized(app, id);
+        }
+        if view_tabs::docked_id(app) != Some(id) {
+            return false;
+        }
+    }
+    app.ui.dock.maximized.as_ref().is_some_and(|(shown, _)| *shown == target.panel())
+}
+
+fn is_open(app: &MaterialCraftApp, target: Target) -> bool {
+    if let Target::Graph(id) = target {
+        return app.view_tabs.contains(id) && (view_tabs::is_floating(app, id) || app.ui.dock.is_open(Panel::Graph));
+    }
+    app.ui.dock.is_open(target.panel())
+}
+
+impl Dock {
+    pub(crate) fn hide_graph(&mut self) -> bool {
+        self.title_placement(LayoutAction::close(Panel::Graph))
+    }
+
+    fn title_placement(&mut self, action: LayoutAction<Panel>) -> bool {
+        let mut workspace = Workspace::clone(&self.workspace);
+        let allowed = |panel: &Panel| permissions(panel).closable(true);
+        if workspace.apply(action, false, allowed).is_err() || validate(&workspace).is_err() {
+            return false;
+        }
+        self.maximized = None;
+        self.workspace = Arc::new(workspace);
+        true
+    }
+
+    fn toggle_floating(&mut self, panel: Panel, floating: bool) -> bool {
+        let action = if floating {
+            let location = self
+                .workspace
+                .floated()
+                .iter()
+                .find(|(p, _)| *p == panel)
+                .map(|(_, place)| place.clone())
+                .or_else(|| super::default_workspace().layout().location(&panel).ok());
+            if let Some(location) = location {
+                LayoutAction::restore(panel, location)
+            } else {
+                // Console and History start floating. Their first Dock goes beside an open panel.
+                let Some(&anchor) = self.workspace.layout().panels().into_iter().find(|p| **p != panel) else { return false };
+                LayoutAction::move_beside(panel, anchor, DockPlacement::Split(DockSide::Bottom))
+            }
+        } else {
+            let rect = self
+                .bodies
+                .iter()
+                .find(|(p, _, _, _)| *p == panel)
+                .map(|(_, _, _, rect)| *rect)
+                .unwrap_or_else(|| egui::Rect::from_min_size(egui::pos2(120.0, 120.0), egui::vec2(420.0, 320.0)));
+            LayoutAction::move_panel(panel, Destination::float(rect))
+        };
+        if self.title_placement(action) {
+            self.focus(panel);
+            return true;
+        }
+        false
+    }
+}
+
+pub(crate) fn invoke(app: &mut MaterialCraftApp, target: Target, action: Action) -> bool {
+    if !is_open(app, target) {
+        return false;
+    }
+    let panel = target.panel();
+    match action {
+        Action::Pin => match target {
+            Target::Graph(id) => app.view_tabs.toggle_pin(id),
+            Target::Properties | Target::Panel(Panel::Properties) => {
+                let was = is_pinned(app, target);
+                crate::properties::toggle_pin(app) != was
+            }
+            Target::Panel(Panel::View2d) => {
+                let was = is_pinned(app, target);
+                crate::view2d::toggle_pin(app) != was
+            }
+            Target::Panel(Panel::View3d) => {
+                let was = is_pinned(app, target);
+                crate::view3d::toggle_pin(app) != was
+            }
+            _ => false,
+        },
+        Action::Undock => {
+            if let Target::Graph(id) = target {
+                return view_tabs::toggle_float(app, id);
+            }
+            let floating = is_floating(app, target);
+            app.ui.dock.toggle_floating(panel, floating)
+        }
+        Action::Maximize => {
+            if let Target::Graph(id) = target {
+                if !view_tabs::activate(app, id) {
+                    return false;
+                }
+                if view_tabs::is_floating(app, id) {
+                    return view_tabs::toggle_maximized(app, id);
+                }
+            }
+            let dock = &mut app.ui.dock;
+            if dock.maximized.as_ref().is_some_and(|(shown, _)| *shown != panel) {
+                dock.maximized = None;
+            }
+            dock.hovered = Some(panel);
+            dock.toggle_maximized();
+            true
+        }
+        Action::Close => {
+            if let Target::Graph(id) = target {
+                if view_tabs::multiple(app) {
+                    return view_tabs::close(app, id);
+                }
+                if view_tabs::is_floating(app, id) {
+                    view_tabs::toggle_float(app, id);
+                }
+            }
+            crate::edit_commit::flush_pending_text(app);
+            if !app.ui.dock.title_placement(LayoutAction::close(panel)) {
+                return false;
+            }
+            if let Target::Graph(id) = target
+                && app.view_tabs.pinned(id)
+            {
+                app.view_tabs.toggle_pin(id);
+            }
+            true
+        }
+    }
+}
+
+/// The window API uses stable view IDs so an action can address an inactive graph tab.
+pub(crate) fn request(app: &mut MaterialCraftApp, params: &Value) -> Result<Value, String> {
+    let target = match params["panel"].as_str() {
+        Some("graph") => {
+            let id = match params.get("tab") {
+                None => app.view_tabs.active_id(),
+                Some(value) => value.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("invalid graph tab")?,
+            };
+            Target::Graph(id)
+        }
+        Some("properties") => Target::Properties,
+        Some("explorer") => Target::Panel(Panel::Explorer),
+        Some("library") => Target::Panel(Panel::Library),
+        Some("view2d") => Target::Panel(Panel::View2d),
+        Some("view3d") => Target::Panel(Panel::View3d),
+        Some("history") => Target::Panel(Panel::History),
+        Some("console") => Target::Panel(Panel::Console),
+        _ => return Err("unknown panel".into()),
+    };
+    let action = match params["action"].as_str() {
+        Some("pin") => Action::Pin,
+        Some("undock") => Action::Undock,
+        Some("maximize") => Action::Maximize,
+        Some("close") => Action::Close,
+        _ => return Err("unknown panel title action".into()),
+    };
+    if !invoke(app, target, action) {
+        return Err("this panel title action is unavailable".into());
+    }
+    Ok(json!({"open":is_open(app,target),"pinned":is_pinned(app,target),"floating":is_floating(app,target),"maximized":is_maximized(app,target)}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::UiState;
+
+    #[test]
+    fn pinned_graph_opens_survive_independent_floating_and_title_close() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.run("graph.duplicate", json!({"graph":0})).unwrap();
+        app.run("graph.open", json!({"graph":0})).unwrap();
+        let first = app.view_tabs.active_id();
+        assert!(invoke(&mut app, Target::Graph(first), Action::Pin));
+        app.run("graph.open", json!({"graph":1})).unwrap();
+        let second = app.view_tabs.active_id();
+        assert_ne!(first, second);
+        view_tabs::activate(&mut app, first);
+        app.run("graph.open", json!({"graph":1})).unwrap();
+        assert_eq!(app.view_tabs.active_id(), second);
+        assert_eq!(view_tabs::tabs(&app).len(), 2);
+
+        assert!(invoke(&mut app, Target::Graph(first), Action::Undock));
+        assert_eq!(view_tabs::floating_ids(&app), [first]);
+        assert_eq!(view_tabs::docked_id(&app), Some(second));
+        view_tabs::show_in(&mut app, first, false, |preview| assert_eq!(preview.session.graph, 0));
+        assert_eq!(app.session.graph, 1);
+        view_tabs::show_in(&mut app, first, true, |editor| {
+            assert_eq!(editor.session.graph, 0);
+            editor.run("graph.rename", json!({"name":"Detached graph"})).unwrap();
+        });
+        assert_eq!(app.session.pkg.graphs[0].name, "Detached graph");
+        assert!(invoke(&mut app, Target::Graph(second), Action::Close));
+        assert_eq!(app.view_tabs.active_id(), first);
+        assert!(app.ui.dock.graph_detached);
+        assert!(invoke(&mut app, Target::Graph(first), Action::Undock));
+        assert!(app.ui.dock.is_open(Panel::Graph));
+        assert!(invoke(&mut app, Target::Graph(first), Action::Close));
+        assert!(!app.ui.dock.is_open(Panel::Graph));
+        assert!(app.session.modified);
+        app.run("graph.open", json!({"graph":0})).unwrap();
+        assert!(app.ui.dock.is_open(Panel::Graph));
+        assert_eq!(app.session.pkg.graphs[0].name, "Detached graph");
+    }
+}

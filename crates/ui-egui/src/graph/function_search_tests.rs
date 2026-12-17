@@ -133,7 +133,13 @@ fn wires_dropped_on_empty_canvas_search_and_connect_the_new_node() {
     let from = port(&frames, constant, "output");
     drag(&mut frames, from, from + vec2(260.0, -60.0));
     assert_eq!(search(&frames).unwrap().wire, Some(SearchWire::From((NodeId(u64::from(constant)), "output".into()))));
-    choose(&mut frames, "add");
+    frames.run(Vec::new(), Modifiers::NONE);
+    frames.run(vec![Event::Text("add".into())], Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
+    let row = frames.rect_of(egui::accesskit::Role::ListItem, "Add");
+    frames.assert_node_badge(row, super::NodeType::Function("add"), "plus");
+    frames.run(vec![press(Key::Enter)], Modifiers::NONE);
+    frames.run(Vec::new(), Modifiers::NONE);
     let (add, _, inputs) = nodes(&frames).into_iter().find(|(_, op, _)| op == "add").unwrap();
     assert_eq!(inputs, [Some(constant), None]);
 
@@ -156,17 +162,17 @@ fn wires_dropped_on_empty_canvas_search_and_connect_the_new_node() {
 }
 
 #[test]
-fn the_toolbar_adds_common_function_nodes_wired_from_the_selection() {
+fn function_quick_add_commands_wire_new_operations_to_the_selection() {
     let (mut frames, constant) = function_canvas();
     let editor = frames.app.function_editor.as_mut().unwrap();
     editor.selection = vec![constant];
-    crate::function::library::add_near_selection(&mut frames.app, "add");
+    crate::commands::run(&mut frames.app, &frames.ctx, &craft_keymap::CommandRef::with_params("ui.graph.quickAdd", json!({"def": "add"})));
     let (_, _, inputs) = nodes(&frames).into_iter().find(|(_, op, _)| op == "add").unwrap();
     assert_eq!(inputs, [Some(constant), None]);
 
     // With nothing selected, a constant goes in the middle of the view, unwired
     frames.app.function_editor.as_mut().unwrap().selection.clear();
-    crate::function::library::add_near_selection(&mut frames.app, "const_float2");
+    crate::commands::run(&mut frames.app, &frames.ctx, &craft_keymap::CommandRef::with_params("ui.graph.quickAdd", json!({"def": "const_float2"})));
     assert!(nodes(&frames).iter().any(|(_, op, _)| op == "const_float2"));
 }
 

@@ -1,97 +1,229 @@
-//! The graph tabs above the graph toolbar: one per graph the editor holds open, across the open packages. Selecting a
-//! tab opens its graph and closing one closes its tab, both through the engine's commands (`graph.open`,
-//! `graph.tab.close`), so automation reaches the same tabs.
+//! Graph document titles in the dock caption and the detached windows of individual graph views.
 
-use crate::MaterialCraftApp;
-use crate::i18n::tr;
-use craft_ui::tabs::{DocumentTab, DocumentTabs, DocumentTabsEvent};
-use materialcraft_engine::GraphTarget;
-use serde_json::json;
+use super::view_tabs;
+use crate::docking::{
+    title_actions::{self, Action, Target},
+    title_controls,
+};
+use crate::{MaterialCraftApp, i18n::tr};
+use craft_behavior::IconId;
+use craft_ui::contract::Show as _;
+use craft_ui::primitives::IconSpec;
+use craft_ui::runtime::env::Env;
+use craft_ui::tabs::{Tab, TabKind};
+use egui::{Align, Id, Key, Layout, Ui, UiBuilder};
 
-/// The strip's automation key; a tab is `graph.tabs.<place>`.
-pub(crate) const KEY: &str = "graph.tabs";
+pub(crate) fn title(name: &str) -> String {
+    format!("{name} - {}", tr("Graph"))
+}
 
-/// Shows the tabs. The last tab has no close button: the open graph always has a tab.
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
-    let tabs = tabs(app);
-    let active = (app.session.has_package() && app.session.graph().is_ok()).then(|| GraphTarget::active(&app.session));
-    let mut strip = DocumentTabs::new(tr("Graph tabs"), &tabs).automation_key(KEY);
-    if let Some(active) = active.filter(|active| tabs.iter().any(|tab| tab.id == *active)) {
-        strip = strip.selected(active);
+fn caption(ui: &mut Ui, id: usize, label: &str, selected: bool, index: usize, max_width: f32) -> egui::Response {
+    // Keep the native tab's spacing around the panel glyph and semibold caption. The shared panel
+    // heading paints the neutral foreground in both states, on the continuous face drawn by the strip.
+    let env = Env::of(ui);
+    let mut size = Tab::new(label.to_owned())
+        .kind(TabKind::Ribbon)
+        .icon(IconSpec::svg(IconId::new(title_actions::glyph(Target::Graph(id)))))
+        .measure_in(ui, craft_behavior::Proposal::Ideal);
+    size.x = size.x.min(max_width.max(0.0));
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, ui.is_enabled(), label));
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_selected(selected);
+        node.set_author_id(format!("graph.tabs.{id}"));
+        node.set_position_in_set(index);
+    });
+    let pad = env.tokens.space.gap.item + env.tokens.space.gap.tight;
+    title_controls::heading(ui, ui.painter(), Target::Graph(id), label, rect.shrink2(egui::vec2(pad, 0.0)), selected);
+    if response.has_focus() && title_controls::keyboard_navigation(ui.ctx()) {
+        title_controls::focus_ring(ui, ui.painter(), rect);
     }
-    let events = strip.show(ui).events;
-    for event in events {
-        match event {
-            DocumentTabsEvent::Selected(target) | DocumentTabsEvent::Activated(target) | DocumentTabsEvent::Picked(target) if Some(target) != active => {
-                app.run("graph.open", json!({"document": target.document, "graph": target.graph}));
-            }
-            DocumentTabsEvent::CloseRequested(target) => {
-                app.run("graph.tab.close", json!({"document": target.document, "graph": target.graph}));
-            }
-            _ => {}
+    response.on_hover_text(label)
+}
+
+/// The title and action buttons of each tab stay together, including in a horizontally scrolled group.
+pub(crate) fn strip(app: &mut MaterialCraftApp, ui: &mut Ui, views: &[(usize, String)], selected: usize) {
+    title_controls::keyboard_navigation(ui.ctx());
+    let env = Env::of(ui);
+    let height = env.tokens.size.panel_header;
+    let native = ui.ctx().viewport_id() != egui::ViewportId::ROOT && view_tabs::is_floating(app, selected);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), if native { egui::Sense::drag() } else { egui::Sense::hover() });
+    let rail = craft_ui::style::rgba_color(env.tokens.color.surface.background);
+    // BarKind::Tool uses the Chrome surface for the graph tools directly below the breadcrumb.
+    let selected_fill = craft_ui::style::rgba_color(env.tokens.color.surface.chrome);
+    ui.painter().rect_filled(rect, 0.0, rail);
+    if native && response.drag_started_by(egui::PointerButton::Primary) {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(egui::accesskit::Role::TabList);
+        node.set_label(tr("Graph tabs"));
+        node.set_bounds(egui::accesskit::Rect { x0: rect.left().into(), y0: rect.top().into(), x1: rect.right().into(), y1: rect.bottom().into() });
+        node.set_orientation(egui::accesskit::Orientation::Horizontal);
+        node.set_size_of_set(views.len());
+    });
+    let mut row = ui.new_child(UiBuilder::new().id_salt("graph titles").max_rect(rect).accessibility_parent(response.id));
+    row.set_clip_rect(row.clip_rect().intersect(rect));
+    if let [(id, name)] = views {
+        let title = title(name);
+        let (action, edge) = title_controls::trailing(app, &mut row, Target::Graph(*id), &title, rect);
+        let face = caption(&mut row, *id, &title, true, 0, edge - rect.left());
+        if let Some(action) = action.or_else(|| face.middle_clicked().then_some(Action::Close)) {
+            title_actions::invoke(app, Target::Graph(*id), action);
+        } else if face.clicked() {
+            view_tabs::activate(app, *id);
+        }
+        return;
+    }
+    let mut activate = None;
+    let mut action = None;
+    let mut responses = Vec::with_capacity(views.len());
+    egui::ScrollArea::horizontal().id_salt("graph title overflow").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(
+        &mut row,
+        |ui| {
+            let layout = if env.direction.is_rtl() { Layout::right_to_left(Align::Center) } else { Layout::left_to_right(Align::Center) };
+            ui.with_layout(layout, |ui| {
+                ui.set_height(height);
+                ui.spacing_mut().item_spacing.x = env.tokens.space.gap.tight;
+                for (index, (id, label)) in views.iter().enumerate() {
+                    let active = *id == selected;
+                    let title = title(label);
+                    ui.push_id(id, |ui| {
+                        let background = ui.painter().add(egui::Shape::Noop);
+                        let tab = caption(ui, *id, &title, active, index, f32::INFINITY);
+                        if tab.middle_clicked() {
+                            action = Some((Target::Graph(*id), Action::Close));
+                        } else if tab.clicked() {
+                            activate = Some(index);
+                        } else if tab.has_focus() {
+                            ui.input_mut(|input| {
+                                let mut press = |key| input.consume_key(egui::Modifiers::NONE, key);
+                                let forward = if env.direction.is_rtl() { Key::ArrowLeft } else { Key::ArrowRight };
+                                if press(forward) {
+                                    activate = Some((index + 1) % views.len());
+                                } else if press(if forward == Key::ArrowLeft { Key::ArrowRight } else { Key::ArrowLeft }) {
+                                    activate = Some((index + views.len() - 1) % views.len());
+                                } else if press(Key::Home) {
+                                    activate = Some(0);
+                                } else if press(Key::End) {
+                                    activate = Some(views.len() - 1);
+                                }
+                            });
+                        }
+                        let controls = ui.scope_builder(UiBuilder::new().accessibility_parent(tab.id), |ui| {
+                            title_controls::show(app, ui, Target::Graph(*id), &title, active)
+                        });
+                        if let Some(command) = controls.inner.0 {
+                            action = Some((Target::Graph(*id), command));
+                        }
+                        let mut face = egui::Rect::from_x_y_ranges(ui.min_rect().x_range(), rect.y_range());
+                        if !active {
+                            let close = controls.inner.1;
+                            let inset = ((height - close.height()) / 2.0).max(0.0);
+                            let gap = if index + 1 < views.len() { ui.spacing().item_spacing.x } else { 0.0 };
+                            let x = if env.direction.is_rtl() { close.left() - inset + gap } else { close.right() + inset - gap };
+                            ui.expand_to_include_x(x);
+                            if env.direction.is_rtl() {
+                                face.min.x = close.left() - inset;
+                            } else {
+                                face.max.x = close.right() + inset;
+                            }
+                        }
+                        if active || ui.rect_contains_pointer(face) {
+                            let fill = if active { selected_fill } else { craft_ui::style::rgba_color(env.tokens.color.surface.control) };
+                            ui.painter().set(background, egui::Shape::rect_filled(face, 0.0, fill));
+                        }
+                        responses.push(tab);
+                    });
+                }
+            });
+        },
+    );
+    if let Some((target, command)) = action {
+        title_actions::invoke(app, target, command);
+    } else if let Some(index) = activate {
+        let (id, _) = &views[index];
+        if view_tabs::activate(app, *id) {
+            responses[index].request_focus();
+            responses[index].scroll_to_me(Some(Align::Center));
         }
     }
 }
 
-/// A tab per graph the session holds open: the graph's identifier, as the panel title shows it, with the modified mark while its package has unsaved
-/// changes, and the package in its hover text, since graphs of two packages can share a name.
-fn tabs(app: &MaterialCraftApp) -> Vec<DocumentTab<GraphTarget>> {
-    let session = &app.session;
-    let packages = session.open_packages();
-    let tabs = session.graph_tabs();
-    let closable = tabs.len() > 1;
-
-    tabs.into_iter()
-        .filter_map(|target| {
-            let (_, package, _, modified) = packages.iter().find(|entry| entry.0 == target.document)?;
-            let graph = package.graphs.get(target.graph)?;
-            let tooltip = format!("{} ({})", graph.sbs_path(), package.name);
-            Some(
-                DocumentTab::new(target, graph.name.clone())
-                    .modified(*modified)
-                    .closable(closable)
-                    .tooltip(tooltip)
-                    .list_key(format!("{}.{}", target.document, target.graph)),
-            )
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{MaterialCraftApp, UiState};
-    use egui_kittest::kittest::{By, Queryable as _};
-    use serde_json::json;
-
-    #[test]
-    fn a_tab_click_opens_its_graph_and_its_close_button_opens_the_neighbour() {
-        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-        app.run("graph.rename", json!({"name": "Alpha"})).unwrap();
-        for name in ["Beta", "Gamma"] {
-            app.run("graph.duplicate", json!({"graph": 0})).unwrap();
-            app.run("graph.rename", json!({"name": name})).unwrap();
-        }
-        let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(700.0, 80.0))
-            .with_context_setup(|ctx| {
-                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+pub(crate) fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui, id: usize) {
+    let area = ui.available_rect_before_wrap();
+    let floating = view_tabs::is_floating(app, id);
+    app.ui.dock.record_graph_view(id, ui, floating);
+    let focused = ui.rect_contains_pointer(area) && ui.input(|input| input.pointer.any_pressed()) || {
+        ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, .. } | egui::Event::AccessKitActionRequest(_))))
+            && ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|control| {
+                area.contains(control.rect.center())
+                    && (control.layer_id == ui.layer_id() || ui.memory(|memory| memory.areas().parent_layer(control.layer_id) == Some(ui.layer_id())))
             })
-            .build_ui_state(
-                |ui, app: &mut MaterialCraftApp| {
-                    super::show(app, ui);
-                },
-                app,
-            );
-        harness.run();
-        let open = |harness: &egui_kittest::Harness<'_, MaterialCraftApp>| harness.state().session.graph().unwrap().name.clone();
+    };
+    let interactive = focused || app.view_tabs.active_id() == id;
+    view_tabs::show_in(app, id, focused, |app| {
+        ui.push_id(("graph view", id), |ui| {
+            if !interactive {
+                ui.visuals_mut().disabled_alpha = 1.0;
+                ui.disable();
+            }
+            super::show(app, ui);
+        });
+    });
+}
 
-        harness.get(By::new().role(egui::accesskit::Role::Tab).label_contains("Beta")).click();
-        harness.run();
-        assert_eq!(open(&harness), "Beta");
-
-        harness.get(By::new().role(egui::accesskit::Role::Button).label_contains("Close Beta")).click();
-        harness.run();
-        assert_eq!(open(&harness), "Gamma", "closing the open graph's tab opens the tab after it");
-        assert_eq!(harness.state().session.graph_tabs().len(), 2);
+/// A detached tab uses the same title and actions as its docked presentation. Maximizing uses a separate
+/// window geometry key so restoring the floating view also restores its previous size and position.
+pub(crate) fn floating(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let detached = view_tabs::floating_ids(app);
+    if detached.is_empty() {
+        return;
+    }
+    let views = view_tabs::tabs(app);
+    let available = ui.max_rect();
+    for id in detached {
+        let Some((_, label, _)) = views.iter().find(|(candidate, _, _)| *candidate == id) else { continue };
+        let maximized = title_actions::is_maximized(app, Target::Graph(id));
+        let contents = |app: &mut MaterialCraftApp, ui: &mut Ui| {
+            strip(app, ui, &[(id, label.clone())], id);
+            if view_tabs::is_floating(app, id) {
+                canvas(app, ui, id);
+            }
+        };
+        if !cfg!(target_arch = "wasm32") && app.control.is_none() && !ui.ctx().embed_viewports() {
+            let viewport = egui::ViewportId::from_hash_of(("detached graph", id));
+            let builder = egui::ViewportBuilder::default()
+                .with_title(title(label))
+                .with_inner_size(available.size() * 0.65)
+                .with_min_inner_size(egui::vec2(240.0, 160.0))
+                .with_decorations(false)
+                .with_resizable(true)
+                .with_maximized(maximized);
+            if ui
+                .ctx()
+                .try_show_viewport_immediate(viewport, builder, |child, _| {
+                    if child.input(|input| input.viewport().close_requested()) {
+                        title_actions::invoke(app, Target::Graph(id), Action::Close);
+                    } else {
+                        child.painter().rect_filled(child.max_rect(), 0.0, ui.visuals().panel_fill);
+                        contents(app, child);
+                    }
+                })
+                .is_some()
+            {
+                continue;
+            }
+        }
+        let mut window = egui::Window::new(title(label))
+            .id(Id::unique(("detached graph", id, maximized)))
+            .title_bar(false)
+            .default_size(available.size() * 0.65)
+            .constrain_to(available)
+            .frame(egui::Frame::window(ui.style()).inner_margin(0.0));
+        if maximized {
+            window = window.fixed_rect(available).movable(false).resizable(false);
+        }
+        window.show(ui.ctx(), |ui| contents(app, ui));
     }
 }

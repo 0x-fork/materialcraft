@@ -1,9 +1,31 @@
 //! Fades the nodes a search does not match, with their captions and their links. The framework's node graph paints a
 //! node whole and takes no opacity for one, so the fade lowers the opacity of the shapes the graph painted this pass.
 
-use craft_ui::graph::Wire;
+use craft_ui::graph::{NodeKind, PortRef, Wire};
 use egui::{Color32, LayerId, Pos2, Rect, Shape, Ui, Vec2};
 use std::{collections::HashMap, sync::Arc};
+
+/// Fade the cards and wires painted by one canvas pass, using this editor's card order and port geometry.
+pub(crate) fn fade_unmatched(
+    ui: &Ui,
+    origin: Vec2,
+    matches: Option<&std::collections::HashSet<materialcraft_engine::core::NodeId>>,
+    ids: impl Iterator<Item = materialcraft_engine::core::NodeId>,
+    rects: &[Rect],
+    kinds: &[&dyn NodeKind<()>],
+    wires: &[Wire],
+) {
+    let Some(matches) = matches else { return };
+    let faded: Vec<_> = ids.map(|id| !matches.contains(&id)).collect();
+    if faded.iter().any(|node| *node) {
+        let port = |port: PortRef| {
+            let row = port.node.0 as usize;
+            let rect = rects.get(row)?;
+            Some(rect.min + kinds.get(row)?.port_offset(port.port, rect.size()))
+        };
+        NodeFade::new(rects, &faded, wires, port, origin).apply(ui);
+    }
+}
 
 /// What a faded node keeps of its colours, and what its links keep.
 const NODE_OPACITY: f32 = 0.45;
@@ -17,7 +39,7 @@ const LINK_TOLERANCE: f32 = 1.0;
 const CAPTION_TOLERANCE: f32 = 2.0;
 
 /// The nodes of one pass: their cards in the graph layer's space, and which of them fade.
-pub(super) struct NodeFade<'a> {
+struct NodeFade<'a> {
     cards: Vec<Rect>,
     faded: &'a [bool],
     /// The node of each card, by its rounded top left corner; several nodes may share one
@@ -41,7 +63,7 @@ fn near(at: Pos2) -> impl Iterator<Item = [i64; 2]> {
 impl<'a> NodeFade<'a> {
     /// The fade of the nodes at `positions` (graph units) that `faded` marks, and of the `wires` on them, whose ends
     /// `port` gives; `origin` is the graph's top left in its layer.
-    pub(super) fn new(positions: &[Rect], faded: &'a [bool], wires: &[Wire], port: impl Fn(craft_ui::graph::PortRef) -> Option<Pos2>, origin: Vec2) -> Self {
+    fn new(positions: &[Rect], faded: &'a [bool], wires: &[Wire], port: impl Fn(PortRef) -> Option<Pos2>, origin: Vec2) -> Self {
         let cards: Vec<Rect> = positions.iter().map(|rect| rect.translate(origin)).collect();
         let mut at: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
         for (node, card) in cards.iter().enumerate() {
@@ -60,7 +82,7 @@ impl<'a> NodeFade<'a> {
     }
 
     /// Fades what the graph painted in the layers it shows in, which lie in `ui`'s.
-    pub(super) fn apply(mut self, ui: &Ui) {
+    fn apply(mut self, ui: &Ui) {
         let ctx = ui.ctx();
         let layers: Vec<LayerId> = ctx.memory(|memory| memory.areas().child_layers(ui.layer_id()).collect());
         ctx.graphics_mut(|graphics| {

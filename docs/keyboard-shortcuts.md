@@ -61,8 +61,11 @@ for forward Delete.
 | Graph | Delete, Backspace | Remove, or remove and reconnect compatible links |
 | Graph | H, V, S | Put selected nodes in a row or column, or snap them to the configured grid |
 | Graph | Mod+E | Edit the embedded graph or open the linked source. Following links can be disabled in Graph preferences |
+| Graph breadcrumb | Shift+F10 | Open the focused segment’s menu. Choose **Open in new tab** to keep the current view and open another at that segment |
+| Desktop | Mod+PageDown, Mod+PageUp | Switch to the next or previous graph tab |
+| Desktop on Windows and Linux | Ctrl+W | Close the current graph tab and select a neighboring tab. The last tab stays open |
 | Material graph | X, Shift+D, Mod+B | Swap two selected wires, toggle selected nodes, open output export |
-| Graph tabs | Ctrl+W on Windows and Linux, Mod+PageDown, Mod+PageUp | Close the open graph's tab, open the next or previous tab. On a Mac, Command+W closes the package, so closing a tab has no default key |
+| Graph | Ctrl+F (Command+F on Mac) | Focus the graph search field. Enter moves to the next match in a Function, processor or FX-Map editor. |
 | 2D | Z, F, Space | Actual size, fit, toggle tiling |
 | 3D | R, Shift+R, F | Restore position, reset the current camera or light, frame |
 | 3D | Alt+S, Alt+C | Save or copy a rendered image |
@@ -84,6 +87,10 @@ resolves a conflicting Mac entry in the overview. Command+C stays assigned to Co
 - In the graph, drag nodes, hold Mod to bypass snapping, or hold Alt while moving
   a frame to leave its contents in place. Mod+click toggles a node. Drag a selection
   box with Mod to add or Shift to subtract.
+- Click a graph breadcrumb to navigate within its tab. Right-click it and choose
+  **Open in new tab** to create a separate view with its own breadcrumb history,
+  selection and camera. The views appear side by side in the Graph panel’s title row.
+  Both tabs edit the same graph.
 - On material and function canvases, drag a connected input to move its wire, including with Shift.
   Hold Mod to branch from the same source. Alt+click a port to disconnect its links,
   then try Alt+click on a material graph wire to insert a dot or on a node to preview it.

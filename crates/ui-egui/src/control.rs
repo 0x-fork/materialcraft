@@ -684,16 +684,24 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
 
             // Commit held text before a command can move its target
             crate::edit_commit::flush_pending_text(app);
+            if let Some(result) = crate::graph::view_tabs::run(app, id, &params) {
+                return Some(match result {
+                    Ok(value) => ok(value),
+                    Err(error) => err(error),
+                });
+            }
             if matches!(id, "view.3d.saveRender" | "view.3d.exportGeometry" | "view.3d.exportLayers" | "view.3d.createResource" | "view.2d.copyImage") {
                 return Some(displayed_command(app, ctx, id, &params));
             }
 
+            let view_before_edit = crate::graph::view_tabs::before_edit(app, id);
             match crate::cook::guard("command request", || {
                 Ok(materialcraft_engine::commands::execute_request(&mut app.session, id, &params).map_err(|error| error.to_string()))
             }) {
                 Ok(Ok(v)) => {
                     app.sync_preferences_after_command(id);
                     app.close_subgraph_after(id);
+                    crate::graph::view_tabs::after_edit(app, id, view_before_edit);
                     ok(v)
                 }
                 Ok(Err(e)) => err(e),
@@ -703,7 +711,17 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 }
             }
         }
-        "command.list" => ok(materialcraft_engine::commands::list(&app.session, p.get("filter").and_then(Value::as_str))),
+        "command.list" => {
+            let mut commands = materialcraft_engine::commands::list(&app.session, p.get("filter").and_then(Value::as_str));
+            if let Some(rows) = commands.as_array_mut() {
+                for row in rows {
+                    if let Some(enabled) = row["id"].as_str().and_then(|id| crate::graph::view_tabs::enabled(app, id)) {
+                        row["enabled"] = json!(enabled);
+                    }
+                }
+            }
+            ok(commands)
+        }
         "session.inspect" => {
             match crate::cook::guard("session.inspect", || {
                 app.session.cook_if_dirty();
@@ -711,7 +729,9 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                     return Err(format!("invalid graph {}", app.session.graph));
                 }
 
-                Ok(materialcraft_engine::inspect::session(&app.session, None))
+                let mut inspection = materialcraft_engine::inspect::session(&app.session, None);
+                inspection["graphTabs"] = crate::graph::view_tabs::inspect(app);
+                Ok(inspection)
             }) {
                 Ok(v) => ok(v),
                 Err(e) => {
@@ -835,6 +855,7 @@ fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value 
         "state": shown.ui,
         "unsaved": crate::unsaved::held(shown),
         "graphView": rect(view),
+        "graphTabs": crate::graph::view_tabs::inspect(shown),
         "selection": shown.session.selection,
         "inspectedNode": shown.graph.inspected_node,
         "inspectedGraph": shown.inspected_graph.map(|target| json!({"document": target.document, "graph": target.graph})),
@@ -1270,6 +1291,58 @@ mod tests {
     fn refused(reply: &Value, says: &str) {
         assert_eq!(reply["ok"], json!(false), "{reply}");
         assert!(reply["error"].as_str().is_some_and(|error| error.contains(says)), "expected `{says}`: {reply}");
+    }
+
+    #[test]
+    fn graph_tab_shortcuts_and_control_ids_follow_the_saved_graph_across_deletions() {
+        let (mut h, tx) = channel_harness();
+        for name in ["Draft", "Middle", "Detail"] {
+            h.state_mut().run("file.new", json!({"template": "empty", "name": name})).unwrap();
+        }
+        let detail = h.state().session.graph;
+        let inspected = request(&mut h, &tx, "ui.inspect", json!({"limit": 1}));
+        let rows = inspected["result"]["graphTabs"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        let original = rows[0]["id"].as_u64().unwrap();
+        let opened = request(&mut h, &tx, "ui.graph.openTab", json!({"breadcrumb": 0}));
+        let other = opened["result"]["tab"].as_u64().unwrap();
+        assert_ne!(original, other);
+        let run = |h: &mut egui_kittest::Harness<'static, MaterialCraftApp>, id: &str, params: Value| {
+            let reply = request(h, &tx, "command.run", json!({"id": id, "params": params}));
+            assert_eq!(reply["ok"], true, "{reply}");
+            reply["result"].clone()
+        };
+        run(&mut h, "graph.open", json!({"graph": "Middle"}));
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::PageUp);
+        h.run_steps(3);
+        assert_eq!(h.state().session.graph().unwrap().name, "Detail");
+        let activated = request(&mut h, &tx, "ui.graph.activateTab", json!({"tab": other}));
+        assert_eq!(activated["result"]["tab"], other);
+        assert_eq!(h.state().session.graph().unwrap().name, "Middle");
+
+        run(&mut h, "graph.delete", json!({"graph": "Draft"}));
+        let inspected = request(&mut h, &tx, "ui.inspect", json!({"limit": 1}));
+        let rows = inspected["result"]["graphTabs"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let saved = rows.iter().find(|row| row["id"] == original).unwrap();
+        assert_eq!(saved["name"], "Detail");
+        assert_eq!(saved["rootGraph"], detail - 1);
+        assert_eq!(saved["active"], false);
+        assert_eq!(run(&mut h, "graph.tab.next", json!({}))["tab"], original);
+        assert_eq!(h.state().session.graph().unwrap().name, "Detail");
+        assert_eq!(run(&mut h, "graph.tab.previous", json!({}))["tab"], other);
+
+        let duplicate = request(&mut h, &tx, "ui.graph.openTab", json!({}))["result"]["tab"].as_u64().unwrap();
+        run(&mut h, "graph.tab.close", json!({"tab": other}));
+        assert_eq!(h.state().session.graph().unwrap().name, "Middle");
+        run(&mut h, "graph.delete", json!({"graph": detail - 1}));
+        let inspected = request(&mut h, &tx, "session.inspect", json!({}));
+        let remaining = inspected["result"]["graphTabs"].as_array().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0]["id"], duplicate);
+        assert_eq!(remaining[0]["active"], true);
+        refused(&request(&mut h, &tx, "ui.graph.activateTab", json!({"tab": original})), "");
+        refused(&request(&mut h, &tx, "command.run", json!({"id": "graph.tab.close"})), "last tab");
     }
 
     /// Requests sent over the channel run in the logic phase and are answered: the app's table, the framework's input

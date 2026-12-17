@@ -11,21 +11,31 @@ mod find;
 mod frames;
 #[cfg(test)]
 mod function_search_tests;
+mod graph_destination;
 pub(crate) mod graph_filter;
 mod graph_filter_query;
+pub(crate) mod graph_header;
 pub(crate) mod graph_parent;
 mod graph_view;
 mod instance_context_menu;
 #[cfg(test)]
 mod interaction_tests;
 mod library_drag;
+mod material_colors;
+mod node_badge;
 pub(crate) mod node_colors;
-mod node_fade;
+pub(crate) mod node_fade;
 mod node_kind;
+mod node_palette;
 pub(crate) mod node_search;
 pub(crate) mod node_selection;
+mod node_type;
+pub(crate) use node_badge::NodeBadge;
+pub(crate) use node_palette::NodePalette;
+pub(crate) use node_type::NodeType;
 pub(crate) mod port_hit;
 pub(crate) mod subgraph_navigation;
+pub(crate) mod tabs;
 
 pub use canvas::show;
 pub use graph_view::{GraphView, wire_id};
@@ -33,7 +43,7 @@ pub use library_drag::LibraryDrag;
 pub use navigation::{add_entry_in_view, add_node_near_selection};
 use node_search::NodeSearch;
 // The card metrics are `pub(crate)`, and every reader is in this crate.
-pub(crate) use node_kind::{NODE_W, node_header, port_y};
+pub(crate) use node_kind::{NODE_W, node_header, paint_dot, port_y};
 pub use node_style::{node_label, shows_preview};
 pub use port_hit::PortHit;
 /// The shared widget numbers cards by row. Navigation can resolve its key without searching every card.
@@ -72,11 +82,10 @@ mod quick_strip_plan;
 mod quick_strip_widths;
 pub(crate) mod search;
 pub(crate) mod selection_commands;
-pub(crate) mod tabs;
 pub(crate) mod toolbar;
-mod toolbar_colors;
 pub(crate) mod value_text;
 pub(crate) mod view_export;
+pub(crate) mod view_tabs;
 pub(crate) mod wire_actions;
 
 #[cfg(test)]
@@ -99,7 +108,7 @@ pub(crate) fn shown_key(app: &mut crate::MaterialCraftApp, ctx: &egui::Context) 
         app.graph.hover_focus = app.graph.hover_focus.wrapping_add(1);
     }
     let mut hasher = std::hash::DefaultHasher::new();
-    (app.session.document_id, app.session.graph, &app.graph.annotation_target, app.graph.hover_focus).hash(&mut hasher);
+    (app.view_tabs.active_id(), app.session.document_id, app.session.graph, &app.graph.annotation_target, app.graph.hover_focus).hash(&mut hasher);
     hasher.finish()
 }
 

@@ -9,6 +9,7 @@ use serde_json::json;
 use crate::MaterialCraftApp;
 use crate::graph::{WireRef, wire_id};
 
+#[derive(Clone)]
 pub struct PatternEditor {
     pub node: NodeId,
     pub graph: usize,
@@ -18,6 +19,8 @@ pub struct PatternEditor {
     pub(crate) inspected_node: Option<u32>,
     pub(super) menu_at: Pos2,
     pub(super) menu_wire: Option<WireRef>,
+    /// While the wire-drop menu is open, selecting a node connects it to this port.
+    pub(super) menu_port: Option<materialcraft_engine::PatternPort>,
     /// The live view of the canvas.
     pub(crate) view: CanvasView,
     /// The view commands for the canvas's next pass; starts with a fit.
@@ -58,6 +61,7 @@ impl PatternEditor {
             inspected_node: None,
             menu_at: Pos2::ZERO,
             menu_wire: None,
+            menu_port: None,
             // The canvas replaces the rect before the first draw; a rect with no area opens fitted.
             view: CanvasView::new(egui::Rect::NOTHING, Point::ZERO, 1.0),
             queued: vec![ViewRequest::Place(ViewCommands::FitOnScreen)],
@@ -69,6 +73,7 @@ impl PatternEditor {
     pub(crate) fn open_menu(&mut self, at: Pos2) {
         self.menu_at = at;
         self.menu_wire = None;
+        self.menu_port = None;
         self.menu_open = true;
     }
 
@@ -109,16 +114,16 @@ impl PatternEditor {
         json!({"graph": self.graph, "pattern": self.node.0, "ids": selection, "at": [self.menu_at.x, self.menu_at.y]})
     }
 
-    pub(super) fn edit(&mut self, app: &mut MaterialCraftApp, edit: materialcraft_engine::PatternEdit, merge: bool) {
+    pub(super) fn edit(&mut self, app: &mut MaterialCraftApp, edit: materialcraft_engine::PatternEdit, merge: bool) -> bool {
         if self.current(app).is_none() {
-            return;
+            return false;
         }
 
-        if let Some(result) = app.run("graph.pattern.edit", json!({"id": self.node.0, "edit": edit, "merge": merge}))
-            && let Some(id) = result.get("id").and_then(serde_json::Value::as_u64).and_then(|id| u32::try_from(id).ok())
-        {
+        let Some(result) = app.run("graph.pattern.edit", json!({"id": self.node.0, "edit": edit, "merge": merge})) else { return false };
+        if let Some(id) = result.get("id").and_then(serde_json::Value::as_u64).and_then(|id| u32::try_from(id).ok()) {
             self.selection = vec![id];
             self.selected_wires = Selection::default();
         }
+        true
     }
 }

@@ -3,7 +3,7 @@
 //! then the parent size, then the last tiles.
 
 use super::toolbar::{ATOMIC_QUICK, alignment_panel, alignment_tools, import_menu, parent_size, stack_checkbox};
-use super::toolbar_colors::ToolbarColors;
+use super::{NodeBadge, NodePalette, NodeType};
 use super::{quick_node_tile::QuickNodeTile, quick_strip_plan::QuickStripPlan};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
@@ -30,7 +30,7 @@ pub(super) const GRIP: f32 = 10.0;
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'static str, CommandRef, &'static str)>) {
     let env = Env::of(ui);
-    let colors = StyleCx::of_env(ui.ctx(), &env).token_group::<ToolbarColors>();
+    let palette = NodePalette::of(ui);
     let prefs = &app.ui.prefs;
     let (nodes, parent, align, thumbs) = (prefs.show_node_toolbar, prefs.show_parent_toolbar, prefs.show_align_tools, prefs.show_thumbs_toolbar);
 
@@ -38,9 +38,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
         icon,
         command: CommandRef::with_params("ui.graph.quickAdd", json!({"def": def})),
         label: None,
-        tone: colors.quick(def),
+        node: Some(NodeType::Material(def)),
     });
-    let plain = annotations.into_iter().map(|(icon, command, label)| QuickNodeTile { icon, command, label: Some(label), tone: None });
+    let plain = annotations.into_iter().map(|(icon, command, label)| {
+        let node = command.params.get("def").is_some().then_some(NodeType::Material(super::toolbar::DOT.0));
+        QuickNodeTile { icon, command, label: Some(label), node }
+    });
     let tiles: Vec<QuickNodeTile> = if nodes { quick.chain(plain).collect() } else { Vec::new() };
 
     let pitch = env.tokens.size.control.md + SEAM;
@@ -55,7 +58,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
     let _ = Bar::new(tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Md).gap(Gap::None).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
         if nodes {
             let strip = Row::new().gap(Gap::None).show(ui, |ui, _| {
-                grip(ui, &colors);
+                grip(ui, &palette);
                 for tile in shown {
                     show_tile(ui, tile);
                 }
@@ -67,7 +70,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
         }
         if parent {
             let group = Row::new().gap(Gap::Tight).show(ui, |ui, _| {
-                grip(ui, &colors);
+                grip(ui, &palette);
                 if plan.parent_whole { parent_size(app, ui) } else { folded_parent_size(app, ui) }
             });
             let width = group.output.rect.width();
@@ -76,7 +79,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
         }
         if align {
             let group = Row::new().gap(Gap::Tight).show(ui, |ui, _| {
-                grip(ui, &colors);
+                grip(ui, &palette);
                 stack_checkbox(app, ui);
                 if plan.align_whole { alignment_tools(ui) } else { folded_alignment_tools(app, ui) }
             });
@@ -90,10 +93,48 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
     });
 }
 
-/// A tile: the command's icon button on the node's tone, a clear line from the next.
+/// Function and processor graphs use a passthrough for the Dot helper.
+pub(super) fn function_dot(ui: &mut Ui) {
+    let op = "passthrough";
+    let tile = QuickNodeTile {
+        command: CommandRef::with_params("ui.graph.quickAdd", json!({"def": op})),
+        icon: crate::function::library::operation_icon(op),
+        label: Some("Dot"),
+        node: Some(NodeType::Function(op)),
+    };
+    show_tile(ui, &tile);
+}
+
+/// The four FX-Map node types fold together when the strip runs out of room.
+pub(super) fn pattern(ui: &mut Ui) {
+    let tiles = materialcraft_engine::core::PatternNodeKind::ALL.map(|kind| QuickNodeTile {
+        command: CommandRef::with_params("ui.graph.quickAdd", json!({"def": kind.native_id()})),
+        icon: crate::pattern::kind::icon_name(kind),
+        label: Some(kind.label()),
+        node: Some(NodeType::Pattern(kind)),
+    });
+    let pitch = Env::of(ui).tokens.size.control.md + SEAM;
+    let fits = tiles.len() as f32 * pitch <= ui.available_width();
+    Row::new().gap(Gap::None).show(ui, |ui, _| {
+        if fits {
+            for tile in &tiles {
+                show_tile(ui, tile);
+            }
+        } else {
+            more_tiles(ui, &tiles);
+        }
+    });
+}
+
+/// A tile takes one toolbar control's width with the node's icon.
 fn show_tile(ui: &mut Ui, tile: &QuickNodeTile) {
     let mut icon = IconSpec::svg(IconId::new(tile.icon));
-    if let Some((_, ink)) = tile.tone {
+    let env = Env::of(ui);
+    let cx = StyleCx::of_env(ui.ctx(), &env);
+    let palette = NodePalette::from_style(&cx);
+    let tone = tile.node.map(|node| palette.tone(node));
+    if let Some(tone) = tone {
+        let ink = palette.material.glyph_ink(tone, cx.contrast());
         icon = icon.data_color(DataColor::new(rgba_color(ink)));
     }
 
@@ -104,7 +145,7 @@ fn show_tile(ui: &mut Ui, tile: &QuickNodeTile) {
         button = button.label(tr(label)).tooltip(tr(label));
     }
     let rect = button.show(ui).response.rect;
-    if let Some((tone, _)) = tile.tone {
+    if let Some(tone) = tone {
         ui.painter().set(ground, Shape::rect_filled(rect, 0.0, rgba_color(tone)));
     }
     ui.add_space(SEAM);
@@ -120,8 +161,14 @@ fn more_tiles(ui: &mut Ui, tiles: &[QuickNodeTile]) {
     let label = tr("More nodes");
     let button = more_button(ui, label, PopupKind::Menu);
     Menu::new(label).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
+        let ctx = ui.ctx().clone();
+        let env = Env::of(ui);
+        let cx = StyleCx::of_env(&ctx, &env);
+        let palette = NodePalette::from_style(&cx);
         for tile in tiles {
-            let mut item = MenuItem::command(tile.command.clone()).icon(IconSpec::svg(IconId::new(tile.icon)));
+            let badge = tile.node.map(|node| NodeBadge::new(node, &palette, &cx));
+            let icon = badge.as_ref().map_or_else(|| IconSpec::svg(IconId::new(tile.icon)), |badge| badge.icon());
+            let mut item = MenuItem::command(tile.command.clone()).icon(icon);
             if let Some(label) = tile.label {
                 item = item.label(tr(label));
             }
@@ -156,12 +203,12 @@ fn folded_alignment_tools(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 /// The grip that starts a group: three lines as high as the row.
-fn grip(ui: &mut Ui, colors: &ToolbarColors) {
+fn grip(ui: &mut Ui, colors: &NodePalette) {
     let height = Env::of(ui).tokens.size.control.md;
     let (rect, _) = ui.allocate_exact_size(vec2(GRIP, height), Sense::hover());
     for line in 0..3 {
         let at = rect.left_top() + vec2(1.0 + 2.0 * line as f32, 0.0);
-        ui.painter().rect_filled(Rect::from_min_size(at, vec2(1.0, height)), 0.0, rgba_color(colors.grip()));
+        ui.painter().rect_filled(Rect::from_min_size(at, vec2(1.0, height)), 0.0, rgba_color(colors.material.grip));
     }
 }
 

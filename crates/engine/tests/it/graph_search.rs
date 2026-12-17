@@ -48,6 +48,29 @@ fn a_recursive_search_ends_in_a_graph_that_instances_itself() {
 }
 
 #[test]
+fn graph_find_searches_an_embedded_pattern_and_its_parameter_function_without_selecting_parent_nodes() {
+    use materialcraft_engine::core::{PatternGraph, PatternNodeKind};
+
+    let mut session = new_session();
+    let graph = session.graph_mut().unwrap();
+    let owner = graph.add_node("fx_map", [0.0; 2]);
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    let iter = pattern.add(PatternNodeKind::Iterate).unwrap();
+    let mut function = FunctionGraph::input("repeat_amount", ValueType::Integer);
+    let cosine = function.add("cos", &[], None);
+    pattern.nodes.last_mut().unwrap().parameters.insert("iterations".into(), Value::Function(Box::new(function)));
+    graph.node_mut(owner).unwrap().params.insert("pattern".into(), Value::PatternGraph(Box::new(pattern)));
+    session.selection = vec![owner];
+
+    assert_eq!(find(&mut session, json!({"pattern":owner, "query":"repeat_amount"})), [u64::from(iter)]);
+    assert!(find(&mut session, json!({"pattern":owner, "query":"cos"})).is_empty());
+    assert_eq!(find(&mut session, json!({"pattern":owner, "query":"cos", "recursive":true})), [u64::from(iter)]);
+    let target = json!({"kind":"pattern", "owner":owner, "node":iter, "parameter":"iterations"});
+    assert_eq!(find(&mut session, json!({"function":target, "type":"cos", "query":cosine.to_string()})), [u64::from(cosine)]);
+    assert_eq!(session.selection, [owner]);
+}
+
+#[test]
 fn recursive_search_finds_matches_on_both_sides_of_an_instance_cycle() {
     fn instance(graph: &mut Graph, name: &str) -> materialcraft_engine::core::NodeId {
         let id = graph.add_node("graph_instance", [0.0; 2]);

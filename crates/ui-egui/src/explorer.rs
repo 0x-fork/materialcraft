@@ -67,6 +67,7 @@ pub(crate) fn unavailable_reason(app: &MaterialCraftApp, ctx: &egui::Context, ta
 
 /// Inspects the graph in the Properties panel.
 fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::GraphTarget) {
+    crate::properties::clear_breadcrumb(app);
     app.inspected_graph = Some(target);
     app.inspected_folder = None;
     app.ui.dock.reveal(crate::docking::Panel::Properties);

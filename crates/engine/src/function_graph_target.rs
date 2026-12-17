@@ -27,6 +27,14 @@ pub enum FunctionGraphTarget {
 }
 
 impl FunctionGraphTarget {
+    pub(crate) fn owner(&self) -> Option<NodeId> {
+        match self {
+            Self::Parameter { node, .. } | Self::Dynamic { node, .. } | Self::Base { node, .. } => Some(*node),
+            Self::Pattern { owner, .. } => Some(*owner),
+            Self::Graph => None,
+        }
+    }
+
     pub fn variables(&self, session: &Session, id: u32) -> Result<Vec<crate::FunctionVariable>> {
         crate::function_variables::suggestions(self, session, id)
     }
@@ -37,7 +45,11 @@ impl FunctionGraphTarget {
     }
 
     pub fn current<'a>(&self, session: &'a Session) -> Result<&'a FunctionGraph> {
-        let document = session.graph()?;
+        self.in_graph(session.graph()?)
+    }
+
+    /// Resolve the function relative to its owning graph.
+    pub fn in_graph<'a>(&self, document: &'a materialcraft_core::Graph) -> Result<&'a FunctionGraph> {
         let value = match self {
             Self::Graph => return document.function.as_ref().ok_or_else(|| bad("graph.function.edit", "no Function Graph is open")),
             Self::Dynamic { node, parameter } => {

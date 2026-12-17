@@ -206,6 +206,15 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
                             .takes_drop(DropKind::new::<crate::graph::LibraryDrag>(DropPlace::Spot, |_, _| true));
                         nodes = nodes.zoom(crate::state::graph_transform(&space.view));
                         let response = nodes.show_items(ui, &source, &mut |key, _| Node::new(*key, kinds[key.0 as usize]));
+                        crate::graph::node_fade::fade_unmatched(
+                            ui,
+                            response.collection.response.rect.min.to_vec2(),
+                            app.graph.filter.matches(),
+                            ids.iter().copied().map(graph_id),
+                            &rects,
+                            &kinds,
+                            &graph_wires,
+                        );
 
                         // Keep the grid below the nodes
                         let _ = CanvasGrid::new(crate::i18n::tr("Grid"))

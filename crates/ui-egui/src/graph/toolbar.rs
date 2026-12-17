@@ -1,4 +1,4 @@
-use super::toolbar_colors::ToolbarColors;
+use super::NodePalette;
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::DocKey;
 use craft_behavior::IconId;
@@ -8,7 +8,7 @@ use craft_ui::runtime::env::WindowKey;
 use craft_ui::runtime::focus::{self, FocusTarget};
 use craft_ui::shell::WindowDialogs;
 use craft_ui::{
-    bars::{Bar, BarItem, BarItems, BarKind, BreadcrumbBar, ItemDisplay},
+    bars::{Bar, BarItem, BarItems, BarKind},
     buttons::{ActiveLook, IconButton, PopupMark, ToggleButton},
     canvas::{ViewCommands, ViewRequest},
     choice::Checkbox,
@@ -18,8 +18,8 @@ use craft_ui::{
     menu::{Menu, MenuItem},
     pickers::Select,
     primitives::IconSpec,
-    runtime::{commands::CommandRef, env::Env},
-    style::{DataColor, GlyphRole, StyleCx, rgba_color},
+    runtime::commands::CommandRef,
+    style::{DataColor, GlyphRole, rgba_color},
     text::TextField,
 };
 use materialcraft_engine::core::{DEFAULT_PARENT_SIZE, MAX_SIZE_LOG2, MIN_SIZE_LOG2};
@@ -69,34 +69,28 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         return;
     }
 
-    let groups = if function {
-        function_items(app)
-    } else {
-        vec![materialcraft_engine::core::PatternNodeKind::ALL.iter().map(|kind| (kind.native_id(), None)).collect()]
-    };
     let shared = std::cell::RefCell::new(&mut *app);
     let bar = Bar::new(tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Md).pad_edges(PadEdges::Inline);
 
-    // Keep annotations visible when quick nodes scroll
-    let _ = bar.trailing(|ui, _| node_tools(&mut shared.borrow_mut(), ui, &annotations)).show(ui, |ui, _| {
+    // Keep the FX-Map annotations visible when its node types fold into More
+    let trailing_annotations = if pattern { annotations.as_slice() } else { &[] };
+    let _ = bar.trailing(|ui, _| node_tools(&mut shared.borrow_mut(), ui, trailing_annotations)).show(ui, |ui, _| {
         if !shared.borrow().ui.prefs.show_node_toolbar {
             return;
         }
 
-        let items = groups.iter().enumerate().flat_map(|(section, group)| {
-            group.iter().map(move |(def, text)| {
-                let item = BarItem::new(CommandRef::with_params("ui.graph.quickAdd", json!({"def": def}))).section(section as u16);
-                match text {
-                    Some(text) => item.display(ItemDisplay::Text).painted(*text),
-                    None => item,
-                }
-            })
-        });
-        BarItems::new(items.collect()).glyphs(craft_ui::style::GlyphRole::Tool).show(ui);
+        if function {
+            Row::new().gap(Gap::Tight).show(ui, |ui, _| {
+                annotation_buttons(ui, &annotations);
+                super::quick_strip::function_dot(ui);
+            });
+        } else {
+            super::quick_strip::pattern(ui);
+        }
     });
 }
 
-/// The material graph's search field, which Find nodes (`ui.graph.find`, Ctrl+F) focuses.
+/// The search field that Find nodes (`ui.graph.find`, Ctrl+F) focuses in every editor.
 const SEARCH_FIELD: DocKey = DocKey::new("materialcraft.graph-search");
 /// The characters the search field is wide, about 250 points.
 const SEARCH_CHARS: u16 = 34;
@@ -105,6 +99,7 @@ const SEARCH_CHARS: u16 = 34;
 /// filter a type, the nodes that do not match fade on the canvas, as the text is typed (`graph_filter`); the view and the
 /// selection stay as they are.
 fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
+    let navigate = app.function_editor.is_some() || app.pattern_editor.is_some();
     Row::new().gap(Gap::None).show(ui, |ui, _| {
         let found = app.graph.filter.matches().map(std::collections::HashSet::len);
         let mut field = TextField::search(tr("Search in the graph"), Bind::bound(&mut app.graph.filter.text))
@@ -112,12 +107,18 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
             .placeholder(tr("Search"))
             .width_chars(SEARCH_CHARS)
             .tooltip(tr("Search in the graph a node name, a variable or a UID"));
+        if navigate {
+            field = field.submits().tooltip(tr("Search for a node name, variable or UID. Press Enter to find the next match."));
+        }
         if let Some(count) = found {
             // Fading alone would not tell a screen reader what the search found
             field = field.description(format!("{count} {}", tr("matching node(s)")));
         }
-        let field = field.show(ui).response.clone();
-        variable_menu(app, ui, &field);
+        let field = field.show(ui);
+        if navigate && field.submitted {
+            super::find::submit(app, ui.ctx());
+        }
+        variable_menu(app, ui, &field.response);
     });
     if app.graph.focus_search && focus::request(ui.ctx(), FocusTarget::Doc(SEARCH_FIELD)) {
         app.graph.focus_search = false;
@@ -169,7 +170,8 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
 
     let mut open = true;
     let shown = Menu::new(label).opened_by(&arrow.response, Trigger::Manual).open(Bind::bound(&mut open)).show(ui, |ui, _| {
-        for name in materialcraft_engine::graph_variables(&app.session) {
+        let target = super::graph_filter::target(app);
+        for name in materialcraft_engine::search_variables(&app.session, target.as_ref()) {
             if MenuItem::new(name.clone()).show(ui).ran {
                 app.graph.filter.text = name;
             }
@@ -180,18 +182,26 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
 
 /// The node types of the open graph, by their names, for the Node type filter.
 fn node_types(app: &MaterialCraftApp) -> Vec<(String, String)> {
-    let Ok(graph) = app.session.graph() else { return Vec::new() };
-    let mut seen = std::collections::HashSet::new();
-    let mut types: Vec<(String, String)> = graph
-        .nodes
-        .iter()
-        .filter(|node| seen.insert(node.def.as_str()))
-        .map(|node| {
-            // Instances share a definition even when their labels differ
-            let name = materialcraft_engine::nodes::find(&node.def).map(|definition| tr(definition.label).to_string());
-            (node.def.clone(), name.unwrap_or_else(|| node.def.clone()))
-        })
-        .collect();
+    // Several instances can have different card labels and share a single type
+    let mut types = std::collections::BTreeMap::new();
+    if let Some(editor) = &app.function_editor {
+        let Some(graph) = editor.current(app) else { return Vec::new() };
+        for node in &graph.nodes {
+            types.entry(node.op.as_str()).or_insert_with(|| super::graph_filter::function_type_label(node).to_owned());
+        }
+    } else if let Some(editor) = &app.pattern_editor {
+        let Some(graph) = editor.current(app) else { return Vec::new() };
+        for node in &graph.nodes {
+            types.entry(node.kind.native_id()).or_insert_with(|| tr(node.kind.label()).to_owned());
+        }
+    } else if let Ok(graph) = app.session.graph() {
+        for node in &graph.nodes {
+            types
+                .entry(node.def.as_str())
+                .or_insert_with(|| materialcraft_engine::nodes::find(&node.def).map_or_else(|| node.def.clone(), |def| tr(def.label).to_owned()));
+        }
+    }
+    let mut types: Vec<_> = types.into_iter().map(|(id, label)| (id.to_owned(), label)).collect();
     types.sort_by(|a, b| a.1.cmp(&b.1));
     types
 }
@@ -316,8 +326,8 @@ fn information_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 /// available yet until how they differ is known.
 fn link_mode_menu(ui: &mut egui::Ui) {
     let label = tr("Link creation mode");
-    let colors = StyleCx::of_env(ui.ctx(), &Env::of(ui)).token_group::<ToolbarColors>();
-    let button = menu_button(ui, tool_icon("line-segment-bold").data_color(DataColor::new(rgba_color(colors.link()))), label);
+    let colors = NodePalette::of(ui);
+    let button = menu_button(ui, tool_icon("line-segment-bold").data_color(DataColor::new(rgba_color(colors.material.link))), label);
     Menu::new(label).values().opened_by(&button, Trigger::Press).show(ui, |ui, _| {
         let _ = MenuItem::new(tr("Standard")).radio_mark(true).show(ui);
         soon(ui, "Material");
@@ -413,9 +423,7 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui, annotations: &[(&'static str, CommandRef, &'static str)]) {
     Row::new().show(ui, |ui, _| {
         if app.ui.prefs.show_node_toolbar {
-            for (icon, command, label) in annotations {
-                IconButton::command(IconSpec::svg(IconId::new(icon)), command.clone()).label(tr(label)).tooltip(tr(label)).glyphs(GlyphRole::Tool).show(ui);
-            }
+            annotation_buttons(ui, annotations);
         }
         if app.ui.prefs.show_align_tools {
             stack_checkbox(app, ui);
@@ -425,6 +433,12 @@ fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui, annotations: &[(&'s
             node_image_cache(ui);
         }
     });
+}
+
+fn annotation_buttons(ui: &mut egui::Ui, annotations: &[(&'static str, CommandRef, &'static str)]) {
+    for (icon, command, label) in annotations {
+        IconButton::command(IconSpec::svg(IconId::new(icon)), command.clone()).label(tr(label)).tooltip(tr(label)).glyphs(GlyphRole::Tool).show(ui);
+    }
 }
 
 /// Stack: whether the alignment tools, and their shortcuts, move the nodes that would overlap apart.
@@ -484,18 +498,11 @@ fn trailing(app: &mut MaterialCraftApp, ui: &mut egui::Ui, pattern: bool) {
     Row::new().show(ui, |ui, _| {
         if super::subgraph_navigation::can_return(app) {
             IconButton::command(IconSpec::svg(IconId::new("return_parent")), "ui.graph.parent").label(crate::i18n::tr("Return to parent graph")).show(ui);
-            let crumbs = super::subgraph_navigation::crumbs(app);
-            let picked = BreadcrumbBar::new(crate::i18n::tr("Graph path"), &crumbs).show(ui).picked;
-            if let Some(steps) = picked {
-                super::subgraph_navigation::back(app, steps);
-            }
         }
         if pattern && app.pattern_editor.as_ref().and_then(|editor| editor.current(app)).is_some_and(|graph| graph.root.is_none()) {
             Text::new(crate::i18n::tr("Set a node as the root")).show(ui);
         }
-        if !pattern && app.function_editor.is_none() {
-            graph_search(app, ui);
-        }
+        graph_search(app, ui);
     });
 }
 
@@ -527,18 +534,6 @@ pub(super) fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
             crate::edit_commit::run_alone(app, "graph.size", json!({"width": DEFAULT_PARENT_SIZE, "height": DEFAULT_PARENT_SIZE}));
         }
     });
-}
-
-/// A quick node's toolbar item: its node, and the short text its button paints where it shows no icon.
-type QuickItem = (&'static str, Option<&'static str>);
-
-fn function_items(app: &MaterialCraftApp) -> Vec<Vec<QuickItem>> {
-    use crate::function::library::QuickFace;
-    let available = crate::function::library::available_operations(app);
-    let item = |(operation, face): &(&'static str, QuickFace)| {
-        available.contains(operation).then_some((*operation, if let QuickFace::Text(text) = face { Some(*text) } else { None }))
-    };
-    crate::function::library::QUICK.iter().map(|group| group.iter().filter_map(item).collect()).collect()
 }
 
 fn annotation_frame(app: &MaterialCraftApp, selection: &[u64]) -> serde_json::Value {

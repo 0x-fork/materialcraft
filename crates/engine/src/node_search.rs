@@ -1,6 +1,6 @@
 //! The search of a material graph's nodes.
 
-use materialcraft_core::{FunctionGraph, FunctionNode, Graph, Node, NodeId, Package, Value};
+use materialcraft_core::{FunctionGraph, FunctionNode, Graph, Node, NodeId, Package, PatternNode, Value};
 use std::collections::{HashMap, HashSet};
 
 /// How many graphs deep a recursive search looks, which a file that nests its graphs without end cannot pass.
@@ -80,7 +80,27 @@ impl NodeSearch {
         found
     }
 
-    /// Whether a node of `function`, or of a function it calls, matches.
+    /// Match a function card by its UID, operation, label or variable. Recursive mode also checks its source.
+    pub fn matches_function_node(&self, node: &FunctionNode) -> bool {
+        node.id.to_string() == self.query
+            || self.matches_text(&node.op)
+            || self.matches_text(materialcraft_nodes::function::node_label(node))
+            || matches!(&node.value, Some(Value::Text(name)) if self.matches_text(name))
+            || self.recursive && matches!(&node.source, Some(Ok(source)) if self.function(source, 0))
+    }
+
+    /// Match a pattern card and the variables it reads. Recursive mode includes its parameter functions.
+    pub fn matches_pattern_node(&self, node: &PatternNode) -> bool {
+        node.id.to_string() == self.query
+            || self.matches_text(node.kind.native_id())
+            || self.matches_text(node.kind.label())
+            || node.parameters.values().any(|value| {
+                let Value::Function(function) = value else { return false };
+                function.nodes.iter().filter_map(crate::function_variables::variable_name).any(|name| self.matches_text(name))
+                    || self.recursive && self.function(function, 0)
+            })
+    }
+
     fn function(&self, function: &FunctionGraph, depth: usize) -> bool {
         let matches = |node: &FunctionNode| {
             self.matches_text(materialcraft_nodes::function::node_label(node))

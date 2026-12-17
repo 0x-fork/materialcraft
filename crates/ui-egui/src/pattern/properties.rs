@@ -24,19 +24,21 @@ pub(crate) fn title(app: &MaterialCraftApp) -> String {
 }
 
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let Some(mut editor) = app.pattern_editor.take() else { return };
-    let Some(graph) = editor.current(app) else {
-        app.pattern_editor = Some(editor);
-        return;
-    };
+    let Some(editor) = app.pattern_editor.as_ref() else { return };
     let inspected = crate::graph::node_selection::inspected(&editor.selection, editor.inspected_node);
+    show_at(app, ui, materialcraft_engine::GraphTarget::active(&app.session), editor.node, inspected);
+}
+
+pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialcraft_engine::GraphTarget, owner: NodeId, inspected: Option<u32>) {
+    let Some(graph) = target.get(&app.session).ok().and_then(|graph| crate::properties::pattern_graph(graph, owner)) else { return };
     let node_data = graph.nodes.iter().find(|node| Some(node.id) == inspected).cloned();
     let root = graph.root;
     let mut edits = Vec::new();
     let mut function_target = None;
-    let saved = node_data.as_ref().and_then(|node| saved_parameters(app, editor.node, node.id));
+    let active = target == materialcraft_engine::GraphTarget::active(&app.session);
+    let saved = node_data.as_ref().filter(|_| active).and_then(|node| saved_parameters(app, owner, node.id));
     // The material panel's container and rows, so every graph type's Properties keep one inset and one row layout.
-    let salt = (editor.node, node_data.as_ref().map(|node| node.id));
+    let salt = (target, owner, node_data.as_ref().map(|node| node.id));
     crate::properties::inspect(app, ui, salt, |app, ui| {
         let Some(node) = &node_data else {
             let _ = craft_ui::display::Text::new(tr("Select a node to edit its parameters")).show(ui);
@@ -48,6 +50,10 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let Some(definition) = materialcraft_engine::nodes::pattern::definition(node.kind) else { return };
         for parameter in &definition.params {
             let value = node.parameters.get(parameter.id).unwrap_or(&parameter.default);
+            if !active {
+                crate::properties::display_value(ui, parameter.label, value);
+                continue;
+            }
             let unsaved = saved.as_ref().is_some_and(|saved| saved.get(parameter.id).unwrap_or(&parameter.default) != value);
             let function = matches!(value, Value::Function(_));
             let (mut to_function, mut open, mut reset) = (false, false, false);
@@ -66,7 +72,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     crate::properties::caption::line(ui, |ui| caption(ui, tr(parameter.label), unsaved), &mut actions);
                     let _ = craft_ui::display::Text::new(tr("Function")).tone(craft_theme::variant::Tone::Accent).show(ui);
                 } else {
-                    super::parameter_value::show(app, ui, editor.node, node.id, parameter, value, unsaved, &mut actions);
+                    super::parameter_value::show(app, ui, owner, node.id, parameter, value, unsaved, &mut actions);
                 }
             });
             let target = || FunctionTarget::Pattern { node: node.id, parameter: parameter.id.to_string() };
@@ -90,12 +96,11 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
     });
     for (edit, merge) in edits {
-        editor.edit(app, edit, merge);
+        app.run("graph.pattern.edit", serde_json::json!({"id": owner, "edit": edit, "merge": merge}));
     }
     if let Some(target) = function_target {
-        crate::graph::subgraph_navigation::open_function(app, editor.node, target);
+        crate::graph::subgraph_navigation::open_function(app, owner, target);
     }
-    app.pattern_editor = Some(editor);
 }
 
 #[cfg(test)]

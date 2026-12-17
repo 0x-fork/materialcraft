@@ -35,7 +35,7 @@ automation + tests), weighted by how much of the day each area carries. **Remain
 
 | Area | Weight | Done | What works | Main gaps |
 |---|---:|---:|---|---|
-| Graph editing | 15 | 75% | Pan/zoom canvas with grid; node cards with headers by category, live thumbnails and size/format labels; typed ports; bezier wires; drag to wire (from an output or an unconnected input), re-route and unplug; select wires (click, Shift/Ctrl+click), delete them (Delete, Backspace, wire menu) and swap their sources (X); reroute dots pulled out of a wire (drag), dropped on it (double-click) or inserted from its menu; drop a wire on empty canvas to add a wired node; box/Ctrl/Shift selection; move; frames (move with contents, resize), comments (inline edit), navigation pins; node search (Space, double-click); library drag and drop; align and distribute; copy/cut/paste/duplicate (with or without links); delete and relink; disable; select upstream/downstream; create graph from selection; snapshot undo with merged slider drags; graph tabs across open packages (open, switch, close, unsaved mark; also by command) | Dot-node chains editing, wire tension preferences, compact node display mode, minimap |
+| Graph editing | 15 | 75% | Pan/zoom canvas with grid; node cards with headers by category, live thumbnails and size/format labels; typed ports; bezier wires; drag to wire (from an output or an unconnected input), re-route and unplug; select wires (click, Shift/Ctrl+click), delete them (Delete, Backspace, wire menu) and swap their sources (X); reroute dots pulled out of a wire (drag), dropped on it (double-click) or inserted from its menu; drop a wire on empty canvas to add a wired node; box/Ctrl/Shift selection; move; frames (move with contents, resize), comments (inline edit), navigation pins; node search (Space, double-click); library drag and drop; align and distribute; copy/cut/paste/duplicate (with or without links); delete and relink; disable; select upstream/downstream; create graph from selection; snapshot undo with merged slider drags; independent graph tabs across open packages, each with its own breadcrumb history, selection and camera | Dot-node chains editing, wire tension preferences, compact node display mode, minimap |
 | Atomic nodes | 12 | 95% | Bitmap, Blend (16 modes, masks, alpha), Blur, Channels Shuffle, Curve, Directional Blur, Directional Warp, Distance (with color propagation), Emboss, FX-Map (grid, quadtree and scatter modes with per-instance randomness), Gradient (Dynamic), Gradient Map, Grayscale Conversion, HSL, Levels, Normal, Pixel Processor, Value Processor, Sharpen, SVG (path data, fill rules, stroke), Text (own stroke font), Transformation 2D, Uniform Color, Warp, inputs, outputs, dots, graph instances | FX-Map driven by per-iteration functions, SVG arcs and SVG files, font choice for Text |
 | Node library | 20 | 45% | 227 nodes: noises (tileable 3D Perlin, simplex and Worley, cracks, stones, dirt, grunge maps and more), patterns (tile generator and sampler, bricks, hexagons, weave, shape splatter, paint strokes, scratches), filters (adjustments, blending, blurs, channels, effects, normal map tools, tiling, transforms), the flood fill family, whole-material and height blending, weathering (rust, moss, leaks, edge damage, edge wear, dust) | The rest of the reference library's ~400 graphs: more grunge and scan processing, mesh-based generators and bakers, spline tools, SDF functions |
 | Function graphs | 10 | 70% | A compiled, 4-wide evaluator with ~55 ops (constants, $pos/$size, exposed variables, samplers, vectors, swizzles, math, logic, comparison, noise, random, if/else); pixel and value processors; a visual function editor; parameter-owned functions on base parameters, native values and instance inputs, with typed outputs, exposure and undo | Loops, function graphs as reusable package items |
@@ -49,6 +49,18 @@ automation + tests), weighted by how much of the day each area carries. **Remain
 
 MaterialCraft exposes every edit as a command through its MCP server, CLI and control channel,
 including synthetic mouse and keyboard input. The same engine runs headless and compiles to WebAssembly.
+
+### Graph view and panel commands
+
+| Action | Command or window method | Headless | Reach |
+| --- | --- | --- | --- |
+| Open a breadcrumb in a separate view | `ui.graph.openTab` | no | window |
+| Activate an independent graph view by ID | `ui.graph.activateTab` | no | window |
+| Show or reopen the Graph panel from Windows | `ui.view.graph` via `ui.menu.invoke` | no | window |
+| Pin, undock, maximize or close a panel or graph view | `ui.panel.titleAction` | no | window |
+| Select the next or previous graph tab, or close a graph tab | `graph.tab.next`, `graph.tab.previous`, `graph.tab.close` | yes | engine |
+
+Headless graph tabs identify their graphs by package and graph. The window also accepts a stable view ID for closing one of several views of the same graph.
 
 ## Method
 

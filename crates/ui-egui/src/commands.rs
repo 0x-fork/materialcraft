@@ -82,6 +82,7 @@ const ALIGN: &[(&str, &str, &str)] = &[
 
 /// UI actions only menus show; graph-w8 routes them.
 const MENU_ONLY: &[(&str, &str)] = &[
+    ("ui.graph.openTab", "Open in new tab"),
     ("ui.graph.copyInfo", "Copy node info"),
     ("ui.graph.view2d", "View in 2D view"),
     ("ui.function.copyInfo", "Copy node info"),
@@ -171,7 +172,7 @@ fn kind(id: &str) -> CommandKind {
     }
 }
 
-/// The graph toolbar's quick nodes: atomic node definitions with their icons and Function operations, each once.
+/// Each quick-add command registered for material, Function, and FX-Map editors.
 fn quick_nodes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
     // Share definition ids with the toolbar
     let quick = crate::graph::toolbar::ATOMIC_QUICK.iter().flat_map(|group| group.iter().copied());
@@ -179,12 +180,8 @@ fn quick_nodes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
         let label: &'static str = materialcraft_engine::nodes::find(def).map_or(def, |definition| definition.label);
         (def, label, Some(icon))
     });
-    let function = crate::function::library::QUICK.iter().flat_map(|group| group.iter().copied()).map(|(operation, face)| {
-        let label: &'static str = materialcraft_engine::nodes::function::definition(operation).map_or(operation, |definition| definition.label);
-        let icon = match face {
-            crate::function::library::QuickFace::Icon(icon) => Some(icon),
-            crate::function::library::QuickFace::Text(_) => None,
-        };
+    let function = crate::function::library::QUICK_COMMANDS.iter().map(|&(operation, icon)| {
+        let label = materialcraft_engine::nodes::function::definition(operation).map_or(operation, |definition| definition.label);
         (operation, label, icon)
     });
     let pattern =
@@ -468,7 +465,7 @@ fn explorer_enabled(app: &MaterialCraftApp, now: &Now, target: &crate::explorer:
 fn checked(app: &MaterialCraftApp, id: &str) -> Option<bool> {
     match id {
         "ui.maximizePanel" => Some(app.ui.dock.is_maximized()),
-        "ui.view.graph" => Some(true),
+        "ui.view.graph" => Some(app.ui.dock.is_open(crate::docking::Panel::Graph)),
         "ui.graph.snapToGrid" => Some(app.ui.prefs.snap_to_grid),
         "ui.cook.suspend" => Some(app.cooker.suspended),
         "ui.view.toolbar" => Some(app.ui.prefs.show_toolbar),

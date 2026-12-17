@@ -6,7 +6,7 @@ use serde_json::{Value as J, json};
 use materialcraft_core::{FunctionGraph, Node, NodeId};
 
 use crate::commands::{CommandSpec, bad, has_graph, strp};
-use crate::{NodeSearch, Result, Session, cmd};
+use crate::{NodeSearch, Result, SelectionTarget, Session, cmd};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![cmd!(
@@ -14,7 +14,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         "Search in the graph",
         [],
         None,
-        "{query, type?: node definition id, recursive?: bool, fuzzy?: bool} selects the nodes of the open graph whose name (label or node type), a variable they read (an input they are bound to or a function reads) or UID (node id) matches the query; type keeps only nodes of that definition; recursive also matches a node by the nodes inside it (its functions, its FX-Map, the graph it instances); fuzzy matches a name that holds the query's letters in order, with others between them; returns their ids",
+        "{query, type?: node type id, recursive?: bool, fuzzy?: bool, function?: FunctionGraphTarget, pattern?: owner id} returns matching node ids in the target graph. Searches names, variables and UIDs. Recursive mode includes nested graphs. Fuzzy mode matches letters in order. Selects matches in standalone graphs.",
         has_graph,
         find
     )]
@@ -28,11 +28,33 @@ fn find(session: &mut Session, parameters: &J) -> Result<J> {
     }
 
     let mode = |name| parameters.get(name).and_then(J::as_bool).unwrap_or(false);
-    let graph = session.graph()?;
-    let found = NodeSearch::new(query, mode("recursive"), mode("fuzzy")).matches(&session.pkg, graph);
-    let ids: Vec<NodeId> = graph.nodes.iter().filter(|node| kind.is_none_or(|kind| node.def == kind) && found.contains(&node.id)).map(|node| node.id).collect();
-    session.selection.clone_from(&ids);
-    session.annotation_selection = None;
+    let search = NodeSearch::new(query, mode("recursive"), mode("fuzzy"));
+    let target = SelectionTarget::resolve(session, parameters)?;
+    let kind_matches = |id: &str| kind.is_none_or(|wanted| wanted == id);
+    let ids: Vec<NodeId> = match &target {
+        Some(SelectionTarget::Function(function)) => function
+            .current(session)?
+            .nodes
+            .iter()
+            .filter(|node| kind_matches(&node.op) && search.matches_function_node(node))
+            .map(|node| NodeId(u64::from(node.id)))
+            .collect(),
+        Some(SelectionTarget::Pattern(owner)) => SelectionTarget::pattern(session, *owner)?
+            .nodes
+            .iter()
+            .filter(|node| kind_matches(node.kind.native_id()) && search.matches_pattern_node(node))
+            .map(|node| NodeId(u64::from(node.id)))
+            .collect(),
+        None => {
+            let graph = session.graph()?;
+            let found = search.matches(&session.pkg, graph);
+            graph.nodes.iter().filter(|node| kind_matches(&node.def) && found.contains(&node.id)).map(|node| node.id).collect()
+        }
+    };
+    if target.as_ref().is_none_or(SelectionTarget::standalone) {
+        session.selection.clone_from(&ids);
+        session.annotation_selection = None;
+    }
     Ok(json!({"ids": ids.iter().map(|id| id.0).collect::<Vec<_>>()}))
 }
 

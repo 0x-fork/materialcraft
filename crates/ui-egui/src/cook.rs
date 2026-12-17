@@ -296,7 +296,7 @@ pub fn drive(app: &mut MaterialCraftApp, ctx: &egui::Context) {
             .selection
             .iter()
             .copied()
-            .chain(session.view2d_target().map(|(id, _)| id))
+            .chain(crate::view2d::active_target(app).map(|(id, _)| id))
             .chain(session.material_preview.channels.values().filter(|s| s.graph == session.graph).map(|s| s.node));
         if requested.any(|id| session.cooked.nodes.get(&id).is_some_and(|node| node.outputs.iter().any(materialcraft_engine::eval::NodeOutput::is_thumbnail))) {
             app.session.dirty = true;
@@ -314,18 +314,19 @@ fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let screen = crate::screen_preview::Request::for_resize(app);
     let now = ctx.input(|i| i.time);
     let keep_device_outputs = app.viewport_gpu_available();
+    let focus = crate::view2d::active_target(app).map(|(id, _)| id);
+    let mut materials = crate::view3d::cook_graphs(app);
+    materials.extend(crate::view2d::pinned_graph(app));
     let s = &mut app.session;
     s.dirty = false;
     let pkg = s.pkg.clone();
     let gi = s.graph;
     let environment = s.environment;
-    let materials = s.material_preview.graphs();
     let sampling = s.preview_sampling();
     let cache = s.cache.clone();
     let blur_executor = s.blur_executor.clone();
     let epoch = s.cook_epoch;
     let dec = std::sync::Arc::new(s.resource_decoder());
-    let focus = s.view2d_target().map(|(id, _)| id);
     let mut visible: std::collections::HashSet<_> = app.graph.rects.iter().filter(|(_, rect)| app.graph.view.intersects(*rect)).map(|(id, _)| *id).collect();
     visible.extend(focus);
     if let [selected] = s.selection.as_slice() {
@@ -453,10 +454,11 @@ fn cook_here(app: &mut MaterialCraftApp) {
 fn start(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     // Leave part of a 60 Hz frame for drawing and input. Pixel processors and directional warps also yield within rows.
     const SLICE_MS: f64 = 8.0;
+    let mut materials = crate::view3d::cook_graphs(app);
+    materials.extend(crate::view2d::pinned_graph(app));
     let session = &mut app.session;
     let package = session.pkg.clone();
     let graph = session.graph;
-    let materials = session.material_preview.graphs();
     let previous = session.preview_sampling();
     let cache = session.cache.clone();
     let decode = session.resource_decoder();

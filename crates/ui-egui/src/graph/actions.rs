@@ -177,13 +177,7 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
         }
 
         "ui.graph.find" => {
-            // Only embedded and standalone function or pattern editors use the Find bar
-            if target == EditorTarget::Material {
-                app.graph.focus_search = true;
-            } else {
-                app.graph.find.get_or_insert_default();
-                app.graph.focus_find = true;
-            }
+            app.graph.focus_search = true;
             return true;
         }
 
@@ -271,9 +265,9 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
                 Some("graph") => {
                     if let Some(index) = result.get("graph").and_then(Value::as_u64).and_then(|index| usize::try_from(index).ok()) {
                         if result.get("document").and_then(Value::as_u64) == Some(app.session.document_id) {
-                            super::subgraph_navigation::open_instance(app, index);
+                            super::subgraph_navigation::open_instance(app, node, index);
                         } else {
-                            super::subgraph_navigation::open_external_instance(app, &result, index);
+                            super::subgraph_navigation::open_external_instance(app, node, &result, index);
                         }
                     }
                 }

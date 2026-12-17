@@ -1196,7 +1196,7 @@ fn annotations_and_function_graph_creation() {
     harness.state_mut().run("graph.connect", json!({"from": value, "to": processor, "toPort": "value1"})).unwrap();
     harness.state_mut().run("graph.select", json!({"ids": [processor]}));
     settle(&mut harness, 3);
-    harness.get_by_label("Value inputs").click();
+    harness.get(By::new().role(egui::accesskit::Role::Button).label("Value inputs")).click();
     settle(&mut harness, 3);
     assert!(harness.query_all(By::new().label("Value 1")).next().is_some());
     assert!(harness.query_all(By::new().label("Roughness Scale")).next().is_some());
@@ -1209,7 +1209,9 @@ fn annotations_and_function_graph_creation() {
 
     harness.state_mut().ui.windows.new_graph = true;
     settle(&mut harness, 3);
-    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Function graph")).click();
+    harness.get(By::new().role(egui::accesskit::Role::Tab).label("Function graph")).click();
+    settle(&mut harness, 3);
+    harness.get(By::new().role(egui::accesskit::Role::ListItem).label("Function graph, Function")).click();
     settle(&mut harness, 3);
     save(&mut harness, &directory, "new-function-graph");
     harness.get(By::new().role(egui::accesskit::Role::Button).label("Create")).click();
@@ -1246,10 +1248,10 @@ fn annotations_and_function_graph_creation() {
     }
     settle(&mut harness, 3);
     save(&mut harness, &directory, "function-context-menu");
-    harness.get_by_label("Add node").click();
+    harness.get(By::new().role(egui::accesskit::Role::MenuItem).label("Add node")).click();
     settle(&mut harness, 3);
     for label in ["Float", "Float2", "Multiplication", "Division", "Ceil", "Vector Float2", "Swizzle Integer1", "To Float", "If...Else", "While loop"] {
-        assert!(harness.query_all(By::new().label(label)).next().is_some(), "missing {label}");
+        assert!(harness.query(By::new().role(egui::accesskit::Role::MenuItem).label(label)).is_some(), "missing {label}");
     }
     let labels: Vec<_> = materialcraft_engine::nodes::function::FUNCTIONS
         .iter()
@@ -1257,7 +1259,7 @@ fn annotations_and_function_graph_creation() {
         .map(|definition| definition.label)
         .collect();
     assert_eq!(labels.len(), 84);
-    assert!(harness.query(By::new().role(egui::accesskit::Role::Button).label("Dot")).is_none());
+    assert!(harness.query(By::new().role(egui::accesskit::Role::MenuItem).label("Dot")).is_none());
     save(&mut harness, &directory, "flat-function-node-menu");
     assert_node_menu_order(&harness, &labels);
 }
@@ -1290,27 +1292,46 @@ fn function_cards_and_dot_share_the_regular_graph_style() {
     click_canvas(&mut harness, blank);
     save(&mut harness, &directory, "deselected-function-properties");
 
+    let item = |label| By::new().role(egui::accesskit::Role::MenuItem).label(label);
     let position = harness.state().graph.view.right_bottom() - vec2(20.0, 20.0);
-    harness.event(egui::Event::PointerMoved(position));
-    harness.step();
-    for pressed in [true, false] {
-        harness.event(egui::Event::PointerButton { pos: position, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+    for (key, at) in [(egui::Key::M, position), (egui::Key::Enter, blank)] {
+        let before = harness.state().session.graph().unwrap().function.as_ref().unwrap().nodes.len();
+        harness.event(egui::Event::PointerMoved(at));
         harness.step();
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+            harness.step();
+        }
+        settle(&mut harness, 3);
+        harness.get(item("Add node")).click();
+        settle(&mut harness, 3);
+        harness.key_press(egui::Key::Home);
+        settle(&mut harness, 3);
+        assert!(harness.get(item("Float")).is_focused());
+        harness.key_press(egui::Key::ArrowDown);
+        settle(&mut harness, 3);
+        assert!(harness.get(item("Float2")).is_focused(), "keyboard navigation must move focus within the node submenu");
+
+        let expected = if key == egui::Key::M {
+            save(&mut harness, &directory, "grouped-function-menu");
+            let menu = harness.get(item("Float2")).parent().unwrap();
+            menu.query_all(By::new().role(egui::accesskit::Role::MenuItem))
+                .find(|row| row.accesskit_node().data().access_key().is_some_and(|letter| letter.eq_ignore_ascii_case("m")))
+                .expect("a node row advertises M as its mnemonic")
+                .accesskit_node()
+                .label()
+                .unwrap()
+        } else {
+            save(&mut harness, &directory, "keyboard-focused-function-menu");
+            "Float2".to_owned()
+        };
+        harness.key_press(key);
+        settle(&mut harness, 3);
+        assert!(harness.query(item("Float2")).is_none(), "activating a row closes the submenu");
+        let function = harness.state().session.graph().unwrap().function.as_ref().unwrap();
+        assert_eq!(function.nodes.len(), before + 1);
+        assert_eq!(materialcraft_engine::nodes::function::definition(&function.nodes.last().unwrap().op).unwrap().label, expected);
     }
-    settle(&mut harness, 3);
-    harness.get_by_label("Add node").click();
-    settle(&mut harness, 3);
-    save(&mut harness, &directory, "grouped-function-menu");
-    harness.key_press(egui::Key::M);
-    settle(&mut harness, 3);
-    save(&mut harness, &directory, "filtered-function-menu");
-    assert!(harness.get_all(By::new().role(egui::accesskit::Role::Button).label("Boolean")).last().unwrap().accesskit_node().is_disabled());
-    harness.key_press(egui::Key::Enter);
-    settle(&mut harness, 3);
-    let function = harness.state().session.graph().unwrap().function.as_ref().unwrap();
-    assert_eq!(function.nodes.len(), 4);
-    let added = function.nodes.last().unwrap();
-    assert!(materialcraft_engine::nodes::function::definition(&added.op).unwrap().label.starts_with('M'));
 }
 
 fn click_canvas(harness: &mut Harness<'static, MaterialCraftApp>, position: egui::Pos2) {
@@ -1526,7 +1547,11 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         harness.get(query("Snap to the grid")).click();
         settle(&mut harness, 2);
         assert_eq!(harness.state().ui.prefs.snap_to_grid, !snap);
-        assert!(harness.query_all(By::new().label("Get Float")).next().is_some());
+        harness.state_mut().ui.library_search = "Get Float".into();
+        settle(&mut harness, 2);
+        assert!(harness.query(By::new().role(egui::accesskit::Role::ListItem).label("Get Float")).is_some());
+        harness.state_mut().ui.library_search.clear();
+        settle(&mut harness, 2);
         assert!(materialcraft_ui_egui::properties::title(harness.state()).starts_with("Float"));
         let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").unwrap());
         std::fs::create_dir_all(&directory).unwrap();

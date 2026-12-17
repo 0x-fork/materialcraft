@@ -11,32 +11,37 @@ pub(crate) fn add(app: &mut MaterialCraftApp, entry: &FunctionLibraryDrag) {
     }
 }
 
-/// What a quick function node's toolbar button shows: short text (a value's "F1", an operator's "+") or an icon.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum QuickFace {
-    Text(&'static str),
-    Icon(&'static str),
-}
-
-use QuickFace::{Icon, Text};
-
-/// The common function nodes on the canvas toolbar, in groups: (operation, what the button shows), as 0.4.1's: icons
-/// where one fits, short text where the node is a value or an operator.
-pub(crate) const QUICK: &[&[(&str, QuickFace)]] = &[
-    &[
-        ("const_float1", Text("F1")),
-        ("const_float2", Text("F2")),
-        ("const_float3", Text("F3")),
-        ("const_float4", Text("F4")),
-        ("const_int1", Text("I1")),
-        ("const_bool", Text("B")),
-    ],
-    &[("get_float1", Text("$1")), ("get_float2", Text("$2")), ("get_float3", Text("$3")), ("get_float4", Text("$4"))],
-    &[("vector2", Text("V2")), ("vector3", Text("V3")), ("vector4", Text("V4")), ("swizzle1", Icon("shuffle"))],
-    &[("add", Text("+")), ("sub", Text("\u{2212}")), ("mul", Text("\u{d7}")), ("div", Text("\u{f7}")), ("mulscalar", Text("k\u{d7}")), ("dot", Text("\u{b7}"))],
-    &[("lerp", Icon("adjustments")), ("min", Icon("arrow_down")), ("max", Icon("arrow_up")), ("abs", Text("|x|"))],
-    &[("ifelse", Icon("split")), ("sequence", Icon("list_numbered"))],
-    &[("samplecol", Icon("eyedropper")), ("samplelum", Icon("sampler")), ("passthrough", Icon("dot-outline"))],
+/// Function operations registered as parameterized quick-add commands, including their optional command icons.
+pub(crate) const QUICK_COMMANDS: &[(&str, Option<&str>)] = &[
+    ("const_float1", None),
+    ("const_float2", None),
+    ("const_float3", None),
+    ("const_float4", None),
+    ("const_int1", None),
+    ("const_bool", None),
+    ("get_float1", None),
+    ("get_float2", None),
+    ("get_float3", None),
+    ("get_float4", None),
+    ("vector2", None),
+    ("vector3", None),
+    ("vector4", None),
+    ("swizzle1", Some("shuffle")),
+    ("add", None),
+    ("sub", None),
+    ("mul", None),
+    ("div", None),
+    ("mulscalar", None),
+    ("dot", None),
+    ("lerp", Some("adjustments")),
+    ("min", Some("arrow_down")),
+    ("max", Some("arrow_up")),
+    ("abs", None),
+    ("ifelse", Some("split")),
+    ("sequence", Some("list_numbered")),
+    ("samplecol", Some("eyedropper")),
+    ("samplelum", Some("sampler")),
+    ("passthrough", Some("dot-outline")),
 ];
 
 /// Add `operation` right of the one selected node, wired from it when the new node has an input;
@@ -97,7 +102,7 @@ pub(crate) fn insert(app: &mut MaterialCraftApp, editor: &mut super::FunctionEdi
     }
 }
 
-/// The icon of a native function operation, in its toolbar button, its Add node menu row and wherever else it shows:
+/// The icon of a native function operation in the Add node menu:
 /// its own where the icon set has one that fits, else its family's, so every operation has one.
 pub(crate) fn operation_icon(operation: &str) -> &'static str {
     match operation {

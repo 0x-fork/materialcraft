@@ -1,9 +1,9 @@
 use craft_ui::runtime::commands::CommandRef;
 
-/// One button of the strip: its icon, command and name, with its tone and ink when it adds a node.
+/// A quick-strip button and the optional node type that supplies its colours.
 pub(super) struct QuickNodeTile {
     pub(super) icon: &'static str,
     pub(super) command: CommandRef,
     pub(super) label: Option<&'static str>,
-    pub(super) tone: Option<(craft_theme::Rgba, craft_theme::Rgba)>,
+    pub(super) node: Option<super::NodeType<'static>>,
 }

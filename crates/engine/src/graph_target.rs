@@ -14,7 +14,7 @@ impl GraphTarget {
         Self { document: session.document_id, graph: session.graph }
     }
 
-    pub(crate) fn resolve(session: &Session, parameters: &Value) -> Result<Self> {
+    pub fn resolve(session: &Session, parameters: &Value) -> Result<Self> {
         let document = match parameters.get("document") {
             None | Some(Value::Null) => session.document_id,
             Some(value) => value.as_u64().ok_or_else(|| bad("graph", "`document` must be an open document id"))?,

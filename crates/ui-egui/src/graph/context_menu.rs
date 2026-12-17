@@ -41,7 +41,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, graph: &craft_ui::gr
     let instance = target.is_some_and(|id| app.session.graph().ok().and_then(|graph| graph.node(id).ok()).is_some_and(|node| node.def == "graph_instance"));
     let rows = if instance { target.map_or_else(Vec::new, |node| super::instance_context_menu::rows(app, node, at)) } else { rows(app, target, at) };
     let menu = craft_ui::menu::Menu::context(crate::i18n::tr("Graph context menu"), &graph.collection.response);
-    let _ = menu.show(ui, |ui, _| craft_menu::context::rows_with_icons(ui, &rows, super::add_node_menu::node_icon));
+    let _ = menu.show(ui, |ui, _| super::add_node_menu::show(ui, &rows));
 }
 
 fn rows(app: &MaterialCraftApp, node: Option<NodeId>, at: Pos2) -> Vec<craft_menu::Node> {

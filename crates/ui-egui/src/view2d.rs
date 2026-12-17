@@ -16,6 +16,7 @@ mod image_source;
 mod information_panel;
 mod output_choice;
 mod picture_source;
+mod pinned_image;
 mod pixel_readout;
 mod shown;
 mod shown_image;
@@ -86,22 +87,31 @@ enum StripTool {
 
 /// The window title of the 2D view: what it shows, then the view's name.
 pub fn title(app: &MaterialCraftApp) -> String {
-    let name = app.session.view2d_target().and_then(|(node, _)| shown_name(app, node));
+    let name = image_name(app);
     format!("{} - {}", name.unwrap_or_default(), tr("2D View"))
 }
 
 /// The name of what is shown: the port of a node with several outputs, else the node
-fn shown_name(app: &MaterialCraftApp, node: materialcraft_engine::core::NodeId) -> Option<String> {
+fn source_name(app: &MaterialCraftApp, node: materialcraft_engine::core::NodeId, port: usize) -> Option<String> {
     let ports = app.session.output_ports(node);
-    if ports.len() > 1 {
-        let port = if app.session.view2d.node == Some(node) { app.session.view2d.port } else { 0 };
-        if let Some(name) = ports.get(port) {
-            return Some(name.clone());
-        }
+    if ports.len() > 1
+        && let Some(name) = ports.get(port)
+    {
+        return Some(name.clone());
     }
 
     app.session.graph().ok()?.node(node).ok().map(crate::graph::node_label)
 }
+
+fn image_name(app: &MaterialCraftApp) -> Option<String> {
+    if let Some(pin) = &app.view2d.pinned {
+        return pin.name.clone();
+    }
+    let (node, port) = app.session.view2d_target()?;
+    source_name(app, node, port)
+}
+
+pub(crate) use pinned_image::{active_target, is_pinned, pinned_graph, refresh_pin, toggle_pin};
 
 /// Pan in the same coordinates the viewport uses to display the physical image.
 pub(crate) fn current_view(app: &MaterialCraftApp, area: Rect) -> Option<craft_behavior::CanvasView> {
@@ -162,6 +172,9 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, id: &str) -> bool {
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     Shown::request_host(app, ui.ctx());
     let shown = Shown::current(app);
+    if let (Some(pin), Some(shown)) = (&mut app.view2d.pinned, &shown) {
+        pin.image = Some(shown.clone());
+    }
     let view = &app.session.view2d;
     let (information, histogram) = (shown.is_some() && view.information, shown.is_some() && view.histogram);
     // Read each pass at the use: a window moved to another screen changes the scale.
@@ -238,7 +251,7 @@ pub(crate) fn save_image(app: &mut MaterialCraftApp) {
         return;
     };
 
-    let name = shown_name(app, shown.node).unwrap_or_else(|| "image".into());
+    let name = image_name(app).unwrap_or_else(|| "image".into());
     let dialog =
         craft_host::PickRequest::save("export").file_name(format!("{name}.png")).filter("PNG", &["png"]).filter("OpenEXR", &["exr"]).filter("TGA", &["tga"]);
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::SaveImage(Box::new(image)));

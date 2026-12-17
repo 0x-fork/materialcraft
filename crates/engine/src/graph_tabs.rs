@@ -14,6 +14,8 @@ use crate::{GraphTarget, Result, Session, cmd};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GraphTabs {
     tabs: Vec<GraphTab>,
+    /// A window manages its own independent editor views and keeps only its active root here.
+    single_view: bool,
     /// The open graph at the last update: when its tab closes with its graph or package, the tab beside it opens.
     shown: Option<GraphTarget>,
 }
@@ -24,7 +26,7 @@ impl GraphTabs {
     pub(crate) fn package_replaced(&mut self, document: u64) {
         for tab in self.tabs.iter_mut().filter(|tab| tab.target.document == document) {
             // No package holds `usize::MAX` graphs, so `follow` never takes the graph at the tab's index for it
-            tab.graphs = usize::MAX;
+            tab.package_replaced();
         }
     }
 }
@@ -97,6 +99,12 @@ fn step(session: &mut Session, by: isize, command: &str) -> Result<Value> {
 }
 
 impl Session {
+    /// Leave graph opens replaceable in a host that manages its own editor tabs.
+    pub fn use_single_graph_view(&mut self) {
+        self.graph_tabs.single_view = true;
+        self.add_graph_tab();
+    }
+
     /// The open graph, when a package with that graph is open.
     pub(crate) fn active_graph(&self) -> Option<GraphTarget> {
         (self.document_open && self.graph().is_ok()).then(|| GraphTarget::active(self))
@@ -130,6 +138,10 @@ impl Session {
 
     /// Gives the open graph a tab when it has none.
     pub(crate) fn add_graph_tab(&mut self) {
+        if self.graph_tabs.single_view {
+            let active = self.active_graph();
+            self.graph_tabs.tabs.retain(|tab| Some(tab.target) == active);
+        }
         if let Some(active) = self.active_graph()
             && !self.graph_tabs.tabs.iter().any(|tab| tab.target == active)
             && let Some(tab) = GraphTab::new(active, &self.pkg)

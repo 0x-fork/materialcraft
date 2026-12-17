@@ -9,6 +9,10 @@ pub fn node_label(n: &Node) -> String {
         return n.label.clone();
     }
 
+    default_node_label(n)
+}
+
+pub(super) fn default_node_label(n: &Node) -> String {
     if let Some(instance) = &n.instance {
         return if instance.label.is_empty() { instance.graph.clone() } else { instance.label.clone() };
     }

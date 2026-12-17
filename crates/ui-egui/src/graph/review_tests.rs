@@ -103,9 +103,7 @@ fn instance_navigation_preserves_parent_view_and_material_across_renames() {
     assert_eq!(app.session.material_preview, material);
     assert!(menus::enabled(&app, "ui.graph.parent"));
     app.run("graph.rename", json!({"graph": 0, "name": "Renamed parent"})).unwrap();
-    let crumbs = super::subgraph_navigation::crumbs(&app);
-    assert!(crumbs.iter().any(|entry| entry.label().as_str() == "Renamed parent"));
-    assert!(crumbs.iter().any(|entry| entry.label().as_str() == "Child"));
+    assert_eq!(super::graph_header::labels(&app), ["Renamed parent", "Child"]);
     menus::invoke(&mut app, &context, "ui.graph.parent");
     assert_eq!(app.session.graph, 0);
     assert_eq!(app.session.selection, vec![owner]);
@@ -123,8 +121,7 @@ fn dynamic_parameter_functions_return_to_the_owning_node() {
     let owner = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
     app.run("graph.node.function", json!({"id": owner, "param": "intensity"})).unwrap();
     super::subgraph_navigation::open_function(&mut app, owner, FunctionTarget::Dynamic("intensity".into()));
-    let crumbs = super::subgraph_navigation::crumbs(&app);
-    assert_eq!(crumbs.iter().rev().take(2).map(|entry| entry.label().as_str()).collect::<Vec<_>>(), ["Intensity", "Blur"]);
+    assert_eq!(super::graph_header::labels(&app).last().unwrap(), "Intensity [Blur]");
     let context = egui::Context::default();
     menus::invoke(&mut app, &context, "edit.selectAll");
     menus::invoke(&mut app, &context, "edit.delete");

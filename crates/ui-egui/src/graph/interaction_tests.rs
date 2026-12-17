@@ -1239,7 +1239,7 @@ fn the_graph_menu_has_no_cut_and_lists_the_pins_after_select_all() {
     assert!(top("Previous pin") < top("Next pin") && top("Next pin") < top("Copy selection"), "the pins sit between Select all and Copy");
 
     let blur = craft_menu::Item::new(craft_keymap::CommandRef::with_params("graph.node.add", json!({"def": "blur"})), "Blur".to_owned());
-    assert_eq!(super::add_node_menu::node_icon(&blur), Some(craft_behavior::IconId::new("drop-fill")));
+    assert_eq!(super::add_node_menu::node_type(&blur).and_then(super::NodeType::icon), Some(craft_behavior::IconId::new("drop-fill")));
 }
 
 /// The side of the largest textured shape (an icon) painted inside `rect` last frame.
@@ -1292,6 +1292,73 @@ fn the_quick_node_icons_are_no_smaller_than_the_add_node_menu_icons() {
     assert!(toolbar + 1.0 >= menu && toolbar < button.height(), "the toolbar's icon is {toolbar} points, the menu's {menu}, the tile {button:?}");
 }
 
+#[test]
+fn fx_wire_drop_adds_and_connects_in_both_directions_as_one_edit() {
+    use materialcraft_engine::core::{PatternGraph, PatternNodeKind};
+
+    for port in ["output2", "input"] {
+        let mut frames = Frames::new(new_session());
+        let owner = frames.app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap();
+        let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+        let root = pattern.root.unwrap();
+        let child = pattern.add(PatternNodeKind::Iterate).unwrap();
+        pattern.nodes[0].children[2] = Some(child);
+        pattern.nodes[1].position = [0.0, 192.0];
+        frames.app.run("graph.pattern.set", json!({"id": owner, "pattern": pattern})).unwrap();
+        menus::invoke(&mut frames.app, &frames.ctx, "graph.node.edit");
+        frames.run(Vec::new(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+
+        let original = frames.app.session.pkg.clone();
+        let source = if port == "input" { child } else { root };
+        let drop = frames.app.graph.view.left_top() + vec2(60.0, 60.0);
+        let pull = |frames: &mut Frames| {
+            let from = frames.app.graph.ports.iter().find(|hit| hit.node.0 == u64::from(source) && hit.port == port).unwrap().pos;
+            drag(frames, from, drop);
+        };
+        frames.app.ui.prefs.wire_drop_opens_node_search = false;
+        pull(&mut frames);
+        assert!(!has_menu_row(&frames, "Switch"));
+        frames.app.ui.prefs.wire_drop_opens_node_search = true;
+
+        pull(&mut frames);
+        for kind in PatternNodeKind::ALL {
+            assert!(has_menu_row(&frames, kind.label()), "{port} should offer {kind:?}");
+        }
+        assert!(!has_menu_row(&frames, "Add Comment"));
+        for pressed in [true, false] {
+            frames.run(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+        }
+        assert!(!has_menu_row(&frames, "Switch"));
+        assert_eq!(frames.app.session.pkg, original);
+
+        pull(&mut frames);
+        let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Switch");
+        assert!(row.distance_to_pos(drop) < row.height() * 3.0, "menu row {row:?} should open by {drop:?}");
+        frames.assert_node_badge(row, super::NodeType::Pattern(PatternNodeKind::Switch), "split");
+        let point = frames.app.pattern_editor.as_ref().unwrap().view.to_doc(drop);
+        let expected =
+            materialcraft_engine::graph_grid::snap_position([point.x as f32, point.y as f32], frames.app.session.snap_grid(frames.app.ui.prefs.snap_to_grid));
+        frames.click(row.center(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+
+        let editor = frames.app.pattern_editor.as_ref().unwrap();
+        let graph = editor.current(&frames.app).unwrap();
+        let added = graph.nodes.iter().find(|node| node.kind == PatternNodeKind::Switch).expect("the chosen node was added");
+        assert_eq!(added.position, expected);
+        assert_eq!(editor.selection, [added.id]);
+        let original_slot = graph.nodes.iter().find(|node| node.id == root).unwrap().children[2];
+        if port == "input" {
+            assert_eq!(added.children[0], Some(child));
+            assert_eq!(original_slot, added.children[0], "dragging from a connected input preserves its existing parents");
+        } else {
+            assert_eq!(original_slot, Some(added.id));
+        }
+        frames.app.session.undo().unwrap();
+        assert_eq!(frames.app.session.pkg, original);
+    }
+}
+
 /// Guards the FX-Map toolbar (review on #347): it shows a button per FX-Map node, with the node's icon, and a click
 /// adds that node to the open FX-Map.
 #[test]
@@ -1322,13 +1389,19 @@ fn the_fx_map_toolbar_adds_its_nodes() {
 #[test]
 fn every_add_node_row_has_an_icon_the_set_draws() {
     crate::app_icons::register();
-    let row = |params| craft_menu::Item::new(craft_keymap::CommandRef::with_params("ui.function.add", params), String::new());
+    let row = |command: &'static str, params| craft_menu::Item::new(craft_keymap::CommandRef::with_params(command, params), String::new());
+    for definition in materialcraft_engine::nodes::catalog() {
+        let icon =
+            super::add_node_menu::node_type(&row("graph.node.add", json!({"def": definition.id}))).and_then(super::NodeType::icon).expect("a material icon");
+        assert!(craft_ui::primitives::has_icon(&icon), "{}'s icon {icon:?} is in the set", definition.id);
+    }
     for operation in materialcraft_engine::nodes::function::FUNCTIONS {
-        let icon = super::add_node_menu::node_icon(&row(json!({"operation": operation.id}))).expect("an icon");
+        let icon =
+            super::add_node_menu::node_type(&row("ui.function.add", json!({"operation": operation.id}))).and_then(super::NodeType::icon).expect("an icon");
         assert!(craft_ui::primitives::has_icon(&icon), "{}'s icon {icon:?} is in the set", operation.id);
     }
     for kind in materialcraft_engine::core::PatternNodeKind::ALL {
-        let icon = super::add_node_menu::node_icon(&row(json!({"kind": kind.native_id()}))).expect("an icon");
+        let icon = super::add_node_menu::node_type(&row("ui.pattern.add", json!({"kind": kind.native_id()}))).and_then(super::NodeType::icon).expect("an icon");
         assert!(craft_ui::primitives::has_icon(&icon), "{kind:?}'s icon {icon:?} is in the set");
     }
 
@@ -1346,6 +1419,12 @@ fn every_add_node_row_has_an_icon_the_set_draws() {
         let item = frames.rect_of(egui::accesskit::Role::MenuItem, name);
         assert!(item.height() > 0.0, "{definition}: the {name} row {item:?} shows in the submenu");
         assert!(icon_side_in(&frames, item) > 0.0, "{definition}: the {name} row {item:?} shows its icon");
+        let node = if definition == "fx_map" {
+            super::NodeType::Pattern(materialcraft_engine::core::PatternNodeKind::Switch)
+        } else {
+            super::NodeType::Function("const_float1")
+        };
+        frames.assert_node_badge(item, node, if definition == "fx_map" { "split" } else { "hash" });
     }
 }
 
@@ -1545,5 +1624,75 @@ fn mac_trackpad_scroll_pans_the_graph_while_pinching_and_wheeling_zoom() {
             frames.run(Vec::new(), Modifiers::NONE);
             assert!(view(&frames.app).zoom > before, "{kind}: pinch and a physical wheel still zoom");
         }
+    }
+}
+
+/// A material definition keeps its tile colour on the canvas and in both node pickers.
+#[test]
+fn blend_uses_one_node_tone_on_the_toolbar_card_menu_and_search() {
+    use egui::accesskit::Role;
+    let mut frames = Frames::new(new_session());
+    let blend = NodeId(frames.app.run("graph.node.add", json!({"def": "blend", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    frames.app.ui.frame_all = true;
+    for _ in 0..4 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+
+    let node = super::NodeType::Material("blend");
+    frames.assert_node_badge(frames.rect_of(Role::Button, "Blend"), node, "subtract-square-fill");
+    let card = frames.app.graph.rects.iter().find(|(id, _)| *id == blend).unwrap().1;
+    frames.assert_node_tone(card, node);
+
+    let at = frames.app.graph.view.left_top() + vec2(40.0, 40.0);
+    open_add_node(&mut frames, at);
+    frames.assert_node_badge(frames.rect_of(Role::MenuItem, "Blend"), node, "subtract-square-fill");
+
+    let mut frames = Frames::new(new_session());
+    super::search::open(&mut frames.app, super::editor_target::EditorTarget::Material, Pos2::ZERO, None);
+    frames.app.graph.search.as_mut().unwrap().text = "blend".into();
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    frames.assert_node_badge(frames.rect_of(Role::ListItem, "Blend"), node, "subtract-square-fill");
+}
+
+#[test]
+fn function_and_processor_quick_toolbars_contain_only_graph_helpers_and_add_a_dot() {
+    use craft_ui::runtime::access::Role;
+    use std::collections::BTreeSet;
+
+    for kind in ["function", "pixel_processor", "value_processor"] {
+        let mut frames = if kind == "function" {
+            let mut session = new_session();
+            materialcraft_engine::execute(&mut session, "file.new", &json!({"kind": "function"})).unwrap();
+            Frames::new(session)
+        } else {
+            open_embedded(kind)
+        };
+        frames.app.ui.prefs.show_align_tools = false;
+        frames.app.ui.prefs.show_thumbs_toolbar = false;
+        for _ in 0..3 {
+            frames.run(Vec::new(), Modifiers::NONE);
+        }
+
+        let tree = frames.access.as_ref().unwrap();
+        let toolbar = tree.keys().into_iter().find(|&key| tree.role_of(key) == Some(Role::TOOLBAR) && tree.name_of(key) == Some("Quick nodes")).unwrap();
+        let buttons: BTreeSet<_> = tree
+            .keys()
+            .into_iter()
+            .filter(|&key| {
+                tree.role_of(key) == Some(Role::BUTTON)
+                    && std::iter::successors(tree.parent_of_key(key), |&parent| tree.parent_of_key(parent)).any(|parent| parent == toolbar)
+            })
+            .filter_map(|key| tree.name_of(key))
+            .collect();
+        assert_eq!(buttons, BTreeSet::from(["Pin", "Comment", "Frame", "Dot"]), "{kind}");
+
+        let button = frames.rect_of(egui::accesskit::Role::Button, "Dot");
+        frames.click(button.center(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+        let editor = frames.app.function_editor.as_ref().unwrap();
+        let added = editor.current(&frames.app).unwrap().node(*editor.selection.first().unwrap()).unwrap();
+        assert_eq!(added.op, "passthrough", "{kind} creates a routing Dot");
     }
 }

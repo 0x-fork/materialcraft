@@ -33,7 +33,7 @@ pub(super) fn picture(app: &MaterialCraftApp, node: NodeId, port: usize) -> Opti
 }
 
 pub(crate) fn displayed_node(app: &MaterialCraftApp, node: NodeId) -> Option<&NodeResult> {
-    if let Some((target, port)) = app.session.view2d_target()
+    if let Some((target, port)) = super::active_target(app)
         && target == node
     {
         return picture(app, node, port).map(|(result, _)| result);

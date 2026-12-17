@@ -25,7 +25,7 @@ use egui_phosphor::regular as icon;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// The graph panel: graph tabs, toolbar rows and canvas
+/// The graph panel: active path, toolbar rows and canvas
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if ui.rect_contains_pointer(ui.available_rect_before_wrap()) && ui.input(|input| input.pointer.primary_pressed() || input.pointer.secondary_pressed()) {
         app.inspected_graph = None;
@@ -58,15 +58,11 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
     }
 
-    super::tabs::show(app, ui);
+    super::graph_header::show(app, ui);
     crate::annotation::activate(app, crate::annotation::target(app));
     super::toolbar::show(app, ui);
     super::graph_filter::update(app);
 
-    // The material graph has row 1's search field instead of the Find bar
-    if app.function_editor.is_some() || crate::pattern::active(app) {
-        super::find::show(app, ui);
-    }
     if app.function_editor.is_some() {
         crate::function::show_graph(app, ui);
         return;
@@ -247,10 +243,6 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     let exporting = app.graph.view_export.is_some();
 
-    // Exports show all nodes at full opacity
-    let faded: Option<Vec<bool>> =
-        app.graph.filter.matches().filter(|_| !exporting).map(|matches| list.topology.ids.iter().map(|id| !matches.contains(id)).collect());
-
     let grid_step = f64::from(app.session.grid_size) * f64::from(GRID_SUBDIVISIONS);
 
     let mut shown = None;
@@ -309,15 +301,17 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             let node = Node::new(*id, kinds[at]);
                             node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))
                         });
-                        if let Some(faded) = &faded
-                            && faded.iter().any(|node| *node)
-                        {
-                            let port = |port: PortRef| {
-                                let (rect, kind) = (list.positions.get(port.node.0 as usize)?, list.kinds.get(port.node.0 as usize)?);
-                                Some(rect.min + kind.port_offset(port.port, rect.size()))
-                            };
-                            let origin = response.collection.response.rect.min.to_vec2();
-                            super::node_fade::NodeFade::new(&list.positions, faded, &list.topology.wires, port, origin).apply(ui);
+                        // Exports show all nodes at full opacity
+                        if !exporting {
+                            super::node_fade::fade_unmatched(
+                                ui,
+                                response.collection.response.rect.min.to_vec2(),
+                                app.graph.filter.matches(),
+                                list.topology.ids.iter().copied(),
+                                &list.positions,
+                                &kinds,
+                                &list.topology.wires,
+                            );
                         }
                         Some((response, space.view))
                     })

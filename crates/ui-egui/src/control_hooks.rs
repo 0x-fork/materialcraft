@@ -316,6 +316,8 @@ pub(crate) fn handle(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &s
             None => Err("`open` (true or false) is required".into()),
         },
         "ui.graph.openFunction" => open_function(app, p),
+        "ui.graph.openTab" | "ui.graph.activateTab" => crate::graph::view_tabs::ui_command(app, ctx, method, p)?.map(Some),
+        "ui.panel.titleAction" => crate::docking::title_actions::request(app, p).map(Some),
         "ui.drag.hold" => drag_hold(app, ctx, p),
         "ui.drag.release" => drag_release(app, ctx, p),
         _ => return None,

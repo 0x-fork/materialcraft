@@ -25,10 +25,8 @@ pub(super) fn text_row(ui: &mut Ui, caption: &'static str, name: &'static str, v
         .unwrap_or_default()
 }
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, id: u64) {
-    let Some(frame) = app.session.annotation_target.items(&app.session).ok().and_then(|items| items.frames.into_iter().find(|frame| frame.id == id)) else {
-        return;
-    };
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, frame: &materialcraft_engine::core::Frame) {
+    let id = frame.id;
 
     crate::properties::section(ui, "frame-parameters", tr("Parameters"), |ui| {
         let events = Checkbox::new(Bind::given(frame.title_visible)).label(tr("Title Visible")).show(ui).events;

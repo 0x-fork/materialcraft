@@ -6,6 +6,10 @@ use materialcraft_engine::core::NodeId;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct GraphView {
+    /// The displayed breadcrumb can extend beyond the editor currently shown.
+    pub(super) header_path: Vec<super::graph_header::Segment>,
+    pub(super) visited_paths: Vec<Vec<super::graph_header::Segment>>,
+    pub(super) header_revision: Option<(u64, u64)>,
     pub(super) material_topology: Option<std::sync::Arc<super::canvas_topology::CanvasTopology>>,
     pub(super) material_view: Option<craft_behavior::CanvasView>,
     pub(super) material_positions: Vec<Rect>,
@@ -14,8 +18,6 @@ pub struct GraphView {
     pub(crate) hover_focus: u64,
     pub(crate) inspected_node: Option<NodeId>,
     pub(crate) search: Option<NodeSearch>,
-    pub(super) find: Option<String>,
-    pub(super) focus_find: bool,
     /// Node rectangles on screen last frame (for `ui.inspect` and scripted input)
     pub rects: Vec<(NodeId, Rect)>,
     /// Ports on screen last frame, each node's in its kind's port order
@@ -290,14 +292,15 @@ impl GraphView {
 impl Default for GraphView {
     fn default() -> Self {
         GraphView {
+            header_path: Vec::new(),
+            visited_paths: Vec::new(),
+            header_revision: None,
             material_topology: None,
             material_view: None,
             material_positions: Vec::new(),
             hover_focus: 0,
             inspected_node: None,
             search: None,
-            find: None,
-            focus_find: false,
             rects: Vec::new(),
             ports: Vec::new(),
             frames: Vec::new(),

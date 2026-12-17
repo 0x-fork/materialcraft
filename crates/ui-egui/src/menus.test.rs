@@ -525,9 +525,74 @@ fn graph_search_takes_a_listed_variable_and_its_options() {
     assert_eq!(matches(&harness), 1);
 }
 
-/// Guards against the last graph's matches staying on when another tab opens: node ids are local to a graph.
+/// Typing filters the active editor, while submitting navigates to the matched card.
 #[test]
-fn graph_search_matches_the_graph_of_the_open_tab() {
+fn graph_search_finds_and_frames_nodes_in_each_subgraph_editor() {
+    use crate::function::{FunctionEditor, FunctionTarget, library};
+    use egui_kittest::kittest::By;
+    use materialcraft_engine::core::{NodeId, PatternNodeKind};
+
+    for canvas in ["function", "pixel_processor", "value_processor", "fx_map"] {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        if canvas == "function" {
+            app.run("file.new", json!({"kind": "function"})).unwrap();
+            app.function_editor = Some(FunctionEditor::standalone(app.session.graph));
+        } else {
+            let owner = NodeId(app.run("graph.node.add", json!({"def": canvas})).unwrap()["id"].as_u64().unwrap());
+            if canvas == "fx_map" {
+                app.pattern_editor = Some(crate::pattern::PatternEditor::new(app.session.graph, owner));
+            } else {
+                app.function_editor = Some(FunctionEditor::new(app.session.graph, owner, FunctionTarget::Parameter("function".into())));
+            }
+        }
+        let (label, other_label, matched) = if canvas == "fx_map" {
+            crate::pattern::library::add_at(&mut app, PatternNodeKind::Switch, [0.0; 2]);
+            let added = app.pattern_editor.as_ref().unwrap().selection[0];
+            crate::pattern::library::add_at(&mut app, PatternNodeKind::Iterate, [250.0, 0.0]);
+            ("Switch", "Iterate", added)
+        } else {
+            library::add(&mut app, &library::FunctionLibraryDrag::Operation("add".into()));
+            let added = app.function_editor.as_ref().unwrap().selection[0];
+            library::add(&mut app, &library::FunctionLibraryDrag::Operation("abs".into()));
+            let definition = materialcraft_engine::nodes::function::definition;
+            (definition("add").unwrap().label, definition("abs").unwrap().label, added)
+        };
+        let picked = |app: &MaterialCraftApp| {
+            app.function_editor
+                .as_ref()
+                .map(|editor| &editor.selection)
+                .or_else(|| app.pattern_editor.as_ref().map(|editor| &editor.selection))
+                .unwrap()
+                .clone()
+        };
+        let mut harness = harness_of(app);
+        let before = picked(harness.state());
+        let plain = title_alpha(&harness, other_label);
+        press(&mut harness, Modifiers::COMMAND, Key::F);
+        assert!(harness.get_by_label("Search in the graph").accesskit_node().is_focused(), "{canvas}");
+        harness.event(Event::Text(label.into()));
+        harness.run_steps(3);
+        assert!(harness.state().graph.filter.matches().unwrap().contains(&NodeId(u64::from(matched))), "{canvas}");
+        assert!(!harness.state().graph.filter.matches().unwrap().contains(&NodeId(u64::from(before[0]))), "{canvas}");
+        assert_eq!(picked(harness.state()), before, "{canvas}");
+        assert!(title_alpha(&harness, other_label) < plain, "{canvas} fades {other_label}");
+
+        press(&mut harness, Modifiers::NONE, Key::Enter);
+        assert_eq!(picked(harness.state()), [matched], "{canvas}");
+        harness.get(By::new().role(egui::accesskit::Role::Button).label("Node type")).click();
+        harness.run_steps(3);
+        harness.get(By::new().role(egui::accesskit::Role::MenuItemRadio).label(other_label)).click();
+        harness.run_steps(3);
+        assert!(harness.state().graph.filter.matches().unwrap().is_empty(), "{canvas} combines the text and type filters");
+        harness.state_mut().graph.filter.text.clear();
+        harness.run_steps(3);
+        assert!(harness.state().graph.filter.matches().unwrap().contains(&NodeId(u64::from(before[0]))), "{canvas}");
+    }
+}
+
+/// Node ids are local to a graph, even when two graphs belong to the same package.
+#[test]
+fn graph_search_matches_the_graph_open_in_the_view() {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
     let first = app.run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap();
     app.run("graph.node.rename", json!({"id": first, "label": "Violet"})).unwrap();
@@ -545,7 +610,7 @@ fn graph_search_matches_the_graph_of_the_open_tab() {
     harness.run_steps(2);
     assert_eq!(matches(&harness), 1);
 
-    harness.state_mut().run("graph.tab.next", json!({})).unwrap();
+    harness.state_mut().run("graph.open", json!({"graph": 1})).unwrap();
     harness.run_steps(2);
     assert_eq!(matches(&harness), 0);
 }
