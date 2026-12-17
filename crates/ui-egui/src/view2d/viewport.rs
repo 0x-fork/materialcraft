@@ -53,7 +53,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let size = shown.size;
     let document = Size::new(f64::from(size[0]), f64::from(size[1]));
     let settings = app.session.view2d.clone();
-    let parent = app.session.graph().ok().map(|g| (app.session.document_id, app.session.graph, g.parent_size_px()));
+    let graph = super::pinned_image::graph(app);
+    let parent = graph.get(&app.session).ok().map(|g| (graph.document, graph.graph, g.parent_size_px()));
     let parent_changed = app
         .view2d
         .parent_size
@@ -416,7 +417,7 @@ fn physical_stretch(app: &MaterialCraftApp, size: [u32; 2]) -> f32 {
         return 1.0;
     }
 
-    let Ok(graph) = app.session.graph() else { return 1.0 };
+    let Ok(graph) = super::pinned_image::graph(app).get(&app.session) else { return 1.0 };
     stretch_for(graph.physical_size, size)
 }
 

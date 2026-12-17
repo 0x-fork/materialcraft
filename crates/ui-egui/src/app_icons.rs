@@ -59,6 +59,49 @@ pub(crate) static APP_ICONS: AppIcons = AppIcons::new(
             "code",
             "waves",
             "sign-out",
+            // The graph toolbar's solid and bold weights
+            "checkerboard-fill",
+            "wave-sine-bold",
+            "squares-four-fill",
+            "shuffle-bold",
+            "drop-half-fill",
+            "subtract-square-fill",
+            "chart-line-bold",
+            "circle-half-tilt-fill",
+            "gradient-bold",
+            "arrow-square-down-fill",
+            "waves-bold",
+            "arrow-square-up-right-bold",
+            "bounding-box-bold",
+            "sphere-fill",
+            "image-bold",
+            "text-a-underline-bold",
+            "bezier-curve-fill",
+            "paint-bucket-fill",
+            "stamp-fill",
+            "drop-fill",
+            "wind-bold",
+            "triangle-fill",
+            "ruler-bold",
+            "palette-fill",
+            "circle-half-fill",
+            "hash-bold",
+            "sign-out-bold",
+            "corners-out-bold",
+            "camera-fill",
+            "info-bold",
+            "flow-arrow-bold",
+            "tree-structure-fill",
+            "resize-fill",
+            "line-segment-bold",
+            "timer-bold",
+            "wrench-fill",
+            "image-square-fill",
+            "broom-fill",
+            "hash-straight-bold",
+            "funnel-fill",
+            "list-bold",
+            "caret-down-bold",
             // The 3D view's tool strip, bars and title buttons: solid and bold weights
             "tree-view-fill",
             "cursor-fill",
@@ -80,7 +123,11 @@ pub(crate) static APP_ICONS: AppIcons = AppIcons::new(
     ),
 );
 
+/// The icons drawn for MaterialCraft itself, where Phosphor has none.
+static OWN_ICONS: AppIcons = AppIcons::new("materialcraft-own", None, &[("zoom-one", include_bytes!("../../../assets/icons/zoom-one.svg"))]);
+
 /// Registers the app's icons once, before the first pass.
 pub(crate) fn register() {
     register_app_icons(&APP_ICONS);
+    register_app_icons(&OWN_ICONS);
 }

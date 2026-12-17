@@ -9,7 +9,15 @@ use crate::{Result, Session, cmd};
 
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!("graph.open", "Open graph", [], None, "{graph: index or name}", always, open),
+        cmd!(
+            "graph.open",
+            "Open graph",
+            [],
+            None,
+            "{graph: index or name, document?} opens the graph in its tab, giving it a tab when it has none; with document, in that open package",
+            always,
+            open
+        ),
         cmd!("graph.delete", "Delete graph", [], None, "{graph?}", has_graph, delete),
         cmd!("graph.duplicate", "Duplicate graph", [], None, "{graph?}", has_graph, duplicate),
         cmd!(
@@ -101,15 +109,20 @@ fn seed(session: &mut Session, parameters: &J) -> Result<J> {
     })
 }
 
-fn open(s: &mut Session, p: &J) -> Result<J> {
-    let i = graph_index(s, p)?;
-    s.graph = i;
-    s.open_material_preview();
-    s.selection.clear();
-    s.annotation_selection = None;
-    s.view2d.node = None;
-    s.dirty = true;
-    Ok(json!({"graph": i, "name": s.pkg.graphs.get(i).map(|g| g.name.clone())}))
+fn open(session: &mut Session, parameters: &J) -> Result<J> {
+    let index = match parameters.get("document") {
+        None | Some(J::Null) => graph_index(session, parameters)?,
+        Some(_) => {
+            let target = crate::GraphTarget::resolve(session, parameters)?;
+            session.switch_document(target.document)?;
+            target.graph
+        }
+    };
+
+    session.open_graph_index(index);
+    session.add_graph_tab();
+
+    Ok(json!({"document": session.document_id, "graph": index, "name": session.pkg.graphs.get(index).map(|graph| graph.name.clone())}))
 }
 
 fn delete(s: &mut Session, p: &J) -> Result<J> {

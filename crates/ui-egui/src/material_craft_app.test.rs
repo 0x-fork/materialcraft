@@ -178,7 +178,10 @@ mod title_bar_tests {
             for caption in ["Minimize", "Maximize", "Close"] {
                 assert_eq!(has_button(caption), draws_captions, "window caption button {caption}: {shown:?}");
             }
-            assert!(has_button("Close view"), "the 3D view has its own close button");
+            assert!(
+                shown.iter().any(|(role, label, _)| *role == Role::Button && label.starts_with("Close ") && label.ends_with("3D View")),
+                "the 3D view has its own close button"
+            );
         }
     }
 

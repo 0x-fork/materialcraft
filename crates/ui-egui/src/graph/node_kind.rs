@@ -3,7 +3,7 @@
 use craft_behavior::IconId;
 use craft_ui::{
     graph::{NodeFooter, NodeHeader, NodeKind, NodeShape, PortDirection},
-    primitives::{Draw, IconSpec, TextRun, Thumbnails},
+    primitives::{Draw, IconSpec, PaintShape, TextRun, Thumbnails},
     style::{Corners, DataColor, StyleCx, SurfaceKind},
 };
 use materialcraft_engine::{
@@ -13,15 +13,16 @@ use materialcraft_engine::{
 use std::cell::OnceCell;
 use std::sync::Arc;
 
+use super::{NodePalette, NodeType};
 use crate::{MaterialCraftApp, graph::node_colors::NodeColors, thumbs::NodeThumb};
 
 /// The side of a node card: every card of every graph type is this square.
-pub(crate) const NODE_W: f32 = 100.0;
+pub(crate) const NODE_W: f32 = materialcraft_engine::NODE_CARD_SIDE;
 pub(crate) const HEADER_HEIGHT: f32 = 18.0;
 /// The height of the resolution caption under a card.
-pub(crate) const FOOTER_HEIGHT: f32 = 14.0;
+pub(crate) const FOOTER_HEIGHT: f32 = materialcraft_engine::NODE_CAPTION_HEIGHT;
 pub(crate) const PORT_GAP: f32 = 18.0;
-pub(crate) const DOT_DIAMETER: f32 = 14.0;
+pub(crate) const DOT_DIAMETER: f32 = materialcraft_engine::DOT_NODE_DIAMETER;
 
 /// Where port `index` of `count` on one edge of a square card of `side` sits, from the card's top: centred below the
 /// header band, `PORT_GAP` apart, closer when that many do not fit.
@@ -36,6 +37,11 @@ pub(crate) fn port_y(index: usize, count: usize, side: f32) -> f32 {
 pub(crate) fn node_header(tone: craft_theme::Rgba, cx: &StyleCx<'_>) -> NodeHeader {
     let title = DataColor::new(craft_ui::style::rgba_color(cx.token_group::<NodeColors>().header_title()));
     NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(tone)), HEADER_HEIGHT).ink(title).centered().keeps_title()
+}
+
+/// Paints a dot inside its selection and error outlines.
+pub(crate) fn paint_dot(draw: &Draw<'_>, rect: egui::Rect, tone: craft_theme::Rgba) {
+    draw.data_fill(&PaintShape::Circle(rect.center(), rect.width() / 2.0), DataColor::new(craft_ui::style::rgba_color(tone)));
 }
 
 /// A material graph node rendered by the framework graph.
@@ -80,7 +86,7 @@ impl NodeKind<()> for MaterialKind {
         if self.dot {
             return None;
         }
-        let header = node_header(cx.token_group::<NodeColors>().header(&self.def), cx);
+        let header = node_header(NodePalette::from_style(cx).tone(NodeType::Material(&self.def)), cx);
         // Over a picture the band lies on its top and clears under the pointer, so the whole picture shows.
         Some(if self.texture.get().is_some_and(Option::is_some) { header.overlay() } else { header })
     }
@@ -94,6 +100,15 @@ impl NodeKind<()> for MaterialKind {
         self.tooltip.clone()
     }
     fn paint_body(&self, draw: &Draw<'_>, rect: egui::Rect, cx: &StyleCx<'_>) {
+        if self.dot {
+            let tone = NodePalette::from_style(cx).tone(NodeType::Material(&self.def));
+            paint_dot(draw, rect, tone);
+            if let Some(status) = &self.status {
+                Self::paint_status(draw, rect, cx, status);
+            }
+            return;
+        }
+
         let image_inset = cx.tokens.space.gap.tight;
         let text_inset = cx.tokens.space.gap.inline;
         if let Some((id, uv)) = self.texture.get().copied().flatten() {
@@ -107,13 +122,17 @@ impl NodeKind<()> for MaterialKind {
             draw.surface(rect.shrink(text_inset), SurfaceKind::Well, Corners::All);
             draw.text(rect.shrink(text_inset * 2.0), &TextRun::new(value.clone()));
         } else if let Some(status) = &self.status {
-            let icon = if status == "warning" { "warning" } else { "hourglass-medium" };
-            draw.icon(rect.shrink(text_inset), &IconSpec::svg(IconId::new(icon)));
+            Self::paint_status(draw, rect, cx, status);
         }
     }
 }
 
 impl MaterialKind {
+    fn paint_status(draw: &Draw<'_>, rect: egui::Rect, cx: &StyleCx<'_>, status: &str) {
+        let icon = if status == "warning" { "warning" } else { "hourglass-medium" };
+        draw.icon(rect.shrink(cx.tokens.space.gap.inline), &IconSpec::svg(IconId::new(icon)));
+    }
+
     /// Card, wire and automation port indices all list inputs before outputs.
     pub(super) fn ports(&self) -> impl Iterator<Item = (&Port, bool)> {
         self.ins.iter().map(|port| (port, false)).chain(self.outs.iter().map(|port| (port, true)))
@@ -125,7 +144,15 @@ impl MaterialKind {
         let image = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::image_info);
         let graph = app.session.graph().ok();
         let bits = result.map_or_else(|| graph.as_ref().map_or("16", |g| g.format.bits()), |r| r.base.format.bits());
-        let footer = image.map(|([w, h], kind)| format!("{w}x{h} - {}{bits}", if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" }));
+        let format = image
+            .filter(|_| app.ui.prefs.display_node_format)
+            .map(|([w, h], kind)| format!("{w}x{h} - {}{bits}", if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" }));
+        // Information ▸ Display timings: the node's last compute time leads the caption, so a narrow card still shows it
+        let timing = result.filter(|_| app.ui.prefs.display_timings).map(|r| format!("{:.1} ms", r.ms));
+        let footer = match (format, timing) {
+            (Some(format), Some(timing)) => Some(format!("{timing} · {format}")),
+            (format, timing) => format.or(timing),
+        };
         let value = result.and_then(|r| r.outputs.first()).and_then(materialcraft_engine::eval::NodeOutput::ready_value).map(super::value_text::value_text);
         let status = result
             .map(|r| if r.error.is_some() { "warning".to_string() } else { "".to_string() })
@@ -150,6 +177,10 @@ impl MaterialKind {
 
     /// Request a node picture only when the graph builds its visible row.
     pub(crate) fn prepare_thumbnail(&self, app: &MaterialCraftApp, ctx: &egui::Context, id: NodeId, store: &Thumbnails<NodeThumb>) {
+        if self.dot {
+            return;
+        }
+
         self.texture.get_or_init(|| {
             let result = crate::cook::display_node(app, id)?;
             let output = result.outputs.first()?;

@@ -1,5 +1,5 @@
 use super::{
-    NodeSearch,
+    NodeBadge, NodePalette, NodeSearch, NodeType,
     editor_target::EditorTarget,
     node_search::{SearchCandidate, SearchPick, SearchWire},
 };
@@ -171,8 +171,24 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, mut editor: SearchEd
             .empty("No matching node")
             .max_rows(12)
             .rows_stamp(stamp);
-        let mut item =
-            |index: &usize, _cx: &mut craft_ui::contract::ItemCx<'_, '_, usize>| ListRow::new(rows[*index].label.clone()).trailing(rows[*index].group.clone());
+        let env = craft_ui::runtime::env::Env::of(ui);
+        let cx = craft_ui::style::StyleCx::of_env(ui.ctx(), &env);
+        let palette = NodePalette::from_style(&cx);
+        let badges: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                let kind = match &row.pick {
+                    SearchPick::Definition(def) => NodeType::Material(def),
+                    SearchPick::Function(FunctionLibraryDrag::Operation(op)) => NodeType::Function(op),
+                    SearchPick::Function(FunctionLibraryDrag::Instance { .. }) => NodeType::Function("instance"),
+                };
+                NodeBadge::new(kind, &palette, &cx)
+            })
+            .collect();
+        let mut item = |index: &usize, _cx: &mut craft_ui::contract::ItemCx<'_, '_, usize>| {
+            let row = &rows[*index];
+            ListRow::new(row.label.clone()).icon(badges[*index].icon()).trailing(row.group.clone())
+        };
         let response = list.show_items(ui, &SearchRows(&rows), &mut item);
         for event in response.events {
             if let CollectionEvent::Activate(index) = event {

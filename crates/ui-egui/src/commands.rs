@@ -71,15 +71,18 @@ pub(crate) const GRAPH_DEFAULTS: &[GraphKey] = &[
 /// The modes of `graph.align`, as the graph toolbar offers them, with their icons.
 const ALIGN: &[(&str, &str, &str)] = &[
     ("left", "Align left", "align_edge_left"),
+    ("hcenter", "Align center", "align_edge_hcenter"),
+    ("right", "Align right", "align_edge_right"),
     ("top", "Align top", "align_edge_top"),
-    ("hcenter", "Align centers horizontally", "align_edge_hcenter"),
-    ("vcenter", "Align centers vertically", "align_edge_vcenter"),
-    ("hdistribute", "Distribute horizontally", "columns"),
-    ("vdistribute", "Distribute vertically", "rows"),
+    ("vcenter", "Align middle", "align_edge_vcenter"),
+    ("bottom", "Align bottom", "align_edge_bottom"),
+    ("hdistribute", "Distribute horizontally", "distribute_horizontal"),
+    ("vdistribute", "Distribute vertically", "distribute_vertical"),
 ];
 
 /// UI actions only menus show; graph-w8 routes them.
 const MENU_ONLY: &[(&str, &str)] = &[
+    ("ui.graph.openTab", "Open in new tab"),
     ("ui.graph.copyInfo", "Copy node info"),
     ("ui.graph.view2d", "View in 2D view"),
     ("ui.function.copyInfo", "Copy node info"),
@@ -169,19 +172,16 @@ fn kind(id: &str) -> CommandKind {
     }
 }
 
-/// The graph toolbar's quick nodes: atomic node definitions with their icons and Function operations, each once.
+/// Each quick-add command registered for material, Function, and FX-Map editors.
 fn quick_nodes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
-    // The catalog and the graph toolbar read one list.
-    let atomic = crate::graph::toolbar::ATOMIC_QUICK.iter().flat_map(|group| group.iter().copied()).map(|(def, icon): (&'static str, &'static str)| {
+    // Share definition ids with the toolbar
+    let quick = crate::graph::toolbar::ATOMIC_QUICK.iter().flat_map(|group| group.iter().copied());
+    let atomic = quick.chain(std::iter::once(crate::graph::toolbar::DOT)).map(|(def, icon): (&'static str, &'static str)| {
         let label: &'static str = materialcraft_engine::nodes::find(def).map_or(def, |definition| definition.label);
         (def, label, Some(icon))
     });
-    let function = crate::function::library::QUICK.iter().flat_map(|group| group.iter().copied()).map(|(operation, face)| {
-        let label: &'static str = materialcraft_engine::nodes::function::definition(operation).map_or(operation, |definition| definition.label);
-        let icon = match face {
-            crate::function::library::QuickFace::Icon(icon) => Some(icon),
-            crate::function::library::QuickFace::Text(_) => None,
-        };
+    let function = crate::function::library::QUICK_COMMANDS.iter().map(|&(operation, icon)| {
+        let label = materialcraft_engine::nodes::function::definition(operation).map_or(operation, |definition| definition.label);
         (operation, label, icon)
     });
     let pattern =
@@ -219,8 +219,8 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
     ] {
         defs.push(def(CommandRef::new(id), label, &explorer, Some(chord)));
     }
-    // The toolbar above the canvases shows the align and quick-node commands, so they are app commands, as the
-    // annotation commands beside them are: a toolbar outside every graph-scope instance resolves no graph command.
+
+    // The toolbar lies outside each canvas and needs app-scoped commands
     for (mode, label, icon) in ALIGN {
         defs.push(def(CommandRef::with_params("graph.align", json!({ "mode": mode })), label, &app, None).with_icon(*icon));
     }
@@ -237,6 +237,10 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
     for (id, label, icon) in ANNOTATIONS {
         defs.push(def(CommandRef::new(*id), label, &app, None).with_icon(*icon));
     }
+    defs.push(def(CommandRef::new("ui.graph.exportView"), "Export the full graph view at 1:1 resolution", &app, None).with_icon("camera"));
+
+    // Ctrl+B belongs to Export outputs, so Reexport starts unbound
+    defs.push(def(CommandRef::new("ui.graph.reexport"), "Reexport outputs", &app, None));
     for (id, label) in EXPLORER_ONLY {
         defs.push(def(CommandRef::new(*id), label, &app, None));
     }
@@ -244,7 +248,7 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
         defs.push(def(CommandRef::new(*id), label, &scope(*home), *chord));
     }
     for spec in materialcraft_engine::command_specs() {
-        // The dialogs own these keys. Clearing a binding must not expose the raw engine command.
+        // Clearing a dialog shortcut must not expose the raw engine command
         let shortcut = if matches!(spec.id, "file.new" | "file.export") { None } else { spec.shortcut };
         defs.push(def(CommandRef::new(spec.id), spec.label, &app, shortcut));
     }
@@ -265,8 +269,7 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
     let mut keys = BTreeSet::new();
     defs.retain(|def| keys.insert(def.command.key()));
 
-    // The canvases' Hand takes a focused canvas's Space first; production binds Space to the node search and the 2D
-    // tiling and has no Space pan
+    // Reserve Space for node search and 2D tiling instead of panning
     let delete = menus::shortcut_of("edit.delete").and_then(menus::parse_shortcut).map(Binding::new);
     let redo = menus::shortcut_of("edit.redo").and_then(menus::parse_shortcut).map(Binding::new);
     built(defs, generation)
@@ -279,7 +282,7 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
         .replace_defaults(RawDevelopCommands::PasteSettings.id(), Vec::new())
         .replace_defaults("edit.redo", redo.into_iter().collect())
         .replace_defaults(craft_ui::canvas::MomentaryCommands::Hand.id(), Vec::new())
-        // The shared Delete command also binds Backspace. MaterialCraft reserves it for Delete and relink.
+        // Backspace is reserved for Delete and relink
         .replace_defaults("edit.delete", delete.into_iter().collect())
 }
 
@@ -423,7 +426,7 @@ fn enabled(app: &MaterialCraftApp, now: &Now, command: &CommandRef) -> bool {
             let Some(node) = param("def") else { return false };
             match now.editor {
                 EditorTarget::Function => now.available.contains(&node),
-                EditorTarget::Material => now.graph && crate::graph::toolbar::ATOMIC_QUICK.iter().any(|group| group.iter().any(|(def, _)| *def == node)),
+                EditorTarget::Material => now.graph && crate::graph::toolbar::is_quick(node),
                 EditorTarget::Pattern => materialcraft_engine::core::PatternNodeKind::ALL.iter().any(|kind| kind.native_id() == node),
             }
         }
@@ -462,7 +465,7 @@ fn explorer_enabled(app: &MaterialCraftApp, now: &Now, target: &crate::explorer:
 fn checked(app: &MaterialCraftApp, id: &str) -> Option<bool> {
     match id {
         "ui.maximizePanel" => Some(app.ui.dock.is_maximized()),
-        "ui.view.graph" => Some(true),
+        "ui.view.graph" => Some(app.ui.dock.is_open(crate::docking::Panel::Graph)),
         "ui.graph.snapToGrid" => Some(app.ui.prefs.snap_to_grid),
         "ui.cook.suspend" => Some(app.cooker.suspended),
         "ui.view.toolbar" => Some(app.ui.prefs.show_toolbar),

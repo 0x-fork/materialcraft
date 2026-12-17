@@ -22,6 +22,7 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
     if let Some(enabled) = super::wire_actions::enabled(app, command, refs, selection_target.as_ref()) {
         return Some(enabled);
     }
+
     let selected = match target {
         super::editor_target::EditorTarget::Material => app.session.selection.len(),
         super::editor_target::EditorTarget::Function => app.function_editor.as_ref().map_or(0, |editor| editor.selection.len()),
@@ -31,11 +32,35 @@ pub(crate) fn enabled(app: &MaterialCraftApp, command: &str, params: &Value) -> 
         "graph.align" => Some(selected > 1),
         "ui.graph.quickAdd" => Some(params.get("def").and_then(Value::as_str).is_some()),
         "ui.graph.nodeSearch" | "ui.graph.frame" => Some(true),
+        "ui.graph.reexport" => Some(app.session.graph().is_ok_and(|graph| graph.function.is_none())),
+        "ui.graph.exportView" => Some(
+            target == super::editor_target::EditorTarget::Material
+                && app.session.graph().is_ok()
+                && app.graph.view_export.is_none()
+                && app.graph.export_pending.is_none(),
+        ),
         "ui.graph.viewOutputs" | "ui.graph.resetViewOutputs" => Some(app.session.graph().is_ok_and(|graph| graph.function.is_none())),
         "ui.graph.previousPin" | "ui.graph.nextPin" => Some(app.graph.annotation_target.items(&app.session).is_ok_and(|items| !items.pins.is_empty())),
         "ui.graph.copyInfo" | "ui.graph.view2d" => Some(true),
         command if command.starts_with("ui.graph.") => Some(app.session.graph().is_ok()),
         _ => None,
+    }
+}
+
+/// Queues a view change on the canvas of the open editor: the material graph, or the Function or FX-Map editor.
+pub(crate) fn request_view(app: &mut MaterialCraftApp, request: ViewRequest) {
+    match super::editor_target::EditorTarget::resolve(app) {
+        super::editor_target::EditorTarget::Material => app.graph.request_view(request),
+        super::editor_target::EditorTarget::Function => {
+            if let Some(editor) = &mut app.function_editor {
+                editor.queued.push(request);
+            }
+        }
+        super::editor_target::EditorTarget::Pattern => {
+            if let Some(editor) = &mut app.pattern_editor {
+                editor.queued.push(request);
+            }
+        }
     }
 }
 
@@ -73,12 +98,14 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             if refs.is_empty() {
                 return false;
             }
+
             let parameters = json!({"graph": app.session.graph, "ids": app.session.selection});
             if super::wire_actions::delete_selection(app, command, parameters, &refs) {
                 app.graph.selected_wires = Default::default();
             }
             return true;
         }
+
         "graph.align" => {
             let mode = match params.get("via").and_then(Value::as_str) {
                 Some("horizontal") => "vcenter",
@@ -96,13 +123,18 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             };
             if let Some(object) = parameters.as_object_mut() {
                 object.insert("mode".into(), Value::String(mode.into()));
+                object.insert("stack".into(), Value::Bool(app.ui.prefs.align_stack));
             }
             app.run("graph.align", parameters);
             return true;
         }
+
         "ui.graph.quickAdd" => {
             let Some(def) = params.get("def").and_then(Value::as_str) else { return false };
             match target {
+                // Hidden quick nodes have no menu anchor, so shortcuts open the picker directly
+                EditorTarget::Material if matches!(def, "bitmap" | "svg") && app.ui.prefs.show_node_toolbar => app.graph.import_menu = Some(def == "svg"),
+                EditorTarget::Material if matches!(def, "bitmap" | "svg") => crate::windows::import_node(app, def == "svg"),
                 EditorTarget::Material => super::navigation::add_node_near_selection(app, def),
                 EditorTarget::Function => crate::function::library::add_near_selection(app, def),
                 EditorTarget::Pattern => {
@@ -112,6 +144,7 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             }
             return true;
         }
+
         "ui.graph.nodeSearch" => {
             let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()) else { return true };
             let (view, rect) = match target {
@@ -142,11 +175,12 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             }
             return true;
         }
+
         "ui.graph.find" => {
-            app.graph.find.get_or_insert_default();
-            app.graph.focus_find = true;
+            app.graph.focus_search = true;
             return true;
         }
+
         "ui.graph.frame" | "ui.graph.resetZoom" => {
             let request = ViewRequest::Command(if command == "ui.graph.frame" { ViewCommands::FitLayers } else { ViewCommands::ActualPixels });
             match target {
@@ -164,6 +198,35 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             }
             return true;
         }
+
+        "ui.graph.reexport" => {
+            crate::export::reexport(app);
+            return true;
+        }
+
+        "ui.graph.exportView" => {
+            // A graph the canvas has not framed yet is exported once it has been
+            let framed = app.graph.extent_graph == Some(super::view_export::scene(app));
+            let exportable = target == EditorTarget::Material && app.session.graph().is_ok() && (!framed || app.graph.extent.area() > 0.0);
+            let path = params.get("path").and_then(Value::as_str).map(str::to_string);
+
+            // Desktop asks first, while browsers download the finished image
+            #[cfg(not(target_arch = "wasm32"))]
+            if exportable && path.is_none() {
+                let name = app.session.graph().map(|graph| graph.name.clone()).unwrap_or_default();
+                let then = crate::native_dialogs::Then::ExportView(crate::native_dialogs::GraphRef::active(app));
+                crate::native_dialogs::ask(app, super::view_export::save_request(&name), then);
+                return true;
+            }
+
+            if exportable {
+                super::view_export::request(app, path);
+            } else {
+                app.toast(crate::i18n::tr("The open graph has no view to export"), true);
+            }
+            return true;
+        }
+
         "ui.graph.copyInfo" => {
             let Some(id) = params.get("id") else { return false };
             let Some(result) = app.run("graph.node.info", json!({"id": id})) else { return true };
@@ -171,21 +234,25 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             let _ = craft_ui::runtime::commands::ClipboardHandle::of(ctx).offer(&[craft_ui::runtime::commands::ClipItem::Text(text.into())]);
             return true;
         }
+
         "ui.graph.view2d" => {
             app.run("view.2d", params.clone());
             app.ui.dock.focus(Panel::View2d);
             return true;
         }
+
         "ui.function.copyInfo" | "ui.function.openReference" | "ui.function.setOutput" | "ui.function.add" | "ui.function.annotate"
             if target == EditorTarget::Function =>
         {
             return crate::function::actions::invoke_ui(app, ctx, command, params);
         }
+
         "ui.pattern.add" | "ui.pattern.setRoot" if target == EditorTarget::Pattern => return crate::pattern::actions::invoke_ui(app, command, params),
         "graph.node.edit" => {
             if !crate::menus::enabled(app, command) {
                 return true;
             }
+
             let Some(result) = app.run(command, Value::Null) else { return true };
             let Some(node) = result.get("node").and_then(Value::as_u64) else { return true };
             let node = materialcraft_engine::core::NodeId(node);
@@ -198,9 +265,9 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
                 Some("graph") => {
                     if let Some(index) = result.get("graph").and_then(Value::as_u64).and_then(|index| usize::try_from(index).ok()) {
                         if result.get("document").and_then(Value::as_u64) == Some(app.session.document_id) {
-                            super::subgraph_navigation::open_instance(app, index);
+                            super::subgraph_navigation::open_instance(app, node, index);
                         } else {
-                            super::subgraph_navigation::open_external_instance(app, &result, index);
+                            super::subgraph_navigation::open_external_instance(app, node, &result, index);
                         }
                     }
                 }
@@ -209,6 +276,7 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
             app.ui.dock.focus(Panel::Graph);
             return true;
         }
+
         "ui.graph.snapToGrid" => app.ui.prefs.snap_to_grid = !app.ui.prefs.snap_to_grid,
         "ui.graph.viewOutputs" | "ui.graph.resetViewOutputs" => {
             app.run("view.3d.outputs", json!({"reset": command == "ui.graph.resetViewOutputs"}));
@@ -227,5 +295,6 @@ pub(crate) fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &
         }
         _ => return false,
     }
+
     true
 }

@@ -113,7 +113,8 @@ fn new_graph(session: &mut Session, parameters: &J) -> Result<J> {
 
     // Validate the graph before changing the active package
     if let Some(document) = target_document {
-        session.activate_document(document)?;
+        // The new graph's tab is the only one the command gives this package
+        session.switch_document(document)?;
     } else if let Some(package) = new_package {
         session.open_package(package, None)?;
     }
@@ -141,11 +142,13 @@ pub fn replace_package(session: &mut Session, package: Package, path: Option<Str
     reset_package(session, package, path);
     session.document_open = true;
     session.acquire_cook_executor();
+    session.sync_graph_tabs();
 }
 
 pub(crate) fn reset_package(session: &mut Session, package: Package, path: Option<String>) {
     // Reloaded archive dependencies must replace cached snapshots before links are refreshed
     session.linked_sources.extend(package.dependencies.clone());
+    session.package_replaced();
     session.pkg = package;
     session.library_installed();
     session.path = path;
@@ -201,11 +204,24 @@ fn open_resolved(
     linked: &dyn Fn(&str) -> Option<Vec<u8>>,
     load: impl FnOnce(&mut Session, &mut Package) -> Vec<String>,
 ) -> Result<()> {
+    // Headless opens bypass command dispatch, so publish the tab after choosing the entry graph
+    let opened = open_package_bytes(session, bytes, name, linked, load);
+    session.sync_graph_tabs();
+    opened
+}
+
+fn open_package_bytes(
+    session: &mut Session,
+    bytes: &[u8],
+    name: Option<String>,
+    linked: &dyn Fn(&str) -> Option<Vec<u8>>,
+    load: impl FnOnce(&mut Session, &mut Package) -> Vec<String>,
+) -> Result<()> {
     let name = name.map(|path| crate::document_path::normalize(&path));
     if let Some(name) = &name
         && let Some((id, ..)) = session.open_packages().into_iter().find(|entry| entry.2 == Some(name.as_str()))
     {
-        return session.activate_document(id);
+        return session.switch_document(id);
     }
 
     if name.as_deref().is_some_and(|path| has_extension(path, "mcmat")) || materialcraft_formats::material::is_material(bytes) {

@@ -21,7 +21,7 @@ impl Request {
         if previous == size || !app.ui.dock.is_visible(crate::docking::Panel::View2d) {
             return None;
         }
-        let (id, port) = s.view2d_target()?;
+        let (id, port) = crate::view2d::active_target(app)?;
         let result = s.cooked.nodes.get(&id)?;
         let extent = |port: usize| result.outputs.get(port)?.image_info().map(|(size, _)| (port, size));
         let (port, [old_width, old_height]) = extent(port).or_else(|| extent(0))?;

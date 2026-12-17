@@ -8,6 +8,17 @@ pub enum FunctionTarget {
 }
 
 impl FunctionTarget {
+    pub(crate) fn command_target(&self, owner: Option<materialcraft_engine::core::NodeId>) -> Option<materialcraft_engine::FunctionGraphTarget> {
+        use materialcraft_engine::FunctionGraphTarget;
+        Some(match self {
+            Self::Graph => FunctionGraphTarget::Graph,
+            Self::Parameter(parameter) => FunctionGraphTarget::Parameter { node: owner?, parameter: parameter.clone() },
+            Self::Dynamic(parameter) => FunctionGraphTarget::Dynamic { node: owner?, parameter: parameter.clone() },
+            Self::Base(parameter) => FunctionGraphTarget::Base { node: owner?, parameter: *parameter },
+            Self::Pattern { node, parameter } => FunctionGraphTarget::Pattern { owner: owner?, node: *node, parameter: parameter.clone() },
+        })
+    }
+
     pub fn parameter(&self) -> &str {
         match self {
             Self::Graph => "",

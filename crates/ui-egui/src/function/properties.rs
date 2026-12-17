@@ -21,7 +21,19 @@ pub(crate) fn title(app: &MaterialCraftApp) -> Option<String> {
 }
 
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
-    let Some((graph, id)) = current(app) else { return false };
+    let Some((_, id)) = current(app) else { return false };
+    let Some(target) = app.function_editor.as_ref().and_then(|editor| editor.command_target()) else { return false };
+    show_at(app, ui, materialcraft_engine::GraphTarget::active(&app.session), &target, id)
+}
+
+pub(crate) fn show_at(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    document_graph: materialcraft_engine::GraphTarget,
+    target: &materialcraft_engine::FunctionGraphTarget,
+    id: u32,
+) -> bool {
+    let Ok(graph) = document_graph.get(&app.session).and_then(|graph| target.in_graph(graph)) else { return false };
     let Some(node) = graph.node(id) else { return false };
     let op = node.op.clone();
     let value = node.value.clone();
@@ -29,10 +41,8 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let source = node.source.clone();
     let missing = node.missing.is_some();
     let output = materialcraft_engine::nodes::function::output_node(graph).is_some_and(|n| n.id == id);
-    let target = app.function_editor.as_ref().and_then(|e| e.command_target());
-    let Some(target) = target else { return false };
     // The material panel's container, so every graph type's Properties keep one inset; the dock tab names the node.
-    let salt = (app.session.graph, "function-node", id);
+    let salt = (document_graph, target, "function-node", id);
     crate::properties::inspect(app, ui, salt, |app, ui| {
         if output {
             let _ = craft_ui::display::Text::new(tr("Output node")).show(ui);
@@ -50,6 +60,11 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
             return;
         }
         let Some(value) = &value else { return };
+        if document_graph != materialcraft_engine::GraphTarget::active(&app.session) {
+            crate::properties::caption::caption(ui, tr("Value"), false);
+            let _ = craft_ui::display::Text::new(crate::graph::value_text::value_text(value)).show(ui);
+            return;
+        }
         let getter = (op.starts_with("get_") || op == "isdefined") && matches!(value, Value::Text(_));
         // Each value has its caption over its control, as the material panel's parameters do; a check box names itself.
         if !matches!(value, Value::Bool(_)) {

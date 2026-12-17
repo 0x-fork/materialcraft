@@ -37,7 +37,7 @@ use materialcraft_engine::{LibraryCanvas, LibraryEntry, LibraryItem};
 
 use crate::MaterialCraftApp;
 use crate::function::library::FunctionLibraryDrag;
-use crate::graph::{LibraryDrag, node_colors::NodeColors};
+use crate::graph::{LibraryDrag, NodePalette, NodeType};
 use crate::i18n::{tr, trf};
 use crate::state::LibraryIcons;
 use crate::thumbs::{LibraryThumb, Thumbs};
@@ -983,7 +983,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let env = Env::of(ui);
     let cx = StyleCx::of_env(&ctx, &env);
     let size = picture_size(icons, labels, cx.tokens.size.thumb.lg);
-    let (nodes, categories) = (cx.token_group::<NodeColors>(), cx.token_group::<CategoryColors>());
+    let (nodes, categories) = (NodePalette::from_style(&cx), cx.token_group::<CategoryColors>());
 
     // Request the displayed height even when a label widens the cell
     let picture_side = if app.ui.prefs.library_list { LIST_ROW } else { size.y };
@@ -992,7 +992,7 @@ fn items(app: &mut MaterialCraftApp, ui: &mut Ui, entries: &Arc<Vec<LibraryEntry
     let selection =
         app.ui.library_selected.as_ref().filter(|id| rows.index_of(id).is_some()).map_or_else(Selection::default, |id| Selection::single(id.clone()));
     let hue = |entry: &LibraryEntry| match &entry.item {
-        LibraryItem::Node { def } if entry.missing.is_none() => nodes.header(def),
+        LibraryItem::Node { def } if entry.missing.is_none() => nodes.tone(NodeType::Material(def)),
         _ => categories.of(&entry.category),
     };
 

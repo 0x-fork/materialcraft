@@ -2,7 +2,7 @@ use crate::{FunctionGraphTarget, Result, Session, commands::bad};
 use materialcraft_core::{NodeId, PatternGraph, Value};
 use serde_json::Value as Json;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SelectionTarget {
     Function(FunctionGraphTarget),
     Pattern(NodeId),

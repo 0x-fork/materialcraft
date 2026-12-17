@@ -10,6 +10,7 @@ use super::suspended_preview::SuspendedPreview;
 use crate::MaterialCraftApp;
 
 /// The image the 2D view shows this frame
+#[derive(Clone)]
 pub(super) struct Shown {
     pub(super) node: NodeId,
     pub(super) image: ShownImage,
@@ -26,6 +27,17 @@ pub(super) struct Shown {
 }
 
 impl Shown {
+    fn picture(app: &MaterialCraftApp, node: NodeId, port: usize) -> Option<(&materialcraft_engine::eval::NodeResult, PictureSource)> {
+        let graph = super::pinned_image::graph(app);
+        if graph == materialcraft_engine::GraphTarget::active(&app.session) {
+            return picture(app, node, port);
+        }
+        if graph.document != app.session.document_id {
+            return None;
+        }
+        Some((app.session.preview_cooked(graph.graph)?.nodes.get(&node)?, PictureSource::Accepted))
+    }
+
     fn image_port(outputs: &[NodeOutput], port: usize) -> usize {
         if outputs.get(port).is_some_and(|output| !output.is_value()) { port } else { 0 }
     }
@@ -36,8 +48,8 @@ impl Shown {
         if !app.cooker.suspended {
             app.view2d.suspended_preview = None;
         }
-        let Some((node, port)) = app.session.view2d_target() else { return };
-        let Some((result, _)) = picture(app, node, port) else { return };
+        let Some((node, port)) = super::pinned_image::target(app) else { return };
+        let Some((result, _)) = Self::picture(app, node, port) else { return };
         if let Some(output @ NodeOutput::Device(image)) = result.outputs.get(Self::image_port(&result.outputs, port))
             && !app.view2d.device_shows(image)
             && image.host_pending()
@@ -57,8 +69,11 @@ impl Shown {
     }
 
     pub(super) fn current(app: &MaterialCraftApp) -> Option<Shown> {
-        let (node, port) = app.session.view2d_target()?;
-        let (result, source) = picture(app, node, port)?;
+        super::pinned_image::target(app).and_then(|(node, port)| Self::from_target(app, node, port)).or_else(|| app.view2d.pinned.as_ref()?.image.clone())
+    }
+
+    fn from_target(app: &MaterialCraftApp, node: NodeId, port: usize) -> Option<Shown> {
+        let (result, source) = Self::picture(app, node, port)?;
 
         // Draw a resident image without waiting for a host copy
         let port = Self::image_port(&result.outputs, port);
@@ -88,9 +103,12 @@ impl Shown {
         let dimensions = u64::from(pixels[0]).rotate_left(u16::BITS) ^ u64::from(pixels[1]);
         let key = result.key ^ dimensions ^ (port as u64).wrapping_mul(PORT_HASH_MULTIPLIER) ^ (u64::from(thumbnail) << THUMBNAIL_BIT);
 
-        let parent = app.session.graph().ok()?.parent_size_px();
+        let graph = super::pinned_image::graph(app);
+        let parent = graph.get(&app.session).ok()?.parent_size_px();
+        let cooked_parent =
+            if graph.graph == app.session.graph { app.session.cooked.parent_size } else { app.session.preview_cooked(graph.graph)?.parent_size };
+        let changed = cooked_parent.is_some_and(|previous| previous != parent);
         let (size, refining_to) = if thumbnail {
-            let changed = app.session.cooked.parent_size.is_some_and(|previous| previous != parent);
             let extent = if changed && base.scales_with_parent { base.parent_extent.at(parent) } else { base.size };
             (extent, Some(parent))
         } else if source == PictureSource::Draft {
@@ -99,7 +117,7 @@ impl Shown {
             (pixels, None)
         } else if source == PictureSource::Held {
             (pixels, Some(parent))
-        } else if app.session.cooked.parent_size.is_some_and(|previous| previous != parent) {
+        } else if changed {
             let extent = if base.scales_with_parent { base.parent_extent.at(parent) } else { pixels };
             (extent, Some(parent))
         } else {

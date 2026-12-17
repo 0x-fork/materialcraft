@@ -53,14 +53,19 @@ for forward Delete.
 | Window | Shift+Space | Expand the panel under the pointer. Repeat to restore the saved layout |
 | Rendering | Shift+Escape, Escape, F5 | Suspend or resume, cancel an active cook, clear the evaluation cache |
 | Graph | Z, F, F2 | Reset zoom, frame the selection or graph, visit the next pin |
-| Graph | Mod+F, Enter, Escape | Find existing nodes by name or type, advance with wraparound, close the search |
+| Graph | Mod+F, Escape | Search in a material graph: as you type, the nodes that do not match by name, variable or UID fade; Escape clears the search. The view and the selection stay |
+| Function and FX-Map | Mod+F, Enter, Escape | Find existing nodes by name or type, advance with wraparound, close the search |
 | Graph | Space | Add a node. Tab is optional in Graph preferences |
 | Graph | Mod+A, Mod+C, Mod+V | Select all, copy, paste |
 | Graph | Mod+D, Mod+Shift+D | Duplicate with or without links |
 | Graph | Delete, Backspace | Remove, or remove and reconnect compatible links |
 | Graph | H, V, S | Put selected nodes in a row or column, or snap them to the configured grid |
 | Graph | Mod+E | Edit the embedded graph or open the linked source. Following links can be disabled in Graph preferences |
+| Graph breadcrumb | Shift+F10 | Open the focused segment’s menu. Choose **Open in new tab** to keep the current view and open another at that segment |
+| Desktop | Mod+PageDown, Mod+PageUp | Switch to the next or previous graph tab |
+| Desktop on Windows and Linux | Ctrl+W | Close the current graph tab and select a neighboring tab. The last tab stays open |
 | Material graph | X, Shift+D, Mod+B | Swap two selected wires, toggle selected nodes, open output export |
+| Graph | Ctrl+F (Command+F on Mac) | Focus the graph search field. Enter moves to the next match in a Function, processor or FX-Map editor. |
 | 2D | Z, F, Space | Actual size, fit, toggle tiling |
 | 3D | R, Shift+R, F | Restore position, reset the current camera or light, frame |
 | 3D | Alt+S, Alt+C | Save or copy a rendered image |
@@ -82,6 +87,10 @@ resolves a conflicting Mac entry in the overview. Command+C stays assigned to Co
 - In the graph, drag nodes, hold Mod to bypass snapping, or hold Alt while moving
   a frame to leave its contents in place. Mod+click toggles a node. Drag a selection
   box with Mod to add or Shift to subtract.
+- Click a graph breadcrumb to navigate within its tab. Right-click it and choose
+  **Open in new tab** to create a separate view with its own breadcrumb history,
+  selection and camera. The views appear side by side in the Graph panel’s title row.
+  Both tabs edit the same graph.
 - On material and function canvases, drag a connected input to move its wire, including with Shift.
   Hold Mod to branch from the same source. Alt+click a port to disconnect its links,
   then try Alt+click on a material graph wire to insert a dot or on a node to preview it.

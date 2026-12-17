@@ -76,13 +76,14 @@ Every known shortfall, most important first. Pick from the top.
 | 6 | Input visibility conditions | Visibility expressions are not implemented; instance output sizes can use parameter functions | Organizing large graphs' inputs | 4 h | parity (Graph parameters) |
 | 7 | `ui.screenshot` times out on this test machine | The window-capture callback never fires here; `view.screenshot` and the offscreen snapshot test work | Agents bridged to the app see views but not the whole window | 1 h | — |
 | 8 | Translations and keymap editor | English only, fixed shortcuts | Non-English users; custom shortcuts | 8 h | localization-parity |
-| 9 | Minimap and multi-graph tabs | One graph at a time, no overview | Navigating big graphs | 5 h | parity (Graph editing, UI and UX) |
+| 9 | Minimap | No overview of a big graph | Navigating big graphs | 3 h | parity (Graph editing, UI and UX) |
 | 10 | First signed release | Workflows copied, not run | Downloads | 3 h | parity (Platforms) |
 
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | Graph tabs closed the multi-graph half of gap 9 |
 | 2026-11-02 | minor | Portable `.mcmat` materials for TextureCraft closed gap 4; what's left is an MCP tool |
 | 2026-11-02 | major | Closed the function editor, dynamic parameters, FX-Map/Text/SVG, presets and groups, browser file I/O and accessible names; re-ranked |
 | 2026-11-02 | major | First list |

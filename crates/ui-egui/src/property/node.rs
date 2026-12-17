@@ -1,5 +1,6 @@
 use super::caption::marked;
 use super::{input::input_editor, parameter::param_row, section};
+use crate::graph::{NodePalette, NodeType};
 use crate::{MaterialCraftApp, edit_commit, i18n::tr};
 use craft_behavior::IconId;
 use craft_theme::Srgba;
@@ -26,7 +27,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     let color = {
         let env = Env::of(ui);
         let cx = StyleCx::of_env(ui.ctx(), &env);
-        cx.token_group::<crate::graph::node_colors::NodeColors>().header(&node.def)
+        NodePalette::from_style(&cx).tone(NodeType::Material(&node.def))
     };
     let label = if node.label.is_empty() { crate::graph::node_label(node) } else { node.label.clone() };
     let events = Row::new()

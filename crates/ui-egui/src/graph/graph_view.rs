@@ -6,6 +6,10 @@ use materialcraft_engine::core::NodeId;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct GraphView {
+    /// The displayed breadcrumb can extend beyond the editor currently shown.
+    pub(super) header_path: Vec<super::graph_header::Segment>,
+    pub(super) visited_paths: Vec<Vec<super::graph_header::Segment>>,
+    pub(super) header_revision: Option<(u64, u64)>,
     pub(super) material_topology: Option<std::sync::Arc<super::canvas_topology::CanvasTopology>>,
     pub(super) material_view: Option<craft_behavior::CanvasView>,
     pub(super) material_positions: Vec<Rect>,
@@ -14,8 +18,6 @@ pub struct GraphView {
     pub(crate) hover_focus: u64,
     pub(crate) inspected_node: Option<NodeId>,
     pub(crate) search: Option<NodeSearch>,
-    pub(super) find: Option<String>,
-    pub(super) focus_find: bool,
     /// Node rectangles on screen last frame (for `ui.inspect` and scripted input)
     pub rects: Vec<(NodeId, Rect)>,
     /// Ports on screen last frame, each node's in its kind's port order
@@ -61,6 +63,31 @@ pub struct GraphView {
     pub(crate) center_output: Option<(materialcraft_engine::GraphTarget, NodeId)>,
     /// View commands for the canvas's next pass
     pub(super) pending_views: Vec<ViewRequest>,
+    /// The Bitmap (false) or SVG (true) quick button's menu is open: a file or a new resource gives the node its image
+    pub(crate) import_menu: Option<bool>,
+    /// Row 1's search field and Node type filter, and the nodes they match
+    pub(crate) filter: super::graph_filter::GraphFilter,
+    /// Find nodes asked for the search field's focus
+    pub(crate) focus_search: bool,
+    /// Row 2's group widths, as they last showed
+    pub(super) strip: super::quick_strip_widths::QuickStripWidths,
+    /// Row 2's parent size popover, open from its group's "more" button
+    pub(super) parent_size_open: bool,
+    /// Row 2's alignment panel, open from its group's "more" button, and the search field's variable list
+    pub(super) alignment_open: bool,
+    pub(super) variables_open: bool,
+    /// The graph's extent the canvas framed last pass, in graph units, and the graph view export under way
+    pub(crate) extent: craft_behavior::kurbo::Rect,
+    pub(crate) view_export: Option<super::view_export::ViewExport>,
+    /// The package and graph open after the last command, which tells a tab command that switched graphs from one that
+    /// closed a background tab
+    pub(crate) shown_graph: Option<(u64, usize)>,
+    /// The package and graph `extent` belongs to, and a view export waiting for the canvas to frame the open graph,
+    /// with its path
+    pub(crate) extent_graph: Option<(materialcraft_engine::GraphTarget, u64)>,
+    pub(crate) export_pending: Option<((materialcraft_engine::GraphTarget, u64), Option<String>)>,
+    /// Tools > Export layered PSD...'s panel, while it is open
+    pub(crate) psd_export: Option<super::psd_exporter::PsdExporter>,
 }
 
 /// The frames', comments' and pins' ids and rects on screen, in that order.
@@ -265,14 +292,15 @@ impl GraphView {
 impl Default for GraphView {
     fn default() -> Self {
         GraphView {
+            header_path: Vec::new(),
+            visited_paths: Vec::new(),
+            header_revision: None,
             material_topology: None,
             material_view: None,
             material_positions: Vec::new(),
             hover_focus: 0,
             inspected_node: None,
             search: None,
-            find: None,
-            focus_find: false,
             rects: Vec::new(),
             ports: Vec::new(),
             frames: Vec::new(),
@@ -299,6 +327,19 @@ impl Default for GraphView {
             resizing: None,
             center_output: None,
             pending_views: Vec::new(),
+            import_menu: None,
+            filter: Default::default(),
+            focus_search: false,
+            strip: Default::default(),
+            parent_size_open: false,
+            alignment_open: false,
+            variables_open: false,
+            extent: craft_behavior::kurbo::Rect::ZERO,
+            view_export: None,
+            shown_graph: None,
+            extent_graph: None,
+            export_pending: None,
+            psd_export: None,
         }
     }
 }

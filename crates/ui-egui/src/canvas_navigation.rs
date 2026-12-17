@@ -153,6 +153,9 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                 if physical == Button::Left {
                     app.pointer_press.input = None;
                 }
+                if let Some(view) = app.ui.dock.graph_view_at(ctx, *pos) {
+                    crate::graph::view_tabs::activate(app, view);
+                }
                 let Some(panel) = panel_at(app, ctx, *pos) else { continue };
                 let mut keys = held.iter().filter_map(|key| Key::from_egui(*key));
                 let key = keys.next();

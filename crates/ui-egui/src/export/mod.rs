@@ -59,6 +59,28 @@ pub(crate) fn open(app: &mut MaterialCraftApp, tab: ExportTab) {
     app.ui.windows.export = true;
 }
 
+/// Tools > Reexport outputs: the open graph's outputs again with the saved export settings, or the Export window on
+/// its first tab while none are saved.
+pub(crate) fn reexport(app: &mut MaterialCraftApp) {
+    let settings = app.ui.export.clone();
+    let has_destination = !settings.destination.trim().is_empty();
+    let saved = settings.saved.unwrap_or(has_destination);
+    if !saved || (!cfg!(target_arch = "wasm32") && !has_destination) {
+        open(app, ExportTab::FromGraph);
+        return;
+    }
+
+    // As the window's Export: its destination may lie outside the folders an agent may write to
+    if app.agent_driven() {
+        app.toast(tr("An AI agent can't export from this window: it writes outside the agent folders"), true);
+        return;
+    }
+
+    crate::edit_commit::flush_pending_text(app);
+    let graph = app.session.graph;
+    export_images(app, &settings, &[graph], Value::Null);
+}
+
 /// Draw the window on a copy of the saved settings: Save settings and Export keep it, Close drops it
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut open = true;
@@ -66,15 +88,17 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let export_label = match app.ui.export_tab {
         ExportTab::FromGraph => "Export outputs",
         ExportTab::Batch => "Start export",
-        ExportTab::MaterialX | ExportTab::Mcmat => "Export",
+        ExportTab::MaterialX => "Export MaterialX",
+        ExportTab::Mcmat => "Export",
     };
+
     // Export and Save settings keep the window open: Export closes it only when the export went through
     let buttons = [
         FooterButton::new(tr(export_label), DialogRole::Accept).stays_open(true),
         FooterButton::new(tr("Save settings"), DialogRole::Other).stays_open(true),
         FooterButton::new(tr("Close"), DialogRole::Cancel),
     ];
-    let shown = Dialog::new(tr("Export")).id_salt("export").opened(Bind::bound(&mut open)).buttons(buttons).show(ui, |ui, _| {
+    let shown = Dialog::new(tr("Export outputs")).id_salt("export").opened(Bind::bound(&mut open)).buttons(buttons).show(ui, |ui, _| {
         tabs(ui, &mut app.ui.export_tab);
         let tab = app.ui.export_tab;
         match tab {
@@ -87,10 +111,12 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let mut close = false;
     match shown.output.picked {
         Some(EXPORT_BUTTON) => {
+            draft.saved = Some(true);
             app.ui.export = draft.clone();
             close = export(app, &draft);
         }
         Some(SAVE_BUTTON) => {
+            draft.saved = Some(true);
             app.ui.export = draft.clone();
             app.toast(tr("Export settings saved"), false);
         }
@@ -98,12 +124,14 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
     let browse = shown.inner.unwrap_or(false) && open && !close;
     let root = draft.material.root.clone();
+
     // Any close drops the draft: the next opening starts from the saved settings
     if open && !close {
         app.ui.export_draft = Some(draft);
     } else {
         app.ui.windows.export = false;
     }
+
     // The pick answers into the draft, which is back in the app by now
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -163,11 +191,12 @@ fn batch(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut ExportSettings)
     let size = &mut settings.batch;
     let (mut width, mut height, mut linked) = (size.width, size.height, size.linked);
     Row::new().show(ui, |ui, _| {
-        Text::new(format!("{}:", tr("Output size"))).shade(Shade::Muted).show(ui);
+        Text::new(format!("{}:", tr("Output Size"))).shade(Shade::Muted).show(ui);
         let _ = Select::new(tr("Output width"), Bind::bound(&mut width), &sizes).show(ui);
         let _ = link_toggle(tr("Link width and height"), Bind::bound(&mut linked)).show(ui);
         let _ = Select::new(tr("Output height"), Bind::bound(&mut height), &sizes).show(ui);
     });
+
     // The graph's own size applies to both sides, and linked sides follow the one that changed
     if width != size.width {
         height = if linked || width == 0 || height == 0 { width } else { height };
@@ -411,6 +440,24 @@ fn publish(app: &mut MaterialCraftApp, settings: &ExportSettings) -> bool {
             }
         }
     }
+}
+
+/// The layered PSD panel's export: `file.exportPsd` on a copy of the session, off the UI thread, reported as the
+/// image exports are; false when another export still runs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn export_psd(app: &mut MaterialCraftApp, request: Value) -> bool {
+    if app.material_export.busy() {
+        app.toast(tr("An export is running"), true);
+        return false;
+    }
+
+    app.material_export.submit(&app.session, move |session| {
+        let done = materialcraft_engine::execute(session, "file.exportPsd", &request).map_err(|error| error.to_string())?;
+        let count = done["layers"].as_u64().unwrap_or(0);
+        let path = done["path"].as_str().unwrap_or_default().to_string();
+        Ok(crate::i18n::trf("Exported a layered PSD with {count} layer(s) to {path}", &[("count", &count), ("path", &path)]))
+    });
+    true
 }
 
 /// Report each export that finished since the last pass

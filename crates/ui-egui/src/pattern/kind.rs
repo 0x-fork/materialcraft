@@ -8,6 +8,7 @@ use egui::{CornerRadius, Pos2, Rect, Vec2, pos2, vec2};
 use materialcraft_engine::core::{PatternNode, PatternNodeKind};
 
 use crate::graph::node_colors::NodeColors;
+use crate::graph::{NodePalette, NodeType};
 use crate::i18n::tr;
 
 /// The side of an FX-Map card, in graph units: the square every graph's cards share.
@@ -120,9 +121,17 @@ impl NodeKind<()> for FxMapKind {
     }
 
     fn paint_body(&self, draw: &Draw<'_>, rect: Rect, cx: &StyleCx<'_>) {
-        let Some(icon) = symbol(self.kind) else { return };
+        let tone = NodePalette::from_style(cx).tone(NodeType::Pattern(self.kind));
+        let Some(icon) = symbol(self.kind) else {
+            crate::graph::paint_dot(draw, rect, tone);
+            if self.root {
+                let star = Rect::from_center_size(rect.center(), Vec2::splat(STAR_SIZE));
+                draw.data_icon(star, &IconSpec::svg(IconId::new("star_filled")), data(Self::colors(cx).fx_root()));
+            }
+            return;
+        };
         let colors = Self::colors(cx);
-        draw.data_fill(&PaintShape::Rect(rect, CornerRadius::ZERO), data(colors.fx_kind(self.kind)));
+        draw.data_fill(&PaintShape::Rect(rect, CornerRadius::ZERO), data(tone));
         let side = SYMBOL_SIZE.min(rect.width()).min(rect.height());
         draw.data_icon(Rect::from_center_size(rect.center(), Vec2::splat(side)), &IconSpec::svg(icon), data(colors.fx_symbol()));
         if self.root {
@@ -150,7 +159,7 @@ impl NodeKind<()> for FxMapKind {
     }
 
     fn header(&self, cx: &StyleCx<'_>) -> Option<NodeHeader> {
-        (self.kind != PatternNodeKind::Dot).then(|| crate::graph::node_header(Self::colors(cx).fx_kind(self.kind), cx))
+        (self.kind != PatternNodeKind::Dot).then(|| crate::graph::node_header(NodePalette::from_style(cx).tone(NodeType::Pattern(self.kind)), cx))
     }
 
     fn shape(&self) -> NodeShape {
