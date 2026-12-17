@@ -143,9 +143,10 @@ fn layered_export_keeps_the_previous_library_when_the_obj_is_a_directory() {
     let library = output.with_extension("mtl");
     std::fs::create_dir(&output).unwrap();
     std::fs::write(&library, "newmtl OldMaterial\n").unwrap();
+    let params = json!({"path": output, "replaceMaterials": true});
     session.begin_display_handoff(DisplaySnapshot::geometry(mesh.clone()));
 
-    let result = execute(&mut session, "view.3d.exportLayers", &json!({"path": output}));
+    let result = execute(&mut session, "view.3d.exportLayers", &params);
 
     assert!(result.is_err());
     assert_eq!(std::fs::read_to_string(&library).unwrap(), "newmtl OldMaterial\n");
@@ -153,10 +154,29 @@ fn layered_export_keeps_the_previous_library_when_the_obj_is_a_directory() {
 
     std::fs::remove_dir(&output).unwrap();
     session.begin_display_handoff(DisplaySnapshot::geometry(mesh));
-    execute(&mut session, "view.3d.exportLayers", &json!({"path": output})).unwrap();
+    execute(&mut session, "view.3d.exportLayers", &params).unwrap();
 
     assert!(std::fs::read_to_string(output).unwrap().contains("mtllib scene.mtl"));
     assert!(!std::fs::read_to_string(library).unwrap().contains("OldMaterial"));
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn layered_export_requires_permission_to_replace_the_companion_library() {
+    let mut session = new_session();
+    let mesh = Arc::new(geom::primitives::cube(1.0));
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("scene.obj");
+    let library = output.with_extension("mtl");
+    std::fs::write(&output, "old geometry").unwrap();
+    std::fs::write(&library, "newmtl OldMaterial\n").unwrap();
+    session.begin_display_handoff(DisplaySnapshot::geometry(mesh));
+
+    let result = execute(&mut session, "view.3d.exportLayers", &json!({"path": output}));
+
+    assert!(result.is_err_and(|error| error.to_string().contains("already exists")));
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "old geometry");
+    assert_eq!(std::fs::read_to_string(&library).unwrap(), "newmtl OldMaterial\n");
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
 }
 

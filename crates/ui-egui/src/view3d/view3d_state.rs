@@ -68,16 +68,38 @@ pub struct View3dState {
 }
 
 impl View3dState {
+    /// Discard a selection before its slot can be reused by a different material.
+    pub(crate) fn reconcile_material(&mut self, command: &str, params: &serde_json::Value, remaining: usize) {
+        let removed_or_shifted = command == "view.3d.material.remove"
+            && params.get("materialIndex").and_then(serde_json::Value::as_u64).is_some_and(|index| index <= self.material_index as u64);
+        let replaced = matches!(
+            command,
+            "view.3d.reset"
+                | "view.3d.loadState"
+                | "view.3d.loadMesh"
+                | "view.3d.useResource"
+                | "package.activate"
+                | "package.close"
+                | "file.open"
+                | "file.reload"
+        ) || command.starts_with("file.new");
+
+        if removed_or_shifted || replaced || self.material_index > remaining {
+            self.material_index = 0;
+        }
+    }
+
     /// A frame or its displaced geometry is still being built in the background
     pub fn busy(&self) -> bool {
         self.job.is_some() || self.relief_job.is_some() || self.gpu_busy()
     }
 
-    /// The share of `view`'s rays the path tracer has gathered for the shown frame, while it is still gathering
-    pub(super) fn render_progress(&self, view: &materialcraft_engine::View3d) -> Option<f32> {
-        let (_, gathered, _) = self.path_progress.filter(|_| view.path_tracer)?;
-        let done = gathered as f32 / view.path_samples.max(1) as f32;
-        (done < 1.0).then_some(done)
+    /// The fraction of the shown frame's sample budget, while the path tracer is still gathering rays
+    pub(super) fn render_progress(&self) -> Option<f32> {
+        let (_, gathered_samples, _) = self.path_progress?;
+        let displayed_view = &self.shown_scene.as_ref()?.view;
+        let target_samples = displayed_view.path_samples.max(1);
+        (displayed_view.path_tracer && gathered_samples < target_samples).then(|| gathered_samples as f32 / target_samples as f32)
     }
 
     fn gpu_busy(&self) -> bool {
@@ -147,5 +169,23 @@ impl View3dState {
         }
 
         Ok(self.shown.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use materialcraft_engine::View3d;
+
+    #[test]
+    fn render_progress_uses_the_displayed_frames_sample_budget() {
+        let displayed_view = View3d { path_tracer: true, path_samples: 64, ..View3d::default() };
+        let shown_scene = FrameScene { scene: Arc::new(Scene::builtin("cube")), view: displayed_view, label: "Cube".into() };
+        let mut state = View3dState { shown_scene: Some(shown_scene), path_progress: Some((1, 32, 0.0)), ..View3dState::default() };
+
+        assert_eq!(state.render_progress(), Some(0.5));
+
+        state.path_progress = Some((1, 64, 0.0));
+        assert_eq!(state.render_progress(), None);
     }
 }

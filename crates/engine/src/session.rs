@@ -109,6 +109,8 @@ pub struct Session {
     pub(crate) blur_factory: Option<crate::cook_resources::BlurFactory>,
     /// A mesh loaded for the 3D view (`scene: "custom"`): its file name and geometry.
     pub custom_mesh: Option<(String, Arc<materialcraft_geom::Mesh>)>,
+    /// Source identity for saved part assignments, valid only for this imported mesh
+    custom_mesh_source: Option<(std::sync::Weak<materialcraft_geom::Mesh>, String)>,
     /// Changes on each successful mesh load, including loads under the same name
     pub custom_mesh_generation: u64,
     pub(crate) display_snapshot: Option<DisplaySnapshot>,
@@ -215,6 +217,7 @@ impl Session {
             cook_resources: crate::CookResources::default(),
             cache: Arc::new(Mutex::new(Cache::default())),
             custom_mesh: None,
+            custom_mesh_source: None,
             custom_mesh_generation: 0,
             display_snapshot: None,
             display_output: None,
@@ -673,10 +676,22 @@ impl Session {
         }
     }
 
+    pub(crate) fn custom_mesh_sha256(&self) -> Option<&str> {
+        let (_, mesh) = self.custom_mesh.as_ref()?;
+        let (source, digest) = self.custom_mesh_source.as_ref()?;
+
+        std::ptr::eq(source.as_ptr(), Arc::as_ptr(mesh)).then_some(digest)
+    }
+
     /// Show a mesh file in the 3D view (OBJ, glTF, GLB).
     pub fn load_mesh_bytes(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
-        let mesh = materialcraft_formats::mesh::load_mesh(name, bytes)?;
-        self.custom_mesh = Some((name.to_string(), Arc::new(mesh)));
+        use sha2::{Digest, Sha256};
+
+        let mesh = Arc::new(materialcraft_formats::mesh::load_mesh(name, bytes)?);
+        let digest = format!("{:x}", Sha256::digest(bytes));
+
+        self.custom_mesh_source = Some((Arc::downgrade(&mesh), digest));
+        self.custom_mesh = Some((name.to_string(), mesh));
         self.custom_mesh_generation = self.custom_mesh_generation.wrapping_add(1);
         self.view3d.scene = "custom".into();
 

@@ -127,13 +127,7 @@ mod title_bar_tests {
         decide(Os::Windows, Runtime::Native, Backend::X11, &Desktop::detect(Backend::X11), WindowKind::Main, pref, None)
     }
 
-    /// The accessible labels of the window after two frames of the in-crate frame loop over an app whose runtime was
-    /// installed with `frame`.
-    fn labels(frame: Decision) -> Vec<String> {
-        nodes(frame).into_iter().map(|(_, label, _)| label).collect()
-    }
-
-    /// Each labelled accessible node of the window as `labels` draws it: its role, label and bounds.
+    /// Each labelled accessible node's role, label and bounds after two frames of the app's draw loop.
     fn nodes(frame: Decision) -> Vec<(egui::accesskit::Role, String, egui::Rect)> {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
         let ctx = egui::Context::default();
@@ -142,8 +136,7 @@ mod title_bar_tests {
         ctx.enable_accesskit();
         let mut labels = Vec::new();
         for _ in 0..2 {
-            // A desktop-sized window: egui's default screen is 10000 points square, where every library tile is in
-            // view and the headless app's inline jobs cook every library graph in one pass
+            // Bound the window so inline preview jobs do not cook every library tile
             let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 960.0))), ..Default::default() };
             eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
             let mut output = ctx.run_ui(raw, |ui| app.draw(ui));
@@ -171,16 +164,21 @@ mod title_bar_tests {
 
     #[test]
     fn the_title_bar_shows_window_buttons_only_when_the_app_draws_the_frame() {
+        use egui::accesskit::Role;
+
         let native = decision(TitleBarPref::System);
         assert_eq!(native.frame, Frame::Native);
-        let shown = labels(native);
-        assert!(!shown.iter().any(|label| label.starts_with("Close")), "the system draws the window buttons: {shown:?}");
-
         let integrated = decision(TitleBarPref::Integrated);
         assert!(matches!(integrated.frame, Frame::Integrated(_)));
-        let shown = labels(integrated);
-        for button in ["Minimize", "Maximize", "Close"] {
-            assert!(shown.iter().any(|label| label.starts_with(button)), "the app's bar shows {button}: {shown:?}");
+
+        for (frame, draws_captions) in [(native, false), (integrated, true)] {
+            let shown = nodes(frame);
+            let has_button = |name| shown.iter().any(|(role, label, _)| *role == Role::Button && label == name);
+
+            for caption in ["Minimize", "Maximize", "Close"] {
+                assert_eq!(has_button(caption), draws_captions, "window caption button {caption}: {shown:?}");
+            }
+            assert!(has_button("Close view"), "the 3D view has its own close button");
         }
     }
 

@@ -25,7 +25,7 @@ use crate::ibl::{self, EnvImage};
 mod output;
 mod surface;
 
-use output::Output;
+pub(crate) use output::Output;
 use surface::Surface;
 
 /// The material's maps (any may be missing: defaults are mid gray, flat, rough 0.5, dielectric).
@@ -410,8 +410,7 @@ fn occlusion(factor: f32, opacity: f32) -> f32 {
 /// Narkowicz's fit of the ACES filmic curve.
 #[inline]
 fn aces(scene_linear: f32) -> f32 {
-    // The fitted filmic curve includes a 1/0.6 exposure lift. Undo it so that zero EV
-    // uses the original exposure. See Narkowicz, "ACES Filmic Tone Mapping Curve".
+    // Undo the 1/0.6 exposure lift in the fit so zero EV keeps the original exposure
     let x = scene_linear * 0.6;
     ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)).clamp(0.0, 1.0)
 }
@@ -493,6 +492,9 @@ const MAX_SHININESS: f32 = 256.0;
 
 /// Per-pixel inputs of [`shade`] beyond the camera ray.
 struct Px {
+    /// Mixed frames convert lit surfaces before blending with direct colors and data
+    mixed_exposure: Option<f32>,
+    draw_ground: bool,
     /// Whether a hit needs a mesh material lookup, and whether its ranges support binary search.
     has_assignments: bool,
     ordered_parts: bool,
@@ -810,35 +812,18 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         return Some(Shaded::solid(Vec3::splat(a), hit.t));
     }
 
-    if look.shader == Shader::MeshInfo {
-        let info = match look.mesh_info {
-            MeshInfo::Normal => nrm * 0.5 + 0.5,
-            MeshInfo::Tangent => tan * 0.5 + 0.5,
-            MeshInfo::Binormal => bit * 0.5 + 0.5,
-            MeshInfo::Uv => Vec3::new(uv0.x.rem_euclid(1.0), uv0.y.rem_euclid(1.0), 0.0),
-            MeshInfo::UvTile => tile_color(uv0.floor()),
-            MeshInfo::VertexColor => match (m.colors.get(i0), m.colors.get(i1), m.colors.get(i2)) {
-                (Some(c0), Some(c1), Some(c2)) => lerp3(c0.truncate(), c1.truncate(), c2.truncate()),
-                _ => Vec3::ONE,
-            },
-            MeshInfo::Position => (origin + dir * hit.t - scene.center) / (scene.radius * 2.0) + 0.5,
-        };
-        return Some(Shaded::solid(info, hit.t));
-    }
-
-    let opacity = if s.transparency { a } else { 1.0 };
-    let base_map = if look.base_color_map { tex(&maps.base_color, uv) } else { None };
-    let base = base_map.map_or(look.base_color, |c| Vec3::new(c[0], c[1], c[2])) * look.base_weight;
-    let emissive_map = if look.emission_map { tex(&maps.emissive, uv) } else { None };
-    let emission = match emissive_map {
-        // An emissive output glows as it is until a luminance is set
-        Some(e) => Vec3::new(e[0], e[1], e[2]) * if look.emission_luminance > 0.0 { look.emission_luminance } else { 1.0 },
-        None => look.emission_color * look.emission_luminance,
+    let emission = || {
+        let emissive_map = if look.emission_map { tex(&maps.emissive, uv) } else { None };
+        match emissive_map {
+            // An emissive output glows as it is until a luminance is set
+            Some(e) => Vec3::new(e[0], e[1], e[2]) * if look.emission_luminance > 0.0 { look.emission_luminance } else { 1.0 },
+            None => look.emission_color * look.emission_luminance,
+        }
     };
     if s.diagnostic != DiagnosticMode::None {
         let shown = |direction: Vec3| direction * 0.5 + 0.5;
         let color = match s.diagnostic {
-            DiagnosticMode::None | DiagnosticMode::Emission => emission,
+            DiagnosticMode::None | DiagnosticMode::Emission => emission(),
             DiagnosticMode::VertexColors => match (m.colors.get(i0), m.colors.get(i1), m.colors.get(i2)) {
                 (Some(c0), Some(c1), Some(c2)) => lerp3(c0.truncate(), c1.truncate(), c2.truncate()),
                 _ => Vec3::ONE,
@@ -854,6 +839,28 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         return Some(Shaded::solid(color, hit.t));
     }
 
+    if look.shader == Shader::MeshInfo {
+        let info = match look.mesh_info {
+            MeshInfo::Normal => nrm * 0.5 + 0.5,
+            MeshInfo::Tangent => tan * 0.5 + 0.5,
+            MeshInfo::Binormal => bit * 0.5 + 0.5,
+            MeshInfo::Uv => Vec3::new(uv0.x.rem_euclid(1.0), uv0.y.rem_euclid(1.0), 0.0),
+            MeshInfo::UvTile => tile_color(uv0.floor()),
+            MeshInfo::VertexColor => match (m.colors.get(i0), m.colors.get(i1), m.colors.get(i2)) {
+                (Some(c0), Some(c1), Some(c2)) => lerp3(c0.truncate(), c1.truncate(), c2.truncate()),
+                _ => Vec3::ONE,
+            },
+            MeshInfo::Position => (origin + dir * hit.t - scene.center) / (scene.radius * 2.0) + 0.5,
+        };
+
+        let color = if px.mixed_exposure.is_some() { info.map(materialcraft_core::srgb_to_linear) } else { info };
+        return Some(Shaded::solid(color, hit.t));
+    }
+
+    let opacity = if s.transparency { a } else { 1.0 };
+    let base_map = if look.base_color_map { tex(&maps.base_color, uv) } else { None };
+    let base = base_map.map_or(look.base_color, |c| Vec3::new(c[0], c[1], c[2])) * look.base_weight;
+    let emission = emission();
     if look.shader == Shader::Unlit {
         return Some(Shaded { color: base + emission, opacity, pass: Vec3::splat(1.0 - opacity), t: hit.t });
     }
@@ -883,29 +890,32 @@ fn shade(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
         color *= occlusion(ambient_occlusion(scene, p, face, s.ao_rays, px.jitter), s.ao_opacity);
     }
     color += emission;
+    if let Some(exposure) = px.mixed_exposure {
+        color = color.map(|value| tone_map(s.color_space, value * exposure));
+    }
 
     Some(Shaded { color, opacity, pass: Vec3::splat(1.0 - opacity) + transmitted * opacity, t: hit.t })
 }
 
 /// Follow one camera ray within `reach` through the surfaces that let light pass, compositing
-/// front to back (`miss` is what shows behind the mesh). Shaded colors are scaled by the exposure `k`.
+/// front to back (`miss` is what shows behind the mesh). Only homogeneous lit frames need exposure here.
 #[allow(clippy::too_many_arguments)]
 fn trace(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec3, dir: Vec3, reach: f32, px: &Px, k: f32, miss: Vec3) -> Vec3 {
-    // The floor in front of the ray, if any: what lies beyond it is hidden and it shows where the mesh does not
-    let ground = ground_hit(scene, s, origin, dir, reach);
+    // The floor hides any mesh behind it
+    let ground = if px.draw_ground { ground_hit(scene, s, origin, dir, reach) } else { None };
 
-    // A mesh surface that lies on the floor (a plane at the floor's height) stays in front of it
+    // Keep a coplanar surface in front of the floor
     let reach = ground.map_or(reach, |(t, _)| t + scene.radius * 1e-4);
     let miss = || ground.map_or(miss, |(_, point)| ground_color(scene, light, s, point, px, k, miss));
     let mut acc = Vec3::ZERO;
     let mut through = Vec3::ONE;
-    let mut o = origin;
+    let mut ray_origin = origin;
     let mut reach = reach;
     let mut layers = 0;
     let step = scene.radius * 1e-4;
 
     for _ in 0..MAX_PASSES {
-        let Some(h) = shade(scene, maps, light, s, o, dir, reach, px) else { return acc + miss() * through };
+        let Some(h) = shade(scene, maps, light, s, ray_origin, dir, reach, px) else { return acc + miss() * through };
 
         acc += h.color * k * h.opacity * through;
         through *= h.pass;
@@ -919,7 +929,8 @@ fn trace(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
                 break;
             }
         }
-        o += dir * (h.t + step);
+
+        ray_origin += dir * (h.t + step);
         reach -= h.t + step;
     }
 
@@ -929,7 +940,7 @@ fn trace(scene: &Scene, maps: &Maps, light: &Lighting, s: &Settings, origin: Vec
 /// Where the ray meets the ground plane within `reach`: its distance and the point
 fn ground_hit(scene: &Scene, s: &Settings, origin: Vec3, dir: Vec3, reach: f32) -> Option<(f32, Vec3)> {
     let ground = s.ground?;
-    if Output::of(s) != Output::Lit || dir.y >= -1e-6 {
+    if dir.y >= -1e-6 {
         return None;
     }
 
@@ -976,7 +987,13 @@ fn ground_color(scene: &Scene, light: &Lighting, s: &Settings, point: Vec3, px: 
         lit += Vec3::from(point_light.color) * direction.y * reaching;
     }
 
-    miss.lerp(lit * GROUND_ALBEDO * k, shown)
+    let color = lit * GROUND_ALBEDO;
+    let color = match px.mixed_exposure {
+        Some(exposure) => color.map(|value| tone_map(s.color_space, value * exposure)),
+        None => color * k,
+    };
+
+    miss.lerp(color, shown)
 }
 
 fn smooth(from: f32, to: f32, value: f32) -> f32 {
@@ -1038,7 +1055,9 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
     let side = (samples as f32).sqrt().round() as u32;
     let grid = side * side == samples;
     let output = Output::of(s);
-    let k = if output == Output::Lit { 2f32.powf(s.exposure) } else { 1.0 };
+    let exposure = 2f32.powf(s.exposure);
+    let k = if output == Output::Lit { exposure } else { 1.0 };
+    let mixed_exposure = (output == Output::Mixed).then_some(exposure);
     let environment = light.specular.first();
 
     // Key light from the camera's upper left, a little in front of the subject
@@ -1053,7 +1072,7 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
     // A uniform background shows as chosen: as scene light it is what the tone curve maps to it
     let uniform = match output {
         Output::Lit => Vec3::from(s.background_color.map(|channel| inverse_tone_map(s.color_space, channel))),
-        Output::Color => Vec3::from(s.background_color),
+        Output::Color | Output::Mixed => Vec3::from(s.background_color),
         Output::Data => Vec3::from(s.background_color.map(linear_to_srgb)),
     };
     let studio = BACKDROP_DISPLAY.map(|channel| inverse_tone_map(s.color_space, channel));
@@ -1061,10 +1080,13 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
     // Scene light behind the mesh as this output holds it: the lit picture is tone mapped later, the others here
     let behind = |light: Vec3| match output {
         Output::Lit => light,
-        Output::Color => light.map(|v| tone_map(s.color_space, v)),
+        Output::Color | Output::Mixed => light.map(|v| tone_map(s.color_space, v)),
         Output::Data => light.map(|v| linear_to_srgb(tone_map(s.color_space, v))),
     };
-    let exposure = 2f32.powf(s.exposure);
+    let draw_ground = s.ground.is_some()
+        && (output == Output::Lit
+            || (output == Output::Mixed
+                && std::iter::once(&s.look).chain(s.materials.assigned()).any(|look| !matches!(look.shader, Shader::MeshInfo | Shader::Unlit))));
 
     // Overlapping or unsorted ranges keep Mesh::material_of's first-match rule
     let has_assignments = s.materials.assigned().next().is_some();
@@ -1084,7 +1106,8 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
                 let py = 1.0 - (y as f32 + offset.y) / h as f32 * 2.0;
                 let ray = cam.ray(Vec2::new(px, py), aspect);
                 let (origin, reach) = clipped(&cam, &ray, s.clip);
-                let p = Px { has_assignments, ordered_parts, key, jitter: jitter(seed.0, seed.1), footprint, ray_start: ray.origin };
+                let p =
+                    Px { mixed_exposure, draw_ground, has_assignments, ordered_parts, key, jitter: jitter(seed.0, seed.1), footprint, ray_start: ray.origin };
                 let miss = match (s.background, environment) {
                     (Background::Studio, _) => behind(backdrop(Vec2::new(px, py), studio)),
                     (Background::Color, _) => uniform,
@@ -1097,7 +1120,7 @@ pub fn render_cancellable(scene: &Scene, maps: &Maps, light: &Lighting, s: &Sett
             let c = acc / samples as f32;
             let display = |v: f32| match output {
                 Output::Lit => linear_to_srgb(tone_map(s.color_space, v)),
-                Output::Color => linear_to_srgb(v.clamp(0.0, 1.0)),
+                Output::Color | Output::Mixed => linear_to_srgb(v.clamp(0.0, 1.0)),
                 Output::Data => v.clamp(0.0, 1.0),
             };
             let shown = [display(c.x), display(c.y), display(c.z)];
@@ -1177,6 +1200,54 @@ mod tests {
         let px = render(&scene, &red(1.0), &light, &Settings { alpha_view: true, ..s }, 64, 48);
 
         assert_eq!(&px[c..c + 3], &[255, 255, 255]);
+    }
+
+    #[test]
+    fn assigned_shaders_keep_their_output_under_a_different_default() {
+        use materialcraft_geom::view::{MaterialValue, SceneMaterial};
+
+        let scene = Scene::builtin("cube");
+        let light = Lighting::new("studio");
+        let maps = Maps::default();
+        let center = |view: &View3d| {
+            let settings = Settings { materials: crate::MeshMaterials::of(view, &scene.mesh), supersample: 4, ..Settings::for_view(view) };
+            let pixels = render(&scene, &maps, &light, &settings, 16, 16);
+            let offset = (8 * 16 + 8) * 4;
+            <[u8; 3]>::try_from(&pixels[offset..offset + 3]).unwrap()
+        };
+
+        for (shader, default) in [(Shader::Unlit, Shader::OpenPbr), (Shader::MeshInfo, Shader::Unlit), (Shader::OpenPbr, Shader::Unlit)] {
+            let mut view = View3d { shader, exposure: 1.0, yaw: 0.0, pitch: 0.0, ..Default::default() };
+            view.material.insert("baseColor".into(), MaterialValue::Color([0.25, 0.05, 0.125]));
+            let control = center(&view);
+
+            view.materials.push(SceneMaterial {
+                parts: scene.mesh.materials.clone(),
+                shader,
+                material: std::mem::take(&mut view.material),
+                ..Default::default()
+            });
+            view.shader = default;
+            let assigned = center(&view);
+
+            assert!(control.into_iter().zip(assigned).all(|(expected, actual)| expected.abs_diff(actual) <= 1), "{shader:?}: {assigned:?} vs {control:?}");
+        }
+    }
+
+    #[test]
+    fn emission_diagnostic_takes_precedence_over_mesh_info() {
+        let scene = Scene::builtin("sphere");
+        let light = Lighting::new("studio");
+        let maps = Maps::default();
+        let settings = Settings { diagnostic: DiagnosticMode::Emission, ..Settings::default() };
+        let mesh_info = Settings { look: Look { shader: Shader::MeshInfo, ..settings.look }, ..settings };
+
+        let emission = render(&scene, &maps, &light, &settings, 32, 24);
+        let emission_over_mesh_info = render(&scene, &maps, &light, &mesh_info, 32, 24);
+        let mesh_info_alone = render(&scene, &maps, &light, &Settings { diagnostic: DiagnosticMode::None, ..mesh_info }, 32, 24);
+
+        assert!(emission_over_mesh_info == emission, "the selected diagnostic should replace the Mesh Info shader");
+        assert!(mesh_info_alone != emission, "the fixture must distinguish the two displays");
     }
 
     fn flat(value: f32) -> Image {

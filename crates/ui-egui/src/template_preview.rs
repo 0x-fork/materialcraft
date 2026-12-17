@@ -111,7 +111,7 @@ fn template_pixels(disk: Option<PreviewDiskCache>, graph: Graph, side: u32, canc
         let mut hash = Sha256::new();
 
         // Built-in graphs are self-contained and use a separate key space from flat library tiles
-        hash.update(b"materialcraft-template-studio-sphere-v1");
+        hash.update(b"materialcraft-template-studio-sphere-v2");
         if materialcraft_engine::eval::write_graph_cook_content(&graph, &mut hash).is_ok() {
             return disk.get_or_render(hash.finalize().into(), side, cancel, || render(graph));
         }

@@ -229,11 +229,8 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
     }
 
     Divider::horizontal().show(ui);
-    if MenuItem::new(tr("Remove material")).show(ui).ran && app.run("view.3d.material.remove", json!({"materialIndex": index})).is_some() {
-        // The Material page goes back to the default once the material it shows is gone or has moved
-        if app.view3d.material_index >= index {
-            app.view3d.material_index = 0;
-        }
+    if MenuItem::new(tr("Remove material")).show(ui).ran {
+        app.run("view.3d.material.remove", json!({"materialIndex": index}));
     }
 }
 

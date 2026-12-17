@@ -461,9 +461,7 @@ impl MaterialCraftApp {
 
     /// Run an engine command, reporting errors as toasts. Returns the result on success
     pub fn run(&mut self, id: &str, mut params: Value) -> Option<Value> {
-        // What an agent's clicks and shortcuts start may not read or write files outside the agent
-        // folders (File > Save to the package's own file, Open Recent, Send to TextureCraft): the same
-        // rule as for its command_run
+        // Agent clicks and shortcuts have the same file access limits as command requests
         #[cfg(not(target_arch = "wasm32"))]
         if self.agent_driven()
             && let Err(error) = materialcraft_automation::workspace::authorize_command(id, &params)
@@ -471,8 +469,8 @@ impl MaterialCraftApp {
             self.toast(format!("{} ({id}): {error}", crate::i18n::tr("An AI agent can't do this")), true);
             return None;
         }
-        // Text held in a graph or folder field commits first, against the target it was typed for: a later command
-        // can delete, rename or save that target
+
+        // Commit held text before the next command can delete, rename or save its target
         crate::edit_commit::flush_pending_text(self);
         if id.starts_with("graph.annotation.")
             || id.starts_with("graph.frame.")
@@ -538,7 +536,7 @@ impl MaterialCraftApp {
                     self.ui.dock.focus(docking::Panel::Properties);
                 }
 
-                self.sync_preferences_after_command(id);
+                self.sync_after_command(id, &params);
                 self.close_subgraph_after(id);
                 if id == "graph.node.function.edit"
                     && let Ok(target) = serde_json::from_value::<materialcraft_engine::FunctionGraphTarget>(v["target"].clone())
@@ -566,8 +564,10 @@ impl MaterialCraftApp {
         }
     }
 
-    /// Commands that change a preference write it to the preferences, which the settings store saves
-    pub(crate) fn sync_preferences_after_command(&mut self, id: &str) {
+    /// Keep inspection and persisted preferences in sync after a successful command on either route.
+    pub(crate) fn sync_after_command(&mut self, id: &str, params: &Value) {
+        self.view3d.reconcile_material(id, params, self.session.view3d.materials.len());
+
         let prefs = &mut self.ui.prefs;
         match id {
             "view.3d.saveDefault" => prefs.default_view3d.clone_from(&self.session.default_view3d),

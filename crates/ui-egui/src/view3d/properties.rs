@@ -313,8 +313,9 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
 fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
     // Edit the selected material through the same fields as the default
-    let index = app.view3d.material_index.min(app.session.view3d.materials.len());
+    let index = app.view3d.material_index;
     let Some(view) = app.session.view3d.as_material(index) else { return };
+
     if let Some(added) = index.checked_sub(1).and_then(|added| app.session.view3d.materials.get(added)) {
         let _ = Text::new(added.name.clone()).role(TypeRole::BodyStrong).show(ui);
     }
@@ -439,6 +440,43 @@ mod tests {
 
     use super::Subject;
     use crate::{MaterialCraftApp, UiState};
+
+    #[test]
+    fn removing_or_replacing_an_inspected_material_does_not_select_its_successor() {
+        use serde_json::json;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let ctx = egui::Context::default();
+        for name in ["Clay", "Metal", "Paint"] {
+            app.run("view.3d.material.add", json!({"name": name})).unwrap();
+        }
+        app.view3d.material_index = 1;
+        let remove = |index: usize| json!({"id": "view.3d.material.remove", "params": {"materialIndex": index}});
+
+        let rejected = crate::control::handle(&mut app, &ctx, "command.run", &remove(9));
+
+        assert!(rejected.get("error").is_some());
+        assert_eq!(app.view3d.material_index, 1);
+
+        let removed = crate::control::handle(&mut app, &ctx, "command.run", &remove(1));
+        let edit = super::for_material(app.view3d.material_index, json!({"shader": "unlit"}));
+        app.run("view.3d", edit).unwrap();
+
+        assert!(removed.get("result").is_some());
+        assert_eq!(app.session.view3d.shader, materialcraft_engine::geom::view::Shader::Unlit);
+        assert_ne!(app.session.view3d.materials[0].shader, app.session.view3d.shader);
+
+        app.view3d.material_index = 2;
+        app.run("view.3d.material.remove", json!({"materialIndex": 1})).unwrap();
+
+        assert_eq!(app.view3d.material_index, 0);
+
+        app.run("view.3d.saveDefault", json!({})).unwrap();
+        app.view3d.material_index = 1;
+        app.run("view.3d.reset", json!({})).unwrap();
+
+        assert_eq!(app.view3d.material_index, 0);
+    }
 
     /// The 3D view's Camera page lays out inside the window: its part switcher, values and dropdown labels all show, each
     /// caption above its control.

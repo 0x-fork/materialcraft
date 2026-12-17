@@ -13,18 +13,26 @@ use crate::{MaterialCraftApp, i18n::tr};
 /// The open dialog: the draft name and the answer to OK while the command runs
 #[derive(Default)]
 pub(super) struct MaterialNameDialog {
+    document: u64,
     draft: MaterialName,
     held: HeldAnswer<MaterialName>,
 }
 
 /// Opens the dialog
 pub(super) fn open(app: &mut MaterialCraftApp) {
-    app.view3d.naming_material = Some(MaterialNameDialog::default());
+    app.view3d.naming_material = Some(MaterialNameDialog { document: app.session.document_id, ..MaterialNameDialog::default() });
+}
+
+pub(crate) fn is_open(app: &MaterialCraftApp) -> bool {
+    app.view3d.naming_material.as_ref().is_some_and(|dialog| dialog.document == app.session.document_id)
 }
 
 /// Shows the dialog while it is open; OK adds the material, on no mesh part yet
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
-    let Some(MaterialNameDialog { mut draft, mut held }) = app.view3d.naming_material.take() else { return };
+    let Some(MaterialNameDialog { document, mut draft, mut held }) = app.view3d.naming_material.take() else { return };
+    if document != app.session.document_id {
+        return;
+    }
 
     let named = !draft.0.trim().is_empty();
     let output = FormDialog::new(tr("Enter Material Name"), Bind::bound(&mut draft)).held(&mut held).ok_enabled(named).show(ui, |ui, _, draft| {
@@ -52,5 +60,31 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         }
     }
 
-    app.view3d.naming_material = Some(MaterialNameDialog { draft, held });
+    app.view3d.naming_material = Some(MaterialNameDialog { document, draft, held });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::modality::{Blocker, Modality};
+
+    #[test]
+    fn naming_a_material_blocks_menus_and_the_draft_does_not_follow_a_document_switch() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let context = egui::Context::default();
+        let document = app.session.document_id;
+        open(&mut app);
+
+        let modality = Modality::capture(&app, &context);
+        assert_eq!(modality, Modality::Blocked(Blocker::Dialog));
+        assert!(!modality.allows("file.newPackage"));
+
+        app.run("file.newPackage", json!({"name": "Other"})).unwrap();
+        let mut frame = context.run_ui(Default::default(), |ui| show(&mut app, ui));
+        frame.textures_delta.clear();
+
+        assert_ne!(app.session.document_id, document);
+        assert!(app.view3d.naming_material.is_none());
+        assert!(app.session.view3d.materials.is_empty());
+    }
 }

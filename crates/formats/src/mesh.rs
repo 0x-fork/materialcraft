@@ -2,7 +2,7 @@
 //! read with craft-mesh, placed by their node hierarchy, then normalized to fit a unit sphere at
 //! the origin, with normals, tangents and (when the file has none) generated UVs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use craft_mesh::{Limits, Scene};
 use materialcraft_geom::glam::{Vec2, Vec3, Vec4};
@@ -93,7 +93,36 @@ pub fn obj_text(mesh: &Mesh) -> Result<String> {
 /// `mesh` as Wavefront OBJ text with one group per part, each using its material, and the MTL
 /// library those materials live in, which the OBJ names `mtllib` (`(obj, mtl)`)
 pub fn obj_with_materials(mesh: &Mesh, mtllib: &str) -> Result<(String, String)> {
-    let names = if mesh.materials.is_empty() { vec!["material".to_string()] } else { mesh.materials.clone() };
+    obj_with_assignments(mesh, mtllib, &[])
+}
+
+/// Export displayed group assignments as named matte materials. The graph textures stay in the project.
+pub fn obj_with_assignments(mesh: &Mesh, mtllib: &str, added: &[materialcraft_geom::view::SceneMaterial]) -> Result<(String, String)> {
+    use materialcraft_geom::view::View3d;
+
+    // Resolve each group once, sharing one MTL entry across all parts assigned the same look
+    let mut slots = [None; View3d::MAX_MATERIALS];
+    let mut names = Vec::new();
+    let mut groups = Vec::with_capacity(mesh.materials.len());
+    for (index, name) in mesh.materials.iter().enumerate() {
+        let assignment =
+            if index < View3d::MAX_MATERIAL_GROUPS { added.iter().take(slots.len()).position(|material| material.parts.contains(name)) } else { None };
+        let slot = if let Some(slot) = assignment {
+            *slots[slot].get_or_insert_with(|| {
+                names.push(added[slot].name.clone());
+                names.len() - 1
+            })
+        } else {
+            names.push(name.clone());
+            names.len() - 1
+        };
+        groups.push(slot);
+    }
+
+    if names.is_empty() {
+        names.push("material".to_string());
+    }
+
     let whole = [materialcraft_geom::SubMesh { name: String::new(), material: 0, start: 0, count: mesh.indices.len() as u32 }];
     let submeshes = if mesh.submeshes.is_empty() { &whole[..] } else { &mesh.submeshes[..] };
     let parts = submeshes
@@ -105,7 +134,7 @@ pub fn obj_with_materials(mesh: &Mesh, mtllib: &str) -> Result<(String, String)>
             let name = if submesh.name.is_empty() { format!("part_{}", index + 1) } else { submesh.name.clone() };
             craft_mesh::Part {
                 name,
-                material: Some(submesh.material.min(names.len() - 1)),
+                material: Some(groups.get(submesh.material).copied().unwrap_or(0)),
                 corners: corners(mesh, &mesh.indices[start..end]),
                 ..craft_mesh::Part::default()
             }
@@ -215,10 +244,15 @@ fn scene_mesh(scene: &Scene, limits: &Limits) -> Result<Mesh> {
     let mut submeshes = Vec::new();
     let mut materials = Vec::new();
     let mut material_groups = HashMap::new();
+    let mut used_material_names = HashSet::new();
+    let authored_names: HashSet<_> = scene.materials.iter().map(|material| material.name.as_str()).collect();
+    let mut next_suffix = 2;
 
-    for (index, world) in instances {
+    let mut instances = instances.into_iter().peekable();
+    let mut next_unified = None;
+    while let Some((index, world)) = instances.next() {
         let Some(mesh) = scene.meshes.get(index) else { continue };
-        let unified = mesh.unified();
+        let unified = next_unified.take().unwrap_or_else(|| mesh.unified());
         let vertex_count = unified.positions.len();
         check_vertex_bound(world_positions.len(), vertex_count)?;
         let Ok(base) = u32::try_from(world_positions.len()) else { return Err(bad("the mesh is too large")) };
@@ -254,22 +288,35 @@ fn scene_mesh(scene: &Scene, limits: &Limits) -> Result<Mesh> {
             }));
 
             let material = *material_groups.entry(part.material).or_insert_with(|| {
-                let name = part.material.map_or_else(
-                    || "material".to_owned(),
-                    |index| {
-                        scene
-                            .materials
-                            .get(index)
-                            .filter(|material| !material.name.is_empty())
-                            .map_or_else(|| format!("Material {}", index + 1), |material| material.name.clone())
-                    },
+                let authored = part.material.and_then(|index| scene.materials.get(index)).filter(|material| !material.name.is_empty());
+                let base = authored.map_or_else(
+                    || part.material.map_or_else(|| "material".to_owned(), |index| format!("Material {}", index + 1)),
+                    |material| material.name.clone(),
                 );
+                // Reserve authored names so a generated label cannot take one from a later part
+                let name = if (authored.is_some() || !authored_names.contains(base.as_str())) && used_material_names.insert(base.clone()) {
+                    base
+                } else {
+                    loop {
+                        let candidate = format!("{base} ({next_suffix})");
+                        next_suffix += 1;
+                        if !authored_names.contains(candidate.as_str()) && used_material_names.insert(candidate.clone()) {
+                            break candidate;
+                        }
+                    }
+                };
+
                 let slot = materials.len();
                 materials.push(name);
                 slot
             });
             let name = if part.name.is_empty() { materials[material].clone() } else { part.name.clone() };
             submeshes.push(SubMesh { name, material, start, count: indices.len() as u32 - start });
+        }
+
+        // Reuse one source across consecutive placements without holding several unified meshes
+        if instances.peek().is_some_and(|(next, _)| *next == index) {
+            next_unified = Some(unified);
         }
     }
 
@@ -448,6 +495,30 @@ mod tests {
 
         assert_eq!(group(0), Some("Paint"));
         assert_eq!(group(1), Some("Metal"));
+    }
+
+    #[test]
+    fn imported_gltf_materials_with_the_same_name_can_be_assigned_separately() {
+        let mut json: serde_json::Value = serde_json::from_slice(&gltf_json(QUAD, None, &[0, 1, 2])).unwrap();
+        let primitive = json["meshes"][0]["primitives"][0].clone();
+        let primitives: Vec<_> = [0, 1, 0, 2, 3]
+            .map(|material| {
+                let mut primitive = primitive.clone();
+                primitive["material"] = serde_json::json!(material);
+                primitive
+            })
+            .into();
+        json["meshes"][0]["primitives"] = serde_json::json!(primitives);
+        json["materials"] = serde_json::json!([{"name": "Paint"}, {"name": "Paint"}, {"name": "Material 4"}, {}]);
+
+        let mesh = load_mesh("parts.gltf", &serde_json::to_vec(&json).unwrap()).unwrap();
+        let group = |triangle| mesh.material_of(triangle).map(|group| mesh.materials[group].as_str());
+
+        assert_eq!(group(0), Some("Paint"));
+        assert_ne!(group(0), group(1), "separate source materials need separate assignment names");
+        assert_eq!(group(0), group(2), "reusing the same source material must reuse its group");
+        assert_eq!(group(3), Some("Material 4"));
+        assert_ne!(group(3), group(4), "generated names must also be distinct");
     }
 
     #[test]

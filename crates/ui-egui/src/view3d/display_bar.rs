@@ -24,7 +24,7 @@ const PROGRESS: egui::Vec2 = vec2(88.0, 18.0);
 const COLOR_SPACE_WIDTH: f32 = 128.0;
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let progress = app.view3d.render_progress(&app.session.view3d);
+    let progress = app.view3d.render_progress();
     let side = Env::of(ui).tokens.size.control.md;
     let bar = Bar::new(tr("3D view display"), BarKind::Tool).gap(Gap::Tight).pad_edges(PadEdges::Inline);
     let _ = bar.trailing(|ui, _| render_progress(ui, side, progress)).show(ui, |ui, _| {

@@ -77,22 +77,14 @@ impl Geometry {
         let vertex_buffer = storage("Viewport vertices", bytemuck::cast_slice(&vertices))?;
         drop(vertices);
 
-        // Reverse order gives overlapping ranges the first-match behavior of Mesh::material_of
-        let mut groups = vec![0_u32; mesh.triangle_count()];
-        for part in mesh.submeshes.iter().rev() {
-            let first = (part.start / 3) as usize;
-            let end = ((part.start.saturating_add(part.count)) / 3) as usize;
-            if let Some(triangles) = groups.get_mut(first..end.min(mesh.triangle_count())) {
-                triangles.fill(part.material.min(MAX_GROUP) as u32);
-            }
-        }
+        let groups = material_groups(mesh);
 
         // Primitive colors use the original triangle index in the low bits
         let triangles: Option<Vec<[u32; 4]>> = order
             .iter()
             .map(|&index| {
                 let [a, b, c] = mesh.tri(index as usize)?;
-                let group = groups.get(index as usize).copied().unwrap_or(0);
+                let group = groups.get(index as usize).copied()?;
                 Some([u32::try_from(a).ok()?, u32::try_from(b).ok()?, u32::try_from(c).ok()?, (index & PRIMITIVE_MASK) | (group << PRIMITIVE_BITS)])
             })
             .collect();
@@ -107,6 +99,21 @@ impl Geometry {
             node_count,
         })
     }
+}
+
+fn material_groups(mesh: &materialcraft_geom::Mesh) -> Vec<u32> {
+    let mut groups = vec![MAX_GROUP as u32; mesh.triangle_count()];
+
+    // Reverse order gives overlapping ranges the first-match behavior of Mesh::material_of
+    for part in mesh.submeshes.iter().rev() {
+        let first = part.start.div_ceil(3) as usize;
+        let end = part.start.saturating_add(part.count).div_ceil(3) as usize;
+        if let Some(triangles) = groups.get_mut(first..end.min(mesh.triangle_count())) {
+            triangles.fill(part.material.min(MAX_GROUP) as u32);
+        }
+    }
+
+    groups
 }
 
 /// The shader walks the tree nearer child first when its held boxes cover the deepest path: the
@@ -145,7 +152,24 @@ fn fits_held_boxes(nodes: &[[[u32; 4]; 3]]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use materialcraft_geom::{SubMesh, primitives};
+
     use super::*;
+
+    #[test]
+    fn gpu_groups_match_the_mesh_for_gaps_and_unaligned_overlaps() {
+        let mut mesh = primitives::cube(1.0);
+        mesh.materials = vec!["Metal".into(), "Paint".into()];
+        mesh.submeshes =
+            vec![SubMesh { name: "Offset".into(), material: 0, start: 1, count: 6 }, SubMesh { name: "Overlap".into(), material: 1, start: 6, count: 6 }];
+        mesh.validate().unwrap();
+
+        let groups = super::material_groups(&mesh);
+        let expected: Vec<_> = (0..mesh.triangle_count()).map(|triangle| mesh.material_of(triangle)).collect();
+        let actual: Vec<_> = groups.into_iter().map(|group| (group < crate::mesh_materials::MATERIAL_GROUPS as u32).then_some(group as usize)).collect();
+
+        assert_eq!(actual, expected);
+    }
 
     /// Depth-first nodes of a tree whose left side has `inner` boxes one below the other, each
     /// with a one-triangle box on its right

@@ -116,3 +116,24 @@ fn unchanged_template_skips_the_cook_after_reopening_and_changed_graph_renders_a
     assert_eq!(updated, replacement);
     assert_eq!(template_pixels(open(), template(), 8, &cancel, |_| panic!("unchanged entry lost")), Some(first));
 }
+
+#[test]
+fn studio_thumbnail_ignores_entries_cached_before_the_lighting_update() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let open = || PreviewDiskCache::open(dir.path().to_owned(), PreviewCacheSettings::new(Default::default()));
+    let graph = materialcraft_engine::samples::template("atomics", "t", TEMPLATE_COOK_LOG2_SIDE).unwrap();
+    let cancel = Cancel::new();
+    let side = 8;
+    let old_pixels = vec![127; (side * side * 4) as usize];
+    let current_pixels = vec![64; old_pixels.len()];
+    let mut old_key = Sha256::new();
+    old_key.update(b"materialcraft-template-studio-sphere-v1");
+    materialcraft_engine::eval::write_graph_cook_content(&graph, &mut old_key).unwrap();
+    open().get_or_render(old_key.finalize().into(), side, &cancel, || Some(old_pixels.clone())).unwrap();
+
+    let result = template_pixels(Some(open()), graph, side, &cancel, |_| Some(current_pixels.clone()));
+
+    assert_eq!(result, Some(current_pixels));
+}

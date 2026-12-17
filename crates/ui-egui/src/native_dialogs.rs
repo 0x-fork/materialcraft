@@ -35,7 +35,7 @@ pub(crate) enum Then {
     /// The mesh the 3D view shows, to write as an OBJ file
     ExportGeometry(std::sync::Arc<materialcraft_engine::geom::Mesh>),
     /// The mesh the 3D view shows, to write as an OBJ file with a group per part and an MTL library beside it
-    ExportLayers(std::sync::Arc<materialcraft_engine::geom::Mesh>),
+    ExportLayers(materialcraft_engine::DisplaySnapshot),
     SaveViewState,
     /// Apply a saved 3D view state, also switching to its mesh when `with_mesh` is set
     LoadViewState {
@@ -349,8 +349,11 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
                 app.toast(format!("{} {picked}", tr("Saved")), false);
             }
         }
-        Then::ExportLayers(mesh) => {
-            let snapshot = materialcraft_engine::DisplaySnapshot::geometry_to(mesh, path.to_path_buf());
+        Then::ExportLayers(mut snapshot) => {
+            if let materialcraft_engine::DisplaySnapshot::Layers { path: destination, .. } = &mut snapshot {
+                *destination = Some(path.to_path_buf());
+            }
+
             if app.run_with_display_snapshot("view.3d.exportLayers", json!({}), snapshot).0.is_some() {
                 app.toast(format!("{} {picked}", tr("Saved")), false);
             }

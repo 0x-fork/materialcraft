@@ -8,6 +8,8 @@
 //! cannot close or float. The layout persists with `UiState` as a craft-behavior `Workspace`; a
 //! layout that does not load or validate becomes the default.
 
+mod title_button;
+
 use std::sync::Arc;
 
 use craft_behavior::Axis as SplitAxis;
@@ -27,6 +29,7 @@ use egui::{Ui, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use self::title_button::TitleButton;
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
@@ -129,9 +132,11 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
     if layout.floating.iter().any(|window| window.column.panels().any(|panel| *panel == Panel::Graph)) {
         return Err("The graph cannot float".into());
     }
+
     if workspace.hidden().iter().any(|(panel, _)| *panel == Panel::Graph) {
         return Err("The graph cannot be hidden".into());
     }
+
     let mut found = false;
     let mut nodes: Vec<&Node<Panel>> = layout.root.iter().collect();
     while let Some(node) = nodes.pop() {
@@ -144,6 +149,7 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
                 if panels.len() != 1 {
                     return Err("The graph cannot share a tab group".into());
                 }
+
                 found = true;
             }
             Node::Stack { entries, .. } if entries.iter().any(|entry| entry.panel == Panel::Graph) => {
@@ -155,28 +161,12 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
             _ => {}
         }
     }
+
     if found { Ok(()) } else { Err("The panel layout must contain the graph".into()) }
 }
 
 // ---------------------------------------------------------------------------------------------
 // The live dock
-
-/// A button at the end of the 3D view's title row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TitleButton {
-    Float,
-    Maximize,
-    Close,
-}
-
-impl TitleButton {
-    /// Each button in order, with its icon and its name.
-    const ALL: [(TitleButton, &'static str, &'static str); 3] = [
-        (TitleButton::Float, "picture-in-picture-bold", "Float view"),
-        (TitleButton::Maximize, "selection-all-bold", "Maximize view"),
-        (TitleButton::Close, "close", "Close view"),
-    ];
-}
 
 /// The dock layout (part of `UiState`; serialized as a craft-behavior `Workspace`).
 #[derive(Clone, Debug)]
@@ -263,10 +253,12 @@ impl Dock {
         let default = default_workspace();
         let loaded = serde_json::from_value::<Workspace>(value).ok();
         let Some(mut workspace) = loaded.filter(|w| validate(w).is_ok()) else { return Dock::default() };
+
         workspace.reconcile(|_| true, permissions, &default);
         if validate(&workspace).is_err() {
             return Dock::default();
         }
+
         Dock {
             workspace: Arc::new(workspace),
             maximized: None,
@@ -401,6 +393,8 @@ impl Dock {
             TitleButton::Close => self.close(panel),
             TitleButton::Float => {
                 self.maximized = None;
+
+                // Match the dock size for an unmeasured panel and offset it from its former slot
                 let rect = rect.unwrap_or(egui::Rect::from_min_size(egui::pos2(120.0, 120.0), vec2(420.0, 320.0)));
                 self.apply(Action::float(panel, rect.translate(vec2(24.0, 24.0))));
             }
@@ -417,6 +411,7 @@ impl Dock {
             }
             return;
         }
+
         let mut next = Workspace::clone(&self.workspace);
         match next.apply(action, false, permissions) {
             Ok(_) if validate(&next).is_ok() => self.workspace = Arc::new(next),
@@ -526,6 +521,7 @@ impl DockPanels<Panel> for Panels<'_> {
     fn group_header(&mut self, panels: &[Panel], active: usize, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
         let dock = &mut self.app.ui.dock;
         let Some(&panel) = panels.get(active).filter(|panel| **panel == Panel::View3d && !dock.is_floating(**panel)) else { return };
+
         let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
             for (button, icon, name) in TitleButton::ALL {
                 let name = tr(if button == TitleButton::Maximize && dock.is_maximized() { "Restore view size" } else { name });

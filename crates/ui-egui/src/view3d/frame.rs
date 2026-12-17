@@ -599,7 +599,7 @@ fn start_gpu(
 fn continue_path(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, (key, content): (u64, u64), size: (u32, u32)) {
     let view = &app.session.view3d;
     let shown_path = app.view3d.shown_scene.as_ref().is_some_and(|scene| scene.view.path_tracer);
-    if !view.path_tracer || !shown_path || app.view3d.gpu.as_ref().is_none_or(|gpu| gpu.busy()) {
+    if !view.path_tracer || !shown_path || app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.busy()) {
         return;
     }
 
@@ -610,7 +610,9 @@ fn continue_path(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, (k
 
     let pixels = frame_pixels(view, rect, ctx.pixels_per_point());
     let samples = resting_samples(view);
-    start_gpu(app, ctx, pixels, samples, (key, content), size, true);
+    if !start_gpu(app, ctx, pixels, samples, (key, content), size, true) && app.view3d.job.as_ref().is_none_or(|job| job.key != key) {
+        start_full(app, ctx, rect, key, size);
+    }
 }
 
 /// The pixels of a frame drawn while the camera moves: `scale` of the view's pixels on screen, in

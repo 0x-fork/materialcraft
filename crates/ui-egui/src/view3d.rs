@@ -16,13 +16,14 @@ mod gpu_view;
 mod grip;
 mod material_name;
 mod material_name_dialog;
+pub(crate) use material_name_dialog::is_open as material_name_dialog_open;
 pub(crate) use material_name_dialog::show as show_material_name_dialog;
 mod menus;
 mod navigation;
 mod output;
 pub(crate) use output::displayed_mesh;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use output::{RenderExport, poll_render};
+pub(crate) use output::{RenderExport, displayed_layers, poll_render};
 mod overlay;
 mod overlay_line;
 mod overlay_mark;

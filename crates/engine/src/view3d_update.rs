@@ -9,6 +9,7 @@ use serde_json::Value as J;
 
 use crate::commands::{bad, boolp, f32p, strp, u64p};
 use crate::view_cmds::{ENVIRONMENTS, SCENES};
+use crate::view3d_state_file::View3dStateFile;
 use crate::{EngineError, Result, Session};
 
 const COMMAND: &str = "view.3d";
@@ -89,7 +90,8 @@ pub(crate) fn validate_parts(session: &Session, view: &View3d, command: &str) ->
     }
 
     let assigned: std::collections::HashSet<_> = view.materials.iter().flat_map(|material| &material.parts).collect();
-    if mesh.materials[limit..].iter().any(|name| assigned.contains(name)) {
+    let (supported, overflow) = mesh.materials.split_at(limit);
+    if overflow.iter().any(|name| assigned.contains(name) && !supported.contains(name)) {
         return Err(bad(command, format!("added materials can only paint the first {limit} mesh groups")));
     }
 
@@ -116,20 +118,30 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
                 return Err(rejected("`materialName` is empty"));
             }
 
+            if name.len() as u64 > View3dStateFile::MAX_BYTES {
+                return Err(rejected("too large for a 3D view state"));
+            }
+
             view.materials[index - 1].name = name.into();
         }
         if let Some(given) = parameters.get("parts") {
-            let parts: Vec<String> = given
-                .as_array()
-                .and_then(|parts| parts.iter().map(|part| part.as_str().map(str::to_string)).collect())
-                .ok_or_else(|| rejected("`parts` is a list of mesh part names"))?;
+            let names = given.as_array().filter(|names| names.iter().all(J::is_string)).ok_or_else(|| rejected("`parts` is a list of mesh part names"))?;
 
-            // The most recent assignment wins
+            // Reject oversized lists before copying their strings or checking conflicts
+            let budget = crate::view3d_state_writer::View3dStateWriter::new(std::io::sink());
+            serde_json::to_writer_pretty(budget, names).map_err(|error| rejected(error.to_string()))?;
+
+            let mut parts = Vec::with_capacity(names.len());
+            parts.extend(names.iter().filter_map(J::as_str).map(str::to_owned));
+
+            // Only build a lookup when another material owns parts to transfer
+            let selected = std::cell::LazyCell::new(|| parts.iter().collect::<std::collections::HashSet<_>>());
             for (other, added) in view.materials.iter_mut().enumerate() {
                 if other != index - 1 {
-                    added.parts.retain(|part| !parts.contains(part));
+                    added.parts.retain(|part| !selected.contains(part));
                 }
             }
+
             view.materials[index - 1].parts = parts;
             validate_parts(session, &view, COMMAND)?;
         }
@@ -282,5 +294,9 @@ pub(crate) fn updated(session: &Session, parameters: &J) -> Result<View3d> {
     }
 
     view.swap_material(index);
+    if index > 0 || parameters.get("material").is_some() || parameters.get("channels").is_some() {
+        View3dStateFile::write(&view, session.custom_mesh_sha256(), std::io::sink()).map_err(rejected)?;
+    }
+
     Ok(view)
 }

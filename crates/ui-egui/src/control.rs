@@ -692,7 +692,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 Ok(materialcraft_engine::commands::execute_request(&mut app.session, id, &params).map_err(|error| error.to_string()))
             }) {
                 Ok(Ok(v)) => {
-                    app.sync_preferences_after_command(id);
+                    app.sync_after_command(id, &params);
                     app.close_subgraph_after(id);
                     ok(v)
                 }
@@ -894,7 +894,11 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
         "view.3d.exportGeometry" | "view.3d.exportLayers" => {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                crate::view3d::displayed_mesh(app).map(DisplaySnapshot::geometry)
+                if id == "view.3d.exportLayers" {
+                    crate::view3d::displayed_layers(app)
+                } else {
+                    crate::view3d::displayed_mesh(app).map(DisplaySnapshot::geometry)
+                }
             }
             #[cfg(target_arch = "wasm32")]
             {
