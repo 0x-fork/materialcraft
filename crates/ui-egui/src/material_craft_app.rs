@@ -182,6 +182,7 @@ impl MaterialCraftApp {
         ctx: &egui::Context,
         frame: Option<craft_window::policy::Decision>,
     ) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
+        crate::app_icons::register();
         Self::install_runtime_with_system(ctx, frame, Arc::new(craft_window::system::NoWindows), false)
     }
 

@@ -29,6 +29,8 @@ pub(crate) struct ViewportInk {
     pub grid: Rgba,
     /// The tile edge and the UV lines.
     pub accent: Rgba,
+    /// The grips that start the 3D view's bars.
+    pub grip: Rgba,
 }
 
 impl ViewportInk {
@@ -45,6 +47,7 @@ impl ViewportInk {
             light: Rgba::rgb(0xff, 0xff, 0xff),
             grid: Rgba([0xa0, 0xa0, 0xa0, 96]),
             accent: tokens.color.accent.solid,
+            grip: Rgba::rgb(0x0d, 0x0d, 0x0d),
         }
     }
 }

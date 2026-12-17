@@ -11,12 +11,17 @@
 use std::sync::Arc;
 
 use craft_behavior::Axis as SplitAxis;
+use craft_behavior::IconId;
 use craft_behavior::dock::{Action, DockPlacement, Layout, Location, Node, PanelState, Permissions, SplitSize};
 use craft_host::target::WindowKind;
 use craft_tracked::Tracked;
-use craft_ui::contract::{Bind, BodyCx, SizeLimits};
-use craft_ui::docking::{ColumnCards, DockConfig, DockPanels, PanelSpec, PanelSpecs};
+use craft_ui::buttons::IconButton;
+use craft_ui::contract::{Bind, BodyCx, Props as _, Show as _, ShowContainer as _, SizeLimits};
+use craft_ui::docking::{ColumnCards, DockConfig, DockPanels, HeaderPlace, PanelSpec, PanelSpecs};
+use craft_ui::layout::RowAlign;
+use craft_ui::layout_components::Row;
 use craft_ui::patterns::dock::DockArea;
+use craft_ui::style::GlyphRole;
 use craft_ui::tabs::PanelTabLook;
 use egui::{Ui, vec2};
 use serde::{Deserialize, Serialize};
@@ -156,6 +161,23 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
 // ---------------------------------------------------------------------------------------------
 // The live dock
 
+/// A button at the end of the 3D view's title row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TitleButton {
+    Float,
+    Maximize,
+    Close,
+}
+
+impl TitleButton {
+    /// Each button in order, with its icon and its name.
+    const ALL: [(TitleButton, &'static str, &'static str); 3] = [
+        (TitleButton::Float, "picture-in-picture-bold", "Float view"),
+        (TitleButton::Maximize, "selection-all-bold", "Maximize view"),
+        (TitleButton::Close, "close", "Close view"),
+    ];
+}
+
 /// The dock layout (part of `UiState`; serialized as a craft-behavior `Workspace`).
 #[derive(Clone, Debug)]
 pub struct Dock {
@@ -170,6 +192,8 @@ pub struct Dock {
     raise: Option<Panel>,
     /// A panel whose group takes key focus and shows its tab on the next pass.
     focus: Option<Panel>,
+    /// What a title button of a panel asked for in this pass.
+    asked: Option<(Panel, TitleButton)>,
     /// What the dock reads of each panel; not saved.
     pub(crate) specs: Tracked<Specs>,
 }
@@ -208,6 +232,7 @@ impl Default for Dock {
             bodies: Vec::new(),
             raise: None,
             focus: None,
+            asked: None,
             specs: Tracked::default(),
         }
     }
@@ -242,7 +267,16 @@ impl Dock {
         if validate(&workspace).is_err() {
             return Dock::default();
         }
-        Dock { workspace: Arc::new(workspace), maximized: None, hovered: None, bodies: Vec::new(), raise: None, focus: None, specs: Tracked::default() }
+        Dock {
+            workspace: Arc::new(workspace),
+            maximized: None,
+            hovered: None,
+            bodies: Vec::new(),
+            raise: None,
+            focus: None,
+            asked: None,
+            specs: Tracked::default(),
+        }
     }
 
     pub fn workspace(&self) -> &Workspace {
@@ -303,7 +337,10 @@ impl Dock {
             return;
         }
 
-        let panel = self.hovered.filter(|panel| self.is_visible(*panel)).unwrap_or(Panel::Graph);
+        self.maximize(self.hovered.filter(|panel| self.is_visible(*panel)).unwrap_or(Panel::Graph));
+    }
+
+    fn maximize(&mut self, panel: Panel) {
         let mut layout = Workspace::clone(&self.workspace);
         layout.replace(Workspace::from_parts(Layout::new(Some(tabs(&[panel])), Vec::new()), Vec::new(), Vec::new()));
         self.maximized = Some((panel, Arc::new(layout)));
@@ -352,6 +389,24 @@ impl Dock {
         false
     }
 
+    fn is_floating(&self, p: Panel) -> bool {
+        self.workspace.layout().floating.iter().any(|window| window.column.panels().any(|panel| *panel == p))
+    }
+
+    /// Does what a title button of `panel`, shown in `rect`, asks for.
+    fn press(&mut self, panel: Panel, button: TitleButton, rect: Option<egui::Rect>) {
+        match button {
+            TitleButton::Maximize if self.is_maximized() => self.toggle_maximized(),
+            TitleButton::Maximize => self.maximize(panel),
+            TitleButton::Close => self.close(panel),
+            TitleButton::Float => {
+                self.maximized = None;
+                let rect = rect.unwrap_or(egui::Rect::from_min_size(egui::pos2(120.0, 120.0), vec2(420.0, 320.0)));
+                self.apply(Action::float(panel, rect.translate(vec2(24.0, 24.0))));
+            }
+        }
+    }
+
     /// One change from the dock area. A change that is rejected, or that would break the graph's
     /// rules, leaves the layout as it was.
     fn apply(&mut self, action: Action<Panel>) {
@@ -380,8 +435,8 @@ fn logical_label(app: &MaterialCraftApp, panel: Panel) -> String {
         Panel::Properties => crate::properties::title(app),
         Panel::Graph => app.session.graph().map(|g| format!("{} - {}", g.name, tr("Graph"))).unwrap_or_else(|_| tr("Graph").into()),
         Panel::View3d => match crate::view3d::renderer_label(app) {
-            Some(renderer) => format!("{} - {} - {}", crate::view3d::scene_label(app), tr(renderer), tr("3D View")),
-            None => format!("{} - {}", crate::view3d::scene_label(app), tr("3D View")),
+            Some(renderer) => format!("{} - {} - {}", crate::view3d::scene_label(app), tr(renderer), tr("3D View").to_uppercase()),
+            None => format!("{} - {}", crate::view3d::scene_label(app), tr("3D View").to_uppercase()),
         },
         Panel::View2d => crate::view2d::title(app),
         p => tr(p.name()).to_string(),
@@ -434,6 +489,10 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     for action in output.requested {
         app.ui.dock.apply(action);
     }
+    if let Some((panel, button)) = app.ui.dock.asked.take() {
+        let rect = app.ui.dock.bodies.iter().find(|(body, ..)| *body == panel).map(|(.., rect)| *rect);
+        app.ui.dock.press(panel, button, rect);
+    }
 }
 
 /// The panels' bodies for the dock area.
@@ -461,6 +520,25 @@ impl DockPanels<Panel> for Panels<'_> {
             Panel::Console => crate::windows::console(app, ui),
             Panel::History => crate::windows::history(app, ui),
         }
+    }
+
+    /// The 3D view's title row ends with its own float, maximize and close buttons; a floating window has the dock's.
+    fn group_header(&mut self, panels: &[Panel], active: usize, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
+        let dock = &mut self.app.ui.dock;
+        let Some(&panel) = panels.get(active).filter(|panel| **panel == Panel::View3d && !dock.is_floating(**panel)) else { return };
+        let _ = Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
+            for (button, icon, name) in TitleButton::ALL {
+                let name = tr(if button == TitleButton::Maximize && dock.is_maximized() { "Restore view size" } else { name });
+                if IconButton::new(IconId::new(icon)).label(name).tooltip(name).glyphs(GlyphRole::Tool).show(ui).clicked() {
+                    dock.asked = Some((panel, button));
+                }
+            }
+        });
+    }
+
+    fn header_place(&self, panels: &[Panel], active: usize) -> HeaderPlace {
+        // The title gives way to the buttons in a narrow panel
+        if panels.get(active) == Some(&Panel::View3d) { HeaderPlace::end(0.4) } else { HeaderPlace::Start }
     }
 
     fn footer(&mut self, panel: &Panel, ui: &mut Ui, _cx: &mut BodyCx<'_>) {

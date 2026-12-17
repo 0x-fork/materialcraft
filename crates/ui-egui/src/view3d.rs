@@ -1,7 +1,7 @@
 //! The 3D view: the assigned material channels on a mesh, rendered by `materialcraft-render`.
 //! A menu bar (Scene, Materials, Lights, Camera, Environment, Display, Renderer), a strip of tool
-//! and display buttons, the picture with its helpers drawn over it, and a bar with the channels,
-//! the color space and the scene. The parts of the view (material, lights, camera, environment,
+//! and display buttons beside the picture with its helpers drawn over it, and a bar with the channels,
+//! the color space and the render's progress. The parts of the view (material, lights, camera, environment,
 //! renderer) open in the Properties panel.
 //!
 //! Dragging orbits the camera, the middle button pans, the wheel and the right button zoom; see
@@ -13,6 +13,7 @@ mod frame_job;
 mod frame_scene;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_view;
+mod grip;
 mod material_name;
 mod material_name_dialog;
 pub(crate) use material_name_dialog::show as show_material_name_dialog;
@@ -41,7 +42,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use craft_behavior::GesturePhase;
 use craft_ui::canvas::{Canvas, NavigationOptions, PasteboardColor, ToolHost, tool_pass};
-use craft_ui::contract::{LeastWidth, Pad, PadEdges, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::contract::{Gap, LeastWidth, Pad, PadEdges, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::{Picture, PictureSize};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::ThumbAspect;
@@ -158,13 +159,13 @@ fn save_default(app: &mut MaterialCraftApp) {
     }
 }
 
-/// The view: its menus and tool strip, the scene browser beside the picture, and the display bar under them.
+/// The view: its menus, the tool strip and the scene browser beside the picture, and the display bar under them.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let _ = Stack::new().sizing(Sizing::Fill).show(ui, |ui, _| {
+    let _ = Stack::new().gap(Gap::None).sizing(Sizing::Fill).show(ui, |ui, _| {
         menus::show(app, ui);
-        tool_strip::show(app, ui);
 
-        let _ = Row::new().sizing(Sizing::Fill).show(ui, |ui, _| {
+        let _ = Row::new().gap(Gap::None).sizing(Sizing::Fill).show(ui, |ui, _| {
+            tool_strip::show(app, ui);
             if app.view3d.scene_browser {
                 let browser = Stack::new().sizing(Sizing::FillHeight).width(LeastWidth::SideMenu);
                 let _ = browser.pad(Pad::Control).pad_edges(PadEdges::Inline).show(ui, |ui, _| {

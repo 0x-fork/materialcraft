@@ -73,6 +73,13 @@ impl View3dState {
         self.job.is_some() || self.relief_job.is_some() || self.gpu_busy()
     }
 
+    /// The share of `view`'s rays the path tracer has gathered for the shown frame, while it is still gathering
+    pub(super) fn render_progress(&self, view: &materialcraft_engine::View3d) -> Option<f32> {
+        let (_, gathered, _) = self.path_progress.filter(|_| view.path_tracer)?;
+        let done = gathered as f32 / view.path_samples.max(1) as f32;
+        (done < 1.0).then_some(done)
+    }
+
     fn gpu_busy(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         return self.gpu.as_ref().is_some_and(super::gpu_view::GpuView::busy);

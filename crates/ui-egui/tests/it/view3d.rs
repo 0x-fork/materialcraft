@@ -88,6 +88,51 @@ fn the_renderer_menu_marks_only_the_cpu_renderer_when_the_cpu_drew_the_frame() {
     }
 }
 
+#[test]
+fn a_short_view_folds_the_display_tools_behind_a_button_that_switches_them() {
+    let mut tall = app_harness(vec2(1440.0, 1500.0));
+    assert!(tall.query_by_label("Wireframe").is_some() && tall.query_by_label("Display settings").is_none());
+    let strip = tall.get_by_label("Wireframe").rect();
+    assert!(strip.right() <= picture(&tall).left(), "the tools stand beside the picture");
+    tall.get_by_label("Wireframe").click();
+    tall.run_steps(4);
+    assert!(view(&tall).wireframe);
+
+    let mut short = app_harness(vec2(1440.0, 900.0));
+    assert!(short.query_by_label("Wireframe").is_none());
+    short.get_by_label("Display settings").click();
+    short.run_steps(6);
+    for label in ["Wireframe", "Bounding box"] {
+        short.get_by_label(label).click();
+        short.run_steps(4);
+    }
+    assert!(view(&short).wireframe && view(&short).bounding_box, "the panel stays open while its buttons are used");
+}
+
+#[test]
+fn the_title_buttons_maximize_float_and_close_the_view() {
+    use materialcraft_ui_egui::docking::Panel;
+
+    let mut harness = app_harness(vec2(1440.0, 900.0));
+    let docked = picture(&harness).width();
+    harness.get_by_label("Maximize view").click();
+    harness.run_steps(6);
+    assert!(picture(&harness).width() > docked);
+    harness.get_by_label("Restore view size").click();
+    harness.run_steps(6);
+    assert_eq!(picture(&harness).width(), docked);
+
+    harness.get_by_label("Float view").click();
+    harness.run_steps(6);
+    let floating = &harness.state().ui.dock.workspace().layout().floating;
+    assert!(floating.iter().any(|window| window.column.panels().any(|panel| *panel == Panel::View3d)));
+
+    let mut harness = app_harness(vec2(1440.0, 900.0));
+    harness.get_by_label("Close view").click();
+    harness.run_steps(6);
+    assert!(!harness.state().ui.dock.is_open(Panel::View3d));
+}
+
 fn view<'harness>(harness: &'harness Harness<'static, MaterialCraftApp>) -> &'harness View3d {
     &harness.state().session.view3d
 }

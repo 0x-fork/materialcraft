@@ -92,7 +92,7 @@ mod tests {
     fn the_camera_settings_follow_the_view() {
         let settings = Settings::for_view(&View3d::default());
         assert!((settings.fov - 37.85).abs() < 0.01, "35 mm on a 24 mm high frame: {}", settings.fov);
-        assert_eq!((settings.ortho, settings.clip, settings.background), (false, None, Background::Color));
+        assert_eq!((settings.ortho, settings.clip, settings.background), (false, None, Background::Studio));
 
         let view = View3d {
             focal_length: 12.0,

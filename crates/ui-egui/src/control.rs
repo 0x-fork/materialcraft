@@ -1065,18 +1065,18 @@ mod tests {
         harness.run_steps(4);
         let host = WindowHost::of(&harness.ctx);
         let tree = host.access_tree_view(ViewportId::ROOT).expect("a kept tree");
-        let scenes = labelled(&tree, "Scene", Declared::Click, false);
-        let counted = labelled(&tree, "Scene", Declared::Click, true);
-        assert!(scenes.len() > 1, "the 3D view's Scene menu and scene picker share the name");
+        let inputs = labelled(&tree, "Brightness", Declared::Click, false);
+        let counted = labelled(&tree, "Brightness", Declared::Click, true);
+        assert!(inputs.len() > 1, "the Explorer's row and the graph's node of an input share its name");
         let pressed = |params: Value| {
             let read = production_target("ui.click", &params, &host).expect("a target");
             assert!(read.get("label").is_none() && read.get("index").is_none() && read.get("target").is_none(), "{read}");
             pos2(read["x"].as_f64().expect("x") as f32, read["y"].as_f64().expect("y") as f32)
         };
         let bounds = |key: NodeKey| tree.bounds_of(key).expect("bounds");
-        assert!(bounds(scenes[0]).contains(pressed(json!({"label": "Scene"}))));
-        assert!(bounds(counted[1]).contains(pressed(json!({"target": {"label": "Scene", "index": 1}}))));
-        assert!(production_target("ui.click", &json!({"label": "Scene", "index": counted.len()}), &host).is_err());
+        assert!(bounds(inputs[0]).contains(pressed(json!({"label": "Brightness"}))));
+        assert!(bounds(counted[1]).contains(pressed(json!({"target": {"label": "Brightness", "index": 1}}))));
+        assert!(production_target("ui.click", &json!({"label": "Brightness", "index": counted.len()}), &host).is_err());
     }
 
     #[test]

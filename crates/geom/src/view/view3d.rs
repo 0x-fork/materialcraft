@@ -42,7 +42,7 @@ pub struct View3d {
     /// Camera lens, in millimeters on a 36 x 24 mm frame
     pub focal_length: f32,
     pub projection: Projection,
-    /// What shows behind the mesh: the studio backdrop, one color (a new view: near black) or the environment
+    /// What shows behind the mesh: the studio backdrop of a new view, one color or the environment
     pub background: Background,
     /// Linear RGB of the uniform background
     pub background_color: [f32; 3],
@@ -376,7 +376,7 @@ impl Default for View3d {
             alpha_view: false,
             focal_length: 35.0,
             projection: Projection::Perspective,
-            background: Background::Color,
+            background: Background::Studio,
             // sRGB 4, as dark as a view can be without reading as off
             background_color: [0.0012; 3],
             override_resolution: false,
@@ -390,15 +390,15 @@ impl Default for View3d {
             ambient: AmbientLight::default(),
             lights: [PointLight::first(), PointLight::second()],
             wireframe: false,
-            backface_culling: false,
+            backface_culling: true,
             bounding_box: false,
             light_helpers: false,
             vertex_tangent_space: false,
             show_resolution: false,
             scene_stats: false,
             fps: false,
-            render_time: true,
-            show_samples: true,
+            render_time: false,
+            show_samples: false,
             shader: Shader::OpenPbr,
             technique: HeightTechnique::Tessellation,
             mesh_info: MeshInfo::Normal,
