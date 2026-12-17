@@ -566,9 +566,9 @@ impl MaterialCraftApp {
     }
 
     /// Keep inspection and persisted preferences in sync after a successful command on either route.
-    /// The previous document distinguishes a no-op activation from a switch.
+    /// Package activation and close preserve the selected material while the same package stays active.
     pub(crate) fn sync_after_command(&mut self, id: &str, params: &Value, previous_document: Option<u64>) {
-        if id == "package.activate" && previous_document == Some(self.session.document_id) {
+        if matches!(id, "package.activate" | "package.close") && self.session.has_package() && previous_document == Some(self.session.document_id) {
             return;
         }
 

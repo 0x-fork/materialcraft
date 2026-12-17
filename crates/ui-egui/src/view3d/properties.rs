@@ -438,6 +438,8 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
 
+    use serde_json::json;
+
     use super::Subject;
     use crate::{MaterialCraftApp, UiState};
 
@@ -520,6 +522,71 @@ mod tests {
     #[test]
     fn control_activation_of_the_active_package_keeps_the_selected_material() {
         check_material_selection_after_activation(true);
+    }
+
+    fn app_with_selected_material() -> MaterialCraftApp {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.run("view.3d.material.add", json!({"name": "Paint"})).unwrap();
+        app.view3d.material_index = 1;
+        app
+    }
+
+    fn check_background_close_keeps_the_selected_material(close: impl FnOnce(&mut MaterialCraftApp, serde_json::Value)) {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let background = app.session.document_id;
+        app.run("file.newPackage", json!({"name": "Second"})).unwrap();
+        app.run("view.3d.material.add", json!({"name": "Paint"})).unwrap();
+        app.view3d.material_index = 1;
+        let active = app.session.document_id;
+        let default_shader = app.session.view3d.shader;
+
+        close(&mut app, json!({"document": background, "discard": true}));
+        let edit = super::for_material(app.view3d.material_index, json!({"shader": "unlit"}));
+        app.run("view.3d", edit).unwrap();
+
+        assert!(app.session.package(background).is_err());
+        assert_eq!(app.session.document_id, active);
+        assert_eq!(app.session.view3d.shader, default_shader, "the edit should leave the default material alone");
+        assert_eq!(app.session.view3d.materials[0].shader, super::Shader::Unlit);
+    }
+
+    #[test]
+    fn control_background_close_keeps_the_selected_material() {
+        check_background_close_keeps_the_selected_material(|app, params| {
+            let reply = crate::control::handle(app, &egui::Context::default(), "command.run", &json!({"id": "package.close", "params": params}));
+            assert_eq!(reply["ok"], true, "{reply}");
+        });
+    }
+
+    #[test]
+    fn app_background_close_keeps_the_selected_material() {
+        check_background_close_keeps_the_selected_material(|app, params| {
+            app.run("package.close", params).unwrap();
+        });
+    }
+
+    #[test]
+    fn closing_the_active_package_clears_the_selected_material_when_a_package_takes_over() {
+        let mut app = app_with_selected_material();
+        let background = app.session.document_id;
+        app.run("file.newPackage", json!({"name": "Second"})).unwrap();
+        app.run("view.3d.material.add", json!({"name": "Clay"})).unwrap();
+        app.view3d.material_index = 1;
+
+        app.run("package.close", json!({"discard": true})).unwrap();
+
+        assert_eq!(app.session.document_id, background);
+        assert_eq!(app.view3d.material_index, 0, "the same slot belongs to another material");
+    }
+
+    #[test]
+    fn closing_the_last_package_clears_the_selected_material() {
+        let mut app = app_with_selected_material();
+
+        app.run("package.close", json!({"discard": true})).unwrap();
+
+        assert!(!app.session.has_package());
+        assert_eq!(app.view3d.material_index, 0);
     }
 
     /// The 3D view's Camera page lays out inside the window: its part switcher, values and dropdown labels all show, each
