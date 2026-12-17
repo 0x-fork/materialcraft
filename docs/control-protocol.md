@@ -699,3 +699,42 @@ Function-library conversion preserves Category and Tags, including empty values.
 function tags select Library filters before category-path and package-path fallbacks; multiple
 recognized tags can place the function in multiple filters. The tag `Easing` maps to the
 `Functions/Easings` filter. This does not implement project-configurable Library filters.
+
+## Command line
+
+`materialcraft-cli` follows [RFC-0018](https://github.com/storytold/craft-contrib/blob/main/rfcs/0018-cli-conventions.md)
+(command-line conventions); `materialcraft-cli --help` and `<subcommand> --help` are the reference for every flag.
+Exit status: 0 success, 1 a command failed, 2 a usage error (an unknown or repeated flag, a bad value, flags that
+conflict or that the subcommand doesn't use, all checked before any file is touched), and 128 plus the signal number
+when a signal ends the process. Errors are `error: <message>` on stderr. `--version`/`-V` work on every subcommand,
+and no arguments print the help on stderr and exit 2. The listings (`info`, `commands`, `nodes`, `cook`, `render`)
+print JSON because agents read them; there is no `--json` flag to ask for it.
+
+- **Environment.** Two variables. `MATERIALCRAFT_CONTROL_TOKEN` is the token of `mcp --bridge` when `--token` is
+  not given; the flag wins, an empty or blank variable counts as unset, a variable that isn't a valid token is refused
+  with exit 2 that names it (never its value), and `--help` never shows its value.
+  `MATERIALCRAFT_COMPUTE` picks the cooking device of one command: `cpu` (the default for a single command), `auto`
+  or `gpu` (eligible GPU filters). Batches and servers select GPU filters themselves. No variable grants file access
+  (roots come from `--read-root`/`--write-root`) or replaces a file. The app's own `MATERIALCRAFT_NO_PREFS` is a
+  setting of the engine, not a flag fallback.
+- **`mcp`.** Plain `mcp` uses the open MaterialCraft window while agents may use it (Edit > Preferences > AI Agents >
+  Let AI agents use this window), and its files are the agent folders there. `--headless` is a session without a
+  window: it needs both `--automation-read-root` and `--automation-write-root`, and it refuses to start without them
+  (plain `mcp` without a window needs them too). `--when-closed launch|headless|error` decides what happens while the
+  app is closed; it doesn't combine with `--headless` or `--bridge`. `--bridge <port> [--token <token>]` drives an app
+  started with `--control`; it is deprecated and prints a notice on stderr.
+- **Replacing files.** `run -o` onto the file it opened needs `--in-place`; `publish` and `render` never replace
+  their input. `-o` names the file the engine writes: `.sbs` is added unless the name already ends in `.sbs` or
+  `.mcraft`, so `-o package` writes `package.sbs`, and that is what is compared with the input.
+- **Packages.** The Linux packages (deb, rpm, tar.gz) and the FreeBSD package install `materialcraft-cli`'s man pages
+  and its bash, zsh and fish completions. The Nightly builds rename the CLI (`materialcraft-nightly-cli`) and ship
+  none; macOS and Windows are outside RFC-0018's scope.
+- **Views.** `render` is the 3D view unless `--view 2d` is given. `--node` is for the 2D view; the scene, camera,
+  `--tiling`, `--hq` and `--displacement` are for the 3D view. A flag used with the other view is refused with exit 2.
+- **Cook.** `cook --full` on a material (a `.mcmat` input, or one with `--size`, `--input` or `--preset`) is refused with
+  exit 2 before the package is opened: a material cooks at its own size.
+- **Paths.** The engine's commands take paths as JSON text, so an input or saved path that isn't valid Unicode is
+  refused by name by the commands that open a package or write through the engine (`info`, `publish`, `run`, `batch`,
+  `new`, `cook`, `export` and `render`'s input). `render`'s output path and `batch`'s script are used as given. This is
+  an unmet rule of RFC-0018: its paths must stay usable through execution, and the JSON protocol can't carry them.
+- **Not yet.** The ast-grep scan of RFC-0018 section 3 is not switched on.
