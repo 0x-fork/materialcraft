@@ -9,6 +9,12 @@ use materialcraft_nodes::atomic::{BlurExecutor, MaterialInput, MaterialPass};
 use materialcraft_nodes::{CookContext, find, output_precision, resolve_params};
 use std::collections::BTreeMap;
 
+/// The adapter lock, as for the crate's other adapter tests: opening devices in parallel can crash the GL
+/// driver loader.
+fn adapter_test() -> std::sync::MutexGuard<'static, ()> {
+    crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// A forced executor whose material device uses per-operation pipelines, and its adapter's name, or
 /// `None` without a Vulkan compute adapter.
 fn partitioned() -> Option<(NativeFilters, String)> {
@@ -28,6 +34,7 @@ fn partitioned() -> Option<(NativeFilters, String)> {
 
 #[test]
 fn every_operation_builds_its_own_pipeline_once() {
+    let _adapter_test = adapter_test();
     let executor = NativeFilters::new(true, None);
     let mut slot = executor.device.state.lock().unwrap();
     let Some((active, _)) = slot.acquire(true, false, None) else { return };
@@ -46,6 +53,7 @@ fn every_operation_builds_its_own_pipeline_once() {
 
 #[test]
 fn normal_gradient_and_blend_match_the_cpu() {
+    let _adapter_test = adapter_test();
     let Some((executor, adapter)) = partitioned() else { return };
     let size = [32, 16];
     let format = OutputFormat::U16;
@@ -115,6 +123,7 @@ fn normal_gradient_and_blend_match_the_cpu() {
 
 #[test]
 fn warp_matches_the_cpu_with_its_lookups_at_one_site() {
+    let _adapter_test = adapter_test();
     let Some((executor, adapter)) = partitioned() else { return };
     // Map scale, directional, nearest, kind, tiling, intensity, format, larger source
     let cases = [
