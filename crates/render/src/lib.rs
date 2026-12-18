@@ -32,6 +32,14 @@ pub mod gpu_viewport;
 mod gpu_wait;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod image_display;
+#[cfg(windows)]
+mod windows_gpu;
+#[cfg(not(any(windows, target_arch = "wasm32")))]
+pub(crate) use craft_gpu_device::native_instance as native_gpu_instance;
+#[cfg(windows)]
+pub use windows_gpu::configure_windows_dxc;
+#[cfg(windows)]
+pub(crate) use windows_gpu::native_gpu_instance;
 
 // A headless EGL context can conflict with another render test on a parallel test thread.
 // Only tests that open a native adapter take this lock; CPU tests still run in parallel.

@@ -23,12 +23,15 @@ pub use viewport_frame::ViewportFrame;
 const CHANNELS: usize = 10;
 const WORKGROUP_SIDE: u32 = 8;
 const FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+// The software D3D12 driver can spend over a minute compiling the first viewport dispatch
+const SOFTWARE_D3D12_FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
 const PATH_PIXEL_BYTES: u64 = size_of::<[f32; 4]>() as u64;
 
 pub struct GpuViewport {
     device: wgpu::Device,
     queue: wgpu::Queue,
     health: crate::DeviceHealth,
+    next_frame_wait: std::time::Duration,
     pipeline: wgpu::ComputePipeline,
     unpack: wgpu::ComputePipeline,
     geometry: Option<Geometry>,
@@ -63,14 +66,20 @@ impl GpuViewport {
     }
 
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, health: crate::DeviceHealth) -> Self {
-        let pipeline = |label, source: &'static str, entry_point| {
+        // Microsoft's software D3D12 compiler needs the traversal without a per-ray box stack
+        const MICROSOFT_PCI_VENDOR_ID: u32 = 0x1414;
+        let adapter = device.adapter_info();
+        let software_d3d12 =
+            adapter.backend == wgpu::Backend::Dx12 && adapter.device_type == wgpu::DeviceType::Cpu && adapter.vendor == MICROSOFT_PCI_VENDOR_ID;
+        let traversal: &[(&str, f64)] = if software_d3d12 { &[("FORCE_STORED_ORDER", 1.0)] } else { &[] };
+        let pipeline = |label, source: &'static str, entry_point, constants| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
                 layout: None,
                 module: &module,
                 entry_point: Some(entry_point),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
                 cache: None,
             })
         };
@@ -88,12 +97,14 @@ impl GpuViewport {
             device: device.clone(),
             queue: queue.clone(),
             health,
+            next_frame_wait: if software_d3d12 { SOFTWARE_D3D12_FIRST_FRAME_WAIT } else { FRAME_WAIT },
             pipeline: pipeline(
                 "3D material viewport",
                 concat!(include_str!("gpu_viewport/rays.wgsl"), include_str!("gpu_viewport/shade.wgsl")),
                 "render_viewport",
+                traversal,
             ),
-            unpack: pipeline("Viewport resident plane to texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_map"),
+            unpack: pipeline("Viewport resident plane to texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_map", &[]),
             geometry: None,
             maps: std::array::from_fn(|_| None),
             empty: map_texture::texture(device, [1; 2], 1).create_view(&Default::default()),
@@ -294,7 +305,8 @@ impl GpuViewport {
         let submission = self.queue.submit([encoder.finish()]);
 
         // Wait on the worker before publishing or reusing writable textures
-        if !crate::gpu_wait::wait(&self.health, &self.device, submission, FRAME_WAIT, || false) {
+        let timeout = std::mem::replace(&mut self.next_frame_wait, FRAME_WAIT);
+        if !crate::gpu_wait::wait(&self.health, &self.device, submission, timeout, || false) {
             self.accumulation = None;
             return Err(if self.health.is_ok() { RenderError::Timeout } else { RenderError::Unsupported });
         }
@@ -321,7 +333,7 @@ mod tests {
     #[test]
     fn viewport_shades_the_maps_and_keeps_a_displayed_frame_unchanged() {
         let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Ok(instance) = craft_gpu_device::native_instance() else { return };
+        let Ok(instance) = crate::native_gpu_instance() else { return };
         let Ok(device) = craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()) else { return };
         if !device.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
             return;
@@ -350,7 +362,7 @@ mod tests {
     #[test]
     fn viewport_finds_the_nearest_surface_where_parts_hide_each_other() {
         let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Ok(instance) = craft_gpu_device::native_instance() else { return };
+        let Ok(instance) = crate::native_gpu_instance() else { return };
         let Ok(device) = craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()) else { return };
         if !device.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
             return;
@@ -381,7 +393,7 @@ mod tests {
         use materialcraft_geom::view::{HeightTechnique, SceneMaterial, View3d};
 
         let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let device = craft_gpu_device::native_instance().and_then(|instance| craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()));
+        let device = crate::native_gpu_instance().and_then(|instance| craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()));
         let Ok(device) = device else {
             assert!(std::env::var_os("MC_VIEWPORT_GPU_REQUIRED").is_none(), "a compute adapter is required: {device:?}");
             return;
@@ -420,7 +432,7 @@ mod tests {
     #[test]
     fn viewport_path_passes_stop_at_the_target_sample_count() {
         let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let device = craft_gpu_device::native_instance().and_then(|instance| craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()));
+        let device = crate::native_gpu_instance().and_then(|instance| craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()));
         let Ok(device) = device else {
             assert!(std::env::var_os("MC_VIEWPORT_GPU_REQUIRED").is_none(), "the GPU viewport test requires a native compute adapter: {device:?}");
             eprintln!("skipping GPU viewport path passes: no native adapter");
@@ -455,7 +467,7 @@ mod tests {
     #[test]
     fn switching_to_a_ray_traced_frame_releases_the_path_sums() {
         let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let device = craft_gpu_device::native_instance().and_then(|instance| craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()));
+        let device = crate::native_gpu_instance().and_then(|instance| craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()));
         let Ok(device) = device else {
             assert!(std::env::var_os("MC_VIEWPORT_GPU_REQUIRED").is_none(), "the GPU viewport test requires a native compute adapter: {device:?}");
             eprintln!("skipping path-sum lifetime test: no native adapter");
