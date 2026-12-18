@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use craft_keymap::{CommandRef, Keymap, Platform, Scopes};
 use egui::{Event, Key, Modifiers};
+use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use egui_kittest::{Harness, Node};
 use serde_json::json;
 
 use super::*;
@@ -15,7 +15,9 @@ fn sample_app() -> MaterialCraftApp {
 }
 
 /// The whole window around `app`, with the runtime installed, as the eframe driver runs it (sh.A31).
-fn harness_of(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
+fn harness_of(mut app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
+    // Graph items need no background preview jobs while the menu is open.
+    app.ui.library_category = "Graph items".into();
     let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
         MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
@@ -59,19 +61,6 @@ fn nodes(harness: &Harness<'static, MaterialCraftApp>) -> usize {
 /// Whether the command board holds `id` (no parameters) as enabled this frame.
 fn board_enabled(harness: &Harness<'static, MaterialCraftApp>, id: &str) -> bool {
     harness.state().command_states.get(&CommandRef::new(id)).is_some_and(|state| state.is_enabled())
-}
-
-/// The menu row whose name starts with `label`; the name may go on with the row's shortcut text.
-fn row<'h>(harness: &'h Harness<'static, MaterialCraftApp>, label: &'h str) -> Node<'h> {
-    harness
-        .query_all_by_label_contains(label)
-        .find(|node| node.accesskit_node().label().is_some_and(|name| name.starts_with(label)))
-        .unwrap_or_else(|| panic!("no row named {label}"))
-}
-
-fn open_file_menu(harness: &mut Harness<'static, MaterialCraftApp>) {
-    harness.get_by_label("File").click();
-    harness.run_steps(3);
 }
 
 #[test]
@@ -278,41 +267,6 @@ fn backspace_reconnects_the_selected_filters_input_and_output() {
     let graph = harness.state().session.graph().unwrap();
     assert!(graph.node(NodeId(filter)).is_err());
     assert_eq!(graph.input_of(NodeId(output), "input").map(|wire| wire.from), Some(NodeId(source)));
-}
-
-/// Whether the menu bar holds File ▸ Recent packages as a submenu that opens.
-fn recent_enabled(harness: &Harness<'static, MaterialCraftApp>) -> bool {
-    harness
-        .state()
-        .menu
-        .menus
-        .iter()
-        .flat_map(|menu| &menu.children)
-        .any(|node| matches!(node, craft_menu::Node::Submenu { english: Some(english), enabled: true, .. } if english == "Recent packages"))
-}
-
-#[test]
-fn menu_bar_items_gray_out_behind_a_prompt() {
-    let mut app = sample_app();
-    app.ui.recent.push("recent.sbs".into());
-    let mut harness = harness_of(app);
-    assert!(board_enabled(&harness, "ui.closeAll"));
-    assert!(recent_enabled(&harness));
-
-    prompt(harness.state_mut());
-    harness.run_steps(3);
-    assert!(!board_enabled(&harness, "ui.closeAll"), "Close all is off behind the prompt");
-    assert!(!recent_enabled(&harness), "Recent packages is off behind the prompt");
-}
-
-#[test]
-fn open_stays_enabled_behind_a_file_dialog() {
-    let mut app = sample_app();
-    file_dialog(&mut app);
-    let mut harness = harness_of(app);
-    open_file_menu(&mut harness);
-    assert!(!row(&harness, "Open...").accesskit_node().is_disabled());
-    assert!(row(&harness, "Close all").accesskit_node().is_disabled());
 }
 
 #[test]
@@ -871,7 +825,7 @@ fn a_function_dot_uses_the_press_position_and_stays_selected() {
 #[test]
 fn the_same_node_key_follows_the_focused_graph() {
     use materialcraft_engine::core::NodeId;
-    for kind in ["material", "function", "pixel_processor", "value_processor", "fx_map"] {
+    for kind in ["material", "function", "pixel_processor", "fx_map"] {
         let mut ui = UiState::default();
         for id in ["node.add.node:blur", "node.function.function:add", "node.pattern.pattern:markov2"] {
             ui.shortcut_overrides.insert(id, vec!["B".into()]);

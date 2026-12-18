@@ -1087,7 +1087,9 @@ mod tests {
     fn production_click_targets_pick_one_widget_in_reading_order() {
         let mut harness = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(|cc| {
             MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
-            app()
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+            app.ui.library_category = "Graph items".into();
+            app
         });
         WindowHost::of(&harness.ctx).keep_access_tree();
         harness.run_steps(4);
