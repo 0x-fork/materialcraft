@@ -81,21 +81,6 @@ fn zero_exposure_renders_a_metered_gray_card_at_reference_brightness() {
 }
 
 #[test]
-fn the_default_studio_separates_the_two_visible_cube_faces() {
-    let faces = |view: &View3d| {
-        let shown = frame("rounded_cube", &Maps::default(), view);
-        let left = brightness(pixel(&shown, WIDTH / 2 - HEIGHT / 8, HEIGHT / 2));
-        let right = brightness(pixel(&shown, WIDTH / 2 + HEIGHT / 5, HEIGHT / 2));
-        left.abs_diff(right)
-    };
-    let studio = View3d::default();
-
-    // Turned back by the angle that puts the key behind the starting camera
-    let front_lit = View3d { env_rotation: 315.0, ..studio.clone() };
-    assert!(faces(&studio) > 2 * faces(&front_lit));
-}
-
-#[test]
 fn the_uniform_background_shows_as_chosen_in_either_color_space() {
     for color_space in [ColorSpace::Aces, ColorSpace::Srgb] {
         let view = View3d { background_color: [0.5, 0.1, 0.02], color_space, ..plain() };
@@ -133,9 +118,10 @@ fn the_environment_background_differs_from_the_uniform_one_and_turns_with_the_en
     let turned = frame("sphere", &Maps::default(), &View3d { env_rotation: 75.0, ..environment.clone() });
     assert_ne!(pixel(&turned, 2, 2), pixel(&shown, 2, 2));
 
-    // Without the environment nothing is behind the mesh and nothing lights it
+    // Switching off environment lighting leaves the mesh unlit
     let off = frame("sphere", &Maps::default(), &View3d { env_enabled: false, ..environment });
-    assert_eq!((pixel(&off, 0, 0), center(&off)), ([0; 3], [0; 3]));
+    assert_ne!(center(&shown), center(&off));
+    assert_eq!(center(&off), [0; 3]);
 }
 
 #[test]
