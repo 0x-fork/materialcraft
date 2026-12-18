@@ -102,6 +102,14 @@ impl Headless {
         }
     }
 
+    fn check_write(&self, path: &str) -> Result<(), AutomationError> {
+        match &self.fs {
+            Filesystem::Denied => Err(bad("file access is not granted: start the server with --write-root <dir>")),
+            Filesystem::Workspace(workspace) => workspace.check_write(path),
+            Filesystem::TrustedLocal => Ok(()),
+        }
+    }
+
     fn create_dir_all(&self, dir: &str) -> Result<(), AutomationError> {
         match &self.fs {
             _ if dir == "." => Ok(()),
@@ -127,9 +135,15 @@ impl Headless {
                 self.read(path).map_err(|e| materialcraft_engine::EngineError::Other(e.to_string()))
             })?);
         }
+
+        if id == "file.exportPsd" && !self.trusted() {
+            return self.export_layered_psd(&params);
+        }
+
         if !self.trusted() {
             authorize_command(id, &params)?;
         }
+
         Ok(materialcraft_engine::commands::execute_request(&mut self.session, id, &params)?)
     }
 
@@ -299,11 +313,7 @@ impl Headless {
     pub fn export_material(&mut self, p: &Value) -> Result<Value, AutomationError> {
         let path = p.get("path").and_then(Value::as_str).ok_or_else(|| bad("`path` is required"))?;
         let path = if path.to_ascii_lowercase().ends_with(&format!(".{MATERIAL_EXT}")) { path.to_string() } else { format!("{path}.{MATERIAL_EXT}") };
-        match &self.fs {
-            Filesystem::Denied => return Err(bad("file access is not granted: start the server with --write-root <dir>")),
-            Filesystem::Workspace(w) => w.check_write(&path)?,
-            Filesystem::TrustedLocal => {}
-        }
+        self.check_write(&path)?;
 
         let gi = material_cmds::publish_graph(&self.session, p)?;
         let bytes = if self.trusted() {
@@ -311,12 +321,24 @@ impl Headless {
         } else {
             material_cmds::material_bytes_with_resource_limit(&self.session, gi, MAX_EXPORTED_MATERIAL_BYTES)?
         };
+
         if bytes.len() as u64 > MAX_EXPORTED_MATERIAL_BYTES {
             return Err(bad(format!("the material is {} bytes (limit {MAX_EXPORTED_MATERIAL_BYTES}); reduce source asset sizes", bytes.len())));
         }
 
         self.write(&path, &bytes)?;
         Ok(json!({"path": path, "bytes": bytes.len()}))
+    }
+
+    fn export_layered_psd(&mut self, parameters: &Value) -> Result<Value, AutomationError> {
+        let path = parameters.get("path").and_then(Value::as_str).ok_or_else(|| bad("`path` is required"))?;
+        self.check_write(path)?;
+
+        let (bytes, count) = materialcraft_engine::layered_psd_commands::encode_session_layers(&self.session, parameters)?;
+        self.write(path, &bytes)?;
+
+        self.session.log(format!("Exported a layered PSD with {count} layer(s) to {path}"));
+        Ok(json!({"path": path, "layers": count}))
     }
 
     /// Render the assigned material or a node output as PNG

@@ -1,17 +1,46 @@
+mod annotation_item;
 mod comment_properties;
 mod frame_properties;
 mod pin_properties;
 
+use self::annotation_item::{AnnotationItem, item};
 use crate::MaterialCraftApp;
 use craft_behavior::canvas::CanvasView;
 use egui::Ui;
-use materialcraft_engine::AnnotationSelection;
+use materialcraft_engine::{AnnotationSelection, AnnotationTarget, GraphTarget, core::Graph};
 
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, selection: AnnotationSelection) {
-    match selection {
-        AnnotationSelection::Frame(id) => frame_properties::show(app, ui, id),
-        AnnotationSelection::Comment(id) => comment_properties::show(app, ui, id),
-        AnnotationSelection::Pin(id) => pin_properties::show(app, ui, id),
+    show_at(app, ui, GraphTarget::active(&app.session), &app.session.annotation_target.clone(), selection);
+}
+
+pub(crate) fn label_at(graph: &Graph, canvas: &AnnotationTarget, selection: AnnotationSelection) -> Option<&'static str> {
+    Some(match item(graph, canvas, selection)? {
+        AnnotationItem::Frame(_) => crate::i18n::tr("Frame"),
+        AnnotationItem::Comment(_) => crate::i18n::tr("Comment"),
+        AnnotationItem::Pin(_) => crate::i18n::tr("Navigation Pin"),
+    })
+}
+
+pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarget, canvas: &AnnotationTarget, selection: AnnotationSelection) {
+    let editable = graph == GraphTarget::active(&app.session) && canvas == &app.graph.annotation_target;
+    let Some(item) = graph.get(&app.session).ok().and_then(|g| item(g, canvas, selection)) else { return };
+    if !editable {
+        ui.disable();
+    }
+
+    match item {
+        AnnotationItem::Frame(frame) => {
+            let frame = frame.clone();
+            frame_properties::show(app, ui, &frame);
+        }
+        AnnotationItem::Comment(comment) => {
+            let comment = comment.clone();
+            comment_properties::show(app, ui, &comment);
+        }
+        AnnotationItem::Pin(pin) => {
+            let pin = pin.clone();
+            pin_properties::show(app, ui, &pin);
+        }
     }
 }
 

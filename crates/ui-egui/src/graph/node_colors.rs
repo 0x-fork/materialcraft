@@ -8,14 +8,7 @@ use materialcraft_engine::{core::PatternNodeKind, nodes::PortKind};
 #[derive(Clone, Debug, TokenGroup)]
 #[group(path = "materialcraft.node")]
 pub(crate) struct NodeColors {
-    header_output: Rgba,
-    header_input: Rgba,
     header_instance: Rgba,
-    header_atomic: Rgba,
-    header_noise: Rgba,
-    header_pattern: Rgba,
-    header_material: Rgba,
-    header_filter: Rgba,
     /// Every node header's title, whatever the band's colour.
     header_title: Rgba,
     port_gray: Rgba,
@@ -47,14 +40,7 @@ pub(crate) struct NodeColors {
 impl NodeColors {
     fn derive(_: &Tokens) -> Self {
         Self {
-            header_output: Rgba::rgb(0x2c, 0x8f, 0x5e),
-            header_input: Rgba::rgb(0x6d, 0x52, 0xb5),
             header_instance: Rgba::rgb(0xa2, 0x3f, 0x4a),
-            header_atomic: Rgba::rgb(0x5c, 0x62, 0x6e),
-            header_noise: Rgba::rgb(0xa8, 0x3c, 0x34),
-            header_pattern: Rgba::rgb(0xb3, 0x5a, 0x2c),
-            header_material: Rgba::rgb(0x3a, 0x66, 0xb0),
-            header_filter: Rgba::rgb(0x3b, 0x7f, 0x4c),
             header_title: Rgba::rgb(0xff, 0xff, 0xff),
             port_gray: Rgba::rgb(0xc8, 0xc8, 0xc8),
             port_color: Rgba::rgb(0xe8, 0xa9, 0x3c),
@@ -81,20 +67,8 @@ impl NodeColors {
         }
     }
 
-    /// The header colour for a material node definition.
-    pub(crate) fn header(&self, def: &str) -> Rgba {
-        let category = materialcraft_engine::nodes::find(def).map_or("", |d| d.category);
-        match def {
-            "output" => self.header_output,
-            "input_color" | "input_grayscale" | "input_value" => self.header_input,
-            "graph_instance" => self.header_instance,
-            _ if category.starts_with("Atomic") => self.header_atomic,
-            _ if category.contains("Noises") => self.header_noise,
-            _ if category.contains("Patterns") => self.header_pattern,
-            _ if category.starts_with("Material") => self.header_material,
-            _ if category.starts_with("Filters") => self.header_filter,
-            _ => self.header_atomic,
-        }
+    pub(crate) fn function_instance(&self) -> Rgba {
+        self.header_instance
     }
 
     /// The ink of every node header's title.

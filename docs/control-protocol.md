@@ -107,6 +107,9 @@ sample. The tools are listed in [MCP tools](#mcp-tools).
 | `view.screenshot {view?: "3d"\|"2d"}` | app | the 3D or 2D view's shown image: `{base64, png, mime: "image/png", width, height}` in image pixels (`png`, the original key, carries the same base64 as `base64`) |
 | `ui.screenshot {region?}` | app | the whole window, or `region` `[x0, y0, x1, y1]` of it in points, once it has settled: `{base64, mime: "image/png", width, height, pixels_per_point}`. The app has no automation write root, so a `path` is refused |
 | `ui.resize {width, height}` | app | window size in points |
+| `ui.graph.openTab {breadcrumb?}` | app | open a separate view of the current editor or of the indicated breadcrumb (zero-based from the root). Returns `{tab}` with the new view ID |
+| `ui.graph.activateTab {tab}` | app | switch to the view with this ID from `graphTabs`. Returns `{tab}` |
+| `ui.panel.titleAction {panel, action, tab?}` | app | invoke a panel title button (`pin`, `undock`, `maximize`, or `close`). For `panel: "graph"`, `tab` chooses a view by ID. Returns `open`, `pinned`, `floating`, and `maximized` |
 
 ### Undo preferences and document history
 
@@ -539,6 +542,9 @@ Equal values from different output pins remain eligible. `ui.inspect` exposes
 embedded selections as `subgraph.selectedWires`.
 `graph.pattern.edit` accepts the FX-Map owner `id` and
 `edit: {action: add|move|connect|disconnect|root|value, ...}`.
+A pattern `add` can connect the new node in the same undo step. Pass
+`connect: {direction: "output", node, slot}` to attach it to an existing parent's child slot, or
+`connect: {direction: "input", node}` to put the existing child in the new node's first slot.
 Use `command.list` for command descriptions and the serialized `FunctionEdit`/`PatternEdit` types
 in `crates/engine/src/` for the action fields. Value edits are individual undo steps by default;
 `merge: true` groups repeated updates to the same target and value until `edit.finish` or another
@@ -557,7 +563,50 @@ embedded graph, pass `function: <FunctionGraphTarget>` or `pattern: <owner node 
 `ids` for selection-dependent operations. `edit.selectAll` returns those IDs. An optional numeric
 `graph` guards against the owning graph no longer being active. `graph.align` accepts the same
 Function and FX-Map targets with explicit IDs. Its `grid` mode snaps one or more nodes to
-the active grid size in a single undo step, even when snapping during drags is off.
+the active grid size in a single undo step, even when snapping during drags is off. With
+`stack: true`, an align mode moves the nodes that would overlap once aligned apart, in their order,
+by whole grid steps; nodes that do not overlap stay. `graph.find` takes `recursive: true` to match a
+node by the nodes inside it too. With `fuzzy: true`, it matches names that hold the query's letters in
+order or differ by one substitution or adjacent transposition. Use `type: "input"` to match all
+material input variants, or pass an exact definition ID such as `input_value`.
+It selects and returns the matching IDs in material and standalone
+Function graphs. With a `function` or `pattern` target for an embedded graph it returns that editor's
+matching IDs and preserves the parent selection. The toolbar fades nonmatching cards while typing.
+Ctrl+F focuses its search field. The toolbar's fuzzy finder matches abbreviations within individual
+words. Its Variables menu lists built-in names, and typing also finds variables defined in the graph.
+In a Function, processor or FX-Map editor, Enter selects and frames
+the next match.
+
+Opening a graph from Explorer or with `graph.open` replaces the graph in the active tab.
+The breadcrumb highlights the current editor. Selecting an ancestor keeps its descendants on
+the path so you can return to them. Each caret lists the subgraphs previously visited from
+that segment in this tab. Choosing a sibling changes the displayed branch.
+
+Right-click a breadcrumb or focus it and press Shift+F10. **Open in new tab** opens a second
+view at that segment. It starts with the path from the root through the chosen editor.
+The original view keeps its breadcrumb history, selection and camera. Both views edit the
+same graphs. Docked graph views share the Graph panel’s title row. The selected view has
+Pin, Undock, Maximize and Close buttons. Each other view has a Close button. The breadcrumb
+and toolbars remain directly below the title row. Pinning a graph view keeps it open as
+you open other graphs. Pinning Properties holds its current inspection target. Unpinning
+Properties shows the latest selection. The 2D and 3D view pins hold an image port and a
+material respectively. Reloading their package releases the image, material and
+node or annotation pins. A pinned graph or folder can still follow its saved path.
+Views of the reloaded graph clear their local selections and embedded editors.
+Switching graph views stops an active graph PNG export and restores the original camera.
+The same context menu can show the root graph’s or the child owner’s properties.
+**Clear breadcrumb** removes that child and its descendants from this tab’s history.
+Clearing the active branch returns to its parent.
+
+In the window, `ui.inspect` and `session.inspect` list the views in `graphTabs`. Each view
+has a stable `id`, a root (`rootDocument`, `rootGraph`, `label`), and its current graph
+(`document`, `graph`, `name`, `path`). The `active` flag identifies the visible view.
+Two views can share a label and root. Use `ui.graph.activateTab {tab}` to select one by ID.
+Use `command.run` with `graph.tab.next` or `graph.tab.previous` to cycle through the views,
+or `graph.tab.close` to close the current view. To close a particular view, pass its ID in
+`params.tab`. Closing a view keeps the package open. The tab command keeps the last
+view open. Its title-bar Close button hides the Graph panel, which you can reopen from Windows.
+Headless sessions continue to address graph tabs by document and graph.
 
 Results include `ids` and `selected`; copy/cut also return `copied` and a typed `clip` accepted by
 paste. In the app, Copy and Cut from a menu, a shortcut or `ui.menu.invoke` also put that `clip` on
@@ -568,6 +617,11 @@ return their selection without changing the parent selection. Invalid operations
 document, clipboard, selection and undo history. Creation and all function/pattern setters share
 cycle, capacity, ID and position validation.
 
+In a headless session, `command.run` can run `file.exportPsd` with
+`{"path":"layers.psd","layers":[{"node":42,"name":"Base color"}]}`. Use a path relative to the
+granted write root. Add `port` to choose a different output, or use a folder entry such as
+`{"group":"Maps","layers":[{"node":42}]}`. The command computes the requested nodes at full size
+and returns the written path and layer count.
 
 A function has `nodes` and an optional `output` node id. Each node has `id`, native `op`,
 `inputs` (source ids or null for unwired ports), optional `value`, `type_code` and `pos`. Function instances use `op: "instance"` and

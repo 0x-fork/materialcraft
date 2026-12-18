@@ -19,9 +19,11 @@ pub(crate) use material_name_dialog::show as show_material_name_dialog;
 mod menus;
 mod navigation;
 mod output;
+mod pinned_material;
 pub(crate) use output::displayed_mesh;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use output::{RenderExport, poll_render};
+pub(crate) use pinned_material::{cook_graphs, is_pinned, refresh_pin, toggle_pin};
 mod overlay;
 mod overlay_line;
 mod overlay_mark;
@@ -36,8 +38,6 @@ mod tool_strip;
 mod view3d_state;
 #[cfg(not(target_arch = "wasm32"))]
 mod viewport_job;
-
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use craft_behavior::GesturePhase;
 use craft_ui::canvas::{Canvas, NavigationOptions, PasteboardColor, ToolHost, tool_pass};
@@ -88,18 +88,6 @@ pub fn renderer_label(app: &MaterialCraftApp) -> Option<&'static str> {
     RENDERERS.iter().find(|(id, _)| *id == backend).map(|(_, label)| *label)
 }
 
-/// What the Properties panel shows besides the 3D view: when it changes, the panel goes back to it
-fn panel_context(app: &MaterialCraftApp) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    let session = &app.session;
-    (session.document_id, session.graph, &session.selection, app.graph.inspected_node, &app.inspected_folder).hash(&mut hasher);
-    format!("{:?} {:?}", app.inspected_graph, session.annotation_selection).hash(&mut hasher);
-    (app.function_editor.is_some(), app.pattern_editor.is_some()).hash(&mut hasher);
-    app.function_editor.as_ref().map(|editor| (&editor.selection, editor.inspected_node)).hash(&mut hasher);
-    app.pattern_editor.as_ref().map(|editor| (&editor.selection, editor.inspected_node)).hash(&mut hasher);
-    hasher.finish()
-}
-
 /// The frame's rect inside the area.
 pub(crate) fn picture_rect(app: &MaterialCraftApp, area: Rect) -> Rect {
     frame::shown_rect(app, area)
@@ -118,7 +106,8 @@ fn for_material(index: usize, mut params: serde_json::Value) -> serde_json::Valu
 
 /// Show a part of the 3D view in the Properties panel, until something else is selected
 pub(crate) fn inspect(app: &mut MaterialCraftApp, subject: Subject) {
-    app.view3d.inspected = Some((subject, panel_context(app)));
+    crate::properties::clear_breadcrumb(app);
+    app.view3d.inspected = Some((subject, crate::properties::panel_context(app)));
     app.ui.dock.focus(crate::docking::Panel::Properties);
 }
 
@@ -130,11 +119,11 @@ pub(crate) fn uninspect(app: &mut MaterialCraftApp) {
 /// The part of the 3D view the Properties panel shows, if it still shows one
 pub(crate) fn inspected(app: &MaterialCraftApp) -> Option<Subject> {
     let (subject, context) = app.view3d.inspected?;
-    (context == panel_context(app)).then_some(subject)
+    (context == crate::properties::panel_context(app)).then_some(subject)
 }
 
 pub(crate) fn clear_stale_inspection(app: &mut MaterialCraftApp) {
-    if app.view3d.inspected.is_some_and(|(_, context)| context != panel_context(app)) {
+    if app.view3d.inspected.is_some_and(|(_, context)| context != crate::properties::panel_context(app)) {
         app.view3d.inspected = None;
     }
 }
@@ -188,7 +177,7 @@ fn picture(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let slot = DropAction::new(|_: &GraphDragPayload| true).sizing(Sizing::Fill).show(ui, |ui, _| {
             let accepting = DropAction::<GraphDragPayload>::accepting(ui);
             let _ = Canvas::new(tr("3D view")).pasteboard(PasteboardColor::DarkGray).navigation(navigation).show(ui, |ui, body| {
-                // The body runs once more to measure: only the pass with a canvas has a tool host to run.
+                // Only the drawing pass supplies a canvas tool host
                 let Some(pass) = tool_pass(&body.env) else { return };
                 let ctx = ui.ctx().clone();
                 let rect = body.rect;
@@ -210,28 +199,34 @@ fn picture(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 let prepared = overlays::prepare(app, area, rect, ctx.pixels_per_point());
                 let texture = app.view3d.texture();
                 let alpha = app.session.view3d.alpha_view;
-                let unassigned = app.session.material_outputs().is_empty();
-                let aspect = ThumbAspect::new(area.width().round().clamp(1.0, 65535.0) as u16, area.height().round().clamp(1.0, 65535.0) as u16);
+                let unassigned = pinned_material::outputs(&app.view3d.pinned, &app.session).is_empty();
+                let aspect =
+                    ThumbAspect::new(area.width().round().clamp(1.0, f32::from(u16::MAX)) as u16, area.height().round().clamp(1.0, f32::from(u16::MAX)) as u16);
 
                 ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
                     let _ = Picture::painter(tr("Rendered frame"), aspect, |painter, shown| {
                         if let Some(texture) = texture {
                             painter.painter.image(texture, shown, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
                         }
+
                         if let Some(prepared) = &prepared {
                             overlays::paint(painter, &ink, caption, prepared, rect, area);
                         }
+
                         let mut top = caption.line_height / 2.0;
                         let mut notice = |text: &str, style: craft_theme::TypeStyle| {
                             view_lettering::write(painter, &ink, rect.center_top() + vec2(0.0, top), Align2::CENTER_TOP, text, style, false);
                             top += style.line_height;
                         };
+
                         if alpha {
                             notice(tr("Alpha channel"), caption);
                         }
+
                         if unassigned {
                             notice(tr("Assign an image with View in 3D view, or connect Output nodes with material usages"), caption);
                         }
+
                         if accepting {
                             notice(tr("Drop to apply graph outputs"), body_style);
                         }

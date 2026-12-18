@@ -1,6 +1,6 @@
 //! The app's own icon set: the glyphs the app shows that the framework catalog has no meaning for. Each is Phosphor's
-//! regular SVG (MIT, `assets/icons/phosphor/LICENSE.txt`), named by its Phosphor file name, which no catalog meaning
-//! uses, so none is refused at registration.
+//! SVG (MIT, `assets/icons/phosphor/LICENSE.txt`), named by its Phosphor file name, which no catalog meaning uses, so
+//! none is refused at registration; the few Phosphor has no drawing for are our own.
 
 use craft_ui::primitives::{AppIcons, register_app_icons};
 
@@ -11,7 +11,7 @@ macro_rules! phosphor {
     };
 }
 
-/// The app's icons, drawn as drawn (Phosphor regular is a fill set).
+/// The app's icons, drawn as drawn (Phosphor is a fill set).
 pub(crate) static APP_ICONS: AppIcons = AppIcons::new(
     "materialcraft",
     None,
@@ -55,10 +55,59 @@ pub(crate) static APP_ICONS: AppIcons = AppIcons::new(
         "code",
         "waves",
         "sign-out",
+        // The graph toolbar's: solid and bold weights, which read on its coloured buttons
+        "checkerboard-fill",
+        "wave-sine-bold",
+        "squares-four-fill",
+        "shuffle-bold",
+        "drop-half-fill",
+        "subtract-square-fill",
+        "chart-line-bold",
+        "chart-bar-fill",
+        "circle-half-tilt-fill",
+        "gradient-bold",
+        "arrow-square-down-fill",
+        "waves-bold",
+        "arrow-square-up-right-bold",
+        "bounding-box-bold",
+        "sphere-fill",
+        "image-bold",
+        "text-a-underline-bold",
+        "bezier-curve-fill",
+        "paint-bucket-fill",
+        "stamp-fill",
+        "drop-fill",
+        "wind-bold",
+        "triangle-fill",
+        "ruler-bold",
+        "palette-fill",
+        "circle-half-fill",
+        "hash-bold",
+        "sign-out-bold",
+        "corners-out-bold",
+        "camera-fill",
+        "info-bold",
+        "flow-arrow-bold",
+        "tree-structure-fill",
+        "resize-fill",
+        "line-segment-bold",
+        "timer-bold",
+        "wrench-fill",
+        "image-square-fill",
+        "broom-fill",
+        "hash-straight-bold",
+        "funnel-fill",
+        "list-bold",
+        "caret-double-right-bold",
+        "caret-down-bold",
     ],
 );
+
+/// The icons drawn for MaterialCraft itself, where Phosphor has none.
+static OWN_ICONS: AppIcons = AppIcons::new("materialcraft-own", None, &[("zoom-one", include_bytes!("../../../assets/icons/zoom-one.svg"))]);
 
 /// Registers the app's icons once, before the first pass.
 pub(crate) fn register() {
     register_app_icons(&APP_ICONS);
+    register_app_icons(&OWN_ICONS);
 }

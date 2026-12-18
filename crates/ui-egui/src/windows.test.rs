@@ -15,8 +15,10 @@ mod home_modality_tests {
         app.ui.windows.home = true;
         app.ui.recent.push("recent.sbs".into());
         crate::native_dialogs::ask(&mut app, PickRequest::open("document"), crate::native_dialogs::Then::OpenPackage);
+        // Clicks behind the modal can schedule more than the default four repaint steps
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1200.0, 800.0))
+            .with_max_steps(16)
             .with_context_setup(|ctx| {
                 MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
             })

@@ -102,13 +102,18 @@ impl Session {
     /// size of the graph it comes from: a graph a meter wide covers the mesh once, one half a
     /// meter wide twice
     pub fn rendered_view3d(&self) -> crate::View3d {
+        self.rendered_view3d_for(&self.material_preview, &self.pkg)
+    }
+
+    /// Apply the physical scale of the material displayed by a particular view.
+    pub fn rendered_view3d_for(&self, material: &MaterialPreview, package: &Package) -> crate::View3d {
         let mut view = self.view3d.clone();
         if !view.physical_size {
             return view;
         }
 
-        let graph = self.material_preview.graph.or_else(|| self.material_preview.channels.values().next().map(|source| source.graph));
-        let Some([width, height, _]) = graph.and_then(|index| self.pkg.graphs.get(index)).map(|graph| graph.physical_size) else { return view };
+        let graph = material.graph.or_else(|| material.channels.values().next().map(|source| source.graph));
+        let Some([width, height, _]) = graph.and_then(|index| package.graphs.get(index)).map(|graph| graph.physical_size) else { return view };
 
         // A graph without a physical size leaves the material as it is
         let (lowest, highest) = (*crate::View3d::REPEATS.start(), *crate::View3d::REPEATS.end());
@@ -131,6 +136,8 @@ impl Session {
         if self.cooked_graph == Some(self.graph) {
             return;
         }
+
+        self.preview_generation = self.preview_generation.wrapping_add(1);
         let selected = self.material_cooked.remove(&self.graph);
         let keep = self.material_preview.graphs();
         self.material_cooked.retain(|graph, _| keep.contains(graph));
@@ -138,6 +145,7 @@ impl Session {
         if let Some(graph) = self.cooked_graph.take().filter(|graph| keep.contains(graph)) {
             self.material_cooked.insert(graph, old);
         }
+
         if let Some(cooked) = selected {
             self.cooked = cooked;
             self.cooked_graph = Some(self.graph);
@@ -145,22 +153,39 @@ impl Session {
     }
 
     pub(crate) fn clear_preview_results(&mut self) {
+        self.preview_generation = self.preview_generation.wrapping_add(1);
         self.cooked = Default::default();
         self.cooked_graph = None;
         self.material_cooked.clear();
+    }
+
+    /// Published pixels can change between edits when a background cook finishes.
+    pub fn preview_generation(&self) -> u64 {
+        self.preview_generation
+    }
+
+    /// Release results no longer needed by either preview panel without disturbing the editor.
+    pub fn retain_background_previews(&mut self, graphs: &BTreeSet<usize>) {
+        let previous = self.material_cooked.len();
+        self.material_cooked.retain(|graph, _| graphs.contains(graph));
+        if self.material_cooked.len() != previous {
+            self.preview_generation = self.preview_generation.wrapping_add(1);
+        }
     }
 
     pub fn material_image(&self, source: &MaterialSource) -> Option<&Image> {
         self.material_output(source)?.as_image()
     }
 
-    fn material_output(&self, source: &MaterialSource) -> Option<&NodeOutput> {
+    /// The cooked port of an explicit channel source, including a device-resident image.
+    pub fn material_output(&self, source: &MaterialSource) -> Option<&NodeOutput> {
         let port = source.port_index(&self.pkg)?;
         let cooked = self.preview_cooked(source.graph)?;
         cooked.nodes.get(&source.node)?.outputs.get(port)
     }
 
-    fn preview_cooked(&self, graph: usize) -> Option<&materialcraft_eval::Cooked> {
+    /// Last published preview for a graph in the active package, including additional displayed graphs.
+    pub fn preview_cooked(&self, graph: usize) -> Option<&materialcraft_eval::Cooked> {
         if self.cooked_graph == Some(graph) { Some(&self.cooked) } else { self.material_cooked.get(&graph) }
     }
 

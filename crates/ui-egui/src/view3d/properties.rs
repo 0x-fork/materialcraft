@@ -43,8 +43,12 @@ pub(crate) fn title(app: &MaterialCraftApp) -> Option<String> {
 /// Draw the inspected part of the 3D view. Returns false when the panel shows something else
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
     let Some(subject) = super::inspected(app) else { return false };
+    show_subject(app, ui, subject);
+    true
+}
 
-    // The graphs' Properties container, so the panel keeps one inset whatever it shows; the dock tab names the subject.
+pub(crate) fn show_subject(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject) {
+    // Keep the same inset for every Properties subject
     crate::properties::inspect(app, ui, ("view3d", subject.label()), |app, ui| {
         header(app, ui, subject);
         match subject {
@@ -55,21 +59,25 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) -> bool {
             Subject::Renderer => renderer(app, ui),
         }
     });
-    true
 }
 
 /// The parts of the 3D view to switch between, and a button that gives the panel back to the graph
 fn header(app: &mut MaterialCraftApp, ui: &mut Ui, subject: Subject) {
     let entries: Vec<Entry<Subject>> = SUBJECTS.iter().map(|&part| Entry::new(part, tr(part.label()))).collect();
     let mut picked = subject;
-    // The switcher stands in the page's column, where it wraps to the panel's width (in a row it keeps one line and
-    // widens every row below); the back button follows it
+
+    // Keep the switcher in the column so a long title wraps within the panel
     let _ = Segmented::new(tr("3D view part"), Bind::bound(&mut picked), &entries).layout(SegmentedLayout::Wrap).show(ui);
     let back = IconButton::new(IconId::new("close")).label(tr("Back to the selection's properties")).show(ui).clicked();
     if picked != subject {
+        if crate::properties::is_pinned(app) {
+            app.pinned_properties = Some(crate::properties::PinnedProperties::View3d(picked));
+        }
         super::inspect(app, picked);
     }
+
     if back {
+        app.pinned_properties = None;
         app.view3d.inspected = None;
     }
 }
@@ -326,10 +334,12 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let shown = MeshInfo::ALL.iter().map(|&shown| Entry::new(shown, tr(shown.label()))).collect();
         set(app, "meshInfo", &choice(ui, "Shown on the mesh", &view.mesh_info, shown, None, true).map(|shown| shown.id()));
     }
+
     if view.shader.shows_height() {
         let techniques = HeightTechnique::ALL.iter().map(|&technique| Entry::new(technique, tr(technique.label()))).collect();
         set(app, "technique", &choice(ui, "Height technique", &view.technique, techniques, None, true).map(|technique| technique.id()));
     }
+
     if view.uses("geometryNormal") {
         set(app, "normalYFlip", &checkbox(ui, "Flip normal map Y (DirectX)", view.normal_y_flip, true));
     }
@@ -343,7 +353,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
     });
 
     // The assigned outputs, by usage: a parameter with one shows where its image comes from
-    let assigned: Vec<&str> = app.session.material_outputs().into_iter().map(|(usage, _)| usage).collect();
+    let assigned: Vec<&str> = super::pinned_material::outputs(&app.view3d.pinned, &app.session).into_iter().map(|(usage, _)| usage).collect();
     let listed: Vec<&MaterialParameter> = PARAMETERS.iter().filter(|parameter| parameter.applies_to(view.shader)).collect();
     let groups: Vec<&str> = listed.iter().map(|parameter| parameter.group).fold(Vec::new(), |mut groups, name| {
         if !groups.contains(&name) {
@@ -358,6 +368,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 let from_graph = parameter.usage.is_some_and(|usage| assigned.contains(&usage));
                 parameter_row(app, ui, &view, index, parameter, from_graph);
             }
+
             if name == "Height" {
                 set(app, "heightScale", &slider(ui, "Height scale", view.height_scale, View3d::HEIGHT_SCALE, None, 3, true));
                 set(app, "heightLevel", &slider(ui, "Height level", view.height_level, 0.0..=1.0, None, 2, true));
@@ -373,6 +384,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
         if Button::new(tr("Reset Common Parameters")).show(ui).clicked() {
             app.run("view.3d.resetMaterial", for_material(index, json!({"common": true})));
         }
+
         if Button::new(tr("Reset Material")).show(ui).clicked() {
             app.run("view.3d.resetMaterial", for_material(index, json!({})));
 

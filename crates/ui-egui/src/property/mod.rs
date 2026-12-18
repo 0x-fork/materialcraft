@@ -1,3 +1,4 @@
+mod breadcrumb_properties;
 pub(crate) mod caption;
 mod expose_parameter_dialog;
 mod folder;
@@ -8,14 +9,20 @@ mod input;
 #[cfg(test)]
 mod layout_tests;
 mod node;
+mod owner_properties;
 pub(crate) mod parameter;
 mod parameter_control;
 #[cfg(test)]
 mod pending_edit_tests;
+mod pinned_properties;
 mod section;
 
+pub(crate) use breadcrumb_properties::pattern_graph;
+pub(crate) use breadcrumb_properties::{BreadcrumbProperties, clear_breadcrumb, clear_stale_breadcrumb, inspect_graph, inspect_owner};
 pub(crate) use expose_parameter_dialog::ExposeParameterDialog;
+pub(crate) use owner_properties::{OwnerProperties, display_value};
 pub(crate) use parameter_control::expose;
+pub(crate) use pinned_properties::{PinnedProperties, is_pinned, refresh_pin, toggle_pin};
 pub(crate) use section::{section, section_closed};
 
 use crate::{MaterialCraftApp, graph::editor_target::EditorTarget, i18n::tr};
@@ -24,9 +31,27 @@ use craft_ui::runtime::env::with_env;
 use craft_ui::sections::Panel;
 use craft_ui::text::NumberLook;
 use egui::Ui;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+/// The canvas and selection an explicit inspection remains attached to.
+pub(crate) fn panel_context(app: &MaterialCraftApp) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    let session = &app.session;
+    (session.document_id, session.graph, &session.selection, app.graph.inspected_node, &app.inspected_folder).hash(&mut hasher);
+    format!("{:?} {:?}", app.inspected_graph, session.annotation_selection).hash(&mut hasher);
+    app.function_editor.as_ref().map(|editor| (editor.node, &editor.target)).hash(&mut hasher);
+    app.pattern_editor.as_ref().map(|editor| editor.node).hash(&mut hasher);
+    app.function_editor.as_ref().map(|editor| (&editor.selection, editor.inspected_node)).hash(&mut hasher);
+    app.pattern_editor.as_ref().map(|editor| (&editor.selection, editor.inspected_node)).hash(&mut hasher);
+    hasher.finish()
+}
 
 /// The panel title: "<node> - Properties" or "<graph> - Properties"
 pub fn title(app: &MaterialCraftApp) -> String {
+    if let Some(label) = app.pinned_properties.as_ref().and_then(|pinned| pinned.label(app)) {
+        return format!("{label} - {}", tr("Properties"));
+    }
+
     if let Some(title) = crate::view3d::properties::title(app) {
         return title;
     }
@@ -38,6 +63,12 @@ pub fn title(app: &MaterialCraftApp) -> String {
     if let Some(target) = app.inspected_graph
         && let Ok(graph) = target.get(&app.session)
     {
+        if let Some(owner) = breadcrumb_properties::owner(app)
+            && let Some(label) = owner.label(graph)
+        {
+            return format!("{label} - {}", tr("Properties"));
+        }
+
         return format!("{} - {}", graph.name, tr("Properties"));
     }
 
@@ -95,6 +126,11 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    if let Some(pinned) = app.pinned_properties.clone() {
+        pinned.show(app, ui);
+        return;
+    }
+
     if crate::view3d::properties::show(app, ui) {
         return;
     }
@@ -106,6 +142,11 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     if let Some(target) = app.inspected_graph {
         if target.get(&app.session).is_ok() {
+            if let Some(owner) = breadcrumb_properties::owner(app).cloned() {
+                owner.show(app, ui, target);
+                return;
+            }
+
             inspect(app, ui, target, |app, ui| graph::show(app, ui, target));
             return;
         }
@@ -118,6 +159,7 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
             crate::pattern::properties::show(app, ui);
             return;
         }
+
         EditorTarget::Function if !EditorTarget::annotation_active(app) => {
             if !crate::function::properties::show(app, ui) {
                 let on_graph = app.function_editor.as_ref().is_some_and(|editor| matches!(editor.target, crate::function::FunctionTarget::Graph));
@@ -136,6 +178,7 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
             }
             return;
         }
+
         _ => {}
     }
 

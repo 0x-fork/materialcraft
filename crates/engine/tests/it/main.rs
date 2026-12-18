@@ -18,6 +18,7 @@ mod graph_alignment;
 mod graph_edit;
 mod graph_interaction;
 mod graph_properties;
+mod graph_search;
 mod linked_instances;
 mod linked_resources;
 mod material_preview;

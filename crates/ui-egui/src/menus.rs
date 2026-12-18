@@ -255,6 +255,10 @@ pub fn enabled(app: &MaterialCraftApp, id: &str) -> bool {
 
 /// Whether the command `id` with `params` can run now; [`enabled`] is this with no parameters.
 pub(crate) fn enabled_with(app: &MaterialCraftApp, id: &str, params: &Value) -> bool {
+    if let Some(enabled) = crate::graph::view_tabs::enabled(app, id) {
+        return enabled;
+    }
+
     if let Some(enabled) = crate::history::enabled(app, id) {
         return enabled;
     }
@@ -299,6 +303,25 @@ pub fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) {
 
 /// Runs the command `id` with `params` that nothing blocks: the app's UI action of that id, else the engine command.
 pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, params: &Value) {
+    if id == "ui.panel.titleAction" {
+        if let Err(error) = crate::docking::title_actions::request(app, params) {
+            app.toast(error, true);
+        }
+        return;
+    }
+
+    if let Some(result) = crate::graph::view_tabs::ui_command(app, ctx, id, params) {
+        if let Err(error) = result {
+            app.toast(error, true);
+        }
+        return;
+    }
+
+    if matches!(id, "graph.tab.next" | "graph.tab.previous" | "graph.tab.close") {
+        app.run(id, params.clone());
+        return;
+    }
+
     if let Some(target) = crate::explorer::row_target(params) {
         crate::explorer::fired(app, ctx, target, id, params);
         return;
@@ -323,7 +346,7 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
         "ui.export" => crate::export::open(app, crate::export::ExportTab::FromGraph),
         "ui.quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         "ui.preferences" => app.ui.windows.preferences = true,
-        "ui.view.graph" => {}
+        "ui.view.graph" => crate::graph::view_tabs::reveal(app),
         "ui.maximizePanel" => app.ui.dock.toggle_maximized(),
         "ui.resetLayout" => app.ui.dock.reset(),
         "ui.closeAll" => crate::unsaved::guard(app, crate::unsaved::Guarded::Menu { id: id.to_string() }),
@@ -334,6 +357,7 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
             if let Ok(mut c) = app.session.cache.lock() {
                 c.clear();
             }
+
             app.session.dirty = true;
         }
         "ui.home" => app.ui.windows.home = true,

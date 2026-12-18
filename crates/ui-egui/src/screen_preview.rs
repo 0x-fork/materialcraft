@@ -15,14 +15,15 @@ impl Request {
     /// A draft can resolve an unknown extent or supply detail missing from a small cached image
     pub fn for_resize(app: &crate::MaterialCraftApp) -> Option<Self> {
         const SLOW_PREVIEW_MS: f32 = 500.0;
-        let s = &app.session;
-        let previous = s.cooked.parent_size?;
-        let size = s.graph().ok()?.parent_size_px();
+        let session = &app.session;
+        let previous = session.cooked.parent_size?;
+        let size = session.graph().ok()?.parent_size_px();
         if previous == size || !app.ui.dock.is_visible(crate::docking::Panel::View2d) {
             return None;
         }
-        let (id, port) = s.view2d_target()?;
-        let result = s.cooked.nodes.get(&id)?;
+
+        let (id, port) = crate::view2d::active_target(app)?;
+        let result = session.cooked.nodes.get(&id)?;
         let extent = |port: usize| result.outputs.get(port)?.image_info().map(|(size, _)| (port, size));
         let (port, [old_width, old_height]) = extent(port).or_else(|| extent(0))?;
         let screen_side = (app.view2d.viewport_side? / 2).max(1);
@@ -33,23 +34,29 @@ impl Request {
             if !(size[0] > previous[0] || size[1] > previous[1]) || size[0].max(size[1]) <= screen_side {
                 return None;
             }
+
             screen_side
         } else {
-            if s.cooked.ms < SLOW_PREVIEW_MS || !app.ui.image_camera.fit {
+            if session.cooked.ms < SLOW_PREVIEW_MS || !app.ui.image_camera.fit {
                 return None;
             }
+
             // A temporary mip can spend roughly a quarter second on the material's measured workload
             const DRAFT_TIME_MS: f32 = 250.0;
-            let estimated = (old_side as f32 * (DRAFT_TIME_MS / s.cooked.ms.max(1.0)).sqrt()) as u32;
+            let estimated = (old_side as f32 * (DRAFT_TIME_MS / session.cooked.ms.max(1.0)).sqrt()) as u32;
             screen_side.min(estimated).max(1)
         };
+
         let side = 1u32 << pixels.ilog2();
         if (relative && side <= old_side) || (!relative && side >= old_side) {
             return None;
         }
+
         // Eight screen-sized RGBA planes can retain the small shared ancestors for this pass
-        let cache_bytes =
-            (u64::from(side) * u64::from(side)).saturating_mul(8 * 4 * size_of::<f32>() as u64).min(u64::from(s.cook_resources.cache_mib) << 20) as usize;
+        const DRAFT_PLANES: u64 = 8;
+        let cache_bytes = (u64::from(side) * u64::from(side))
+            .saturating_mul(DRAFT_PLANES * 4 * size_of::<f32>() as u64)
+            .min(u64::from(session.cook_resources.cache_mib) << 20) as usize;
         Some(Request { node: id, side, cache_bytes })
     }
 

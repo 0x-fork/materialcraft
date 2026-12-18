@@ -48,7 +48,7 @@ fn save_all(session: &mut Session, _parameters: &Value) -> Result<Value> {
             continue;
         };
 
-        let result = session.activate_document(document).and_then(|()| crate::file_cmds::save_to_path(session, &path));
+        let result = session.switch_document(document).and_then(|()| crate::file_cmds::save_to_path(session, &path));
         match result {
             Ok(reply) => saved.push(reply["path"].clone()),
             Err(error) => failed.push(json!({"package": name, "error": error.to_string()})),
@@ -56,7 +56,7 @@ fn save_all(session: &mut Session, _parameters: &Value) -> Result<Value> {
     }
 
     if session.document_id != active {
-        session.activate_document(active)?;
+        session.switch_document(active)?;
     }
 
     Ok(json!({"saved": saved, "withoutFile": without_file, "failed": failed}))

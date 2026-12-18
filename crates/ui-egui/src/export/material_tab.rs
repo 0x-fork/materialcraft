@@ -47,8 +47,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut Expor
             Field::new(tr("Resolution")).show(ui, |ui, _| {
                 let _ = Select::new(tr("Resolution"), Bind::bound(&mut material.size), &sizes).show(ui);
             });
-            Field::new(tr("Textures")).show(ui, |ui, _| {
-                let _ = Select::new(tr("Textures"), Bind::bound(&mut material.texture_depth), &depths).show(ui);
+
+            // Not "Textures": that names the window's first tab
+            Field::new(tr("Texture depth")).show(ui, |ui, _| {
+                let _ = Select::new(tr("Texture depth"), Bind::bound(&mut material.texture_depth), &depths).show(ui);
             });
             Field::new(tr("Source normals")).show(ui, |ui, _| {
                 let _ = Select::new(tr("Source normals"), Bind::bound(&mut material.normal_y_down), &conventions).show(ui);
@@ -61,6 +63,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, settings: &mut Expor
     if let Some(scale) = scale {
         material.displacement_scale = scale as f32;
     }
+
     if tab == ExportTab::MaterialX {
         let graph = app.session.pkg.graph_by_name(&settings.material.root).map(|(_, graph)| graph);
         outputs::table(ui, settings, &mut app.ui.export_closed, graph.as_slice());
