@@ -1,11 +1,18 @@
 use std::collections::BTreeMap;
 
-use materialcraft_core::{Value, ValueType};
+use materialcraft_core::{FunctionNode, Value, ValueType};
 use materialcraft_nodes::function::{FunctionScope, SystemVariable, node_types};
 
 use crate::{FunctionGraphTarget, FunctionVariable, Result, Session, commands::bad};
 
-fn variable_scope(target: &FunctionGraphTarget, session: &Session) -> FunctionScope {
+pub(crate) fn variable_name(node: &FunctionNode) -> Option<&str> {
+    match &node.value {
+        Some(Value::Text(name)) if node.op.starts_with("get_") || matches!(node.op.as_str(), "set" | "isdefined") => Some(name),
+        _ => None,
+    }
+}
+
+pub(crate) fn variable_scope(target: &FunctionGraphTarget, session: &Session) -> FunctionScope {
     match target {
         FunctionGraphTarget::Pattern { .. } => FunctionScope::FxMap,
         FunctionGraphTarget::Parameter { node, parameter } if parameter == "function" => {
@@ -45,12 +52,7 @@ pub(crate) fn suggestions(target: &FunctionGraphTarget, session: &Session, id: u
         }
     }
 
-    let owner = match target {
-        FunctionGraphTarget::Parameter { node, .. } | FunctionGraphTarget::Dynamic { node, .. } | FunctionGraphTarget::Base { node, .. } => Some(*node),
-        FunctionGraphTarget::Pattern { owner, .. } => Some(*owner),
-        FunctionGraphTarget::Graph => None,
-    };
-    if let Some(owner) = owner {
+    if let Some(owner) = target.owner() {
         custom.extend(document.node(owner)?.input_values.iter().map(|(name, value_type)| (name.clone(), *value_type)));
     }
 

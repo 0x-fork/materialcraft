@@ -11,6 +11,7 @@ use super::node_face::{self, PADDING};
 use super::port_label::port_label;
 use crate::graph::node_colors::NodeColors;
 use crate::graph::{NODE_W, port_y};
+use crate::graph::{NodePalette, NodeType};
 
 /// The side of a Dot, centred on its position.
 const DOT_SIDE: f32 = 14.0;
@@ -99,8 +100,11 @@ impl NodeKind<()> for FunctionKind<'_> {
 
     fn paint_body(&self, draw: &Draw<'_>, rect: Rect, cx: &StyleCx<'_>) {
         if self.dot() {
+            let tone = NodePalette::from_style(cx).tone(NodeType::Function(&self.node.op));
+            crate::graph::paint_dot(draw, rect, tone);
             return;
         }
+
         let colors = cx.token_group::<NodeColors>();
         let body = rect;
         let mut ink = None;
@@ -109,6 +113,7 @@ impl NodeKind<()> for FunctionKind<'_> {
             draw.data_fill(&PaintShape::Rect(body, CornerRadius::ZERO), tone);
             ink = Some(cx.ink_on(tone));
         }
+
         let shown: Option<String> = if self.missing() {
             Some(crate::i18n::tr("MISSING").to_owned())
         } else if let Some(value) = &self.node.value {
@@ -118,6 +123,7 @@ impl NodeKind<()> for FunctionKind<'_> {
         } else {
             Some(node_face::symbol(&self.node.op).to_owned())
         };
+
         if let Some(shown) = shown {
             let run = TextRun::new(shown).role(TypeRole::Heading).align(HAlign::Center).elide();
             let run = match ink {
@@ -132,14 +138,9 @@ impl NodeKind<()> for FunctionKind<'_> {
         if self.dot() {
             return None;
         }
-        let colors = cx.token_group::<NodeColors>();
-        let tone = if self.missing() {
-            colors.function_missing()
-        } else if self.node.instance.is_some() {
-            colors.header("graph_instance")
-        } else {
-            colors.function_category(functions::definition(&self.node.op).map_or("", |definition| definition.category))
-        };
+
+        let op = if self.node.instance.is_some() { "instance" } else { &self.node.op };
+        let tone = if self.missing() { cx.token_group::<NodeColors>().function_missing() } else { NodePalette::from_style(cx).tone(NodeType::Function(op)) };
         Some(crate::graph::node_header(tone, cx))
     }
 

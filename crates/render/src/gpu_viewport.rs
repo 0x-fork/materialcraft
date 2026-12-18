@@ -23,14 +23,15 @@ pub use viewport_frame::ViewportFrame;
 const CHANNELS: usize = 10;
 const WORKGROUP_SIDE: u32 = 8;
 const FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-// The software D3D12 driver can spend over a minute compiling the first viewport dispatch
-const SOFTWARE_D3D12_FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
+// Software drivers can spend over a minute compiling a cold viewport dispatch
+const SOFTWARE_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
 const PATH_PIXEL_BYTES: u64 = size_of::<[f32; 4]>() as u64;
 
 pub struct GpuViewport {
     device: wgpu::Device,
     queue: wgpu::Queue,
     health: crate::DeviceHealth,
+    frame_wait: std::time::Duration,
     next_frame_wait: std::time::Duration,
     pipeline: wgpu::ComputePipeline,
     unpack: wgpu::ComputePipeline,
@@ -69,8 +70,10 @@ impl GpuViewport {
         // Microsoft's software D3D12 compiler needs the traversal without a per-ray box stack
         const MICROSOFT_PCI_VENDOR_ID: u32 = 0x1414;
         let adapter = device.adapter_info();
-        let software_d3d12 =
-            adapter.backend == wgpu::Backend::Dx12 && adapter.device_type == wgpu::DeviceType::Cpu && adapter.vendor == MICROSOFT_PCI_VENDOR_ID;
+        let software_adapter = adapter.device_type == wgpu::DeviceType::Cpu;
+        let software_d3d12 = adapter.backend == wgpu::Backend::Dx12 && software_adapter && adapter.vendor == MICROSOFT_PCI_VENDOR_ID;
+        // Software Vulkan can recompile when a later scene or shader variant is first dispatched
+        let frame_wait = if adapter.backend == wgpu::Backend::Vulkan && software_adapter { SOFTWARE_FRAME_WAIT } else { FRAME_WAIT };
         let traversal: &[(&str, f64)] = if software_d3d12 { &[("FORCE_STORED_ORDER", 1.0)] } else { &[] };
         let pipeline = |label, source: &'static str, entry_point, constants| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
@@ -97,7 +100,8 @@ impl GpuViewport {
             device: device.clone(),
             queue: queue.clone(),
             health,
-            next_frame_wait: if software_d3d12 { SOFTWARE_D3D12_FIRST_FRAME_WAIT } else { FRAME_WAIT },
+            frame_wait,
+            next_frame_wait: if software_d3d12 { SOFTWARE_FRAME_WAIT } else { frame_wait },
             pipeline: pipeline(
                 "3D material viewport",
                 concat!(include_str!("gpu_viewport/rays.wgsl"), include_str!("gpu_viewport/shade.wgsl")),
@@ -305,7 +309,7 @@ impl GpuViewport {
         let submission = self.queue.submit([encoder.finish()]);
 
         // Wait on the worker before publishing or reusing writable textures
-        let timeout = std::mem::replace(&mut self.next_frame_wait, FRAME_WAIT);
+        let timeout = std::mem::replace(&mut self.next_frame_wait, self.frame_wait);
         if !crate::gpu_wait::wait(&self.health, &self.device, submission, timeout, || false) {
             self.accumulation = None;
             return Err(if self.health.is_ok() { RenderError::Timeout } else { RenderError::Unsupported });

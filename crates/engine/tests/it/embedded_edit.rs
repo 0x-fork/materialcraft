@@ -438,6 +438,7 @@ fn pattern_value_gestures_and_invalid_connections_are_atomic() {
         )
         .unwrap();
     }
+
     assert_eq!(session.history().len(), 1);
     execute(&mut session, "edit.finish", &json!({})).unwrap();
     execute(
@@ -450,6 +451,14 @@ fn pattern_value_gestures_and_invalid_connections_are_atomic() {
     let before = session.pkg.clone();
     assert!(execute(&mut session, "graph.pattern.edit", &json!({"id": owner, "edit": {"action": "connect", "parent": id, "slot": 0, "child": id}})).is_err());
     assert_eq!(session.pkg, before);
+    let history = session.history();
+    for port in [json!({"direction": "input", "node": u32::MAX}), json!({"direction": "output", "node": id, "slot": 99})] {
+        let edit = json!({"action": "add", "kind": "markov2", "at": [0, 0], "connect": port});
+        assert!(execute(&mut session, "graph.pattern.edit", &json!({"id": owner, "edit": edit})).is_err());
+        assert_eq!(session.pkg, before);
+        assert_eq!(session.history(), history);
+    }
+
     assert!(execute(&mut session, "graph.function.edit", &json!({"target": {"kind": "pattern", "owner": owner, "node": id, "parameter": "absent"}, "edit": {"action": "add", "operation": "mul", "at": [0, 0]}})).is_err());
     assert_eq!(session.pkg, before);
 }

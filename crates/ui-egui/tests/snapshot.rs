@@ -1196,7 +1196,7 @@ fn annotations_and_function_graph_creation() {
     harness.state_mut().run("graph.connect", json!({"from": value, "to": processor, "toPort": "value1"})).unwrap();
     harness.state_mut().run("graph.select", json!({"ids": [processor]}));
     settle(&mut harness, 3);
-    harness.get_by_label("Value inputs").click();
+    harness.get(By::new().role(egui::accesskit::Role::Button).label("Value inputs")).click();
     settle(&mut harness, 3);
     assert!(harness.query_all(By::new().label("Value 1")).next().is_some());
     assert!(harness.query_all(By::new().label("Roughness Scale")).next().is_some());
@@ -1209,7 +1209,9 @@ fn annotations_and_function_graph_creation() {
 
     harness.state_mut().ui.windows.new_graph = true;
     settle(&mut harness, 3);
-    harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Function graph")).click();
+    harness.get(By::new().role(egui::accesskit::Role::Tab).label("Function graph")).click();
+    settle(&mut harness, 3);
+    harness.get(By::new().role(egui::accesskit::Role::ListItem).label("Function graph, Function")).click();
     settle(&mut harness, 3);
     save(&mut harness, &directory, "new-function-graph");
     harness.get(By::new().role(egui::accesskit::Role::Button).label("Create")).click();
@@ -1246,18 +1248,19 @@ fn annotations_and_function_graph_creation() {
     }
     settle(&mut harness, 3);
     save(&mut harness, &directory, "function-context-menu");
-    harness.get_by_label("Add node").click();
+    harness.get(By::new().role(egui::accesskit::Role::MenuItem).label("Add node")).click();
     settle(&mut harness, 3);
     for label in ["Float", "Float2", "Multiplication", "Division", "Ceil", "Vector Float2", "Swizzle Integer1", "To Float", "If...Else", "While loop"] {
-        assert!(harness.query_all(By::new().label(label)).next().is_some(), "missing {label}");
+        assert!(harness.query(By::new().role(egui::accesskit::Role::MenuItem).label(label)).is_some(), "missing {label}");
     }
+
     let labels: Vec<_> = materialcraft_engine::nodes::function::FUNCTIONS
         .iter()
         .filter(|definition| definition.id != "passthrough")
         .map(|definition| definition.label)
         .collect();
     assert_eq!(labels.len(), 84);
-    assert!(harness.query(By::new().role(egui::accesskit::Role::Button).label("Dot")).is_none());
+    assert!(harness.query(By::new().role(egui::accesskit::Role::MenuItem).label("Dot")).is_none());
     save(&mut harness, &directory, "flat-function-node-menu");
     assert_node_menu_order(&harness, &labels);
 }
@@ -1290,27 +1293,46 @@ fn function_cards_and_dot_share_the_regular_graph_style() {
     click_canvas(&mut harness, blank);
     save(&mut harness, &directory, "deselected-function-properties");
 
+    let item = |label| By::new().role(egui::accesskit::Role::MenuItem).label(label);
     let position = harness.state().graph.view.right_bottom() - vec2(20.0, 20.0);
-    harness.event(egui::Event::PointerMoved(position));
-    harness.step();
-    for pressed in [true, false] {
-        harness.event(egui::Event::PointerButton { pos: position, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+    for (key, at) in [(egui::Key::M, position), (egui::Key::Enter, blank)] {
+        let before = harness.state().session.graph().unwrap().function.as_ref().unwrap().nodes.len();
+        harness.event(egui::Event::PointerMoved(at));
         harness.step();
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+            harness.step();
+        }
+        settle(&mut harness, 3);
+        harness.get(item("Add node")).click();
+        settle(&mut harness, 3);
+        harness.key_press(egui::Key::Home);
+        settle(&mut harness, 3);
+        assert!(harness.get(item("Float")).is_focused());
+        harness.key_press(egui::Key::ArrowDown);
+        settle(&mut harness, 3);
+        assert!(harness.get(item("Float2")).is_focused(), "keyboard navigation must move focus within the node submenu");
+
+        let expected = if key == egui::Key::M {
+            save(&mut harness, &directory, "grouped-function-menu");
+            let menu = harness.get(item("Float2")).parent().unwrap();
+            menu.query_all(By::new().role(egui::accesskit::Role::MenuItem))
+                .find(|row| row.accesskit_node().data().access_key().is_some_and(|letter| letter.eq_ignore_ascii_case("m")))
+                .expect("a node row advertises M as its mnemonic")
+                .accesskit_node()
+                .label()
+                .unwrap()
+        } else {
+            save(&mut harness, &directory, "keyboard-focused-function-menu");
+            "Float2".to_owned()
+        };
+        harness.key_press(key);
+        settle(&mut harness, 3);
+        assert!(harness.query(item("Float2")).is_none(), "activating a row closes the submenu");
+        let function = harness.state().session.graph().unwrap().function.as_ref().unwrap();
+        assert_eq!(function.nodes.len(), before + 1);
+        assert_eq!(materialcraft_engine::nodes::function::definition(&function.nodes.last().unwrap().op).unwrap().label, expected);
     }
-    settle(&mut harness, 3);
-    harness.get_by_label("Add node").click();
-    settle(&mut harness, 3);
-    save(&mut harness, &directory, "grouped-function-menu");
-    harness.key_press(egui::Key::M);
-    settle(&mut harness, 3);
-    save(&mut harness, &directory, "filtered-function-menu");
-    assert!(harness.get_all(By::new().role(egui::accesskit::Role::Button).label("Boolean")).last().unwrap().accesskit_node().is_disabled());
-    harness.key_press(egui::Key::Enter);
-    settle(&mut harness, 3);
-    let function = harness.state().session.graph().unwrap().function.as_ref().unwrap();
-    assert_eq!(function.nodes.len(), 4);
-    let added = function.nodes.last().unwrap();
-    assert!(materialcraft_engine::nodes::function::definition(&added.op).unwrap().label.starts_with('M'));
 }
 
 fn click_canvas(harness: &mut Harness<'static, MaterialCraftApp>, position: egui::Pos2) {
@@ -1405,6 +1427,7 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
                     graph.add(PatternNodeKind::Quadrant).unwrap();
                     graph.nodes.last_mut().unwrap().position = position;
                 }
+
                 app.run("graph.pattern.set", json!({"id": owner, "pattern": graph})).unwrap();
                 app.pattern_editor = Some(materialcraft_ui_egui::pattern::PatternEditor::new(app.session.graph, NodeId(owner)));
             }
@@ -1414,10 +1437,20 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
                 }
             }
         }
-        let mut harness = harness(app, 1600.0, 960.0);
+
+        // Wide enough for the material graph's alignment tools to show whole
+        let mut harness = harness(app, 2400.0, 960.0);
         settle(&mut harness, 4);
         let query = |label| By::new().role(egui::accesskit::Role::Button).label(label);
-        let controls = ["Frame all (F)", "Align left", "Distribute horizontally", "Snap to grid"].map(|label| harness.get(query(label)).rect());
+        let rect = |label| harness.get(query(label)).rect();
+
+        // Measure from Align left because only the material toolbar includes parent size
+        let align = rect("Align left");
+        let controls = (
+            rect("Focus the view on the selection or on the whole scene if the selection is empty"),
+            rect("Distribute horizontally").min - align.min,
+            rect("Snap to the grid").min - align.min,
+        );
         if let Some(expected) = common_controls {
             assert_eq!(controls, expected, "{kind} toolbar drift");
         }
@@ -1438,15 +1471,17 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
             }
             _ => graph.nodes.iter().map(|node| node.pos).collect(),
         };
+
         assert_eq!(positions, vec![[0.0, 0.0], [0.0, 160.0]], "{kind} alignment");
         harness.state_mut().session.undo().unwrap();
+
         assert_eq!(harness.state().session.pkg, original);
         let snap = harness.state().ui.prefs.snap_to_grid;
-        harness.get(query("Snap to grid")).click();
+        harness.get(query("Snap to the grid")).click();
         settle(&mut harness, 2);
         assert_eq!(harness.state().ui.prefs.snap_to_grid, !snap);
         assert_eq!(harness.state().session.pkg, original);
-        harness.get(query("Frame all (F)")).click();
+        harness.get(query("Focus the view on the selection or on the whole scene if the selection is empty")).click();
         settle(&mut harness, 2);
         save(&mut harness, &directory, &format!("shared-toolbar-{kind}"));
         if kind == "pattern" {
@@ -1454,7 +1489,8 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
             settle(&mut harness, 2);
             assert!(harness.query_all(By::new().label("Set a node as the root")).next().is_some());
             harness.state_mut().session.undo().unwrap();
-            // Restoring the root removes its prompt and moves the trailing toolbar buttons.
+
+            // Restoring the root removes the prompt and shifts the toolbar
             settle(&mut harness, 2);
             assert!(harness.query(By::new().label("Set a node as the root")).is_none());
             harness.get(query("Return to parent graph")).click();
@@ -1462,7 +1498,7 @@ fn shared_toolbar_targets_each_graph_and_preserves_undo() {
             assert!(harness.state().pattern_editor.is_none());
             assert_eq!(harness.state().session.pkg, original);
         } else if kind == "function" {
-            harness.get(query("Add frame around the selection")).click();
+            harness.get(query("Frame")).click();
             settle(&mut harness, 2);
             assert_eq!(harness.state().session.graph().unwrap().frames.len(), 1);
             assert_eq!(harness.state().session.graph().unwrap().function, original.graphs[harness.state().session.graph].function);
@@ -1478,6 +1514,7 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         FunctionGraphTarget,
         core::{FunctionGraph, NodeId, Value},
     };
+
     for definition in ["pixel_processor", "value_processor"] {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
         let owner = NodeId(app.run("graph.node.add", json!({"def": definition, "at": [700, 800]})).unwrap()["id"].as_u64().unwrap());
@@ -1487,6 +1524,7 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
             graph.add_constant(Value::Float(0.5));
             graph.nodes.last_mut().unwrap().pos = position;
         }
+
         app.run("graph.function.set", json!({"target": target, "function": graph})).unwrap();
         let mut harness = harness(app, 1600.0, 960.0);
         settle(&mut harness, 4);
@@ -1497,9 +1535,12 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         assert!(harness.query_all(By::new().role(egui::accesskit::Role::Window)).next().is_none());
         assert_eq!(harness.query_all(By::new().role(egui::accesskit::Role::Canvas).label("Function Graph")).count(), 1);
         let query = |label| By::new().role(egui::accesskit::Role::Button).label(label);
-        for label in ["Frame all (F)", "Align left", "Distribute horizontally", "Snap to grid"] {
+        for label in
+            ["Focus the view on the selection or on the whole scene if the selection is empty", "Align left", "Distribute horizontally", "Snap to the grid"]
+        {
             assert_eq!(harness.query_all(query(label)).count(), 1, "shared control {label}");
         }
+
         let original = harness.state().session.pkg.clone();
         harness.get(query("Align left")).click();
         settle(&mut harness, 2);
@@ -1510,10 +1551,14 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         settle(&mut harness, 2);
         assert_eq!(harness.state().session.pkg, original);
         let snap = harness.state().ui.prefs.snap_to_grid;
-        harness.get(query("Snap to grid")).click();
+        harness.get(query("Snap to the grid")).click();
         settle(&mut harness, 2);
         assert_eq!(harness.state().ui.prefs.snap_to_grid, !snap);
-        assert!(harness.query_all(By::new().label("Get Float")).next().is_some());
+        harness.state_mut().ui.library_search = "Get Float".into();
+        settle(&mut harness, 2);
+        assert!(harness.query(By::new().role(egui::accesskit::Role::ListItem).label("Get Float")).is_some());
+        harness.state_mut().ui.library_search.clear();
+        settle(&mut harness, 2);
         assert!(materialcraft_ui_egui::properties::title(harness.state()).starts_with("Float"));
         let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").unwrap());
         std::fs::create_dir_all(&directory).unwrap();
@@ -1541,13 +1586,16 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
         for label in ["Sample gray", "Sample color"] {
             assert!(harness.query(menu_item(label)).is_some());
         }
+
         let labels: Vec<_> =
             target.available_operations(&harness.state().session).filter(|operation| operation.id != "passthrough").map(|operation| operation.label).collect();
+
         assert_eq!(labels.len(), materialcraft_engine::nodes::function::FUNCTIONS.iter().filter(|operation| operation.id != "passthrough").count());
         assert!(harness.query(menu_item("Dot")).is_none());
         save(&mut harness, &directory, &format!("{definition}-node-menu"));
         assert_node_menu_order(&harness, &labels);
-        // Wait for the closing layer to leave the accessibility tree before sending the next key.
+
+        // Wait for the closing layer to leave the accessibility tree before sending the next key
         for row in ["Sample gray", "Add Dot node"] {
             harness.key_press(egui::Key::Escape);
             for _ in 0..40 {
@@ -1556,11 +1604,13 @@ fn embedded_function_toolbar_and_panels_share_the_active_target() {
                     break;
                 }
             }
+
             assert!(harness.query(menu_item(row)).is_none(), "Escape must dismiss the menu containing {row}");
             if row == "Sample gray" {
                 assert!(harness.query(menu_item("Add Dot node")).is_some(), "the first Escape returns to the parent menu");
             }
         }
+
         let parent = harness.get(query("Return to parent graph"));
         assert!(!parent.accesskit_node().is_disabled());
         parent.click();

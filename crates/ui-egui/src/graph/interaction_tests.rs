@@ -63,6 +63,32 @@ fn a_new_empty_graph_opens_with_its_origin_at_the_top_left() {
 }
 
 #[test]
+fn window_find_replaces_a_wire_selection_only_on_success() {
+    let mut frames = Frames::new(new_session());
+    let mut ids = Vec::new();
+    for (def, at) in [("uniform", [0, 0]), ("blur", [320, 0]), ("curve", [320, 224])] {
+        ids.push(NodeId(frames.app.run("graph.node.add", json!({"def": def, "at": at})).unwrap()["id"].as_u64().unwrap()));
+    }
+
+    frames.app.run("graph.connect", json!({"from": ids[0], "to": ids[1]})).unwrap();
+    frames.app.ui.frame_all = true;
+    frames.run(Vec::new(), Modifiers::NONE);
+    let (wire, curve) = frames.app.graph.wires.iter().find(|(wire, _)| wire.0 == ids[1]).unwrap().clone();
+    frames.click(Frames::wire_midpoint(&curve), Modifiers::NONE);
+
+    let empty = json!({"id": "graph.find", "params": {"query": ""}});
+    assert_eq!(crate::control::handle(&mut frames.app, &frames.ctx, "command.run", &empty)["ok"], false);
+    assert_eq!(frames.app.graph.selected_wire_refs(), [wire]);
+
+    let request = json!({"id": "graph.find", "params": {"type": "curve"}});
+    let reply = crate::control::handle(&mut frames.app, &frames.ctx, "command.run", &request);
+
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(frames.app.session.selection, [ids[2]]);
+    assert!(frames.app.graph.selected_wire_refs().is_empty());
+}
+
+#[test]
 fn delete_key_removes_selected_nodes_and_independent_wires_in_one_edit() {
     let mut frames = Frames::new(new_session());
     let mut ids = Vec::new();
@@ -844,7 +870,7 @@ fn a_function_links_menu_stays_open() {
     }
 }
 
-/// Guards the toolbar's Add navigation pin (review on #347): the pin lands at the view's centre, not at the origin.
+/// Guards the toolbar's Pin button (review on #347): the pin lands at the view's centre, not at the origin.
 #[test]
 fn the_toolbar_pin_lands_at_the_centre_of_the_view() {
     let mut frames = Frames::new(new_session());
@@ -852,7 +878,7 @@ fn the_toolbar_pin_lands_at_the_centre_of_the_view() {
     frames.run(Vec::new(), Modifiers::NONE);
     let center = crate::annotation::camera(&frames.app).center;
     assert!(center.x > 500.0 && center.y > 500.0, "the view is away from the origin: {center:?}");
-    let button = frames.rect_of(egui::accesskit::Role::Button, "Add navigation pin");
+    let button = frames.rect_of(egui::accesskit::Role::Button, "Pin");
     frames.click(button.center(), Modifiers::NONE);
     let pins = &frames.app.session.graph().unwrap().pins;
     assert_eq!(pins.len(), 1, "the button adds a pin");
@@ -1239,12 +1265,17 @@ fn the_graph_menu_has_no_cut_and_lists_the_pins_after_select_all() {
     assert!(top("Previous pin") < top("Next pin") && top("Next pin") < top("Copy selection"), "the pins sit between Select all and Copy");
 
     let blur = craft_menu::Item::new(craft_keymap::CommandRef::with_params("graph.node.add", json!({"def": "blur"})), "Blur".to_owned());
-    assert_eq!(super::add_node_menu::node_icon(&blur), Some(craft_behavior::IconId::new("droplet")));
+    assert_eq!(super::add_node_menu::node_type(&blur).and_then(super::NodeType::icon), Some(craft_behavior::IconId::new("drop-fill")));
 }
 
 /// The side of the largest textured shape (an icon) painted inside `rect` last frame.
 fn icon_side_in(frames: &Frames, rect: egui::Rect) -> f32 {
     frames.textured.iter().filter(|shape| rect.contains_rect(**shape)).map(|shape| shape.width().max(shape.height())).fold(0.0, f32::max)
+}
+
+fn assert_unfilled_dot(frames: &mut Frames, rect: egui::Rect, node: super::NodeType<'_>) {
+    assert!(!frames.paints_node_tone(rect, node), "Dot still paints its node colour at {rect:?}");
+    assert!(icon_side_in(frames, rect) > 0.0, "Dot needs a visible glyph at {rect:?}");
 }
 
 /// Opens the canvas menu at `at` and its Add node submenu, by resting the pointer on the row.
@@ -1273,22 +1304,95 @@ fn open_embedded(definition: &str) -> Frames {
     frames
 }
 
-/// Guards the quick-node icons' size (review on #347): a toolbar button's icon is as large as the same node's icon in
-/// the Add node menu.
+/// Guards the quick-node icons' size (review on #347): a toolbar tile's icon is no smaller than the same node's icon in
+/// the Add node menu, and lies inside its tile. Blend leads the quick nodes in the reference order, so it shows in a
+/// 1600-point window.
 #[test]
-fn the_quick_node_icons_are_as_large_as_the_add_node_menu_icons() {
+fn the_quick_node_icons_are_no_smaller_than_the_add_node_menu_icons() {
     let mut frames = Frames::new(new_session());
     frames.run(Vec::new(), Modifiers::NONE);
-    let button = frames.rect_of(egui::accesskit::Role::Button, "Blur");
+    let button = frames.rect_of(egui::accesskit::Role::Button, "Blend");
     let toolbar = icon_side_in(&frames, button);
     let at = frames.app.graph.view.center() - vec2(300.0, 100.0);
     open_add_node(&mut frames, at);
-    let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Blur");
+    let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Blend");
     let menu = icon_side_in(&frames, row);
     assert!(menu > 0.0, "the menu row {row:?} shows an icon");
-    // An icon is drawn on whole pixels inside its control's bounds, so a control at a fractional position draws it up to
-    // a pixel smaller: the two sizes agree to within one pixel.
-    assert!((toolbar - menu).abs() <= 1.0, "the toolbar's icon is {toolbar} points, the menu's {menu}");
+
+    // Whole-pixel rounding may shrink an icon by one pixel
+    assert!(toolbar + 1.0 >= menu && toolbar < button.height(), "the toolbar's icon is {toolbar} points, the menu's {menu}, the tile {button:?}");
+}
+
+#[test]
+fn fx_wire_drop_adds_and_connects_in_both_directions_as_one_edit() {
+    use materialcraft_engine::core::{PatternGraph, PatternNodeKind};
+
+    for port in ["output2", "input"] {
+        let mut frames = Frames::new(new_session());
+        let owner = frames.app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap();
+        let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+        let root = pattern.root.unwrap();
+        let child = pattern.add(PatternNodeKind::Iterate).unwrap();
+        pattern.nodes[0].children[2] = Some(child);
+        pattern.nodes[1].position = [0.0, 192.0];
+        frames.app.run("graph.pattern.set", json!({"id": owner, "pattern": pattern})).unwrap();
+        menus::invoke(&mut frames.app, &frames.ctx, "graph.node.edit");
+        frames.run(Vec::new(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+
+        let original = frames.app.session.pkg.clone();
+        let source = if port == "input" { child } else { root };
+        let drop = frames.app.graph.view.left_top() + vec2(60.0, 60.0);
+        let pull = |frames: &mut Frames| {
+            let from = frames.app.graph.ports.iter().find(|hit| hit.node.0 == u64::from(source) && hit.port == port).unwrap().pos;
+            drag(frames, from, drop);
+        };
+        frames.app.ui.prefs.wire_drop_opens_node_search = false;
+        pull(&mut frames);
+        assert!(!has_menu_row(&frames, "Switch"));
+        frames.app.ui.prefs.wire_drop_opens_node_search = true;
+
+        pull(&mut frames);
+        for kind in PatternNodeKind::ALL {
+            assert!(has_menu_row(&frames, kind.label()), "{port} should offer {kind:?}");
+        }
+
+        assert!(!has_menu_row(&frames, "Add Comment"));
+        for pressed in [true, false] {
+            frames.run(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+        }
+
+        assert!(!has_menu_row(&frames, "Switch"));
+        assert_eq!(frames.app.session.pkg, original);
+
+        pull(&mut frames);
+        let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Switch");
+        assert!(row.distance_to_pos(drop) < row.height() * 3.0, "menu row {row:?} should open by {drop:?}");
+        frames.assert_node_badge(row, super::NodeType::Pattern(PatternNodeKind::Switch), "split");
+        let dot = frames.rect_of(egui::accesskit::Role::MenuItem, PatternNodeKind::Dot.label());
+        assert_unfilled_dot(&mut frames, dot, super::NodeType::Pattern(PatternNodeKind::Dot));
+        let point = frames.app.pattern_editor.as_ref().unwrap().view.to_doc(drop);
+        let expected =
+            materialcraft_engine::graph_grid::snap_position([point.x as f32, point.y as f32], frames.app.session.snap_grid(frames.app.ui.prefs.snap_to_grid));
+        frames.click(row.center(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+
+        let editor = frames.app.pattern_editor.as_ref().unwrap();
+        let graph = editor.current(&frames.app).unwrap();
+        let added = graph.nodes.iter().find(|node| node.kind == PatternNodeKind::Switch).expect("the chosen node was added");
+        assert_eq!(added.position, expected);
+        assert_eq!(editor.selection, [added.id]);
+        let original_slot = graph.nodes.iter().find(|node| node.id == root).unwrap().children[2];
+        if port == "input" {
+            assert_eq!(added.children[0], Some(child));
+            assert_eq!(original_slot, added.children[0], "dragging from a connected input preserves its existing parents");
+        } else {
+            assert_eq!(original_slot, Some(added.id));
+        }
+        frames.app.session.undo().unwrap();
+
+        assert_eq!(frames.app.session.pkg, original);
+    }
 }
 
 /// Guards the FX-Map toolbar (review on #347): it shows a button per FX-Map node, with the node's icon, and a click
@@ -1297,9 +1401,15 @@ fn the_quick_node_icons_are_as_large_as_the_add_node_menu_icons() {
 fn the_fx_map_toolbar_adds_its_nodes() {
     let mut frames = open_embedded("fx_map");
     assert!(frames.app.pattern_editor.is_some());
-    for label in ["Quadrant", "Switch", "Iterate"] {
+    let mut previous: Option<egui::Rect> = None;
+    for label in ["Quadrant", "Switch", "Iterate", "Pin", "Comment", "Frame", "Dot"] {
         let button = frames.rect_of(egui::accesskit::Role::Button, label);
         assert!(icon_side_in(&frames, button) > 0.0, "the {label} button shows its icon");
+        if let Some(last) = previous {
+            let gap = button.left() - last.right();
+            assert!(last.y_range().contains(button.center().y) && gap >= 0.0 && gap < button.width(), "{label} follows the previous shortcut");
+        }
+        previous = Some(button);
     }
     let count = |frames: &Frames, kind| {
         frames
@@ -1314,6 +1424,22 @@ fn the_fx_map_toolbar_adds_its_nodes() {
     frames.click(button.center(), Modifiers::NONE);
     frames.run(Vec::new(), Modifiers::NONE);
     assert_eq!(count(&frames, materialcraft_engine::core::PatternNodeKind::Switch), before + 1, "the Switch button adds a Switch");
+
+    frames.size.x = 960.0;
+    for _ in 0..4 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    for label in ["Pin", "Comment", "Frame", "Dot"] {
+        let button = frames.rect_of(egui::accesskit::Role::Button, label);
+        assert!(icon_side_in(&frames, button) > 0.0, "{label} remains visible in a narrow FX toolbar");
+        frames.click(button.center(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let graph = frames.app.session.graph().unwrap();
+    assert!(graph.pins.is_empty() && graph.comments.is_empty() && graph.frames.is_empty(), "the parent graph keeps its annotations");
+    let pattern = frames.app.pattern_editor.as_ref().unwrap().current(&frames.app).unwrap();
+    assert_eq!((pattern.annotations.pins.len(), pattern.annotations.comments.len(), pattern.annotations.frames.len()), (1, 1, 1));
+    assert!(pattern.nodes.iter().any(|node| node.kind == materialcraft_engine::core::PatternNodeKind::Dot));
 }
 
 /// Guards the Add node menus' icons (review on #347): every Function operation and every FX-Map node has an icon the
@@ -1321,13 +1447,21 @@ fn the_fx_map_toolbar_adds_its_nodes() {
 #[test]
 fn every_add_node_row_has_an_icon_the_set_draws() {
     crate::app_icons::register();
-    let row = |params| craft_menu::Item::new(craft_keymap::CommandRef::with_params("ui.function.add", params), String::new());
+    let row = |command: &'static str, params| craft_menu::Item::new(craft_keymap::CommandRef::with_params(command, params), String::new());
+    for definition in materialcraft_engine::nodes::catalog() {
+        let icon =
+            super::add_node_menu::node_type(&row("graph.node.add", json!({"def": definition.id}))).and_then(super::NodeType::icon).expect("a material icon");
+        assert!(craft_ui::primitives::has_icon(&icon), "{}'s icon {icon:?} is in the set", definition.id);
+    }
+
     for operation in materialcraft_engine::nodes::function::FUNCTIONS {
-        let icon = super::add_node_menu::node_icon(&row(json!({"operation": operation.id}))).expect("an icon");
+        let icon =
+            super::add_node_menu::node_type(&row("ui.function.add", json!({"operation": operation.id}))).and_then(super::NodeType::icon).expect("an icon");
         assert!(craft_ui::primitives::has_icon(&icon), "{}'s icon {icon:?} is in the set", operation.id);
     }
+
     for kind in materialcraft_engine::core::PatternNodeKind::ALL {
-        let icon = super::add_node_menu::node_icon(&row(json!({"kind": kind.native_id()}))).expect("an icon");
+        let icon = super::add_node_menu::node_type(&row("ui.pattern.add", json!({"kind": kind.native_id()}))).and_then(super::NodeType::icon).expect("an icon");
         assert!(craft_ui::primitives::has_icon(&icon), "{kind:?}'s icon {icon:?} is in the set");
     }
 
@@ -1339,12 +1473,18 @@ fn every_add_node_row_has_an_icon_the_set_draws() {
             .find(|at| !frames.app.graph.rects.iter().any(|(_, rect)| rect.expand(16.0).contains(*at)))
             .unwrap();
         open_add_node(&mut frames, at);
-        // A row near the top of the submenu, so it shows: the Function list is long, and a row scrolled out of the
-        // submenu reports empty bounds and draws no icon.
+
+        // Offscreen menu rows have empty bounds and no icon
         let name = if definition == "fx_map" { "Switch" } else { "Float" };
         let item = frames.rect_of(egui::accesskit::Role::MenuItem, name);
         assert!(item.height() > 0.0, "{definition}: the {name} row {item:?} shows in the submenu");
         assert!(icon_side_in(&frames, item) > 0.0, "{definition}: the {name} row {item:?} shows its icon");
+        let node = if definition == "fx_map" {
+            super::NodeType::Pattern(materialcraft_engine::core::PatternNodeKind::Switch)
+        } else {
+            super::NodeType::Function("const_float1")
+        };
+        frames.assert_node_badge(item, node, if definition == "fx_map" { "split" } else { "hash" });
     }
 }
 
@@ -1544,5 +1684,120 @@ fn mac_trackpad_scroll_pans_the_graph_while_pinching_and_wheeling_zoom() {
             frames.run(Vec::new(), Modifiers::NONE);
             assert!(view(&frames.app).zoom > before, "{kind}: pinch and a physical wheel still zoom");
         }
+    }
+}
+
+#[test]
+fn node_buttons_keep_their_face_and_glyph_while_hovered() {
+    let helpers = &["Dot", "Pin", "Comment", "Frame"][..];
+    for (kind, labels) in [
+        ("material", &["Blend", "Dot Node", "Pin", "Comment", "Frame"][..]),
+        ("function", helpers),
+        ("pixel_processor", helpers),
+        ("value_processor", helpers),
+        ("fx_map", &["Quadrant", "Switch", "Iterate", "Dot", "Pin", "Comment", "Frame"]),
+    ] {
+        let mut frames = match kind {
+            "material" => Frames::new(new_session()),
+            "function" => {
+                let mut session = new_session();
+                materialcraft_engine::execute(&mut session, "file.new", &json!({"kind": "function"})).unwrap();
+                Frames::new(session)
+            }
+            definition => open_embedded(definition),
+        };
+        frames.size.x = 3200.0;
+        for _ in 0..4 {
+            frames.run(Vec::new(), Modifiers::NONE);
+        }
+
+        for label in labels {
+            let button = frames.rect_of(egui::accesskit::Role::Button, label);
+            let resting = frames.tile_vertices(button);
+            assert!(!resting.is_empty(), "{label} paints a glyph");
+            frames.run(vec![Event::PointerMoved(button.center())], Modifiers::NONE);
+            for _ in 0..3 {
+                frames.run(Vec::new(), Modifiers::NONE);
+            }
+            assert!(frames.tile_vertices(button) == resting, "{kind}: {label} changed on hover");
+            frames.run(vec![Event::PointerMoved(frames.app.graph.view.center())], Modifiers::NONE);
+        }
+    }
+}
+
+/// A material definition keeps its tile colour on the canvas and in both node pickers.
+#[test]
+fn blend_uses_one_node_tone_on_the_toolbar_card_menu_and_search() {
+    use egui::accesskit::Role;
+    let mut frames = Frames::new(new_session());
+    let blend = NodeId(frames.app.run("graph.node.add", json!({"def": "blend", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap());
+    frames.app.ui.frame_all = true;
+    for _ in 0..4 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+
+    let node = super::NodeType::Material("blend");
+    frames.assert_node_badge(frames.rect_of(Role::Button, "Blend"), node, "subtract-square-fill");
+    let card = frames.app.graph.rects.iter().find(|(id, _)| *id == blend).unwrap().1;
+    assert!(frames.paints_node_tone(card, node), "the Blend card paints its node colour");
+
+    let at = frames.app.graph.view.left_top() + vec2(40.0, 40.0);
+    open_add_node(&mut frames, at);
+    frames.assert_node_badge(frames.rect_of(Role::MenuItem, "Blend"), node, "subtract-square-fill");
+
+    let mut frames = Frames::new(new_session());
+    super::search::open(&mut frames.app, super::editor_target::EditorTarget::Material, Pos2::ZERO, None);
+    frames.app.graph.search.as_mut().unwrap().text = "blend".into();
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    frames.assert_node_badge(frames.rect_of(Role::ListItem, "Blend"), node, "subtract-square-fill");
+    frames.app.graph.search.as_mut().unwrap().text = "dot".into();
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let dot = frames.rect_of(Role::ListItem, "Dot");
+    assert_unfilled_dot(&mut frames, dot, super::NodeType::Material("dot"));
+}
+
+#[test]
+fn function_and_processor_quick_toolbars_contain_only_graph_helpers_and_add_a_dot() {
+    use craft_ui::runtime::access::Role;
+    use std::collections::BTreeSet;
+
+    for kind in ["function", "pixel_processor", "value_processor"] {
+        let mut frames = if kind == "function" {
+            let mut session = new_session();
+            materialcraft_engine::execute(&mut session, "file.new", &json!({"kind": "function"})).unwrap();
+            Frames::new(session)
+        } else {
+            open_embedded(kind)
+        };
+        frames.app.ui.prefs.show_align_tools = false;
+        frames.app.ui.prefs.show_thumbs_toolbar = false;
+        for _ in 0..3 {
+            frames.run(Vec::new(), Modifiers::NONE);
+        }
+
+        let tree = frames.access.as_ref().unwrap();
+        let toolbar = tree.keys().into_iter().find(|&key| tree.role_of(key) == Some(Role::TOOLBAR) && tree.name_of(key) == Some("Quick nodes")).unwrap();
+        let buttons: BTreeSet<_> = tree
+            .keys()
+            .into_iter()
+            .filter(|&key| {
+                tree.role_of(key) == Some(Role::BUTTON)
+                    && std::iter::successors(tree.parent_of_key(key), |&parent| tree.parent_of_key(parent)).any(|parent| parent == toolbar)
+            })
+            .filter_map(|key| tree.name_of(key))
+            .collect();
+        assert_eq!(buttons, BTreeSet::from(["Pin", "Comment", "Frame", "Dot"]), "{kind}");
+
+        let button = frames.rect_of(egui::accesskit::Role::Button, "Dot");
+        assert_unfilled_dot(&mut frames, button, super::NodeType::Function("passthrough"));
+        frames.click(button.center(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+        let editor = frames.app.function_editor.as_ref().unwrap();
+        let added = editor.current(&frames.app).unwrap().node(*editor.selection.first().unwrap()).unwrap();
+        assert_eq!(added.op, "passthrough", "{kind} creates a routing Dot");
     }
 }

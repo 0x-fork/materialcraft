@@ -16,6 +16,7 @@ type DisplayPixels = (u32, u32, Arc<Vec<u8>>);
 
 /// What the 2D view keeps between frames
 pub struct View2dState {
+    pub(super) pinned: Option<super::pinned_image::PinnedImage>,
     /// Last image viewport, for the modified right drag gestures
     pub(crate) viewport: egui::Rect,
     /// Longest side of the last painted 2D viewport, in physical screen pixels
@@ -109,6 +110,7 @@ impl View2dState {
 impl Default for View2dState {
     fn default() -> Self {
         View2dState {
+            pinned: None,
             viewport: egui::Rect::NOTHING,
             viewport_side: None,
             shown: None,

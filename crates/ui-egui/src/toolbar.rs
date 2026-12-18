@@ -2,7 +2,7 @@
 
 use craft_theme::variant::Tone;
 use craft_ui::bars::{Bar, BarItem, BarItems, BarKind, StatusMessage};
-use craft_ui::contract::{BodyCx, Show as _, ShowContainer as _};
+use craft_ui::contract::{BodyCx, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::{Shade, Spinner, Text};
 use egui::Ui;
 
@@ -28,7 +28,10 @@ pub fn main_toolbar(_app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'
 /// end.
 pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
     let busy = !app.cooker.suspended && app.cooker.busy();
-    let message = if app.cooker.suspended {
+    let exporting = crate::graph::view_export::progress(app);
+    let message = if exporting.is_some() {
+        StatusMessage::new(tr("Exporting graph view..."))
+    } else if app.cooker.suspended {
         StatusMessage::new(tr("Engine suspended: choose Suspend engine in the Tools menu again (Shift+Escape) to resume")).tone(Tone::Warn)
     } else if busy && let Some(progress) = crate::cook::progress(app) {
         let [width, height] = progress.size;
@@ -42,9 +45,13 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
     } else {
         StatusMessage::new(app.status.clone())
     };
+
     let readout = readout(app);
     Bar::new(tr("Status bar"), BarKind::Status)
         .trailing(move |ui, _| {
+            if let Some(done) = exporting {
+                craft_ui::display::Progress::new(done).label(tr("Exporting graph view")).show(ui);
+            }
             Text::new(readout.clone()).shade(Shade::Faint).show(ui);
         })
         .show(ui, |ui, _| {

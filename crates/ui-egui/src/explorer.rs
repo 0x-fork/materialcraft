@@ -67,6 +67,7 @@ pub(crate) fn unavailable_reason(app: &MaterialCraftApp, ctx: &egui::Context, ta
 
 /// Inspects the graph in the Properties panel.
 fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::GraphTarget) {
+    crate::properties::clear_breadcrumb(app);
     app.inspected_graph = Some(target);
     app.inspected_folder = None;
     app.ui.dock.reveal(crate::docking::Panel::Properties);
@@ -553,17 +554,21 @@ mod tests {
     /// disabled, and Export lists the export commands the File menu has.
     #[test]
     fn the_toolbar_shows_the_reference_buttons_and_exports_from_its_menu() {
-        let disabled = |harness: &egui_kittest::Harness<'static, MaterialCraftApp>, name: &str| {
-            harness.get(By::new().role(Role::Button).label(name)).accesskit_node().is_disabled()
-        };
         let mut harness = window(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()));
+        let button = |name| By::new().role(Role::Button).label(name);
 
-        for name in ["Republish .sbsar file", "Remove unused nodes", "Dependencies", "Information"] {
-            assert!(disabled(&harness, name), "{name} waits until MaterialCraft has it");
+        for (toolbar, buttons) in
+            [("Explorer tools", ["Republish .sbsar file", "Remove unused nodes"]), ("Explorer information", ["Dependencies", "Information"])]
+        {
+            let bar = harness.get_by_label(toolbar);
+            for name in buttons {
+                assert!(bar.get(button(name)).accesskit_node().is_disabled(), "{name} waits until MaterialCraft has it");
+            }
         }
-        assert!(!disabled(&harness, "Export menu"), "Export works with a package open");
 
-        harness.get(By::new().role(Role::Button).label("Export menu")).click();
+        let export = harness.get_by_label("Explorer tools").get(button("Export menu"));
+        assert!(!export.accesskit_node().is_disabled(), "Export works with a package open");
+        export.click();
         harness.run_steps(3);
 
         for row in ["Export outputs...", "Export material...", "Send to TextureCraft"] {

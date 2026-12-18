@@ -27,27 +27,34 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if app.ui.windows.new_graph {
         crate::new_graph_dialog::show(app, ui);
     }
+
     if app.ui.windows.export {
         crate::export::show(app, ui);
     }
+
     if app.ui.windows.preferences {
         crate::preferences::show(app, ui);
     }
+
     if app.ui.windows.about {
         about(app, ui);
     }
+
     if app.ui.windows.shortcuts {
         crate::shortcuts_list::show(app, ui);
     } else {
         // Closing through ui.set also discards an uncommitted edit
         app.shortcuts = None;
     }
+
     if app.ui.windows.home {
         crate::home_screen::show(app, ui);
     }
+
     if app.ui.windows.plugin_manager {
         crate::plugin_manager::show(app, ui);
     }
+    crate::graph::psd_exporter::show(app, ui);
     crate::unsaved::show(app, ui);
     crate::properties::ExposeParameterDialog::show(app, ui);
     crate::view3d::show_material_name_dialog(app, ui);
@@ -194,6 +201,18 @@ pub(crate) fn resource_filters(vector: bool) -> Vec<(String, &'static [&'static 
 /// Import an asset into the active package without creating a graph node.
 pub fn import_resource(app: &mut MaterialCraftApp, vector: bool) {
     import_resource_into(app, vector, "Resources");
+}
+
+/// The Bitmap or SVG quick button's From file...: pick an image, then add it as a resource with its node in the open
+/// graph.
+pub(crate) fn import_node(app: &mut MaterialCraftApp, vector: bool) {
+    if !app.session.has_package() {
+        return;
+    }
+
+    let target = crate::native_dialogs::GraphRef::active(app);
+    let then = if vector { crate::native_dialogs::Then::ImportVector(target) } else { crate::native_dialogs::Then::ImportBitmap(target) };
+    crate::native_dialogs::ask(app, resource_dialog(vector), then);
 }
 
 /// Import an asset into `folder` of the active package, which the pick keeps as its target

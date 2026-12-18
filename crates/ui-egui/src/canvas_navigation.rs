@@ -132,6 +132,7 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                         *modifiers = logical;
                         app.pointer_press.selection = None;
                     }
+
                     if app.navigation_drag.as_ref().is_some_and(|drag| drag.button == physical) {
                         app.navigation_drag = None;
                         *event = Event::PointerMoved(*pos);
@@ -147,12 +148,19 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                     }
                     continue;
                 }
+
                 if blocked {
                     continue;
                 }
+
                 if physical == Button::Left {
                     app.pointer_press.input = None;
                 }
+
+                if let Some(view) = app.ui.dock.graph_view_at(ctx, *pos) {
+                    crate::graph::view_tabs::activate(app, view);
+                }
+
                 let Some(panel) = panel_at(app, ctx, *pos) else { continue };
                 let mut keys = held.iter().filter_map(|key| Key::from_egui(*key));
                 let key = keys.next();
@@ -170,6 +178,7 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                 {
                     input.key = None;
                 }
+
                 if crate::commands::pointer_shortcut(app, ctx, panel, *pos, input, platform) {
                     app.pointer_press.capture = Some((physical, true));
                     *event = Event::PointerMoved(*pos);
@@ -183,6 +192,7 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                     if middle && crate::gesture::Gesture::Pan.matches(&app.ui.prefs, platform, input) && input.mods.is_none() && input.key.is_none() {
                         continue;
                     }
+
                     if let Some(drag) = start(app, panel, *pos, input, platform) {
                         app.navigation_drag = Some(drag);
                         *event = Event::PointerMoved(*pos);
@@ -214,6 +224,7 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                 if delta == Vec2::ZERO {
                     continue;
                 }
+
                 drag.last = *pos;
                 let area = drag.area;
                 match drag.gesture {
@@ -224,7 +235,7 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
                         app.ui.image_camera = ImageCamera::from_view(&view, false);
                     }
                     Gesture::Zoom if area.contains(*pos) => {
-                        // Use the canvas's wheel zoom and its limits. The pointer stays at the anchor until release.
+                        // Keep the zoom anchor fixed until release and respect the wheel limits
                         const POINTS_PER_NOTCH: f32 = 24.0;
                         let lines = -delta.y / POINTS_PER_NOTCH;
                         *event = Event::MouseWheel {
@@ -246,6 +257,7 @@ pub(crate) fn route(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &mut R
             _ => {}
         }
     }
+
     // The graph reads both the button event and the runtime's frame-level modifiers
     if let Some(logical) = selection {
         // The runtime defers everything after the first press to the next frame

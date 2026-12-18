@@ -91,3 +91,31 @@ fn malformed_embedded_targets_never_fall_back_to_parent_selection() {
         assert_eq!(session.pkg, original);
     }
 }
+
+/// Guards Stack: aligned cards end up clear of each other, the one that was clear already stays, and one undo restores
+/// them all. Without it they lie on top of each other.
+#[test]
+fn stacked_alignment_moves_only_overlapping_nodes_apart() {
+    const CARD: f32 = materialcraft_engine::NODE_CARD_SIDE;
+    for (mode, aligned, along) in [("left", 0, 1), ("hcenter", 0, 1), ("right", 0, 1), ("top", 1, 0), ("vcenter", 1, 0), ("bottom", 1, 0)] {
+        let mut session = new_session();
+        let at = |across: f32, along_at: f32| if along == 1 { [across, along_at] } else { [along_at, across] };
+        let ids: Vec<u64> = [at(0.0, 0.0), at(200.0, 40.0), at(400.0, 70.0), at(50.0, 900.0)]
+            .into_iter()
+            .map(|position| execute(&mut session, "graph.node.add", &json!({"def": "uniform", "at": position})).unwrap()["id"].as_u64().unwrap())
+            .collect();
+        let original = session.pkg.clone();
+
+        execute(&mut session, "graph.align", &json!({"ids": ids, "mode": mode, "stack": true})).unwrap();
+        let stacked = positions(&session, "material", 0);
+        assert!(stacked.windows(2).all(|pair| pair[0][aligned] == pair[1][aligned]), "{mode}: {stacked:?}");
+        assert!(stacked.windows(2).all(|pair| pair[1][along] - pair[0][along] >= CARD), "{mode}: {stacked:?}");
+        assert_eq!(stacked[3][along], 900.0, "{mode}: a node with room stays");
+        session.undo().unwrap();
+
+        assert_eq!(session.pkg, original);
+
+        execute(&mut session, "graph.align", &json!({"ids": ids, "mode": mode})).unwrap();
+        assert!(positions(&session, "material", 0)[1][along] < CARD);
+    }
+}

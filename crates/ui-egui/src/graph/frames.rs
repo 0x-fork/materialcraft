@@ -45,6 +45,26 @@ impl Frames {
     /// Draw a desktop-sized frame with synthetic input, then start the next frame as eframe does, so the commands
     /// the input fired have run when this returns
     pub(super) fn run(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) {
+        self.draw_frame(events, modifiers);
+    }
+
+    /// The painted vertices inside one toolbar button, including its face, edge and glyph.
+    pub(super) fn tile_vertices(&mut self, bounds: Rect) -> Vec<egui::epaint::Vertex> {
+        let shapes = self.draw_frame(Vec::new(), egui::Modifiers::NONE);
+        self.ctx
+            .tessellate(shapes, self.ctx.pixels_per_point())
+            .into_iter()
+            .filter(|draw| draw.clip_rect.intersects(bounds))
+            .filter_map(|draw| match draw.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => Some(mesh.vertices),
+                _ => None,
+            })
+            .flatten()
+            .filter(|vertex| bounds.contains(vertex.pos))
+            .collect()
+    }
+
+    fn draw_frame(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) -> Vec<egui::epaint::ClippedShape> {
         self.time += 0.05;
         let events = std::iter::once(egui::Event::ModifiersChanged(modifiers)).chain(events).collect();
         let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, self.size));
@@ -82,6 +102,66 @@ impl Frames {
             .collect();
         // These interaction tests inspect shapes without uploading textures
         output.textures_delta.clear();
+        output.shapes
+    }
+
+    /// Looks for the theme's node colour in the actual paint output for one control or card.
+    pub(super) fn paints_node_tone(&mut self, bounds: Rect, node: super::NodeType<'_>) -> bool {
+        let env = craft_ui::runtime::env::Env::of_root(&self.ctx);
+        let cx = craft_ui::style::StyleCx::of_env(&self.ctx, &env);
+        let tone = craft_ui::style::rgba_color(super::NodePalette::from_style(&cx).tone(node));
+        let shapes = self.draw_frame(Vec::new(), egui::Modifiers::NONE);
+        shapes.iter().any(|shape| match &shape.shape {
+            egui::Shape::Rect(fill) => bounds.expand(1.0).contains_rect(fill.rect) && shape.clip_rect.intersects(fill.rect) && fill.fill == tone,
+            _ => false,
+        })
+    }
+
+    /// Verifies the glyph, ink and coloured square together. The expected icon uses the active icon pack and atlas.
+    pub(super) fn assert_node_badge(&mut self, bounds: Rect, node: super::NodeType<'_>, glyph: &'static str) {
+        use craft_ui::primitives::{IconSpec, paint_icon};
+        use craft_ui::style::{StyleCx, rgba_color};
+
+        let shapes = self.draw_frame(Vec::new(), egui::Modifiers::NONE);
+        let env = craft_ui::runtime::env::Env::of_root(&self.ctx);
+        let cx = StyleCx::of_env(&self.ctx, &env);
+        let palette = super::NodePalette::from_style(&cx);
+        let tone = palette.tone(node);
+        let ink = rgba_color(palette.material.glyph_ink(tone, cx.contrast()));
+        let square = shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(fill)
+                    if bounds.expand(1.0).contains_rect(fill.rect)
+                        && shape.clip_rect.intersects(fill.rect)
+                        && fill.fill == rgba_color(tone)
+                        && (fill.rect.width() - fill.rect.height()).abs() <= 1.0 =>
+                {
+                    Some(fill.rect)
+                }
+                _ => None,
+            })
+            .expect("the node has a coloured square");
+
+        // Rasterisation keys include size, so draw the reference glyph at this tile's scale
+        let layer = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("expected node icon"));
+        let glyph_size = square.size() * (cx.tokens.size.icon.lg / cx.tokens.size.control.md).min(1.0);
+        let icon = IconSpec::svg(craft_behavior::IconId::new(glyph)).data_color(ink.into());
+        paint_icon(&self.ctx.layer_painter(layer), &env.tokens, cx.direction, Rect::from_center_size(square.center(), glyph_size), &icon);
+        let expected = self.ctx.graphics_mut(|layers| std::mem::take(layers.entry(layer)));
+        for shape in expected.all_entries() {
+            let egui::Shape::Mesh(reference) = &shape.shape else { continue };
+            let found = shapes.iter().any(|shape| {
+                let egui::Shape::Mesh(mesh) = &shape.shape else { return false };
+                square.expand(1.0).contains_rect(mesh.calc_bounds())
+                    && shape.clip_rect.intersects(mesh.calc_bounds())
+                    && mesh.texture_id == reference.texture_id
+                    && mesh.vertices.iter().map(|v| (v.uv, v.color)).eq(reference.vertices.iter().map(|v| (v.uv, v.color)))
+            });
+            assert!(found, "the {glyph} glyph should be painted in its contrast ink inside {square:?}");
+        }
+
+        assert!(expected.all_entries().any(|shape| matches!(&shape.shape, egui::Shape::Mesh(_))), "the icon set draws {glyph}");
     }
 
     /// The bounds of a named control with `role` in the last frame.
