@@ -70,6 +70,7 @@ fn items<'a>(graph: &materialcraft_core::Graph, cooked: &'a materialcraft_eval::
                 None => 0,
                 Some(value) => value.as_u64().and_then(|port| usize::try_from(port).ok()).ok_or_else(|| bad(CMD, "invalid layer port"))?,
             };
+
             let node = graph.node(NodeId(id)).map_err(|_| bad(CMD, format!("no node {id}")))?;
             if let Some(error) = cooked.nodes.get(&NodeId(id)).and_then(|result| result.error.as_ref()) {
                 return Err(bad(CMD, format!("node {id} failed: {error}")));

@@ -28,6 +28,7 @@ impl GraphDestination {
             let source = if instance.package.is_empty() { package } else { package.dependencies.get(&instance.package)? };
             return Some((&instance.package, source.graph_by_name(&instance.graph)?.0));
         }
+
         let node = graph.node(id).ok()?;
         Some((node.instance.as_ref().map_or("", |instance| &instance.package), package.instance_graph(node)?.0))
     }
@@ -47,6 +48,7 @@ impl GraphDestination {
                         .map_or(parameter.as_str(), |p| p.label);
                     return format!("{} [{}]", tr(parameter), tr(child.kind.label()));
                 }
+
                 let parameter = match target {
                     FunctionTarget::Base(base) => tr(base.label()).to_owned(),
                     FunctionTarget::Dynamic(id) => {
@@ -91,6 +93,7 @@ impl GraphDestination {
                     Self::Function { owner, target } => target.command_target(Some(*owner))?,
                     _ => return None,
                 };
+
                 Some(OwnerProperties::Function { target, node: u32::try_from(id.0).ok()? })
             }
             Self::Reference(id) | Self::Pattern(id) | Self::Function { owner: id, .. } => Some(OwnerProperties::Material(*id)),
@@ -134,6 +137,7 @@ impl GraphDestination {
                 if app.function_editor.is_none() && app.session.graph().is_ok_and(|g| g.function.is_some()) {
                     app.function_editor = Some(crate::function::FunctionEditor::standalone(app.session.graph));
                 }
+
                 if app.function_editor.is_some() {
                     super::actions::invoke(app, ctx, "ui.function.openReference", &json!({"id":id}));
                 } else {

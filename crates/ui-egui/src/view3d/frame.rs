@@ -168,11 +168,13 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     if let Some(pin) = &mut app.view3d.pinned {
         pin.update(&app.session);
     }
+
     let now = ctx.input(|input| input.time);
     let size = view_size(rect);
     if moving || app.view3d.size.is_some_and(|last| last != size) {
         app.view3d.changed_at = Some(now);
     }
+
     app.view3d.size = Some(size);
 
     let Ok(relief_shown) = update_relief(app, ctx) else {
@@ -221,6 +223,7 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
             app.view3d.move_level = next_move_level(level, frame.milliseconds);
             show_frame(app, ctx, frame, key, false, size);
         }
+
         ctx.request_repaint_after(Duration::from_secs_f64(SETTLE));
         return;
     }
@@ -308,6 +311,7 @@ fn relief_key_for_maps(app: &MaterialCraftApp, scene_key: &str, has_height: bool
     for number in [relief.depth, relief.level, repeats_u, repeats_v] {
         number.to_bits().hash(&mut hasher);
     }
+
     Some(hasher.finish())
 }
 
@@ -317,6 +321,7 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
         app.view3d.displaced = None;
         return Ok(None);
     }
+
     let (scene_key, base) = base_scene(app);
     let outputs = super::pinned_material::outputs(&app.view3d.pinned, &app.session);
     let height = outputs.iter().find(|(usage, _)| *usage == "height").map(|(_, output)| *output);
@@ -332,6 +337,7 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
         match job.rx.try_recv() {
             Ok(Some(scene)) if Some(job.key) == wanted => app.view3d.displaced = Some((job.key, scene)),
             Ok(_) | Err(TryRecvError::Disconnected) => {}
+
             // Keep one worker until it finishes; dropping the receiver cannot cancel it
             Err(TryRecvError::Empty) => app.view3d.relief_job = Some(job),
         }
@@ -355,6 +361,7 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
         let view = super::pinned_material::rendered_view(app);
         start_relief(app, ctx, wanted, base, height, has_normal, view);
     }
+
     Ok(None)
 }
 
@@ -523,6 +530,7 @@ fn inputs(app: &mut MaterialCraftApp, ctx: &egui::Context, supersample: u32, res
             }
         }
     }
+
     if pending > 0 {
         return None;
     }

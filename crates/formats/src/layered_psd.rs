@@ -51,6 +51,7 @@ fn push(builder: &mut PsdBuilder, items: &[PsdItem<'_>], merged: &mut [[f32; 4]]
             }
         }
     }
+
     Ok(())
 }
 

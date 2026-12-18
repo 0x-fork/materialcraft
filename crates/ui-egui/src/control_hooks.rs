@@ -340,7 +340,8 @@ pub(crate) fn handle(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &s
         "ui.drag.release" => drag_release(app, ctx, p),
         _ => return None,
     };
-    // `Ok(None)`: input was queued and the reply waits for it.
+
+    // Queued input defers the reply
     Some(match answer {
         Ok(Some(value)) => Reply::from_result(Ok(value)),
         Ok(None) => Reply::AfterInput,
@@ -588,25 +589,15 @@ mod tests {
     use super::*;
     use crate::UiState;
 
-    /// The Explorer hooks name a package row as the Explorer draws it: an edited package's row carries the unsaved mark.
-    #[test]
-    fn a_package_row_is_named_as_the_explorer_draws_it() {
-        let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
-        let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
-            app
-        });
-        harness.state_mut().run("folder.create", json!({"name": "Folder"}));
-        harness.run_steps(4);
-        assert!(harness.state().session.modified);
-        let target = ExplorerTarget::Package { document: harness.state().session.document_id };
-        let row = explorer_row(harness.state(), &target).expect("the package row");
-        let name = row["name"].as_str().expect("a name");
-        harness.get(By::new().role(egui::accesskit::Role::TreeItem).label(name));
+    fn harness() -> Harness<'static, MaterialCraftApp> {
+        // A blank graph and no material previews while exercising unrelated hooks.
+        let mut ui = UiState::default();
+        ui.library_category = "Graph items".into();
+        window(materialcraft_engine::new_session(), ui)
     }
 
-    fn harness() -> Harness<'static, MaterialCraftApp> {
-        let app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    fn window(session: materialcraft_engine::Session, ui: UiState) -> Harness<'static, MaterialCraftApp> {
+        let app = MaterialCraftApp::headless(session, ui);
         let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
             MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             app
@@ -683,7 +674,7 @@ mod tests {
     /// The direct hooks change the state they name, and `ui.inspect` reports it.
     #[test]
     fn hooks_set_state_and_inspect_reports_it() {
-        let mut h = harness();
+        let mut h = window(materialcraft_engine::new_session(), UiState::default());
         assert_eq!(call(&mut h, "ui.toast", json!({"text": "Hello", "error": true}))["ok"], json!(true));
         assert_eq!(call(&mut h, "ui.update.status", json!({"status": "failed", "message": "offline"}))["ok"], json!(true));
         assert_eq!(call(&mut h, "ui.explorer.select", json!({"target": {"kind": "graph", "index": 0}}))["ok"], json!(true));
@@ -715,7 +706,7 @@ mod tests {
     /// the request.
     #[test]
     fn library_filter_hook_opens_the_filter_menu() {
-        let mut h = harness();
+        let mut h = window(materialcraft_engine::new_session(), UiState::default());
         assert_eq!(call(&mut h, "ui.library.filter", json!({"open": true}))["ok"], json!(true));
         h.run_steps(3);
         assert!(inspected(&mut h)["hookErrors"].as_array().is_some_and(Vec::is_empty));
@@ -793,7 +784,11 @@ mod tests {
     #[test]
     fn explorer_menu_waits_for_its_submenu() {
         let mut h = harness();
-        let target = json!({"kind": "graph", "index": 0});
+        // The hook must find the edited package even with the unsaved mark on its row.
+        h.state_mut().run("folder.create", json!({"name": "Folder"})).unwrap();
+        h.run_steps(4);
+        assert!(h.state().session.modified);
+        let target = json!({"kind": "package"});
         assert_eq!(call(&mut h, "ui.explorer.menu", json!({"target": target, "open": "No such submenu"})), json!("afterInput"));
         assert_eq!(call(&mut h, "ui.explorer.menu", json!({"target": target, "open": "Still no such submenu"})), json!("afterInput"));
         let errors = inspected(&mut h)["hookErrors"].clone();
@@ -834,17 +829,6 @@ mod tests {
         assert_eq!(h.state().session.graph, 0);
     }
 
-    /// The rename hook selects a graph's row and starts its rename with the name typed.
-    #[test]
-    fn explorer_rename_selects_the_row() {
-        let mut h = harness();
-        let reply = call(&mut h, "ui.explorer.rename", json!({"target": {"kind": "graph", "index": 0}, "name": "Renamed"}));
-        assert_eq!(reply, json!("afterInput"));
-        h.run_steps(4);
-        let selected = h.state().ui.explorer.selected.clone();
-        assert!(matches!(selected, Some(ExplorerTarget::Graph { index: 0, .. })), "{selected:?}");
-    }
-
     fn button<'h>(h: &'h Harness<'static, MaterialCraftApp>, label: &'h str) -> egui_kittest::Node<'h> {
         h.get(By::new().role(egui::accesskit::Role::Button).label(label))
     }
@@ -879,6 +863,7 @@ mod tests {
         assert!(reply["result"]["opens"].is_string(), "{reply}");
         h.run_steps(6);
         assert!(h.state().hooks.pending.is_none(), "the Group list request was served");
+        assert_eq!(inspected(&mut h)["hookErrors"], json!([]));
         assert!(h.query_all_by_label("An input already uses this identifier.").next().is_some(), "the rule is explained");
         assert!(button(&h, "OK").accesskit_node().is_disabled());
         h.state_mut().expose_parameter_dialog.as_mut().expect("the dialog").preset_fields(Some("strength2"), None, None, None);
@@ -889,23 +874,10 @@ mod tests {
         assert!(!h.state().session.graph().expect("graph").exposed.iter().any(|input| input.id == "strength2"));
     }
 
-    /// `open: "group"` focuses the Group combo box once the dialog has drawn; the field's row caption has the same name,
-    /// so the hook names the combo box by its role.
-    #[test]
-    fn expose_hook_opens_the_group_list() {
-        let mut h = harness();
-        let id = h.state_mut().run("graph.node.add", json!({"def": "blur"})).and_then(|added| added["id"].as_u64()).expect("a blur");
-        h.run_steps(3);
-        let reply = call(&mut h, "ui.properties.expose", json!({"id": id, "param": "intensity", "identifier": "amount", "open": "group"}));
-        assert_eq!(reply["ok"], json!(true), "{reply}");
-        h.run_steps(6);
-        assert_eq!(inspected(&mut h)["hookErrors"], json!([]));
-    }
-
     /// The library hook selects an entry and opens its context menu, whose rows star the entry and add it.
     #[test]
     fn library_select_hook_opens_the_entry_menu() {
-        let mut h = harness();
+        let mut h = window(materialcraft_engine::new_session(), UiState::default());
         h.state_mut().ui.library_search = "blur".into();
         h.run_steps(3);
 
@@ -926,15 +898,8 @@ mod tests {
         h.run_steps(3);
 
         assert!(h.state().ui.library_favorites.iter().any(|id| id == "node:blur"));
-    }
 
-    /// A starred entry's tile is named with its badge ("Blur, Favorite"), which the hook's search takes in.
-    #[test]
-    fn library_select_hook_opens_a_favourite_entry_menu() {
-        let mut h = harness();
-        h.state_mut().ui.library_search = "blur".into();
-        h.state_mut().ui.library_favorites.push("node:blur".into());
-        h.run_steps(3);
+        // The tile now has a Favorite badge in its accessible name. It must still be selectable.
         assert_eq!(call(&mut h, "ui.library.select", json!({"entry": "node:blur", "menu": true})), json!("afterInput"));
     }
 
@@ -955,7 +920,7 @@ mod tests {
     /// With the FX-Map editor open, the function hook names a pattern node; one past `u32` is refused.
     #[test]
     fn open_function_hook_in_the_fx_map_editor() {
-        let mut h = harness();
+        let mut h = window(materialcraft_engine::sample_session(), UiState::default());
         let owner = h.state().session.graph().expect("graph").nodes.iter().find(|node| node.def == "fx_map").expect("an FX-Map").id;
         let graph = h.state().session.graph;
         h.state_mut().pattern_editor = Some(crate::pattern::PatternEditor::new(graph, owner));

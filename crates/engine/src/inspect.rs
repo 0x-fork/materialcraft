@@ -32,6 +32,7 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
         cooked.prepare_preview_means();
         means.prepare(cooked);
     }
+
     let mut mean = |image: &Image| means.mean(&previous, image);
     let graph_json = graph.map(|graph| {
         let mut result = json!({
@@ -94,11 +95,13 @@ pub fn session(session: &Session, requested_graph: Option<usize>) -> J {
                 Err(error) => result["sizeError"] = json!(error),
             }
         }
+
         if graph.absolute_output_size.is_some() || graph.relative_output_size.is_some() || graph.output_size_function.is_some() {
             let (mode, value) = graph.output_size_setting();
             result["outputSizeMode"] = json!(mode);
             result["outputSizeValue"] = json!(value);
         }
+
         if let Some(function) = &graph.seed_function {
             result["seedFunction"] = json!(function);
         }

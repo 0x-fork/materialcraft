@@ -36,6 +36,7 @@ pub(super) fn default_node_label(n: &Node) -> String {
         if !display.is_empty() {
             display.push(' ');
         }
+
         let mut letters = word.chars();
         if let Some(first) = letters.next() {
             display.extend(first.to_uppercase());

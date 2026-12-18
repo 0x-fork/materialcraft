@@ -73,17 +73,17 @@ fn configure(session: &mut Session, values: &Value) -> crate::Result<Value> {
             .filter(|n| *n <= CookResources::MAX_CACHE_MIB)
             .ok_or_else(|| bad("session.resources", format!("cacheMib must be an integer from 0 to {}", CookResources::MAX_CACHE_MIB)))?;
     }
+
     if let Some(value) = values.get("gpuFilters") {
         prefs.gpu_filters = value.as_bool().ok_or_else(|| bad("session.resources", "gpuFilters must be a boolean"))?;
     }
+
     let backend_changed = prefs.gpu_filters != session.cook_resources.gpu_filters;
     let cache_changed = prefs.cache_mib != session.cook_resources.cache_mib;
     session.cook_resources = prefs;
     if backend_changed {
         // Release active planes and cancel obsolete work with the old executor
-        session.cooked = Default::default();
-        session.cooked_graph = None;
-        session.material_cooked.clear();
+        session.clear_preview_results();
         session.release_cook_resources();
         session.acquire_cook_executor();
         session.dirty = true;
@@ -91,6 +91,7 @@ fn configure(session: &mut Session, values: &Value) -> crate::Result<Value> {
     } else if cache_changed {
         session.cache.lock().unwrap_or_else(PoisonError::into_inner).set_limit((prefs.cache_mib as usize) << 20);
     }
+
     let cache = session.cache.lock().unwrap_or_else(PoisonError::into_inner);
     Ok(json!({"cacheMib": prefs.cache_mib, "gpuFilters": prefs.gpu_filters, "retainedBytes": cache.bytes(), "entries": cache.len()}))
 }

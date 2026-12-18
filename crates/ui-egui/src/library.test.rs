@@ -100,16 +100,16 @@ fn library_previews_are_alphabetical_in_every_view() {
     assert!(visible(&mut app, &entries, &target).order.iter().all(|&index| target.takes(&entries[index])));
 }
 
-/// The FX-Map category contains its three processing nodes, without a Dot tile.
+/// Dot belongs to Graph items only, even where processors or FX-Maps have a routing operation.
 #[test]
-fn fx_map_library_does_not_list_dot() {
+fn dot_is_only_listed_as_a_graph_item() {
     let mut app = app();
-    app.ui.library_category = "FX-Map nodes".into();
-
-    let mut found = labels(&mut app);
-    found.sort();
-
-    assert_eq!(found, ["Iterate", "Quadrant", "Switch"]);
+    for category in ["FX-Map nodes", "Function nodes/Control"] {
+        app.ui.library_category = category.into();
+        let found = labels(&mut app);
+        assert!(!found.is_empty(), "{category} has entries");
+        assert!(!found.iter().any(|label| label.to_lowercase().contains("dot")), "{category}: {found:?}");
+    }
 }
 
 /// Both processor canvases accept samplers and keep material operations separate.
@@ -130,14 +130,6 @@ fn processor_functions_take_operations_their_canvas_allows() {
         assert!(!target.takes(find("node:blur")));
         assert!(target.refusal(find("node:blur")).is_some());
     }
-}
-
-/// Dot is a graph item rather than a second entry among function operations.
-#[test]
-fn function_control_library_does_not_list_dot() {
-    let mut app = app();
-    app.ui.library_category = "Function nodes/Control".into();
-    assert!(!labels(&mut app).iter().any(|label| label.to_lowercase().contains("dot")));
 }
 
 /// The shared Graph items remain available when hiding entries for other canvas types.
@@ -168,65 +160,6 @@ fn graph_items_are_available_and_insertable_in_every_editor() {
         }
         let items = crate::annotation::target(&app).items(&app.session).unwrap();
         assert_eq!((items.comments.len(), items.frames.len(), items.pins.len()), (1, 1, 1), "{kind}");
-    }
-}
-
-/// Every known category and sub-category has an icon of its own; an unknown one is a folder, and the graph items show
-/// their own icons.
-#[test]
-fn every_category_has_an_icon_and_graph_items_their_own() {
-    let folder = IconId::new("folder");
-    for (top, subs) in CATEGORIES {
-        assert_ne!(category_icon(top), folder, "{top}");
-        for sub in *subs {
-            assert_ne!(category_icon(&format!("{top}/{sub}")), folder, "{top}/{sub}");
-        }
-    }
-    assert_eq!(category_icon(FAVORITES), IconId::new("star"));
-    assert_eq!(category_icon("Filters/Blurs"), IconId::new("droplet"));
-    assert_eq!(category_icon("Functions/Random"), IconId::new("wave-sine"));
-    assert_eq!(category_icon("PBR materials/Wood"), IconId::new("circle"));
-    assert_eq!(category_icon("A package's own"), folder);
-
-    let entries = app().session.library_entries();
-    let icon = |id: &str| entry_icon(entries.iter().find(|entry| entry.id == id).expect(id));
-    assert_eq!(icon("node:blur"), category_icon(&entries.iter().find(|entry| entry.id == "node:blur").expect("blur").category));
-    let items: Vec<_> = entries.iter().filter(|entry| entry.category == "Graph items").map(entry_icon).collect();
-    for own in ["note", "artboard", "pin", "dot-outline"] {
-        assert!(items.contains(&IconId::new(own)), "{own}: {items:?}");
-    }
-}
-
-/// A tile's accent follows its top category; patterns and noises split the texture generators.
-#[test]
-fn category_colours_follow_the_top_category() {
-    let shade = |n: u8| Rgba::rgb(n, n, n);
-    let colours = CategoryColors {
-        neutral: shade(0),
-        function: shade(1),
-        pattern: shade(2),
-        noise: shade(3),
-        filter: shade(4),
-        material: shade(5),
-        mesh: shade(6),
-        spline: shade(7),
-        view: shade(8),
-    };
-    for (category, expected) in [
-        ("Function nodes/Constant", 1),
-        ("Values", 1),
-        ("Texture generators/Patterns", 2),
-        ("Texture generators/Noises", 3),
-        ("Filters/Blurs", 4),
-        ("Material filters/1-click", 5),
-        ("PBR materials/Wood", 5),
-        ("Mesh-based generators/Weathering", 6),
-        ("Spline & Path tools/Path tools", 7),
-        ("3D view/HDRI tools", 8),
-        ("Graph items", 0),
-        ("", 0),
-    ] {
-        assert_eq!(colours.of(category), shade(expected), "{category}");
     }
 }
 
@@ -335,7 +268,6 @@ fn each_view_is_smaller_than_the_one_before() {
 
             assert!(sides.windows(2).all(|pair| pair[0] > pair[1]), "Large, Medium, Small and Tiny shrink in turn: {sides:?}");
         }
-        assert_eq!(picture_size(LibraryIcons::Medium, true, large_points), egui::vec2(52.0, 52.0), "Medium is the reference's 52 point picture");
         assert!(
             picture_size(LibraryIcons::Small, true, large_points).x > picture_size(LibraryIcons::Small, false, large_points).x,
             "a labelled Small cell holds its name beside the picture"

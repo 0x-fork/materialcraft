@@ -122,6 +122,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
         _ => {}
     }
+
     let browse = shown.inner.unwrap_or(false) && open && !close;
     let root = draft.material.root.clone();
 

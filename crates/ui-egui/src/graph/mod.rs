@@ -15,8 +15,12 @@ mod graph_destination;
 pub(crate) mod graph_filter;
 mod graph_filter_query;
 pub(crate) mod graph_header;
+mod graph_header_navigation;
+mod graph_header_segment;
 pub(crate) mod graph_parent;
 mod graph_view;
+pub(crate) mod graph_view_before_edit;
+mod graph_view_tab;
 mod instance_context_menu;
 #[cfg(test)]
 mod interaction_tests;
@@ -82,6 +86,7 @@ pub(crate) use quick_groups::QuickLayout;
 mod quick_strip;
 mod quick_strip_plan;
 mod quick_strip_widths;
+mod saved_graph_view;
 pub(crate) mod search;
 pub(crate) mod selection_commands;
 pub(crate) mod toolbar;
@@ -109,6 +114,7 @@ pub(crate) fn shown_key(app: &mut crate::MaterialCraftApp, ctx: &egui::Context) 
     {
         app.graph.hover_focus = app.graph.hover_focus.wrapping_add(1);
     }
+
     let mut hasher = std::hash::DefaultHasher::new();
     (app.view_tabs.active_id(), app.session.document_id, app.session.graph, &app.graph.annotation_target, app.graph.hover_focus).hash(&mut hasher);
     hasher.finish()

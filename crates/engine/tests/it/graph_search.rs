@@ -9,6 +9,20 @@ fn find(session: &mut Session, parameters: Json) -> Vec<u64> {
     execute(session, "graph.find", &parameters).unwrap()["ids"].as_array().unwrap().iter().filter_map(Json::as_u64).collect()
 }
 
+#[test]
+fn material_type_filters_group_inputs_and_instances() {
+    let mut session = new_session();
+    let graph = session.graph_mut().unwrap();
+    let inputs = ["input_color", "input_grayscale", "input_value"].map(|def| graph.add_node(def, [0.0; 2]).0);
+    graph.add_node("output", [0.0; 2]);
+    let instance = graph.add_node("graph_instance", [0.0; 2]);
+    graph.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text("Wood".into()));
+
+    assert_eq!(find(&mut session, json!({"type":"input"})), inputs);
+    assert_eq!(find(&mut session, json!({"type":"input_value"})), [inputs[2]]);
+    assert_eq!(find(&mut session, json!({"type":"graph_instance"})), [instance.0]);
+}
+
 /// Guards the two search modes: recursive finds a node by what is inside it, through instances and functions, and fuzzy
 /// by letters in order; neither is on unless asked for.
 #[test]
@@ -22,6 +36,7 @@ fn recursive_and_fuzzy_searches_widen_the_plain_one() {
     let instance = graph.add_node("graph_instance", [0.0; 2]);
     graph.node_mut(instance).unwrap().params.insert("graph".into(), Value::Text("Inner".into()));
     let blend = graph.add_node("blend", [200.0, 0.0]);
+    let pixel = graph.add_node("pixel_processor", [400.0, 0.0]);
     graph.node_mut(blend).unwrap().functions.insert("opacity".into(), function);
     inner.node_mut(emboss).unwrap().label = "Chisel".into();
     session.pkg.graphs.push(inner);
@@ -33,6 +48,11 @@ fn recursive_and_fuzzy_searches_widen_the_plain_one() {
     assert!(find(&mut session, json!({"query": "bld"})).is_empty());
     assert_eq!(find(&mut session, json!({"query": "bld", "fuzzy": true})), [blend.0]);
     assert!(find(&mut session, json!({"query": "dlb", "fuzzy": true})).is_empty(), "the letters keep their order");
+    for (query, id) in [("Belnd", blend), ("Poxel processor", pixel), ("Pxiel processor", pixel)] {
+        assert!(find(&mut session, json!({"query":query})).is_empty());
+        assert_eq!(find(&mut session, json!({"query":query, "fuzzy":true})), [id.0]);
+    }
+    assert_eq!(find(&mut session, json!({"query":"pxprc", "fuzzy":true})), [pixel.0], "command abbreviations may cross words");
 }
 
 /// Guards against endless work on a file whose graph instances itself.

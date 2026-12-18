@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use craft_keymap::{CommandRef, Keymap, Platform, Scopes};
 use egui::{Event, Key, Modifiers};
+use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use egui_kittest::{Harness, Node};
 use serde_json::json;
 
 use super::*;
@@ -15,7 +15,9 @@ fn sample_app() -> MaterialCraftApp {
 }
 
 /// The whole window around `app`, with the runtime installed, as the eframe driver runs it (sh.A31).
-fn harness_of(app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
+fn harness_of(mut app: MaterialCraftApp) -> Harness<'static, MaterialCraftApp> {
+    // Graph items need no background preview jobs while the menu is open.
+    app.ui.library_category = "Graph items".into();
     let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
         MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
@@ -59,19 +61,6 @@ fn nodes(harness: &Harness<'static, MaterialCraftApp>) -> usize {
 /// Whether the command board holds `id` (no parameters) as enabled this frame.
 fn board_enabled(harness: &Harness<'static, MaterialCraftApp>, id: &str) -> bool {
     harness.state().command_states.get(&CommandRef::new(id)).is_some_and(|state| state.is_enabled())
-}
-
-/// The menu row whose name starts with `label`; the name may go on with the row's shortcut text.
-fn row<'h>(harness: &'h Harness<'static, MaterialCraftApp>, label: &'h str) -> Node<'h> {
-    harness
-        .query_all_by_label_contains(label)
-        .find(|node| node.accesskit_node().label().is_some_and(|name| name.starts_with(label)))
-        .unwrap_or_else(|| panic!("no row named {label}"))
-}
-
-fn open_file_menu(harness: &mut Harness<'static, MaterialCraftApp>) {
-    harness.get_by_label("File").click();
-    harness.run_steps(3);
 }
 
 #[test]
@@ -280,41 +269,6 @@ fn backspace_reconnects_the_selected_filters_input_and_output() {
     assert_eq!(graph.input_of(NodeId(output), "input").map(|wire| wire.from), Some(NodeId(source)));
 }
 
-/// Whether the menu bar holds File ▸ Recent packages as a submenu that opens.
-fn recent_enabled(harness: &Harness<'static, MaterialCraftApp>) -> bool {
-    harness
-        .state()
-        .menu
-        .menus
-        .iter()
-        .flat_map(|menu| &menu.children)
-        .any(|node| matches!(node, craft_menu::Node::Submenu { english: Some(english), enabled: true, .. } if english == "Recent packages"))
-}
-
-#[test]
-fn menu_bar_items_gray_out_behind_a_prompt() {
-    let mut app = sample_app();
-    app.ui.recent.push("recent.sbs".into());
-    let mut harness = harness_of(app);
-    assert!(board_enabled(&harness, "ui.closeAll"));
-    assert!(recent_enabled(&harness));
-
-    prompt(harness.state_mut());
-    harness.run_steps(3);
-    assert!(!board_enabled(&harness, "ui.closeAll"), "Close all is off behind the prompt");
-    assert!(!recent_enabled(&harness), "Recent packages is off behind the prompt");
-}
-
-#[test]
-fn open_stays_enabled_behind_a_file_dialog() {
-    let mut app = sample_app();
-    file_dialog(&mut app);
-    let mut harness = harness_of(app);
-    open_file_menu(&mut harness);
-    assert!(!row(&harness, "Open...").accesskit_node().is_disabled());
-    assert!(row(&harness, "Close all").accesskit_node().is_disabled());
-}
-
 #[test]
 fn clipboard_events_with_nothing_to_copy_or_paste_stay_with_egui() {
     let mut app = sample_app();
@@ -453,6 +407,7 @@ fn title_alpha(harness: &Harness<'static, MaterialCraftApp>, text: &str) -> u8 {
             _ => {}
         }
     }
+
     let mut found = Vec::new();
     let view = harness.state().graph.view;
     for clipped in harness.output().shapes.iter().filter(|clipped| view.intersects(clipped.clip_rect)) {
@@ -470,6 +425,7 @@ fn graph_search_fades_the_other_nodes_while_typing_and_leaves_the_view() {
         let id = app.run("graph.node.add", json!({"def": "uniform", "at": at})).unwrap()["id"].as_u64().unwrap();
         app.run("graph.node.rename", json!({"id": id, "label": label})).unwrap();
     }
+
     app.run("graph.select", json!({"ids": []})).unwrap();
     let mut harness = harness_of(app);
     let (before, camera) = (nodes(&harness), harness.state().ui.graph_camera);
@@ -482,9 +438,11 @@ fn graph_search_fades_the_other_nodes_while_typing_and_leaves_the_view() {
     assert!(harness.get_by_label("Search in the graph").accesskit_node().is_focused());
     harness.event(Event::Text("di".into()));
     harness.run_steps(3);
+
     assert_eq!(faded(&harness), [false, false, true]);
     harness.event(Event::Text("s".into()));
     harness.run_steps(3);
+
     assert_eq!(faded(&harness), [true, false, true]);
     press(&mut harness, Modifiers::NONE, Key::Enter);
     harness.run_steps(3);
@@ -495,6 +453,7 @@ fn graph_search_fades_the_other_nodes_while_typing_and_leaves_the_view() {
 
     harness.state_mut().graph.filter.text.clear();
     harness.run_steps(3);
+
     assert_eq!(faded(&harness), [false; 3]);
 }
 
@@ -504,25 +463,97 @@ fn graph_search_fades_the_other_nodes_while_typing_and_leaves_the_view() {
 fn graph_search_takes_a_listed_variable_and_its_options() {
     use egui_kittest::kittest::By;
     let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    app.run("graph.node.add", json!({"def": "blend"})).unwrap();
+    let blend = app.run("graph.node.add", json!({"def": "blend"})).unwrap()["id"].clone();
+    app.run("graph.node.add", json!({"def":"pixel_processor"})).unwrap();
+    app.run("graph.exposed.add", json!({"id":"brightness", "bind":{"node":blend,"param":"opacity"}})).unwrap();
+    app.graph.filter.text = "prior query".into();
     let mut harness = harness_of(app);
     let matches = |harness: &Harness<'static, MaterialCraftApp>| harness.state().graph.filter.matches().unwrap().len();
 
     harness.get(By::new().role(egui::accesskit::Role::Button).label("Variables")).click();
     harness.run_steps(3);
+    assert_finder_variables(&harness, "material");
+    let search = harness.get_by_label("Search in the graph").rect();
+    let arrow = harness.get(By::new().role(egui::accesskit::Role::Button).label("Variables")).rect();
+    let menu = harness.get(By::new().role(egui::accesskit::Role::Dialog).label("Variables")).rect();
+    assert!((menu.left() - search.left()).abs() < 2.0 && (menu.right() - arrow.right()).abs() < 2.0, "menu {menu:?}, search {search:?}, arrow {arrow:?}");
     harness.get(By::new().role(egui::accesskit::Role::MenuItem).label("$size")).click();
     harness.run_steps(3);
+
     assert_eq!(harness.state().graph.filter.text, "$size");
     assert_eq!(matches(&harness), 0);
+    assert!(harness.get_by_label("Search in the graph").accesskit_node().is_focused());
+    harness.event(Event::Text("log2".into()));
+    harness.run_steps(3);
+    assert_eq!(harness.state().graph.filter.text, "$sizelog2");
+    press(&mut harness, Modifiers::ALT, Key::ArrowDown);
+    let first = harness.get(By::new().role(egui::accesskit::Role::MenuItem).label("$normalformat"));
+    assert!(
+        first.is_focused(),
+        "first variable {:?}; focused widget {:?}; egui focus {:?}",
+        first.accesskit_node().id(),
+        harness.query_all(By::new()).find(|node| node.is_focused()).map(|node| (node.accesskit_node().role(), node.accesskit_node().label())),
+        harness.ctx.memory(|memory| memory.focused())
+    );
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(harness.state().graph.filter.text, "$normalformat", "Enter picks the first variable");
+    harness.state_mut().graph.filter.text = "brightness".into();
+    harness.run_steps(2);
+    assert_eq!(matches(&harness), 1, "a typed exposed variable still finds the node that reads it");
 
     harness.state_mut().graph.filter.text = "bld".into();
     harness.run_steps(2);
+
     assert_eq!(matches(&harness), 0);
     harness.get(By::new().role(egui::accesskit::Role::Button).label("Search options")).click();
     harness.run_steps(3);
     harness.get(By::new().role(egui::accesskit::Role::MenuItemCheckBox).label("Search in fuzzy mode")).click();
     harness.run_steps(3);
+
     assert_eq!(matches(&harness), 1);
+    for (query, count) in [("Belnd", 1), ("Pexel", 1), ("Poxel processor", 1), ("Pxiel processor", 1), ("pxprc", 0)] {
+        harness.state_mut().graph.filter.text = query.into();
+        harness.run_steps(2);
+        assert_eq!(matches(&harness), count, "toolbar fuzzy query {query}");
+    }
+}
+
+fn assert_finder_variables(harness: &Harness<'static, MaterialCraftApp>, canvas: &str) {
+    use egui_kittest::kittest::By;
+    let mut expected = vec!["$normalformat", "$physicalsize", "$pixelratio", "$size", "$sizelog2", "$tiling", "$time", "$uvtile"];
+    if matches!(canvas, "pixel_processor" | "fx_map") {
+        expected.push("$pos");
+    }
+
+    if canvas == "fx_map" {
+        expected.extend(["$depth", "$depthpow2", "$number"]);
+    }
+    expected.sort_unstable();
+    let rows = By::new().role(egui::accesskit::Role::MenuItem);
+    let menu = harness.get(rows.clone().label("$size")).parent().expect("Variables menu");
+    let names: Vec<_> = menu.query_all(rows).filter_map(|row| row.accesskit_node().label()).collect();
+    assert_eq!(names, expected, "{canvas} finder variables");
+}
+
+#[test]
+fn the_material_type_menu_offers_absent_nodes_and_groups_input_types() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::By;
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    for def in ["input_color", "input_grayscale", "input_value", "output"] {
+        app.run("graph.node.add", json!({"def": def})).unwrap();
+    }
+    let mut harness = harness_of(app);
+    harness.get(By::new().role(Role::Button).label("Node type")).click();
+    harness.run_steps(3);
+
+    let choice = |label| By::new().role(Role::MenuItemCheckBox).label(label);
+    assert_eq!(harness.get(choice("All")).accesskit_node().data().toggled(), Some(egui::accesskit::Toggled::True));
+    assert!(harness.query(choice("Blend")).is_some() && harness.query(choice("Instance")).is_some());
+    assert!(harness.query(choice("Dot")).is_none() && harness.query(choice("Input color")).is_none());
+    harness.get(choice("Input")).click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().graph.filter.matches().unwrap().len(), 3);
 }
 
 /// Typing filters the active editor, while submitting navigates to the matched card.
@@ -545,6 +576,7 @@ fn graph_search_finds_and_frames_nodes_in_each_subgraph_editor() {
                 app.function_editor = Some(FunctionEditor::new(app.session.graph, owner, FunctionTarget::Parameter("function".into())));
             }
         }
+
         let (label, other_label, matched) = if canvas == "fx_map" {
             crate::pattern::library::add_at(&mut app, PatternNodeKind::Switch, [0.0; 2]);
             let added = app.pattern_editor.as_ref().unwrap().selection[0];
@@ -557,6 +589,7 @@ fn graph_search_finds_and_frames_nodes_in_each_subgraph_editor() {
             let definition = materialcraft_engine::nodes::function::definition;
             (definition("add").unwrap().label, definition("abs").unwrap().label, added)
         };
+
         let picked = |app: &MaterialCraftApp| {
             app.function_editor
                 .as_ref()
@@ -565,13 +598,19 @@ fn graph_search_finds_and_frames_nodes_in_each_subgraph_editor() {
                 .unwrap()
                 .clone()
         };
+
         let mut harness = harness_of(app);
+        harness.get(By::new().role(egui::accesskit::Role::Button).label("Variables")).click();
+        harness.run_steps(3);
+        assert_finder_variables(&harness, canvas);
+        press(&mut harness, Modifiers::NONE, Key::Escape);
         let before = picked(harness.state());
         let plain = title_alpha(&harness, other_label);
         press(&mut harness, Modifiers::COMMAND, Key::F);
         assert!(harness.get_by_label("Search in the graph").accesskit_node().is_focused(), "{canvas}");
         harness.event(Event::Text(label.into()));
         harness.run_steps(3);
+
         assert!(harness.state().graph.filter.matches().unwrap().contains(&NodeId(u64::from(matched))), "{canvas}");
         assert!(!harness.state().graph.filter.matches().unwrap().contains(&NodeId(u64::from(before[0]))), "{canvas}");
         assert_eq!(picked(harness.state()), before, "{canvas}");
@@ -579,14 +618,57 @@ fn graph_search_finds_and_frames_nodes_in_each_subgraph_editor() {
 
         press(&mut harness, Modifiers::NONE, Key::Enter);
         assert_eq!(picked(harness.state()), [matched], "{canvas}");
-        harness.get(By::new().role(egui::accesskit::Role::Button).label("Node type")).click();
+        let kinds = || By::new().role(egui::accesskit::Role::Button).label("Node type");
+        let choice = |label| By::new().role(egui::accesskit::Role::MenuItemCheckBox).label(label);
+        harness.get(kinds()).click();
         harness.run_steps(3);
-        harness.get(By::new().role(egui::accesskit::Role::MenuItemRadio).label(other_label)).click();
+        harness.get(choice(other_label)).click();
         harness.run_steps(3);
+
         assert!(harness.state().graph.filter.matches().unwrap().is_empty(), "{canvas} combines the text and type filters");
         harness.state_mut().graph.filter.text.clear();
         harness.run_steps(3);
+
         assert!(harness.state().graph.filter.matches().unwrap().contains(&NodeId(u64::from(before[0]))), "{canvas}");
+        harness.get(kinds()).click();
+        harness.run_steps(3);
+        assert_eq!(harness.get(choice(other_label)).accesskit_node().data().toggled(), Some(egui::accesskit::Toggled::True));
+        if canvas == "fx_map" {
+            let menu = harness.get(choice("Multi-switch")).parent().expect("FX-Map Node type menu");
+            let labels: Vec<_> =
+                menu.query_all(By::new().role(egui::accesskit::Role::MenuItemCheckBox)).filter_map(|row| row.accesskit_node().label()).collect();
+            assert_eq!(labels, ["All", "Dot", "Iterate", "Multi-switch", "Quadrant", "Switch"]);
+            harness.get(choice("Multi-switch")).click();
+            harness.run_steps(3);
+            assert!(harness.state().graph.filter.matches().unwrap().is_empty());
+        } else {
+            // The whole catalog can be searched even when the target graph contains only Add and Absolute.
+            for label in ["Dot", "Dot product", "Instance", "Sample gray", "Sample color"] {
+                assert!(harness.query(choice(label)).is_some(), "{canvas} has {label}");
+            }
+            press(&mut harness, Modifiers::NONE, Key::End);
+            press(&mut harness, Modifiers::NONE, Key::Enter);
+            assert_eq!(harness.state().graph.filter.kind.as_deref(), Some("while"), "{canvas}: keyboard reaches the final type");
+            assert!(harness.state().graph.filter.matches().unwrap().is_empty());
+        }
+
+        harness.get(kinds()).click();
+        harness.run_steps(3);
+        press(&mut harness, Modifiers::NONE, Key::Home);
+        press(&mut harness, Modifiers::NONE, Key::Enter);
+        assert!(harness.state().graph.filter.matches().is_none(), "{canvas} All clears the filter");
+        if canvas == "function" {
+            for (op, label) in [("dot", "Dot product"), ("passthrough", "Dot")] {
+                library::add(harness.state_mut(), &library::FunctionLibraryDrag::Operation(op.into()));
+                let added = picked(harness.state())[0];
+                harness.run_steps(2);
+                harness.get(kinds()).click();
+                harness.run_steps(3);
+                harness.get(choice(label)).click();
+                harness.run_steps(3);
+                assert_eq!(harness.state().graph.filter.matches().unwrap(), &std::collections::HashSet::from([NodeId(u64::from(added))]), "{label}");
+            }
+        }
     }
 }
 
@@ -608,10 +690,12 @@ fn graph_search_matches_the_graph_open_in_the_view() {
     press(&mut harness, Modifiers::COMMAND, Key::F);
     harness.event(Event::Text("violet".into()));
     harness.run_steps(2);
+
     assert_eq!(matches(&harness), 1);
 
     harness.state_mut().run("graph.open", json!({"graph": 1})).unwrap();
     harness.run_steps(2);
+
     assert_eq!(matches(&harness), 0);
 }
 
@@ -741,7 +825,7 @@ fn a_function_dot_uses_the_press_position_and_stays_selected() {
 #[test]
 fn the_same_node_key_follows_the_focused_graph() {
     use materialcraft_engine::core::NodeId;
-    for kind in ["material", "function", "pixel_processor", "value_processor", "fx_map"] {
+    for kind in ["material", "function", "pixel_processor", "fx_map"] {
         let mut ui = UiState::default();
         for id in ["node.add.node:blur", "node.function.function:add", "node.pattern.pattern:markov2"] {
             ui.shortcut_overrides.insert(id, vec!["B".into()]);

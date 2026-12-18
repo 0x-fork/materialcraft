@@ -15,15 +15,17 @@ pub(super) fn show(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: 
     if !editor.menu_open {
         return;
     }
+
     let mut rows = match editor.menu_node {
         Some(id) => node_actions(app, editor, id),
         None => background_actions(app, editor),
     };
+
     if let Some(keymap) = craft_ui::runtime::commands::keymap(ui.ctx()) {
-        // A contextual action can supply a graph or paste position. Its shortcut targets the current editor.
+        // Shortcuts use the current editor while menu items can specify a paste point
         for row in &mut rows {
             if let craft_menu::Node::Item(item) = row {
-                // The framework's focused Select All command also dispatches to the app's edit.selectAll.
+                // Focused Select All also dispatches edit.selectAll
                 let focused = match item.command.id.as_str() {
                     "edit.selectAll" => "edit.select_all",
                     id => id,
@@ -32,6 +34,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui: 
             }
         }
     }
+
     let anchor = editor.view.to_screen(craft_behavior::kurbo::Point::new(f64::from(editor.menu_at.x), f64::from(editor.menu_at.y)));
     let opener = &graph.collection.response;
     let menu = craft_ui::menu::Menu::context(tr("Function graph"), opener)

@@ -32,6 +32,7 @@ pub(super) fn target(app: &MaterialCraftApp) -> Option<SelectionTarget> {
     if let Some(editor) = &app.function_editor {
         return editor.command_target().map(SelectionTarget::Function);
     }
+
     app.pattern_editor.as_ref().map(|editor| SelectionTarget::Pattern(editor.node))
 }
 
@@ -54,12 +55,13 @@ pub(super) fn update(app: &mut MaterialCraftApp) {
     }
 
     let query = GraphFilterQuery {
-        search: NodeSearch::new(&app.graph.filter.text, app.ui.prefs.search_recursive, app.ui.prefs.search_fuzzy),
+        search: NodeSearch::finder(&app.graph.filter.text, app.ui.prefs.search_recursive, app.ui.prefs.search_fuzzy),
         kind: app.graph.filter.kind.clone(),
         graph: open,
         editor,
         revision: app.session.revision(),
     };
+
     if app.graph.filter.found.as_ref().is_some_and(|(held, _)| *held == query) {
         return;
     }
@@ -89,7 +91,7 @@ pub(super) fn update(app: &mut MaterialCraftApp) {
         graph
             .nodes
             .iter()
-            .filter(|node| kind_matches(&node.def))
+            .filter(|node| NodeSearch::matches_material_type(node, query.kind.as_deref()))
             // Output identifiers are visible on cards but absent from engine search
             .filter(|node| found.contains(&node.id) || query.search.matches_text(&super::node_label(node)))
             .map(|node| node.id)
@@ -126,6 +128,7 @@ mod tests {
             library::add(&mut app, &library::FunctionLibraryDrag::Operation(operation.into()));
             app.function_editor.take().unwrap()
         };
+
         let pixel = editor_for("pixel_processor", "add");
         let value = editor_for("value_processor", "abs");
         app.function_editor = Some(pixel);

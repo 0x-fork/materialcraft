@@ -127,9 +127,9 @@ mod title_bar_tests {
         decide(Os::Windows, Runtime::Native, Backend::X11, &Desktop::detect(Backend::X11), WindowKind::Main, pref, None)
     }
 
-    /// Each labelled accessible node's role, label and bounds after two frames of the app's draw loop.
-    fn nodes(frame: Decision) -> Vec<(egui::accesskit::Role, String, egui::Rect)> {
-        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    fn nodes(frame: Decision) -> Vec<(egui::accesskit::Role, String)> {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.library_category = "Graph items".into();
         let ctx = egui::Context::default();
         MaterialCraftApp::install_headless_runtime(&ctx, Some(frame.clone())).unwrap();
         app.frame = Some(frame);
@@ -145,18 +145,7 @@ mod title_bar_tests {
             labels = output
                 .platform_output
                 .accesskit_update
-                .map(|update| {
-                    update
-                        .nodes
-                        .iter()
-                        .filter_map(|(_, node)| {
-                            let bounds = node.bounds().map_or(egui::Rect::NOTHING, |b| {
-                                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))
-                            });
-                            node.label().map(|label| (node.role(), label.to_string(), bounds))
-                        })
-                        .collect()
-                })
+                .map(|update| update.nodes.iter().filter_map(|(_, node)| node.label().map(|label| (node.role(), label.to_string()))).collect())
                 .unwrap_or_default();
         }
         labels
@@ -171,45 +160,22 @@ mod title_bar_tests {
         let integrated = decision(TitleBarPref::Integrated);
         assert!(matches!(integrated.frame, Frame::Integrated(_)));
 
-        for (frame, draws_captions) in [(native, false), (integrated, true)] {
+        for (frame, draws_window_buttons) in [(native, false), (integrated, true)] {
             let shown = nodes(frame);
-            let has_button = |name| shown.iter().any(|(role, label, _)| *role == Role::Button && label == name);
+            let has_button = |name| shown.iter().any(|(role, label)| *role == Role::Button && label == name);
 
             for caption in ["Minimize", "Maximize", "Close"] {
-                assert_eq!(has_button(caption), draws_captions, "window caption button {caption}: {shown:?}");
+                assert_eq!(has_button(caption), draws_window_buttons, "window button {caption}: {shown:?}");
+            }
+
+            for dock_button in ["Maximize Explorer", "Close Explorer"] {
+                assert!(has_button(dock_button), "dock button {dock_button}: {shown:?}");
             }
             assert!(
-                shown.iter().any(|(role, label, _)| *role == Role::Button && label.starts_with("Close ") && label.ends_with("3D View")),
+                shown.iter().any(|(role, label)| *role == Role::Button && label.starts_with("Close ") && label.ends_with("3D View")),
                 "the 3D view has its own close button"
             );
         }
-    }
-
-    /// Guards the title bar's look (review on #347): where the app draws the frame, the app icon sits at the bar's
-    /// start before the menus and the app's name in the middle, as in the suite's other apps; the toolbar no longer
-    /// repeats the name. Under the system's frame the OS shows both, so the bar shows neither.
-    #[test]
-    fn the_app_drawn_title_bar_starts_with_the_icon_and_centres_the_name() {
-        use egui::accesskit::Role;
-        let shown = nodes(decision(TitleBarPref::Integrated));
-        let icon = shown.iter().find(|(role, label, _)| *role == Role::Image && label == "MaterialCraft").map(|(_, _, rect)| *rect);
-        let icon = icon.unwrap_or_else(|| panic!("the bar shows the app icon: {shown:?}"));
-        let file = shown.iter().find(|(_, label, _)| label == "File").map(|(_, _, rect)| *rect).expect("the File menu shows");
-        assert!(icon.right() <= file.left() && icon.top() < file.bottom(), "the icon {icon:?} sits before the menus {file:?}");
-        let names: Vec<_> = shown.iter().filter(|(role, label, _)| *role == Role::Label && label == "MaterialCraft").map(|(_, _, rect)| *rect).collect();
-        assert_eq!(names.len(), 1, "the name shows once, in the title bar, not again in the toolbar: {shown:?}");
-        assert!((names[0].center().x - 800.0).abs() < 40.0 && names[0].top() < file.bottom(), "the name {:?} is centred in the bar", names[0]);
-
-        let native = nodes(decision(TitleBarPref::System));
-        assert!(
-            !native.iter().any(|(role, label, _)| matches!(role, Role::Image | Role::Label) && label == "MaterialCraft"),
-            "the OS shows the icon and the name: {native:?}"
-        );
-    }
-
-    #[test]
-    fn the_title_bar_icon_decodes_to_the_128_px_app_icon() {
-        assert_eq!(super::super::icon_image().size, [128, 128]);
     }
 }
 

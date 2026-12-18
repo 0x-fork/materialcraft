@@ -15,6 +15,7 @@ fn four_graphs() -> Session {
     for tab in session.graph_tabs().into_iter().filter(|tab| tab.graph != 0) {
         run(&mut session, "graph.tab.close", json!({"graph": tab.graph}));
     }
+
     assert_eq!(session.graph_tabs().len(), 1);
     session
 }
@@ -29,6 +30,7 @@ fn closing_the_open_graphs_tab_opens_its_neighbour_and_the_last_tab_stays_open()
     for graph in 1..3 {
         run(&mut session, "graph.open", json!({"graph": graph}));
     }
+
     assert_eq!(session.graph_tabs().iter().map(|tab| tab.graph).collect::<Vec<_>>(), [0, 1, 2]);
 
     run(&mut session, "graph.open", json!({"graph": 1}));

@@ -3,9 +3,9 @@
 use craft_theme::{Rgba, Tokens};
 use craft_ui::style::TokenGroup;
 
-// Each named swatch is also an independently overridable theme token
+// Definitions on the same line share a default swatch and keep their individual theme tokens.
 macro_rules! node_palette {
-    ($($field:ident: ($r:literal, $g:literal, $b:literal)),+ $(,)?) => {
+    ($($($field:ident)|+: ($r:literal, $g:literal, $b:literal)),+ $(,)?) => {
         #[derive(Clone, Debug, TokenGroup)]
         #[group(path = "materialcraft.graph_toolbar")]
         pub(crate) struct MaterialColors {
@@ -13,7 +13,7 @@ macro_rules! node_palette {
             pub(super) unknown: Rgba,
             ink_dark: Rgba,
             pub(super) link: Rgba,
-            $($field: Rgba,)+
+            $($($field: Rgba,)+)+
         }
 
         impl MaterialColors {
@@ -23,13 +23,13 @@ macro_rules! node_palette {
                     unknown: Rgba::rgb(83, 86, 94),
                     ink_dark: Rgba::rgb(0x33, 0x33, 0x33),
                     link: Rgba::rgb(0xff, 0xc1, 0x2e),
-                    $($field: Rgba::rgb($r, $g, $b),)+
+                    $($($field: Rgba::rgb($r, $g, $b),)+)+
                 }
             }
 
             pub(super) fn tone(&self, def: &str) -> Rgba {
                 match def {
-                    $(stringify!($field) => self.$field,)+
+                    $($(stringify!($field) => self.$field,)+)+
                     _ => self.unknown,
                 }
             }
@@ -38,37 +38,28 @@ macro_rules! node_palette {
 }
 
 node_palette! {
-    pixel_processor: (84, 85, 118),
-    value_processor: (74, 102, 117),
-    fx_map: (98, 84, 117),
-    channels_shuffle: (104, 92, 113),
-    grayscale_conversion: (103, 108, 112),
-    blend: (103, 116, 128),
-    curve: (108, 123, 49),
-    levels: (100, 125, 64),
-    hsl: (65, 121, 71),
-    gradient_map: (53, 123, 89),
-    gradient_dynamic: (50, 116, 86),
-    warp: (40, 123, 123),
-    directional_warp: (51, 112, 132),
-    transformation: (72, 111, 146),
-    normal: (88, 95, 162),
-    bitmap: (121, 89, 154),
-    text: (134, 83, 146),
-    svg: (148, 79, 140),
-    uniform: (155, 78, 120),
-    emboss: (166, 80, 88),
-    blur: (154, 89, 53),
-    directional_blur: (146, 98, 52),
-    sharpen: (134, 104, 35),
-    distance: (120, 108, 40),
-    input_color: (131, 90, 137),
-    input_grayscale: (91, 104, 127),
-    input_value: (87, 108, 136),
-    output: (55, 116, 71),
+    pixel_processor | value_processor: (70, 70, 70),
+    fx_map: (136, 136, 136),
+    channels_shuffle | grayscale_conversion | blend: (248, 248, 247),
+    curve: (185, 227, 60),
+    levels: (196, 224, 118),
+    hsl: (100, 207, 79),
+    gradient_map: (44, 179, 110),
+    gradient_dynamic: (38, 119, 78),
+    warp: (32, 179, 156),
+    directional_warp: (55, 186, 204),
+    transformation: (160, 208, 237),
+    normal: (132, 155, 231),
+    bitmap | text | svg: (232, 152, 193),
+    uniform: (226, 103, 151),
+    emboss: (237, 133, 116),
+    blur: (240, 151, 65),
+    directional_blur: (249, 182, 116),
+    sharpen: (248, 218, 82),
+    distance: (253, 231, 111),
+    input_color | input_grayscale | input_value | output: (184, 152, 217),
     dot: (85, 110, 112),
     graph_instance: (147, 71, 95),
-
 }
 
 impl MaterialColors {

@@ -17,6 +17,7 @@ impl OutputChoice {
         if super::is_pinned(app) {
             return Vec::new();
         }
+
         let Ok(graph) = app.session.graph() else { return Vec::new() };
 
         let shows_output = graph.node(shown.node).is_ok_and(|node| node.def == "output");

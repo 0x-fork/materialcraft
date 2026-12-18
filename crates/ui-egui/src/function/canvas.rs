@@ -95,6 +95,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     if app.ui.frame_all {
         editor.queued.push(craft_ui::canvas::ViewRequest::Place(craft_ui::canvas::ViewCommands::FitOnScreen));
     }
+
     app.ui.frame_all = false;
 
     let selected: HashSet<_> = editor.selection.iter().copied().collect();
@@ -114,6 +115,7 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
             {
                 pos = materialcraft_engine::graph_grid::translate(pos, by.into(), app.session.snap_grid(snap));
             }
+
             let rect = FunctionKind::rect(node, pos);
             match &carried {
                 Some((nodes, by)) if nodes.contains(&node.id) => rect.translate(*by),

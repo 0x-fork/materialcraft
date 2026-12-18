@@ -373,10 +373,12 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
         let shown = MeshInfo::ALL.iter().map(|&shown| Entry::new(shown, tr(shown.label()))).collect();
         set(app, "meshInfo", &choice(ui, "Shown on the mesh", &view.mesh_info, shown, None, true).map(|shown| shown.id()));
     }
+
     if view.shader.shows_height() {
         let techniques = HeightTechnique::ALL.iter().map(|&technique| Entry::new(technique, tr(technique.label()))).collect();
         set(app, "technique", &choice(ui, "Height technique", &view.technique, techniques, None, true).map(|technique| technique.id()));
     }
+
     if view.uses("geometryNormal") {
         set(app, "normalYFlip", &checkbox(ui, "Flip normal map Y (DirectX)", view.normal_y_flip, true));
     }
@@ -405,6 +407,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
                 let from_graph = parameter.usage.is_some_and(|usage| assigned.contains(&usage));
                 parameter_row(app, ui, &view, index, parameter, from_graph);
             }
+
             if name == "Height" {
                 set(app, "heightScaleFactor", &slider(ui, "Height scale", view.height_scale_factor(), View3d::HEIGHT_SCALE_FACTOR, None, 3, true));
                 set(app, "heightLevel", &slider(ui, "Height level", view.height_level, View3d::HEIGHT_LEVEL, None, 2, true));
@@ -420,6 +423,7 @@ fn material(app: &mut MaterialCraftApp, ui: &mut Ui) {
         if Button::new(tr("Reset Common Parameters")).show(ui).clicked() {
             app.run("view.3d.resetMaterial", for_material(index, json!({"common": true})));
         }
+
         if Button::new(tr("Reset Material")).show(ui).clicked() {
             app.run("view.3d.resetMaterial", for_material(index, json!({})));
 

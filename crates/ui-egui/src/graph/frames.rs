@@ -24,7 +24,9 @@ impl Frames {
         let ctx = egui::Context::default();
         // The passes' access trees are read by `rect_of`; a context makes none unless asked
         ctx.enable_accesskit();
-        let app = MaterialCraftApp::headless(session, crate::UiState::default());
+        let mut app = MaterialCraftApp::headless(session, crate::UiState::default());
+        // Keep the Library in the layout without cooking unrelated material previews.
+        app.ui.library_category = "Graph items".into();
         let mut f =
             Frames { ctx, app, time: 0.0, canvas_text: Vec::new(), canvas_runs: Vec::new(), access: None, textured: Vec::new(), size: vec2(1600.0, 960.0) };
         MaterialCraftApp::install_headless_runtime(&f.ctx, None).expect("runtime");
@@ -89,17 +91,16 @@ impl Frames {
         output.shapes
     }
 
-    /// Checks the current theme's node colour in the actual paint output for one control or card.
-    pub(super) fn assert_node_tone(&mut self, bounds: Rect, node: super::NodeType<'_>) {
+    /// Looks for the theme's node colour in the actual paint output for one control or card.
+    pub(super) fn paints_node_tone(&mut self, bounds: Rect, node: super::NodeType<'_>) -> bool {
         let env = craft_ui::runtime::env::Env::of_root(&self.ctx);
         let cx = craft_ui::style::StyleCx::of_env(&self.ctx, &env);
         let tone = craft_ui::style::rgba_color(super::NodePalette::from_style(&cx).tone(node));
         let shapes = self.draw_frame(Vec::new(), egui::Modifiers::NONE);
-        let present = shapes.iter().any(|shape| match &shape.shape {
+        shapes.iter().any(|shape| match &shape.shape {
             egui::Shape::Rect(fill) => bounds.expand(1.0).contains_rect(fill.rect) && shape.clip_rect.intersects(fill.rect) && fill.fill == tone,
             _ => false,
-        });
-        assert!(present, "the control or card at {bounds:?} paints its node colour {tone:?}");
+        })
     }
 
     /// Verifies the glyph, ink and coloured square together. The expected icon uses the active icon pack and atlas.
@@ -145,6 +146,7 @@ impl Frames {
             });
             assert!(found, "the {glyph} glyph should be painted in its contrast ink inside {square:?}");
         }
+
         assert!(expected.all_entries().any(|shape| matches!(&shape.shape, egui::Shape::Mesh(_))), "the icon set draws {glyph}");
     }
 

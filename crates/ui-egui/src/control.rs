@@ -668,7 +668,12 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
     Some(match method {
         "ping" => ok(json!("pong")),
         "ui.resize" => {
-            let size = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).map(|v| v.clamp(640.0, 7680.0) as f32);
+            const MIN_WINDOW_POINTS: f64 = 640.0;
+            const MAX_WINDOW_POINTS: f64 = 7680.0;
+            let size = |key: &str| {
+                p.get(key).and_then(Value::as_f64).filter(|value| value.is_finite()).map(|value| value.clamp(MIN_WINDOW_POINTS, MAX_WINDOW_POINTS) as f32)
+            };
+
             match (size("width"), size("height")) {
                 (Some(w), Some(h)) => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
@@ -690,6 +695,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                     Err(error) => err(error),
                 });
             }
+
             if matches!(id, "view.3d.saveRender" | "view.3d.exportGeometry" | "view.3d.exportLayers" | "view.3d.createResource" | "view.2d.copyImage") {
                 return Some(displayed_command(app, ctx, id, &params));
             }
@@ -700,9 +706,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 Ok(materialcraft_engine::commands::execute_request(&mut app.session, id, &params).map_err(|error| error.to_string()))
             }) {
                 Ok(Ok(v)) => {
-                    app.sync_after_command(id, &params, previous_document);
-                    app.close_subgraph_after(id);
-                    crate::graph::view_tabs::after_edit(app, id, view_before_edit);
+                    app.after_command(id, &params, previous_document, view_before_edit);
                     ok(v)
                 }
                 Ok(Err(e)) => err(e),
@@ -766,6 +770,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                 Ok(keys) => keys,
                 Err(e) => return Some(err(e)),
             };
+
             let brightness = patch.get_mut("prefs").and_then(Value::as_object_mut).and_then(|prefs| prefs.remove("brightness"));
             let mut cur = serde_json::to_value(&app.ui).unwrap_or(Value::Null);
             if patch.is_object() {
@@ -810,6 +815,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
                     Err(message) => return Some(err(message)),
                 }
             };
+
             let Some((width, height, pixels)) = shown else { return Some(err("that view has not drawn anything yet")) };
             match screenshot::encode_png(width as usize, height as usize, pixels.as_slice()) {
                 Ok(png) => {
@@ -836,7 +842,8 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
 fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value {
     let mut reply = Map::new();
     let host = WindowHost::of(ctx);
-    // A context that never presented a frame (a bare test context, the first frame) has no tree to list.
+
+    // The accessibility tree exists only after the first frame
     if host.access_tree_view(ViewportId::ROOT).is_some() {
         let filters: Map<String, Value> =
             p.as_object().into_iter().flatten().filter(|(key, _)| WIDGET_FILTERS.contains(&key.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -1085,7 +1092,9 @@ mod tests {
     fn production_click_targets_pick_one_widget_in_reading_order() {
         let mut harness = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(|cc| {
             MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
-            app()
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+            app.ui.library_category = "Graph items".into();
+            app
         });
         WindowHost::of(&harness.ctx).keep_access_tree();
         harness.run_steps(4);
@@ -1304,6 +1313,7 @@ mod tests {
         for name in ["Draft", "Middle", "Detail"] {
             h.state_mut().run("file.new", json!({"template": "empty", "name": name})).unwrap();
         }
+
         let detail = h.state().session.graph;
         let inspected = request(&mut h, &tx, "ui.inspect", json!({"limit": 1}));
         let rows = inspected["result"]["graphTabs"].as_array().unwrap();
@@ -1320,6 +1330,7 @@ mod tests {
         run(&mut h, "graph.open", json!({"graph": "Middle"}));
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::PageUp);
         h.run_steps(3);
+
         assert_eq!(h.state().session.graph().unwrap().name, "Detail");
         let activated = request(&mut h, &tx, "ui.graph.activateTab", json!({"tab": other}));
         assert_eq!(activated["result"]["tab"], other);

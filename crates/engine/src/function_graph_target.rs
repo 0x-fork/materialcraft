@@ -55,9 +55,11 @@ impl FunctionGraphTarget {
             Self::Dynamic { node, parameter } => {
                 return document.node(*node)?.functions.get(parameter).ok_or_else(|| bad("graph.function.edit", "missing parameter function"));
             }
+
             Self::Base { node, parameter } => {
                 return document.node(*node)?.base.functions.get(parameter).ok_or_else(|| bad("graph.function.edit", "missing base parameter function"));
             }
+
             Self::Parameter { node, parameter } => {
                 let node = document.node(*node)?;
                 node.params.get(parameter).or_else(|| materialcraft_nodes::find(&node.def)?.param(parameter).map(|parameter| &parameter.default))

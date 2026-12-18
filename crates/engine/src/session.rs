@@ -1,7 +1,7 @@
 //! The session: the open package, the graph being edited, selection, views, snapshot undo and
 //! the cook cache.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use craft_texture::Image;
@@ -81,6 +81,7 @@ pub struct Session {
     pub material_preview: crate::MaterialPreview,
     pub(crate) material_bindings: Mutex<Option<crate::material_preview::MaterialBindings>>,
     pub(crate) cooked_graph: Option<usize>,
+    pub(crate) preview_generation: u64,
     pub(crate) material_cooked: std::collections::BTreeMap<usize, Cooked>,
     /// 3D view camera preferences (set with [`Session::set_camera_prefs`]).
     pub camera: CameraPrefs,
@@ -200,6 +201,7 @@ impl Session {
             material_preview: crate::MaterialPreview::for_graph(&pkg, 0),
             material_bindings: Mutex::default(),
             cooked_graph: None,
+            preview_generation: 0,
             material_cooked: std::collections::BTreeMap::new(),
             pkg,
             path: None,
@@ -618,21 +620,29 @@ impl Session {
 
     /// Cook the open graph at its authored size, on this thread.
     pub fn cook(&mut self) -> &Cooked {
+        self.cook_with_previews(&self.material_preview.graphs(), None)
+    }
+
+    /// Include whole material graphs and a pinned image when cooking on the window thread.
+    pub fn cook_with_previews(&mut self, materials: &BTreeSet<usize>, image: Option<(usize, NodeId)>) -> &Cooked {
         if self.cook_resources.cache_mib == 0 {
             self.retire_intermediates(None);
         }
 
-        let dec = self.resource_decoder();
+        let decoder = self.resource_decoder();
         let previous = (self.cooked_graph == Some(self.graph)).then_some(&self.cooked);
-        let mut opts = Options::session_preview(&dec, self.environment, self.graph, &self.cache, self.blur_executor.as_ref(), previous);
+        let mut options = Options::session_preview(&decoder, self.environment, self.graph, &self.cache, self.blur_executor.as_ref(), previous);
         let observer = materialcraft_eval::CookObserver { focus: None, previous_ms: self.cooked.node_times(), finished: &|_, _| {} };
         if self.cooked_graph == Some(self.graph) && !observer.previous_ms.is_empty() {
-            opts.observer = Some(&observer);
+            options.observer = Some(&observer);
         }
-        let cooked = crate::PreviewCook::with_previous(&self.pkg, self.graph, &self.material_preview.graphs(), &opts, &self.cache, &self.preview_sampling());
+
+        let targets = crate::PreviewTargets { graph: self.graph, materials, image };
+        let cooked = targets.cook(&self.pkg, &options, &self.cache, &self.preview_sampling());
         self.accept_preview(cooked);
         self.dirty = false;
         self.cook_epoch = self.cook_epoch.wrapping_add(1);
+
         &self.cooked
     }
 
@@ -645,6 +655,7 @@ impl Session {
         self.cooked_graph = Some(result.graph);
         self.cooked = result.cooked;
         self.material_cooked = result.materials;
+        self.preview_generation = self.preview_generation.wrapping_add(1);
     }
 
     /// Cook graph `gi` at full size, without touching the preview results.

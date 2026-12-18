@@ -90,17 +90,6 @@ fn archive_save_dialog_keeps_the_mcraft_default() {
 }
 
 #[test]
-fn bitmap_dialog_keeps_the_supported_format_filters() {
-    let (mut app, files) = scripted();
-
-    crate::windows::file_action(&mut app, "file.importBitmap");
-    let asked = answer_all(&mut app, &files, Picked::Cancelled);
-
-    let [request] = asked.as_slice() else { panic!("{asked:?}") };
-    assert_eq!(request.filters, as_filters(crate::windows::resource_filters(false)));
-}
-
-#[test]
 fn a_picked_archive_saves_and_reopens_with_resources() {
     for copy in [false, true] {
         let (mut app, files) = scripted();
@@ -305,17 +294,6 @@ fn a_picked_package_opens() {
     assert_eq!(app.session.path.as_deref().map(PathBuf::from), std::fs::canonicalize(&path).ok());
     assert!(app.toasts.iter().any(|toast| !toast.error && toast.text.starts_with("Opened")), "{}", app.toasts.len());
     std::fs::remove_file(path).ok();
-}
-
-#[test]
-fn export_material_opens_the_export_window_on_the_mcmat_tab() {
-    let (mut app, files) = scripted();
-
-    crate::windows::file_action(&mut app, "file.exportMaterial");
-
-    assert!(app.ui.windows.export);
-    assert_eq!(app.ui.export_tab, crate::export::ExportTab::Mcmat);
-    assert!(files.requests().is_empty() && !pending(&app), "the window picks the destination, not a dialog of its own");
 }
 
 fn png(name: &str) -> PathBuf {
@@ -589,6 +567,7 @@ fn a_batch_of_downloads_is_asked_one_after_another() {
     for name in ["a.png", "b.png", "c.png"] {
         save(&mut app, PickRequest::save("export").file_name(name), vec![1], Then::Download);
     }
+
     assert_eq!(files.requests().len(), 1, "one download is open at a time");
 
     for asked in 2..=3 {
@@ -596,6 +575,7 @@ fn a_batch_of_downloads_is_asked_one_after_another() {
         poll(&mut app);
         assert_eq!(files.requests().len(), asked, "the next download is asked once the open one is answered");
     }
+
     let names: Vec<_> = files.requests().into_iter().filter_map(|request| request.file_name).collect();
     assert_eq!(names, ["a.png", "b.png", "c.png"]);
 

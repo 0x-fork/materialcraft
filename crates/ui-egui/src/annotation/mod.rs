@@ -1,44 +1,23 @@
+mod annotation_item;
 mod comment_properties;
 mod frame_properties;
 mod pin_properties;
 
+use self::annotation_item::{AnnotationItem, item};
 use crate::MaterialCraftApp;
 use craft_behavior::canvas::CanvasView;
 use egui::Ui;
-use materialcraft_engine::{
-    AnnotationSelection, AnnotationTarget, GraphTarget,
-    core::{Comment, Frame, Graph, Pin},
-};
+use materialcraft_engine::{AnnotationSelection, AnnotationTarget, GraphTarget, core::Graph};
 
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, selection: AnnotationSelection) {
     show_at(app, ui, GraphTarget::active(&app.session), &app.session.annotation_target.clone(), selection);
 }
 
-enum Item<'a> {
-    Frame(&'a Frame),
-    Comment(&'a Comment),
-    Pin(&'a Pin),
-}
-
-fn item<'a>(graph: &'a Graph, canvas: &AnnotationTarget, selection: AnnotationSelection) -> Option<Item<'a>> {
-    let containers = |items: &'a materialcraft_engine::core::CanvasAnnotations| (&items.frames, &items.comments, &items.pins);
-    let (frames, comments, pins) = match canvas {
-        AnnotationTarget::Graph => (&graph.frames, &graph.comments, &graph.pins),
-        AnnotationTarget::Function { target } => containers(&target.in_graph(graph).ok()?.annotations),
-        AnnotationTarget::Pattern { owner } => containers(&crate::properties::pattern_graph(graph, *owner)?.annotations),
-    };
-    match selection {
-        AnnotationSelection::Frame(id) => frames.iter().find(|frame| frame.id == id).map(Item::Frame),
-        AnnotationSelection::Comment(id) => comments.iter().find(|comment| comment.id == id).map(Item::Comment),
-        AnnotationSelection::Pin(id) => pins.iter().find(|pin| pin.id == id).map(Item::Pin),
-    }
-}
-
 pub(crate) fn label_at(graph: &Graph, canvas: &AnnotationTarget, selection: AnnotationSelection) -> Option<&'static str> {
     Some(match item(graph, canvas, selection)? {
-        Item::Frame(_) => crate::i18n::tr("Frame"),
-        Item::Comment(_) => crate::i18n::tr("Comment"),
-        Item::Pin(_) => crate::i18n::tr("Navigation Pin"),
+        AnnotationItem::Frame(_) => crate::i18n::tr("Frame"),
+        AnnotationItem::Comment(_) => crate::i18n::tr("Comment"),
+        AnnotationItem::Pin(_) => crate::i18n::tr("Navigation Pin"),
     })
 }
 
@@ -48,16 +27,17 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarge
     if !editable {
         ui.disable();
     }
+
     match item {
-        Item::Frame(frame) => {
+        AnnotationItem::Frame(frame) => {
             let frame = frame.clone();
             frame_properties::show(app, ui, &frame);
         }
-        Item::Comment(comment) => {
+        AnnotationItem::Comment(comment) => {
             let comment = comment.clone();
             comment_properties::show(app, ui, &comment);
         }
-        Item::Pin(pin) => {
+        AnnotationItem::Pin(pin) => {
             let pin = pin.clone();
             pin_properties::show(app, ui, &pin);
         }

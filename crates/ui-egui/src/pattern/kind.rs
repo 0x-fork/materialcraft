@@ -130,6 +130,7 @@ impl NodeKind<()> for FxMapKind {
             }
             return;
         };
+
         let colors = Self::colors(cx);
         draw.data_fill(&PaintShape::Rect(rect, CornerRadius::ZERO), data(tone));
         let side = SYMBOL_SIZE.min(rect.width()).min(rect.height());

@@ -236,27 +236,33 @@ fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_en
                 let texture = app.view3d.texture();
                 let alpha = app.session.view3d.alpha_view;
                 let unassigned = pinned_material::outputs(&app.view3d.pinned, &app.session).is_empty();
-                let aspect = ThumbAspect::new(area.width().round().clamp(1.0, 65535.0) as u16, area.height().round().clamp(1.0, 65535.0) as u16);
+                let aspect =
+                    ThumbAspect::new(area.width().round().clamp(1.0, f32::from(u16::MAX)) as u16, area.height().round().clamp(1.0, f32::from(u16::MAX)) as u16);
 
                 ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
                     let picture = Picture::painter(tr("Rendered frame"), aspect, |painter, shown| {
                         if let Some(texture) = texture {
                             painter.painter.image(texture, shown, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
                         }
+
                         if let Some(prepared) = &prepared {
                             overlays::paint(painter, &ink, typography, prepared, rect, area);
                         }
+
                         let mut top = caption.line_height / 2.0;
                         let mut notice = |text: &str, style: craft_theme::TypeStyle| {
                             view_lettering::write(painter, &ink, rect.center_top() + vec2(0.0, top), Align2::CENTER_TOP, text, style, false);
                             top += style.line_height;
                         };
+
                         if alpha {
                             notice(tr("Alpha channel"), caption);
                         }
+
                         if unassigned {
                             notice(tr("Assign an image with View in 3D view, or connect Output nodes with material usages"), caption);
                         }
+
                         if accepting {
                             notice(tr("Drop to apply graph outputs"), body_style);
                         }

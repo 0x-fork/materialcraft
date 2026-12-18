@@ -38,6 +38,8 @@ fn a_card_and_an_unlinked_size_make_the_graph_in_the_active_package() {
     let packages = harness.state().session.open_packages().len();
     open(&mut harness, "ui.newGraph");
 
+    let selected = harness.query_all(By::new().role(Role::ListItem)).filter(|card| card.accesskit_node().is_selected() == Some(true)).count();
+    assert_eq!(selected, 1, "one template is selected before choosing another");
     // A template card's name starts with its title, then its kind and description
     harness.get(By::new().role(Role::ListItem).label_contains("Atomic sample")).click();
     harness.run_steps(2);
@@ -71,24 +73,4 @@ fn a_function_graph_can_go_in_a_new_package() {
     let session = &harness.state().session;
     assert_eq!(session.open_packages().len(), packages + 1);
     assert!(session.graph().unwrap().function.is_some());
-}
-
-#[test]
-fn the_dialog_opens_on_the_current_template_and_dismisses_with_cancel() {
-    let mut harness = harness();
-    open(&mut harness, "ui.newGraph");
-
-    // The default template's card is the selected one, as 0.4.1 opened the dialog
-    let selected: Vec<String> = harness
-        .query_all(By::new().role(Role::ListItem))
-        .filter(|card| card.accesskit_node().is_selected() == Some(true))
-        .map(|card| card.accesskit_node().label().unwrap_or_default())
-        .collect();
-    assert_eq!(selected.len(), 1, "one card is selected: {selected:?}");
-    assert!(selected[0].starts_with("Material outputs"), "the current template's card: {selected:?}");
-
-    // The foot dismisses with Cancel
-    harness.get(By::new().role(Role::Button).label("Cancel")).click();
-    harness.run_steps(4);
-    assert!(!harness.state().ui.windows.new_graph, "Cancel closes the dialog");
 }

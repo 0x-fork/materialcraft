@@ -7,8 +7,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct GraphView {
     /// The displayed breadcrumb can extend beyond the editor currently shown.
-    pub(super) header_path: Vec<super::graph_header::Segment>,
-    pub(super) visited_paths: Vec<Vec<super::graph_header::Segment>>,
+    pub(super) header_path: Vec<super::graph_header_segment::GraphHeaderSegment>,
+    pub(super) visited_paths: Vec<Vec<super::graph_header_segment::GraphHeaderSegment>>,
     pub(super) header_revision: Option<(u64, u64)>,
     pub(super) material_topology: Option<std::sync::Arc<super::canvas_topology::CanvasTopology>>,
     pub(super) material_view: Option<craft_behavior::CanvasView>,
@@ -76,6 +76,8 @@ pub struct GraphView {
     /// Row 2's alignment panel, open from its group's "more" button, and the search field's variable list
     pub(super) alignment_open: bool,
     pub(super) variables_open: bool,
+    /// The first variable takes keyboard focus once its popup has registered the row.
+    pub(super) focus_first_variable: bool,
     /// The graph's extent the canvas framed last pass, in graph units, and the graph view export under way
     pub(crate) extent: craft_behavior::kurbo::Rect,
     pub(crate) view_export: Option<super::view_export::ViewExport>,
@@ -334,6 +336,7 @@ impl Default for GraphView {
             parent_size_open: false,
             alignment_open: false,
             variables_open: false,
+            focus_first_variable: false,
             extent: craft_behavior::kurbo::Rect::ZERO,
             view_export: None,
             shown_graph: None,

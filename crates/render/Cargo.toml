@@ -30,5 +30,12 @@ bytemuck.workspace = true
 half.workspace = true
 log.workspace = true
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+wgpu = { workspace = true, features = ["noop"] }
+
 [target.'cfg(windows)'.dependencies]
 wgpu = { workspace = true, features = ["dx12"] }
+winsafe = { version = "=0.0.29", default-features = false, features = ["version"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { workspace = true, features = ["metal"] }

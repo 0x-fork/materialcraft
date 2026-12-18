@@ -23,6 +23,8 @@ pub use viewport_frame::ViewportFrame;
 const CHANNELS: usize = 10;
 const WORKGROUP_SIDE: u32 = 8;
 const FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+// Software drivers can spend over a minute compiling a cold viewport dispatch
+const SOFTWARE_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
 const PATH_PIXEL_BYTES: u64 = size_of::<[f32; 4]>() as u64;
 
 pub struct GpuViewport {
@@ -30,6 +32,7 @@ pub struct GpuViewport {
     queue: wgpu::Queue,
     health: crate::DeviceHealth,
     frame_wait: std::time::Duration,
+    next_frame_wait: std::time::Duration,
     pipeline: wgpu::ComputePipeline,
     unpack: wgpu::ComputePipeline,
     geometry: Option<Geometry>,
@@ -72,14 +75,22 @@ impl GpuViewport {
     }
 
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, health: crate::DeviceHealth) -> Self {
-        let pipeline = |label, source: &'static str, entry_point| {
+        // Microsoft's software D3D12 compiler needs the traversal without a per-ray box stack
+        const MICROSOFT_PCI_VENDOR_ID: u32 = 0x1414;
+        let adapter = device.adapter_info();
+        let software_adapter = adapter.device_type == wgpu::DeviceType::Cpu;
+        let software_d3d12 = adapter.backend == wgpu::Backend::Dx12 && software_adapter && adapter.vendor == MICROSOFT_PCI_VENDOR_ID;
+        // Software Vulkan can recompile when a later scene or shader variant is first dispatched
+        let frame_wait = if adapter.backend == wgpu::Backend::Vulkan && software_adapter { SOFTWARE_FRAME_WAIT } else { FRAME_WAIT };
+        let traversal: &[(&str, f64)] = if software_d3d12 { &[("FORCE_STORED_ORDER", 1.0)] } else { &[] };
+        let pipeline = |label, source: &'static str, entry_point, constants| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source.into()) });
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
                 layout: None,
                 module: &module,
                 entry_point: Some(entry_point),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
                 cache: None,
             })
         };
@@ -97,15 +108,15 @@ impl GpuViewport {
             device: device.clone(),
             queue: queue.clone(),
             health,
-
-            // Software adapters compile shader variants on submission and can exceed the interactive deadline
-            frame_wait: if device.adapter_info().device_type == wgpu::DeviceType::Cpu { crate::gpu_wait::COOK_WAIT } else { FRAME_WAIT },
+            frame_wait,
+            next_frame_wait: if software_d3d12 { SOFTWARE_FRAME_WAIT } else { frame_wait },
             pipeline: pipeline(
                 "3D material viewport",
                 concat!(include_str!("gpu_viewport/rays.wgsl"), include_str!("gpu_viewport/shade.wgsl")),
                 "render_viewport",
+                traversal,
             ),
-            unpack: pipeline("Viewport resident plane to texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_map"),
+            unpack: pipeline("Viewport resident plane to texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_map", &[]),
             geometry: None,
             maps: std::array::from_fn(|_| None),
             empty: map_texture::texture(device, [1; 2], 1).create_view(&Default::default()),
@@ -324,7 +335,8 @@ impl GpuViewport {
         let submission = self.queue.submit([encoder.finish()]);
 
         // Wait on the worker before publishing or reusing writable textures
-        if !crate::gpu_wait::wait(&self.health, &self.device, submission, self.frame_wait, || false) {
+        let timeout = std::mem::replace(&mut self.next_frame_wait, self.frame_wait);
+        if !crate::gpu_wait::wait(&self.health, &self.device, submission, timeout, || false) {
             self.accumulation = None;
             return Err(if self.health.is_ok() { RenderError::Timeout } else { RenderError::Unsupported });
         }
@@ -353,7 +365,7 @@ mod tests {
         assert!(required.as_ref().is_none_or(|value| value == "1"), "set MC_VIEWPORT_GPU_REQUIRED to 1 or leave it empty");
         let required = required.is_some();
 
-        let device = craft_gpu_device::native_instance().and_then(|instance| craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()));
+        let device = crate::native_gpu_instance().and_then(|instance| craft_gpu_device::open(&instance, None, &Preference::Auto, &Request::default()));
         let Ok(device) = device else {
             assert!(!required, "a compute adapter is required: {device:?}");
             eprintln!("skipping GPU viewport test without a native adapter");
@@ -381,7 +393,7 @@ mod tests {
     fn viewport_tests_reject_devices_with_insufficient_storage_bindings() {
         let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(device) = compute_device() else { return };
-        let instance = craft_gpu_device::native_instance().unwrap();
+        let instance = crate::native_gpu_instance().unwrap();
         let limits = wgpu::Limits { max_storage_buffers_per_shader_stage: 4, ..device.device.limits() };
         let request = Request { limits: Some(limits), ..Request::default() };
         let limited = craft_gpu_device::open(&instance, None, &Preference::Auto, &request).unwrap();

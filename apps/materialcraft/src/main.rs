@@ -350,6 +350,8 @@ fn main() {
 
     // The material worker shares the presentation device and its buffer limits
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        #[cfg(windows)]
+        materialcraft_ui_egui::configure_windows_dxc(&mut setup.instance_descriptor);
         let original = setup.device_descriptor.clone();
         setup.device_descriptor = std::sync::Arc::new(move |adapter| {
             let mut descriptor = original(adapter);

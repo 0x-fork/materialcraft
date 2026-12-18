@@ -19,6 +19,7 @@ impl PinnedMaterial {
         if session.document_id != self.document {
             return;
         }
+
         for (channel, source) in &self.sources {
             if let Some(output) = session.material_output(source).filter(|output| output.image_info().is_some()) {
                 let key = session.material_source_key(source);
@@ -43,6 +44,7 @@ pub(super) fn rendered_view(app: &MaterialCraftApp) -> materialcraft_engine::Vie
     {
         return app.session.rendered_view3d_for(&pin.preview, package);
     }
+
     app.session.rendered_view3d()
 }
 
@@ -68,8 +70,10 @@ pub(crate) fn is_pinned(app: &MaterialCraftApp) -> bool {
 
 pub(crate) fn toggle_pin(app: &mut MaterialCraftApp) -> bool {
     if app.view3d.pinned.take().is_some() {
+        crate::cook::release_unused_previews(app);
         return false;
     }
+
     let session = &app.session;
     let document = session.document_id;
     let preview = session.material_preview.clone();
@@ -83,13 +87,16 @@ pub(crate) fn toggle_pin(app: &mut MaterialCraftApp) -> bool {
 
 pub(crate) fn refresh_pin(app: &mut MaterialCraftApp, command: &str) {
     let Some(mut pin) = app.view3d.pinned.take() else { return };
+
+    // A replacement can reuse the channel bindings while supplying different pixels
+    if command == "file.reload" && pin.document == app.session.document_id {
+        return;
+    }
+
     let Ok(package) = app.session.package(pin.document) else { return };
     let mut remap = BTreeMap::new();
     let had_graph = !pin.graphs.is_empty();
     pin.graphs.retain_mut(|tab| {
-        if command == "file.reload" && pin.document == app.session.document_id {
-            tab.package_replaced();
-        }
         let was = tab.target.graph;
         let Some(new) = tab.clone().follow(package) else { return false };
         remap.insert(was, new.target.graph);
@@ -99,6 +106,7 @@ pub(crate) fn refresh_pin(app: &mut MaterialCraftApp, command: &str) {
     if had_graph && pin.graphs.is_empty() {
         return;
     }
+
     pin.preview.graph = pin.preview.graph.and_then(|index| remap.get(&index).copied());
     let rebase = |_: &MaterialChannel, source: &mut MaterialSource| {
         let Some(graph) = remap.get(&source.graph) else { return false };
@@ -128,17 +136,43 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn reloading_the_pinned_graph_does_not_display_its_previous_material() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("replacement.mcraft");
+        let mut replacement = materialcraft_engine::sample_session();
+        replacement.graph_mut().unwrap().size = [5; 2];
+        materialcraft_engine::commands::execute_request(&mut replacement, "file.saveAs", &json!({"path": path})).unwrap();
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().size = [4; 2];
+        app.session.path = Some(path.display().to_string());
+        app.session.cook();
+
+        assert!(toggle_pin(&mut app));
+        assert!(!outputs(&app.view3d.pinned, &app.session).is_empty());
+
+        app.run("file.reload", json!({})).unwrap();
+
+        assert_eq!(app.session.graph().unwrap().size, [5; 2]);
+        assert!(outputs(&app.view3d.pinned, &app.session).is_empty());
+        assert!(!is_pinned(&app));
+    }
+
     #[test]
     fn pinned_3d_material_keeps_its_cooked_channels_while_another_graph_is_open() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
         app.session.graph_mut().unwrap().size = [4; 2];
         app.session.cook();
+
         assert!(toggle_pin(&mut app));
         let original = key(&app);
         let channels: Vec<_> = outputs(&app.view3d.pinned, &app.session).into_iter().map(|(kind, _)| kind).collect();
         assert!(!channels.is_empty());
         app.run("file.new", json!({"name":"Other","template":"empty"})).unwrap();
         app.session.cook();
+
         assert!(app.session.material_outputs().is_empty());
         assert_eq!(key(&app), original);
         assert_eq!(outputs(&app.view3d.pinned, &app.session).into_iter().map(|(kind, _)| kind).collect::<Vec<_>>(), channels);

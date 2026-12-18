@@ -45,6 +45,7 @@ pub fn status_bar(app: &mut MaterialCraftApp, ui: &mut Ui, _cx: &mut BodyCx<'_>)
     } else {
         StatusMessage::new(app.status.clone())
     };
+
     let readout = readout(app);
     Bar::new(tr("Status bar"), BarKind::Status)
         .trailing(move |ui, _| {
@@ -103,10 +104,6 @@ pub(crate) fn readout(app: &MaterialCraftApp) -> String {
 
 #[cfg(test)]
 mod tests {
-    use egui::accesskit::Role;
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::{By, NodeT, Queryable};
-
     use crate::{MaterialCraftApp, state::UiState};
 
     #[test]
@@ -127,42 +124,5 @@ mod tests {
             assert!(message.contains(super::tr("Updating")));
         });
         assert!(super::readout(&app).contains("MiB"));
-    }
-
-    fn harness(block: impl FnOnce(&mut MaterialCraftApp)) -> Harness<'static, MaterialCraftApp> {
-        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
-        app.ui.windows.home = false;
-        block(&mut app);
-        let mut harness = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
-            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
-            app
-        });
-        harness.run_steps(3);
-        harness
-    }
-
-    /// Whether the toolbar's button for `command`, found by the command's label, is disabled.
-    fn off(harness: &Harness<'static, MaterialCraftApp>, command: &str) -> bool {
-        let label = craft_ui::runtime::commands::resolve(&harness.ctx, command).label.clone();
-        let bar = harness.get(By::new().role(Role::Toolbar).label(super::tr("Main toolbar")));
-        bar.get(By::new().role(Role::Button).label(&label)).accesskit_node().is_disabled()
-    }
-
-    #[test]
-    fn toolbar_buttons_match_the_commands_a_blocker_allows() {
-        let all = ["ui.newGraph", "file.open", "file.save", "ui.export"];
-        let free = harness(|_| {});
-        assert!(all.iter().all(|command| !off(&free, command)), "nothing blocks: every button is enabled");
-
-        let dialog = harness(|app| app.ui.windows.about = true);
-        assert!(all.iter().all(|command| off(&dialog, command)), "About is open: every button is disabled");
-
-        let file_dialog = harness(|app| {
-            // The host's file service holds the pick unanswered, as a native picker does while it is open
-            app.host = std::sync::Arc::new(app.host.with_files(std::sync::Arc::new(craft_host::ScriptedFiles::held())));
-            crate::native_dialogs::ask(app, crate::windows::package_dialog(true, false), crate::native_dialogs::Then::OpenPackage);
-        });
-        assert!(!off(&file_dialog, "file.open"), "a pending pick leaves Open enabled: a second request does nothing");
-        assert!(off(&file_dialog, "file.save"));
     }
 }

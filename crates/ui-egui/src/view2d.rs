@@ -107,11 +107,12 @@ fn image_name(app: &MaterialCraftApp) -> Option<String> {
     if let Some(pin) = &app.view2d.pinned {
         return pin.name.clone();
     }
+
     let (node, port) = app.session.view2d_target()?;
     source_name(app, node, port)
 }
 
-pub(crate) use pinned_image::{active_target, is_pinned, pinned_graph, refresh_pin, toggle_pin};
+pub(crate) use pinned_image::{active_target, is_pinned, pinned_source, refresh_pin, toggle_pin};
 
 /// Pan in the same coordinates the viewport uses to display the physical image.
 pub(crate) fn current_view(app: &MaterialCraftApp, area: Rect) -> Option<craft_behavior::CanvasView> {
@@ -175,9 +176,11 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let (Some(pin), Some(shown)) = (&mut app.view2d.pinned, &shown) {
         pin.image = Some(shown.clone());
     }
+
     let view = &app.session.view2d;
     let (information, histogram) = (shown.is_some() && view.information, shown.is_some() && view.histogram);
-    // Read each pass at the use: a window moved to another screen changes the scale.
+
+    // Moving to another screen can change the scale between passes
     let scheme = ZOOM_SCHEME.with_hundred(f64::from(ui.ctx().pixels_per_point()));
 
     Stack::new().fill().show(ui, |ui, _| {

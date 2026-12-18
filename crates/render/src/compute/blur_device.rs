@@ -13,32 +13,7 @@ const BOUND_BASE: &str =
 const COPIED_BASE: &str = "fn base_value(element: u32) -> f32 { return pyramid[element]; }\n";
 
 pub(super) fn filter_instance() -> Option<wgpu::Instance> {
-    // An explicit Windows backend selection must reach the cook worker as well as presentation.
-    // Keep the suite's ordinary shared instance and adapter ranking for automatic selection.
-    #[cfg(windows)]
-    if let Some(selected) = wgpu::Backends::from_env() {
-        static VULKAN: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
-        static DX12: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
-        let supported = (wgpu::Backends::VULKAN | wgpu::Backends::DX12) & wgpu::Instance::enabled_backend_features();
-        let admitted = selected & supported;
-        if admitted.is_empty() {
-            return None;
-        }
-        if admitted == supported {
-            return craft_gpu_device::native_instance().ok();
-        }
-        let instance = if admitted == wgpu::Backends::DX12 { &DX12 } else { &VULKAN };
-        return Some(
-            instance
-                .get_or_init(|| {
-                    let mut descriptor = craft_gpu_device::native_descriptor();
-                    descriptor.backends = admitted;
-                    wgpu::Instance::new(descriptor)
-                })
-                .clone(),
-        );
-    }
-    craft_gpu_device::native_instance().ok()
+    crate::native_gpu_instance().ok()
 }
 
 pub(super) struct BlurDevice {

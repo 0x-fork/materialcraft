@@ -8,10 +8,10 @@ use super::{NodeBadge, NodePalette, NodeType};
 use super::{quick_node_tile::QuickNodeTile, quick_strip_plan::QuickStripPlan};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
-use craft_theme::ControlSize;
+use craft_theme::{ControlSize, CustomVariant, Tokens, Variant, VariantLook};
 use craft_ui::{
     bars::{Bar, BarKind},
-    buttons::IconButton,
+    buttons::{IconButton, icon_button::IconButtonStyleKey},
     contract::{Bind, Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger},
     display::{Elide, Shade, Text},
     layout_components::Row,
@@ -26,6 +26,22 @@ use serde_json::json;
 
 /// The clear line between two tiles, in points.
 const SEAM: f32 = 1.0;
+
+pub(super) const ANNOTATION_BUTTON: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("materialcraft.graph-annotation-button", add_button_look);
+const NODE_TILE: CustomVariant = CustomVariant::new::<IconButtonStyleKey>("materialcraft.graph-node-tile", |tokens| {
+    let mut look = add_button_look(tokens);
+    // The ToolRail role uses muted ink at rest
+    look.text.hover = tokens.color.text.muted;
+    look
+});
+
+fn add_button_look(tokens: &Tokens) -> VariantLook {
+    let mut look = Variant::GHOST.resolve(tokens);
+    look.edge = None;
+    look.fill.hover = look.fill.rest;
+    look.text.hover = look.text.rest;
+    look
+}
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'static str, CommandRef, &'static str)>) {
     let env = Env::of(ui);
@@ -189,24 +205,30 @@ pub(super) fn function_dot(ui: &mut Ui) {
     show_tile(ui, &tile);
 }
 
-/// The four FX-Map node types fold together when the strip runs out of room.
-pub(super) fn pattern(ui: &mut Ui) {
-    let tiles = materialcraft_engine::core::PatternNodeKind::ALL.map(|kind| QuickNodeTile {
+/// The three FX-Map operations fold before the annotation buttons and routing Dot.
+pub(super) fn pattern(ui: &mut Ui, annotations: &[(&'static str, CommandRef, &'static str)]) {
+    use materialcraft_engine::core::PatternNodeKind;
+    let tile = |kind: PatternNodeKind| QuickNodeTile {
         command: CommandRef::with_params("ui.graph.quickAdd", json!({"def": kind.native_id()})),
         icon: crate::pattern::kind::icon_name(kind),
         label: Some(kind.label()),
         node: Some(NodeType::Pattern(kind)),
-    });
-    let pitch = Env::of(ui).tokens.size.control.md + SEAM;
-    let fits = tiles.len() as f32 * pitch <= ui.available_width();
+    };
+    let operations = [PatternNodeKind::Quadrant, PatternNodeKind::Switch, PatternNodeKind::Iterate].map(tile);
+    let control = Env::of(ui).tokens.size.control.md;
+    let width = (operations.len() + 1) as f32 * (control + SEAM) + annotations.len() as f32 * control;
+    // A horizontally scrolling bar offers its content more space than the viewport beside its trailing tools
+    let fits = width <= ui.available_rect_before_wrap().intersect(ui.clip_rect()).width();
     Row::new().gap(Gap::None).show(ui, |ui, _| {
         if fits {
-            for tile in &tiles {
-                show_tile(ui, tile);
+            for operation in &operations {
+                show_tile(ui, operation);
             }
         } else {
-            more_tiles(ui, &tiles);
+            more_tiles(ui, &operations);
         }
+        super::toolbar::annotation_buttons(ui, annotations);
+        show_tile(ui, &tile(PatternNodeKind::Dot));
     });
 }
 
@@ -216,22 +238,24 @@ fn show_tile(ui: &mut Ui, tile: &QuickNodeTile) {
     let env = Env::of(ui);
     let cx = StyleCx::of_env(ui.ctx(), &env);
     let palette = NodePalette::from_style(&cx);
-    let tone = tile.node.map(|node| palette.tone(node));
+    let tone = tile.node.filter(|node| !node.is_routing_dot()).map(|node| palette.tone(node));
     if let Some(tone) = tone {
         let ink = palette.material.glyph_ink(tone, cx.contrast());
         icon = icon.data_color(DataColor::new(rgba_color(ink)));
     }
 
-    // The tone lies under the button, whose own face adds the hover, press and focus looks
+    // The type swatch stays visible under the pointer; the button supplies press and keyboard focus
     let ground = ui.painter().add(Shape::Noop);
-    let mut button = IconButton::command(icon, tile.command.clone()).glyphs(GlyphRole::ToolRail);
+    let mut button = IconButton::command(icon, tile.command.clone()).glyphs(GlyphRole::ToolRail).variant(Variant::Custom(NODE_TILE));
     if let Some(label) = tile.label {
         button = button.label(tr(label)).tooltip(tr(label));
     }
+
     let rect = button.show(ui).response.rect;
     if let Some(tone) = tone {
         ui.painter().set(ground, Shape::rect_filled(rect, 0.0, rgba_color(tone)));
     }
+
     ui.add_space(SEAM);
 }
 
@@ -256,6 +280,7 @@ fn more_tiles(ui: &mut Ui, tiles: &[QuickNodeTile]) {
             if let Some(label) = tile.label {
                 item = item.label(tr(label));
             }
+
             let _ = item.show(ui);
         }
     });
@@ -269,6 +294,7 @@ fn folded_parent_size(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if button.clicked() {
         app.graph.parent_size_open = !app.graph.parent_size_open;
     }
+
     let mut open = app.graph.parent_size_open;
     let _ = Popover::new(tr("Parent size"), Bind::bound(&mut open)).opened_by(&button).show(ui, |ui, _| parent_size(app, ui));
     app.graph.parent_size_open = open;
@@ -281,6 +307,7 @@ fn folded_alignment_tools(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if button.clicked() {
         app.graph.alignment_open = !app.graph.alignment_open;
     }
+
     let mut open = app.graph.alignment_open;
     let _ = Popover::new(tr("Node alignment tools"), Bind::bound(&mut open)).opened_by(&button).show(ui, |ui, _| alignment_panel(app, ui));
     app.graph.alignment_open = open;

@@ -568,11 +568,15 @@ Function and FX-Map targets with explicit IDs. Its `grid` mode snaps one or more
 the active grid size in a single undo step, even when snapping during drags is off. With
 `stack: true`, an align mode moves the nodes that would overlap once aligned apart, in their order,
 by whole grid steps; nodes that do not overlap stay. `graph.find` takes `recursive: true` to match a
-node by the nodes inside it too, and `fuzzy: true` to match names that hold the query's letters in
-order with others between them. It selects and returns the matching IDs in material and standalone
+node by the nodes inside it too. With `fuzzy: true`, it matches names that hold the query's letters in
+order or differ by one substitution or adjacent transposition. Use `type: "input"` to match all
+material input variants, or pass an exact definition ID such as `input_value`.
+It selects and returns the matching IDs in material and standalone
 Function graphs. With a `function` or `pattern` target for an embedded graph it returns that editor's
 matching IDs and preserves the parent selection. The toolbar fades nonmatching cards while typing.
-Ctrl+F focuses its search field. In a Function, processor or FX-Map editor, Enter selects and frames
+Ctrl+F focuses its search field. The toolbar's fuzzy finder matches abbreviations within individual
+words. Its Variables menu lists built-in names, and typing also finds variables defined in the graph.
+In a Function, processor or FX-Map editor, Enter selects and frames
 the next match.
 
 Opening a graph from Explorer or with `graph.open` replaces the graph in the active tab.
@@ -588,7 +592,10 @@ Pin, Undock, Maximize and Close buttons. Each other view has a Close button. The
 and toolbars remain directly below the title row. Pinning a graph view keeps it open as
 you open other graphs. Pinning Properties holds its current inspection target. Unpinning
 Properties shows the latest selection. The 2D and 3D view pins hold an image port and a
-material respectively.
+material respectively. Reloading their package releases the image, material and
+node or annotation pins. A pinned graph or folder can still follow its saved path.
+Views of the reloaded graph clear their local selections and embedded editors.
+Switching graph views stops an active graph PNG export and restores the original camera.
 The same context menu can show the root graph’s or the child owner’s properties.
 **Clear breadcrumb** removes that child and its descendants from this tab’s history.
 Clearing the active branch returns to its parent.

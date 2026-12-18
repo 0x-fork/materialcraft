@@ -7,6 +7,8 @@
 //! The graph has a dedicated dock group. Its document views can also be detached individually.
 //! The layout persists with `UiState` as a craft-behavior `Workspace`.
 
+mod panel_title_action;
+mod panel_title_target;
 pub(crate) mod title_actions;
 pub(crate) mod title_controls;
 
@@ -125,6 +127,7 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
     if layout.floating.iter().any(|window| window.column.panels().any(|panel| *panel == Panel::Graph)) {
         return Err("The graph cannot float".into());
     }
+
     let mut found = workspace.hidden().iter().any(|(panel, location)| *panel == Panel::Graph && location.floating.is_none());
     let mut nodes: Vec<&Node<Panel>> = layout.root.iter().collect();
     while let Some(node) = nodes.pop() {
@@ -137,17 +140,21 @@ pub fn validate(workspace: &Workspace) -> Result<(), String> {
                 if panels.len() != 1 {
                     return Err("The graph cannot share a tab group".into());
                 }
+
                 found = true;
             }
             Node::Stack { entries, .. } if entries.iter().any(|entry| entry.panel == Panel::Graph) => {
                 return Err("The graph cannot be collapsed".into());
             }
+
             Node::Dock { columns, .. } if columns.iter().flat_map(|column| &column.groups).any(|group| group.panels.contains(&Panel::Graph)) => {
                 return Err("The graph cannot be in a dock".into());
             }
+
             _ => {}
         }
     }
+
     if found { Ok(()) } else { Err("The panel layout must contain the graph".into()) }
 }
 
@@ -161,9 +168,11 @@ pub struct Dock {
     workspace: Arc<Workspace>,
     /// All graph documents are in floating views and their dock slot is temporarily vacant.
     pub(crate) graph_detached: bool,
+
     // Maximize changes only the presented layout. The saved workspace keeps its splits and tabs
     maximized: Option<(Panel, Arc<Workspace>)>,
     pub(crate) hovered: Option<Panel>,
+
     // Visible panel bodies from the last pass, including windows floating over another panel
     bodies: Vec<(Panel, egui::ViewportId, egui::LayerId, egui::Rect)>,
     graph_views: Vec<(usize, egui::LayerId, bool)>,
@@ -186,12 +195,17 @@ pub(crate) struct Specs {
     inactive: [bool; 8],
 }
 
+pub(crate) const GRAPH_MIN_SIZE: egui::Vec2 = vec2(240.0, 160.0);
+const PANEL_MIN_SIZE: egui::Vec2 = vec2(120.0, 60.0);
+const FLOAT_SIZE: egui::Vec2 = vec2(420.0, 320.0);
+
 impl PanelSpecs<Panel> for Specs {
     fn spec(&self, panel: &Panel) -> PanelSpec {
         let label = Panel::ALL.iter().position(|candidate| candidate == panel).and_then(|index| self.labels.get(index)).cloned().unwrap_or_default();
-        let min = if *panel == Panel::Graph { vec2(240.0, 160.0) } else { vec2(120.0, 60.0) };
-        // Every body is the app's own egui code, which must run once per pass.
-        let spec = PanelSpec::new(label).swatch(None).limits(SizeLimits::at_least(min)).float_size(vec2(420.0, 320.0)).host_body();
+        let minimum = if *panel == Panel::Graph { GRAPH_MIN_SIZE } else { PANEL_MIN_SIZE };
+
+        // Run each hosted egui body once per pass
+        let spec = PanelSpec::new(label).swatch(None).limits(SizeLimits::at_least(minimum)).float_size(FLOAT_SIZE).host_body();
         match panel {
             Panel::Graph | Panel::View2d | Panel::View3d => spec.window_kind(WindowKind::Document),
             Panel::History => spec.footer(),
@@ -236,6 +250,7 @@ impl Serialize for Dock {
                 return workspace.serialize(s);
             }
         }
+
         self.workspace.as_ref().serialize(s)
     }
 }
@@ -253,11 +268,13 @@ impl Dock {
         let default = default_workspace();
         let loaded = serde_json::from_value::<Workspace>(value).ok();
         let Some(mut workspace) = loaded.filter(|w| validate(w).is_ok()) else { return Dock::default() };
-        // An explicitly closed graph title is reopenable even though the dock's generic gestures protect its slot.
+
+        // The title can reopen the graph even though dock gestures protect its slot
         workspace.reconcile(|_| true, |panel| permissions(panel).closable(true), &default);
         if validate(&workspace).is_err() {
             return Dock::default();
         }
+
         Dock { workspace: Arc::new(workspace), ..Dock::default() }
     }
 
@@ -332,6 +349,7 @@ impl Dock {
         if self.graph_detached {
             self.hide_graph();
         }
+
         self.maximized = None;
         self.raise = None;
         self.focus = None;
@@ -382,9 +400,11 @@ impl Dock {
         if p == Panel::Graph && self.graph_detached {
             return false;
         }
+
         if self.maximized.as_ref().is_some_and(|(shown, _)| *shown != p) {
             self.maximized = None;
         }
+
         let mut next = Workspace::clone(&self.workspace);
         match next.set_visible(p, true, None, false, permissions) {
             Ok(()) if validate(&next).is_ok() => {
@@ -452,17 +472,17 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
             specs.inactive = inactive;
         });
     }
+
     let config = DockConfig::default()
         .new_dock_zones(false)
         .title_bar_docks(false)
         .tab_close_buttons(true)
-        // Mixed-case titles, as 0.4.1 set them; the caption face set them in capitals and clipped the long ones
+        // Uppercase captions clip long titles
         .tab_look(PanelTabLook::Underline)
         .column_cards(ColumnCards::All)
-        // Screen captures through the control channel need floating panels inside the main window.
+        // Control captures need floating panels inside the main window
         .native_windows(app.control.is_none());
-    // The area gets a clone of the layout and never writes it: every change goes through `Dock::apply`,
-    // which holds the graph's rules. The specs leave `app` for the pass, as the bodies borrow it.
+    // Only Dock::apply may change the layout so graph rules always hold
     let dock = &mut app.ui.dock;
     let shown = Arc::clone(dock.maximized.as_ref().map_or(&dock.workspace, |(_, layout)| layout));
     dock.hovered = None;
@@ -480,12 +500,12 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(panel) = focus {
         area = area.focus(panel);
     }
+
     if let Some(panel) = raise {
         area = area.raise(panel);
     }
-    // Every body is hosted egui code (`host_body`), and the dock fills behind a hosted body with egui's panel fill. egui's
-    // visuals are not the theme's, so the fill takes the theme's panel surface; otherwise it is egui's own dark grey in
-    // every theme, under lists and pages that paint no background of their own.
+
+    // Hosted lists and pages inherit the panel fill from egui
     let panel = craft_ui::runtime::env::Env::of(ui).tokens.tokens().color(craft_theme::ColorToken::SurfacePanel);
     ui.visuals_mut().panel_fill = craft_ui::style::rgba_color(panel);
     let output = area.show(ui);
@@ -495,9 +515,11 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(error) = &output.error {
         log::warn!("docking: {error:?}");
     }
+
     for action in output.actions {
         app.ui.dock.apply(action);
     }
+
     for action in output.requested {
         app.ui.dock.apply(action);
     }
@@ -519,8 +541,9 @@ impl Panels<'_> {
             if source.viewport != ui.ctx().viewport_id() {
                 continue;
             }
+
             let Some(&(_, layer, active)) = self.grouped.iter().find(|(p, _, _)| *p == panel) else { continue };
-            let target = if panel == Panel::Properties { title_actions::Target::Properties } else { title_actions::Target::Panel(panel) };
+            let target = if panel == Panel::Properties { title_actions::PanelTitleTarget::Properties } else { title_actions::PanelTitleTarget::Panel(panel) };
             let focused = craft_ui::runtime::access::focused_node(ui.ctx()) == Some(source.id);
             title_controls::grouped_heading(ui, layer, target, &logical_label(self.app, panel), source.rect, active, focused);
         }
@@ -537,11 +560,13 @@ impl DockPanels<Panel> for Panels<'_> {
             }
             return None;
         }
+
         let GroupAt::Show(rect) = at else { return None };
         let id = crate::graph::view_tabs::docked_id(self.app)?;
         ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
         crate::graph::tabs::strip(self.app, ui, &self.docked_graphs, id);
-        // Use the entire remainder of the dock group, just as the dock does for a document body.
+
+        // Match the document body by using the rest of the dock group
         let mut body = ui.new_child(egui::UiBuilder::new().id_salt("graph body").max_rect(ui.available_rect_before_wrap()));
         self.body(&Panel::Graph, &mut body, cx);
         Some(rect.height())
@@ -551,16 +576,18 @@ impl DockPanels<Panel> for Panels<'_> {
         if panels.len() == 1 {
             return;
         }
+
         self.grouped.extend(panels.iter().enumerate().map(|(index, &panel)| (panel, ui.layer_id(), index == active)));
         let Some(&panel) = panels.get(active) else { return };
         let target = match panel {
             Panel::Graph => {
                 let Some(id) = crate::graph::view_tabs::docked_id(self.app) else { return };
-                title_actions::Target::Graph(id)
+                title_actions::PanelTitleTarget::Graph(id)
             }
-            Panel::Properties => title_actions::Target::Properties,
-            _ => title_actions::Target::Panel(panel),
+            Panel::Properties => title_actions::PanelTitleTarget::Properties,
+            _ => title_actions::PanelTitleTarget::Panel(panel),
         };
+
         let title = logical_label(self.app, panel);
         let room = ui.max_rect();
         if let (Some(action), _) = title_controls::trailing(self.app, ui, target, &title, room) {
@@ -576,15 +603,17 @@ impl DockPanels<Panel> for Panels<'_> {
         if ui.ctx().viewport_id() != egui::ViewportId::ROOT {
             self.paint_group_titles(ui, &self.app.ui.dock.group_tabs);
         }
+
         let app = &mut *self.app;
         if let Some((caption, rect)) = self.caption.take()
             && caption == *panel
         {
             let target = match panel {
-                Panel::Graph => crate::graph::view_tabs::docked_id(app).map(title_actions::Target::Graph),
-                Panel::Properties => Some(title_actions::Target::Properties),
-                _ => Some(title_actions::Target::Panel(*panel)),
+                Panel::Graph => crate::graph::view_tabs::docked_id(app).map(title_actions::PanelTitleTarget::Graph),
+                Panel::Properties => Some(title_actions::PanelTitleTarget::Properties),
+                _ => Some(title_actions::PanelTitleTarget::Panel(*panel)),
             };
+
             if let Some(target) = target {
                 let title = logical_label(app, *panel);
                 let focus = craft_ui::runtime::access::focused_node(ui.ctx());
@@ -592,13 +621,16 @@ impl DockPanels<Panel> for Panels<'_> {
                 title_controls::caption(app, ui, target, &title, rect, focused);
             }
         }
+
         app.ui.dock.bodies.push((*panel, ui.ctx().viewport_id(), ui.layer_id(), ui.clip_rect().intersect(ui.max_rect())));
-        // The canvas has its own child layer. The host layer alone misses the pointer over it.
+
+        // Include the canvas child layer when checking for the pointer
         if ui.rect_contains_pointer(ui.max_rect())
             || app.ui.dock.hovered.is_none() && ui.ctx().pointer_hover_pos().is_some_and(|pos| ui.clip_rect().contains(pos) && ui.max_rect().contains(pos))
         {
             app.ui.dock.hovered = Some(*panel);
         }
+
         match panel {
             Panel::Graph => {
                 if let Some(id) = crate::graph::view_tabs::docked_id(app) {

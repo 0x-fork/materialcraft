@@ -5,7 +5,7 @@ use egui_kittest::{
     kittest::{By, Queryable},
 };
 use materialcraft_engine::core::{NodeId, Value};
-use materialcraft_ui_egui::{MaterialCraftApp, UiState};
+use materialcraft_ui_egui::MaterialCraftApp;
 use serde_json::json;
 
 /// The step the Properties slider gives an angle, in degrees (one decimal).
@@ -17,7 +17,7 @@ const FINE_STEP: f32 = 0.001;
 const AIM_OFFSET_STEPS: f32 = 0.1;
 
 fn harness(ppp: f32, definition: &str) -> (Harness<'static, MaterialCraftApp>, NodeId) {
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), super::input_test_ui());
     let id = NodeId(app.run("graph.node.add", json!({"def":definition})).unwrap()["id"].as_u64().unwrap());
     app.session.reset_history();
     let mut h = Harness::builder()
@@ -66,8 +66,10 @@ fn drag(h: &mut Harness<'static, MaterialCraftApp>, label: &str, index: usize, f
     h.step();
     h.event(Event::PointerButton { pos: target, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     h.step();
-    // Past the double-click time, so the next press starts a drag of its own.
-    h.run_steps(30);
+    // Advance past the double-click interval in a single frame.
+    h.input_mut().time = Some(h.ctx.input(|input| input.time) + 0.5);
+    h.step();
+    h.input_mut().time = None;
 }
 
 /// Drags the first slider named `label`, over `-half_span..=half_span`, to `value` by the slider's own geometry: the
@@ -115,8 +117,8 @@ fn offset(h: &Harness<'static, MaterialCraftApp>, id: NodeId) -> [f32; 2] {
 #[test]
 fn dragging_can_reach_exact_round_angles_at_multiple_pixel_scales() {
     for ppp in [1.0, 2.0] {
+        let (mut h, id) = harness(ppp, "directional_blur");
         for degrees in [90.0, -90.0, 0.0, 360.0, -360.0] {
-            let (mut h, id) = harness(ppp, "directional_blur");
             let probed = drag_to(&mut h, "Angle", degrees, 360.0, ANGLE_STEP, |h| angle(h, id));
             let params = &h.state().session.graph().unwrap().node(id).unwrap().params;
             assert_eq!(params.get("angle"), Some(&Value::Float(degrees / 360.0)), "angle={degrees}, pixels_per_point={ppp}");

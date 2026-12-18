@@ -258,6 +258,7 @@ pub(crate) fn enabled_with(app: &MaterialCraftApp, id: &str, params: &Value) -> 
     if let Some(enabled) = crate::graph::view_tabs::enabled(app, id) {
         return enabled;
     }
+
     if let Some(enabled) = crate::history::enabled(app, id) {
         return enabled;
     }
@@ -308,16 +309,19 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
         }
         return;
     }
+
     if let Some(result) = crate::graph::view_tabs::ui_command(app, ctx, id, params) {
         if let Err(error) = result {
             app.toast(error, true);
         }
         return;
     }
+
     if matches!(id, "graph.tab.next" | "graph.tab.previous" | "graph.tab.close") {
         app.run(id, params.clone());
         return;
     }
+
     if let Some(target) = crate::explorer::row_target(params) {
         crate::explorer::fired(app, ctx, target, id, params);
         return;
@@ -353,6 +357,7 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
             if let Ok(mut c) = app.session.cache.lock() {
                 c.clear();
             }
+
             app.session.dirty = true;
         }
         "ui.home" => app.ui.windows.home = true,

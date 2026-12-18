@@ -206,9 +206,11 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
         }
         defs.push(row_def);
     }
+
     for key in GRAPH_DEFAULTS {
         defs.push(def(key.command(), key.label, &graph, Some(key.chord)));
     }
+
     let explorer = scope(EXPLORER_SCOPE);
     for (id, label, chord) in [
         ("ui.explorer.openRow", "Open a graph", "Enter"),
@@ -224,6 +226,7 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
     for (mode, label, icon) in ALIGN {
         defs.push(def(CommandRef::with_params("graph.align", json!({ "mode": mode })), label, &app, None).with_icon(*icon));
     }
+
     for (node, label, icon) in quick_nodes() {
         let quick = def(CommandRef::with_params("ui.graph.quickAdd", json!({ "def": node })), label, &app, None);
         defs.push(match icon {
@@ -231,9 +234,11 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
             None => quick,
         });
     }
+
     for (id, label) in MENU_ONLY {
         defs.push(def(CommandRef::new(*id), label, &graph, None));
     }
+
     for (id, label, icon) in ANNOTATIONS {
         defs.push(def(CommandRef::new(*id), label, &app, None).with_icon(*icon));
     }
@@ -244,9 +249,11 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
     for (id, label) in EXPLORER_ONLY {
         defs.push(def(CommandRef::new(*id), label, &app, None));
     }
+
     for (home, id, label, chord) in VIEW_KEYS {
         defs.push(def(CommandRef::new(*id), label, &scope(*home), *chord));
     }
+
     for spec in materialcraft_engine::command_specs() {
         // Clearing a dialog shortcut must not expose the raw engine command
         let shortcut = if matches!(spec.id, "file.new" | "file.export") { None } else { spec.shortcut };
@@ -257,6 +264,7 @@ pub(crate) fn catalog(platform: Platform, entries: &[LibraryEntry], generation: 
         defs.push(def(CommandRef::new("ui.openRecent"), "Open recent package", &app, None));
         defs.push(def(CommandRef::new("ui.clearRecent"), "Clear recent packages", &app, None));
     }
+
     for editor in EditorTarget::ALL {
         let nodes = scope(editor.node_scope());
         for entry in entries.iter().filter(|entry| editor.binds(entry)) {

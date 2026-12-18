@@ -56,10 +56,19 @@ tool installation because the gate uses `cargo test`. [CI workflow](../.github/w
 
 ## GPU CI plan
 
-Use Mesa Lavapipe with Vulkan on Linux and DX12 with FXC on Windows for the
-planned software-adapter gate. Select existing snapshots that pass on the
-baseline and exercise GPU presentation and readback. Require each named case
-to run so a stale filter fails the job.
+Use Mesa Lavapipe with Vulkan on Linux and Microsoft WARP with DX12 and DXC on
+Windows for the planned software-adapter gate. Install the Windows SDK shader
+tools with `dxcompiler.dll` version 1.8.2502 or later for the architecture of
+the test process. With `WGPU_DX12_COMPILER` unset, the window and headless
+renderer find this DLL in the developer shell's SDK or under Windows Kits.
+The compiler and its companion files can stay in the SDK directory.
+An explicit wgpu compiler setting takes precedence. Without a compatible SDK,
+wgpu retains its default compiler selection. The ordinary 3D preview uses CPU
+rendering on software adapters unless GPU computation is explicitly requested.
+
+Select existing snapshots that pass on the baseline and exercise GPU
+presentation and readback. Require each named case to run so a stale filter
+fails the job.
 
 ## Targeted verification
 

@@ -438,6 +438,7 @@ fn pattern_value_gestures_and_invalid_connections_are_atomic() {
         )
         .unwrap();
     }
+
     assert_eq!(session.history().len(), 1);
     execute(&mut session, "edit.finish", &json!({})).unwrap();
     execute(
@@ -457,6 +458,7 @@ fn pattern_value_gestures_and_invalid_connections_are_atomic() {
         assert_eq!(session.pkg, before);
         assert_eq!(session.history(), history);
     }
+
     assert!(execute(&mut session, "graph.function.edit", &json!({"target": {"kind": "pattern", "owner": owner, "node": id, "parameter": "absent"}, "edit": {"action": "add", "operation": "mul", "at": [0, 0]}})).is_err());
     assert_eq!(session.pkg, before);
 }

@@ -113,6 +113,7 @@ impl NodeKind<()> for FunctionKind<'_> {
             draw.data_fill(&PaintShape::Rect(body, CornerRadius::ZERO), tone);
             ink = Some(cx.ink_on(tone));
         }
+
         let shown: Option<String> = if self.missing() {
             Some(crate::i18n::tr("MISSING").to_owned())
         } else if let Some(value) = &self.node.value {
@@ -122,6 +123,7 @@ impl NodeKind<()> for FunctionKind<'_> {
         } else {
             Some(node_face::symbol(&self.node.op).to_owned())
         };
+
         if let Some(shown) = shown {
             let run = TextRun::new(shown).role(TypeRole::Heading).align(HAlign::Center).elide();
             let run = match ink {
@@ -136,6 +138,7 @@ impl NodeKind<()> for FunctionKind<'_> {
         if self.dot() {
             return None;
         }
+
         let op = if self.node.instance.is_some() { "instance" } else { &self.node.op };
         let tone = if self.missing() { cx.token_group::<NodeColors>().function_missing() } else { NodePalette::from_style(cx).tone(NodeType::Function(op)) };
         Some(crate::graph::node_header(tone, cx))

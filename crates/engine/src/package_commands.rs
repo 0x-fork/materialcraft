@@ -192,6 +192,7 @@ impl Session {
                 snapshot.documents.insert(id, background);
             }
         }
+
         if target.document == self.document_id {
             if target.graph == self.graph {
                 snapshot.cooked.clone_from(&self.cooked);
@@ -199,6 +200,7 @@ impl Session {
                 snapshot.cooked.clone_from(cooked);
             }
         }
+
         Ok(snapshot)
     }
 

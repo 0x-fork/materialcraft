@@ -135,6 +135,7 @@ impl Headless {
                 self.read(path).map_err(|e| materialcraft_engine::EngineError::Other(e.to_string()))
             })?);
         }
+
         if id == "file.exportPsd" && !self.trusted() {
             return self.export_layered_psd(&params);
         }
@@ -142,6 +143,7 @@ impl Headless {
         if !self.trusted() {
             authorize_command(id, &params)?;
         }
+
         Ok(materialcraft_engine::commands::execute_request(&mut self.session, id, &params)?)
     }
 
@@ -319,6 +321,7 @@ impl Headless {
         } else {
             material_cmds::material_bytes_with_resource_limit(&self.session, gi, MAX_EXPORTED_MATERIAL_BYTES)?
         };
+
         if bytes.len() as u64 > MAX_EXPORTED_MATERIAL_BYTES {
             return Err(bad(format!("the material is {} bytes (limit {MAX_EXPORTED_MATERIAL_BYTES}); reduce source asset sizes", bytes.len())));
         }

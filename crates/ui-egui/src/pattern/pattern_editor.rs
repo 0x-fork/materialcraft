@@ -62,7 +62,8 @@ impl PatternEditor {
             menu_at: Pos2::ZERO,
             menu_wire: None,
             menu_port: None,
-            // The canvas replaces the rect before the first draw; a rect with no area opens fitted.
+
+            // An empty rectangle requests a fitted first view
             view: CanvasView::new(egui::Rect::NOTHING, Point::ZERO, 1.0),
             queued: vec![ViewRequest::Place(ViewCommands::FitOnScreen)],
             menu_open: false,
@@ -124,6 +125,7 @@ impl PatternEditor {
             self.selection = vec![id];
             self.selected_wires = Selection::default();
         }
+
         true
     }
 }

@@ -1,32 +1,55 @@
 //! The title buttons of a panel or graph view, in the same order docked and detached.
 
 use super::Panel;
-use super::title_actions::{self, Action, Target};
+use super::title_actions::{self, PanelTitleAction, PanelTitleTarget};
 use crate::{MaterialCraftApp, i18n::trf};
 use craft_behavior::IconId;
+use craft_i18n::Direction;
 use craft_theme::{ControlSize, Rgba, Tokens, Variant};
 use craft_ui::buttons::{IconButton, PressFocus};
 use craft_ui::contract::{Meta, Props as _, Show as _};
-use craft_ui::primitives::IconSpec;
+use craft_ui::primitives::{Glyph, IconSpec, paint_icon};
 use craft_ui::runtime::env::Env;
+use craft_ui::style::{GlyphRole, UiTokens};
 use egui::emath::GuiRounding as _;
 
-// A translucent layer stays visible against both the dark rail and the selected toolbar surface.
+/// Keep each title action on the same device pixel grid when a dock divider or document tab starts between pixels.
+#[derive(craft_ui::contract::MemoProps)]
+struct TitleGlyph {
+    icon: IconId,
+}
+
+impl Glyph for TitleGlyph {
+    fn directional(&self) -> bool {
+        true
+    }
+
+    fn paint(&self, painter: &egui::Painter, tokens: &UiTokens, rect: egui::Rect, color: egui::Color32, mirrored: bool) {
+        let scale = painter.pixels_per_point();
+        let rect = egui::Rect::from_min_size(rect.min.round_to_pixels(scale), rect.size().round_to_pixels(scale));
+        let direction = if mirrored { Direction::Rtl } else { Direction::Ltr };
+        paint_icon(painter, tokens, direction, rect, &IconSpec::svg(self.icon.clone()).data_color(color.into()));
+    }
+}
+
+// Keep the hover tint visible on both the rail and the selected toolbar
 fn hover_fill(tokens: &Tokens) -> Rgba {
-    tokens.color.text.normal.faded(0.18)
+    const HOVER_OPACITY: f32 = 0.18;
+    tokens.color.text.normal.faded(HOVER_OPACITY)
 }
 
 const TITLE_BUTTON: Variant =
     Variant::Custom(craft_theme::CustomVariant::new::<<IconButton<'static> as Meta>::StyleKey>("materialcraft.panel-title", |tokens| {
+        const PRESSED_OPACITY: f32 = 0.32;
         let mut face = Variant::GHOST.resolve(tokens);
         face.fill.hover = hover_fill(tokens);
-        face.fill.pressed = tokens.color.text.normal.faded(0.32);
+        face.fill.pressed = tokens.color.text.normal.faded(PRESSED_OPACITY);
         face.edge = None;
         face
     }));
 
-fn can_pin(target: Target) -> bool {
-    matches!(target, Target::Graph(_) | Target::Properties | Target::Panel(Panel::View2d | Panel::View3d))
+fn can_pin(target: PanelTitleTarget) -> bool {
+    matches!(target, PanelTitleTarget::Graph(_) | PanelTitleTarget::Properties | PanelTitleTarget::Panel(Panel::View2d | Panel::View3d))
 }
 
 /// A click can give a tab keyboard focus. Only keyboard or assistive navigation needs a focus ring.
@@ -63,7 +86,7 @@ pub(crate) fn pixel_rect(ui: &egui::Ui, layer: egui::LayerId, rect: egui::Rect) 
 
 /// Give a lone dock tab the panel's bold caption while the dock retains its tab, menu, focus and drag target.
 /// The rail spans the whole panel, including the portion outside the dock's optional host-items slot.
-pub(crate) fn caption(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: Target, title: &str, rect: egui::Rect, focused: bool) {
+pub(crate) fn caption(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: PanelTitleTarget, title: &str, rect: egui::Rect, focused: bool) {
     let rect = pixel_rect(ui, ui.layer_id(), rect);
     let mut bar = ui.new_child(egui::UiBuilder::new().id_salt("panel title").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     bar.set_clip_rect(rect);
@@ -76,12 +99,13 @@ pub(crate) fn caption(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: Tar
     if focused && keyboard_navigation(bar.ctx()) && face.is_positive() {
         focus_ring(&bar, bar.painter(), face);
     }
+
     if let Some(action) = action {
         title_actions::invoke(app, target, action);
     }
 }
 
-pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Target, title: &str, rect: egui::Rect, active: bool, focused: bool) {
+pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: PanelTitleTarget, title: &str, rect: egui::Rect, active: bool, focused: bool) {
     let rect = pixel_rect(ui, layer, rect);
     let env = Env::of(ui);
     let colors = &env.tokens.color;
@@ -93,13 +117,14 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Targe
     } else {
         colors.surface.background
     };
-    // The native dock keeps the tab/close targets and menu. Paint the whole tab directly over its
-    // own selection and focus artwork, including the fractional edge of the native lead's stroke.
+
+    // Cover the native selection stroke without replacing the dock’s hit targets
     let painter = egui::Painter::new(ui.ctx().clone(), layer, rect.expand(env.tokens.stroke.focus / 2.0));
     painter.rect_filled(rect, 0.0, craft_ui::style::rgba_color(fill));
     if focused {
         painter.rect_stroke(rect, 0.0, egui::Stroke::new(env.tokens.stroke.focus, craft_ui::style::rgba_color(fill)), egui::StrokeKind::Middle);
     }
+
     let mut face = rect.shrink2(egui::vec2(2.0 * env.tokens.space.pad.control, 0.0));
     if !active {
         let size = env.tokens.size.icon.md;
@@ -110,6 +135,7 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Targe
             face.max.x -= size + env.tokens.space.gap.inline;
             face.right() + env.tokens.space.gap.inline + size / 2.0
         };
+
         let close = egui::Rect::from_center_size(egui::pos2(close_x, rect.center().y), egui::Vec2::splat(size));
         if ui.ctx().rect_contains_pointer(layer, close) {
             painter.rect_filled(
@@ -118,27 +144,32 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Targe
                 craft_ui::style::rgba_color(hover_fill(&env.tokens)),
             );
         }
+
         let glyph = egui::Rect::from_center_size(close.center(), egui::Vec2::splat(env.tokens.size.icon.glyph_sm));
-        craft_ui::primitives::paint_icon(&painter, &env.tokens, env.direction, glyph, &IconSpec::svg(IconId::new("close")));
+        let icon = TitleGlyph { icon: IconId::new("close") };
+        paint_icon(&painter, &env.tokens, env.direction, glyph, &IconSpec::glyph(&icon));
     }
+
     let band = env.tokens.typography.body_strong.line_height.max(env.tokens.size.icon.sm).min(rect.height());
     face.min.y = rect.center().y - band / 2.0;
     face.max.y = face.min.y + band;
     if !face.is_positive() {
         return;
     }
+
     heading(ui, &painter, target, title, face, active);
     if focused && keyboard_navigation(ui.ctx()) {
-        // The native strip centres its keyboard stroke on the lead tab's boundary.
+        // The native focus stroke straddles the lead tab boundary
         let stroke = egui::Stroke::new(env.tokens.stroke.focus, craft_ui::style::rgba_color(colors.text.normal));
         painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Middle);
     }
 }
 
-pub(crate) fn heading(bar: &egui::Ui, painter: &egui::Painter, target: Target, title: &str, rect: egui::Rect, active: bool) {
+pub(crate) fn heading(bar: &egui::Ui, painter: &egui::Painter, target: PanelTitleTarget, title: &str, rect: egui::Rect, active: bool) {
     if !rect.is_positive() {
         return;
     }
+
     let env = Env::of(bar);
     let side = env.tokens.size.icon.sm;
     let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + side / 2.0, rect.center().y), egui::Vec2::splat(side));
@@ -159,7 +190,7 @@ pub(crate) fn heading(bar: &egui::Ui, painter: &egui::Painter, target: Target, t
 }
 
 /// The trailing group fits in a narrow title bar before the title takes its remaining room.
-pub(crate) fn trailing(app: &MaterialCraftApp, ui: &mut egui::Ui, target: Target, title: &str, rect: egui::Rect) -> (Option<Action>, f32) {
+pub(crate) fn trailing(app: &MaterialCraftApp, ui: &mut egui::Ui, target: PanelTitleTarget, title: &str, rect: egui::Rect) -> (Option<PanelTitleAction>, f32) {
     let rect = pixel_rect(ui, ui.layer_id(), rect);
     let gap = Env::of(ui).tokens.space.gap.tight;
     let count = if can_pin(target) { 4.0 } else { 3.0 };
@@ -172,30 +203,34 @@ pub(crate) fn trailing(app: &MaterialCraftApp, ui: &mut egui::Ui, target: Target
     (action, bounds.left())
 }
 
-pub(crate) fn show(app: &MaterialCraftApp, ui: &mut egui::Ui, target: Target, title: &str, active: bool) -> (Option<Action>, egui::Rect) {
+pub(crate) fn show(app: &MaterialCraftApp, ui: &mut egui::Ui, target: PanelTitleTarget, title: &str, active: bool) -> (Option<PanelTitleAction>, egui::Rect) {
     let key = match target {
-        Target::Graph(id) => format!("graph.tabs.{id}"),
-        Target::Properties => "properties".into(),
-        Target::Panel(panel) => panel.name().replace(' ', "").to_ascii_lowercase(),
+        PanelTitleTarget::Graph(id) => format!("graph.tabs.{id}"),
+        PanelTitleTarget::Properties => "properties".into(),
+        PanelTitleTarget::Panel(panel) => panel.name().replace(' ', "").to_ascii_lowercase(),
     };
+
     let mut action = None;
     let label = |template| trf(template, &[("title", &title)]);
     let mut button = |glyph: &'static str, template, suffix, command| {
         let name = label(template);
-        let pin = (command == Action::Pin).then(|| title_actions::is_pinned(app, target));
+        let pin = (command == PanelTitleAction::Pin).then(|| title_actions::is_pinned(app, target));
         let plate = pin.filter(|&pinned| pinned).map(|_| ui.painter().add(egui::Shape::Noop));
-        let button = IconButton::new(IconId::new(glyph))
+        let icon = TitleGlyph { icon: IconId::new(glyph) };
+        let button = IconButton::new(IconSpec::glyph(&icon))
             .id_salt(suffix)
             .automation_key(format!("{key}.{suffix}"))
             .label(name.clone())
             .tooltip(name)
             .size(ControlSize::Sm)
+            .glyphs(GlyphRole::Compact)
             .variant(TITLE_BUTTON)
             .press_focus(PressFocus::Keep)
             .show(ui);
         if let Some(pinned) = pin {
             ui.ctx().accesskit_node_builder(button.response.id, |node| node.set_toggled(pinned.into()));
         }
+
         if let Some(plate) = plate {
             let env = Env::of(ui);
             ui.painter().set(
@@ -207,21 +242,30 @@ pub(crate) fn show(app: &MaterialCraftApp, ui: &mut egui::Ui, target: Target, ti
                 ),
             );
         }
+
         if button.clicked() {
             action = Some(command);
         }
         button.response.rect
     };
+
     if active {
         if can_pin(target) {
             let pinned = title_actions::is_pinned(app, target);
-            button("pin", if pinned { "Unpin {title}" } else { "Pin {title}" }, "pin", Action::Pin);
+            button("pin", if pinned { "Unpin {title}" } else { "Pin {title}" }, "pin", PanelTitleAction::Pin);
         }
+
         let floating = title_actions::is_floating(app, target);
         let maximized = title_actions::is_maximized(app, target);
-        button(if floating { "app_window" } else { "float" }, if floating { "Dock {title}" } else { "Undock {title}" }, "undock", Action::Undock);
-        button(if maximized { "copy" } else { "maximize_2" }, if maximized { "Restore {title}" } else { "Maximize {title}" }, "maximize", Action::Maximize);
+        button(if floating { "app_window" } else { "float" }, if floating { "Dock {title}" } else { "Undock {title}" }, "undock", PanelTitleAction::Undock);
+        button(
+            if maximized { "copy" } else { "maximize_2" },
+            if maximized { "Restore {title}" } else { "Maximize {title}" },
+            "maximize",
+            PanelTitleAction::Maximize,
+        );
     }
-    let close = button("close", "Close {title}", "close", Action::Close);
+
+    let close = button("close", "Close {title}", "close", PanelTitleAction::Close);
     (action, close)
 }
