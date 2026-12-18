@@ -24,7 +24,9 @@ impl Frames {
         let ctx = egui::Context::default();
         // The passes' access trees are read by `rect_of`; a context makes none unless asked
         ctx.enable_accesskit();
-        let app = MaterialCraftApp::headless(session, crate::UiState::default());
+        let mut app = MaterialCraftApp::headless(session, crate::UiState::default());
+        // Keep the Library in the layout without cooking unrelated material previews.
+        app.ui.library_category = "Graph items".into();
         let mut f =
             Frames { ctx, app, time: 0.0, canvas_text: Vec::new(), canvas_runs: Vec::new(), access: None, textured: Vec::new(), size: vec2(1600.0, 960.0) };
         MaterialCraftApp::install_headless_runtime(&f.ctx, None).expect("runtime");
@@ -46,22 +48,6 @@ impl Frames {
     /// the input fired have run when this returns
     pub(super) fn run(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) {
         self.draw_frame(events, modifiers);
-    }
-
-    /// The painted vertices inside one toolbar button, including its face, edge and glyph.
-    pub(super) fn tile_vertices(&mut self, bounds: Rect) -> Vec<egui::epaint::Vertex> {
-        let shapes = self.draw_frame(Vec::new(), egui::Modifiers::NONE);
-        self.ctx
-            .tessellate(shapes, self.ctx.pixels_per_point())
-            .into_iter()
-            .filter(|draw| draw.clip_rect.intersects(bounds))
-            .filter_map(|draw| match draw.primitive {
-                egui::epaint::Primitive::Mesh(mesh) => Some(mesh.vertices),
-                _ => None,
-            })
-            .flatten()
-            .filter(|vertex| bounds.contains(vertex.pos))
-            .collect()
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) -> Vec<egui::epaint::ClippedShape> {

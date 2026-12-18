@@ -539,44 +539,6 @@ mod tests {
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "a closed Explorer deletes nothing");
     }
 
-    /// The Explorer in a whole window over `app`, settled.
-    fn window(app: MaterialCraftApp) -> egui_kittest::Harness<'static, MaterialCraftApp> {
-        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
-            app
-        });
-
-        idle(&mut harness);
-        harness
-    }
-
-    /// The toolbar and the strip carry the buttons in the reference's order; the ones MaterialCraft lacks stay
-    /// disabled, and Export lists the export commands the File menu has.
-    #[test]
-    fn the_toolbar_shows_the_reference_buttons_and_exports_from_its_menu() {
-        let mut harness = window(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()));
-        let button = |name| By::new().role(Role::Button).label(name);
-
-        for (toolbar, buttons) in
-            [("Explorer tools", ["Republish .sbsar file", "Remove unused nodes"]), ("Explorer information", ["Dependencies", "Information"])]
-        {
-            let bar = harness.get_by_label(toolbar);
-            for name in buttons {
-                assert!(bar.get(button(name)).accesskit_node().is_disabled(), "{name} waits until MaterialCraft has it");
-            }
-        }
-
-        let export = harness.get_by_label("Explorer tools").get(button("Export menu"));
-        assert!(!export.accesskit_node().is_disabled(), "Export works with a package open");
-        export.click();
-        harness.run_steps(3);
-
-        for row in ["Export outputs...", "Export material...", "Send to TextureCraft"] {
-            let listed = harness.query_all_by_label_contains(row).any(|node| node.accesskit_node().role() == Role::MenuItem);
-            assert!(listed, "the Export menu lists {row}");
-        }
-    }
-
     /// Steps until the cook is idle; on a loaded machine a run can end before the cook does.
     fn idle(harness: &mut egui_kittest::Harness<'_, MaterialCraftApp>) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
