@@ -76,6 +76,8 @@ pub struct GraphView {
     /// Row 2's alignment panel, open from its group's "more" button, and the search field's variable list
     pub(super) alignment_open: bool,
     pub(super) variables_open: bool,
+    /// The first variable takes keyboard focus once its popup has registered the row.
+    pub(super) focus_first_variable: bool,
     /// The graph's extent the canvas framed last pass, in graph units, and the graph view export under way
     pub(crate) extent: craft_behavior::kurbo::Rect,
     pub(crate) view_export: Option<super::view_export::ViewExport>,
@@ -334,6 +336,7 @@ impl Default for GraphView {
             parent_size_open: false,
             alignment_open: false,
             variables_open: false,
+            focus_first_variable: false,
             extent: craft_behavior::kurbo::Rect::ZERO,
             view_export: None,
             shown_graph: None,

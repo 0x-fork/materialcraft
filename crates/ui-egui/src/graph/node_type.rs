@@ -9,6 +9,10 @@ pub(crate) enum NodeType<'a> {
 }
 
 impl NodeType<'_> {
+    pub(super) fn is_routing_dot(self) -> bool {
+        matches!(self, Self::Material("dot") | Self::Function("passthrough") | Self::Pattern(PatternNodeKind::Dot))
+    }
+
     pub(super) fn icon(self) -> Option<craft_behavior::IconId> {
         let name = match self {
             Self::Material(def) => {

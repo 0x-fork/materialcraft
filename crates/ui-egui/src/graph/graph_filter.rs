@@ -55,7 +55,7 @@ pub(super) fn update(app: &mut MaterialCraftApp) {
     }
 
     let query = GraphFilterQuery {
-        search: NodeSearch::new(&app.graph.filter.text, app.ui.prefs.search_recursive, app.ui.prefs.search_fuzzy),
+        search: NodeSearch::finder(&app.graph.filter.text, app.ui.prefs.search_recursive, app.ui.prefs.search_fuzzy),
         kind: app.graph.filter.kind.clone(),
         graph: open,
         editor,
@@ -91,7 +91,7 @@ pub(super) fn update(app: &mut MaterialCraftApp) {
         graph
             .nodes
             .iter()
-            .filter(|node| kind_matches(&node.def))
+            .filter(|node| NodeSearch::matches_material_type(node, query.kind.as_deref()))
             // Output identifiers are visible on cards but absent from engine search
             .filter(|node| found.contains(&node.id) || query.search.matches_text(&super::node_label(node)))
             .map(|node| node.id)

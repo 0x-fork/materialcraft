@@ -13,27 +13,59 @@ pub struct NodeSearch {
     query: String,
     /// A node also matches when a node inside it does: in its functions, its FX-Map or the graph it instances
     recursive: bool,
-    /// A text matches when it holds the query's letters in their order, with others between them
+    /// Also look for abbreviations and mistyped names.
     fuzzy: bool,
+    /// A toolbar abbreviation can skip letters within one word of a displayed name.
+    within_word: bool,
 }
 
 /// Whether an instanced graph matches at a given depth in this search.
 type Seen = HashMap<(usize, usize, usize), bool>;
 
 impl NodeSearch {
-    pub fn new(query: &str, recursive: bool, fuzzy: bool) -> Self {
-        Self { query: query.trim().to_lowercase(), recursive, fuzzy }
+    /// Material graph inputs share one choice in the type filter.
+    pub fn material_type_id(def: &str) -> &str {
+        match def {
+            "input_color" | "input_grayscale" | "input_value" => "input",
+            _ => def,
+        }
     }
 
-    /// Whether `text` matches: it holds the query or, in fuzzy mode, the query's letters in order.
+    /// Match a material type filter or an exact catalog id supplied by automation.
+    pub fn matches_material_type(node: &Node, kind: Option<&str>) -> bool {
+        let def = if node.instance.is_some() { "graph_instance" } else { node.def.as_str() };
+        kind.is_none_or(|kind| kind == def || kind == Self::material_type_id(def))
+    }
+
+    pub fn new(query: &str, recursive: bool, fuzzy: bool) -> Self {
+        Self { query: query.trim().to_lowercase(), recursive, fuzzy, within_word: false }
+    }
+
+    /// The toolbar finds abbreviated words. Command callers may abbreviate across word boundaries too.
+    pub fn finder(query: &str, recursive: bool, fuzzy: bool) -> Self {
+        Self { within_word: true, ..Self::new(query, recursive, fuzzy) }
+    }
+
+    /// Look for a substring, or in fuzzy mode an abbreviation or a name with one mistyped letter.
     pub fn matches_text(&self, text: &str) -> bool {
         let text = text.to_lowercase();
         if text.contains(&self.query) {
             return true;
         }
 
-        let mut letters = text.chars();
-        self.fuzzy && self.query.chars().filter(|letter| !letter.is_whitespace()).all(|wanted| letters.any(|letter| letter == wanted))
+        if !self.fuzzy {
+            return false;
+        }
+
+        let abbreviated = |name: &str| {
+            let mut letters = name.chars();
+            self.query.chars().filter(|letter| !letter.is_whitespace()).all(|wanted| letters.any(|letter| letter == wanted))
+        };
+        if self.within_word {
+            text.split(|c: char| !c.is_alphanumeric()).any(|word| abbreviated(word) || one_typo(&self.query, word)) || one_typo(&self.query, &text)
+        } else {
+            abbreviated(&text) || one_typo(&self.query, &text)
+        }
     }
 
     /// The nodes of `graph`, a graph of `package`, whose name (label or node type), a variable they read or UID
@@ -110,6 +142,23 @@ impl NodeSearch {
         };
         depth < MAX_DEPTH && function.nodes.iter().any(matches)
     }
+}
+
+/// A single substitution or adjacent transposition. Only a short name gets typo matching; comparing the
+/// common suffix takes one linear pass and allocates no edit-distance table.
+fn one_typo(query: &str, name: &str) -> bool {
+    const MAX_BYTES: usize = 256;
+    if query.len() > MAX_BYTES || name.len() > MAX_BYTES || query.chars().take(3).count() < 3 {
+        return false;
+    }
+
+    let (mut query, mut name) = (query.chars(), name.chars());
+    while let (Some(left), Some(right)) = (query.next(), name.next()) {
+        if left != right {
+            return query.clone().eq(name.clone()) || query.next() == Some(right) && name.next() == Some(left) && query.eq(name);
+        }
+    }
+    false
 }
 
 /// The name of the graph `node` instances.

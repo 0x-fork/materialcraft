@@ -1273,6 +1273,11 @@ fn icon_side_in(frames: &Frames, rect: egui::Rect) -> f32 {
     frames.textured.iter().filter(|shape| rect.contains_rect(**shape)).map(|shape| shape.width().max(shape.height())).fold(0.0, f32::max)
 }
 
+fn assert_unfilled_dot(frames: &mut Frames, rect: egui::Rect, node: super::NodeType<'_>) {
+    assert!(!frames.paints_node_tone(rect, node), "Dot still paints its node colour at {rect:?}");
+    assert!(icon_side_in(frames, rect) > 0.0, "Dot needs a visible glyph at {rect:?}");
+}
+
 /// Opens the canvas menu at `at` and its Add node submenu, by resting the pointer on the row.
 fn open_add_node(frames: &mut Frames, at: Pos2) {
     right_click(frames, at);
@@ -1364,6 +1369,8 @@ fn fx_wire_drop_adds_and_connects_in_both_directions_as_one_edit() {
         let row = frames.rect_of(egui::accesskit::Role::MenuItem, "Switch");
         assert!(row.distance_to_pos(drop) < row.height() * 3.0, "menu row {row:?} should open by {drop:?}");
         frames.assert_node_badge(row, super::NodeType::Pattern(PatternNodeKind::Switch), "split");
+        let dot = frames.rect_of(egui::accesskit::Role::MenuItem, PatternNodeKind::Dot.label());
+        assert_unfilled_dot(&mut frames, dot, super::NodeType::Pattern(PatternNodeKind::Dot));
         let point = frames.app.pattern_editor.as_ref().unwrap().view.to_doc(drop);
         let expected =
             materialcraft_engine::graph_grid::snap_position([point.x as f32, point.y as f32], frames.app.session.snap_grid(frames.app.ui.prefs.snap_to_grid));
@@ -1394,9 +1401,15 @@ fn fx_wire_drop_adds_and_connects_in_both_directions_as_one_edit() {
 fn the_fx_map_toolbar_adds_its_nodes() {
     let mut frames = open_embedded("fx_map");
     assert!(frames.app.pattern_editor.is_some());
-    for label in ["Quadrant", "Switch", "Iterate"] {
+    let mut previous: Option<egui::Rect> = None;
+    for label in ["Quadrant", "Switch", "Iterate", "Pin", "Comment", "Frame", "Dot"] {
         let button = frames.rect_of(egui::accesskit::Role::Button, label);
         assert!(icon_side_in(&frames, button) > 0.0, "the {label} button shows its icon");
+        if let Some(last) = previous {
+            let gap = button.left() - last.right();
+            assert!(last.y_range().contains(button.center().y) && gap >= 0.0 && gap < button.width(), "{label} follows the previous shortcut");
+        }
+        previous = Some(button);
     }
     let count = |frames: &Frames, kind| {
         frames
@@ -1411,6 +1424,22 @@ fn the_fx_map_toolbar_adds_its_nodes() {
     frames.click(button.center(), Modifiers::NONE);
     frames.run(Vec::new(), Modifiers::NONE);
     assert_eq!(count(&frames, materialcraft_engine::core::PatternNodeKind::Switch), before + 1, "the Switch button adds a Switch");
+
+    frames.size.x = 960.0;
+    for _ in 0..4 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    for label in ["Pin", "Comment", "Frame", "Dot"] {
+        let button = frames.rect_of(egui::accesskit::Role::Button, label);
+        assert!(icon_side_in(&frames, button) > 0.0, "{label} remains visible in a narrow FX toolbar");
+        frames.click(button.center(), Modifiers::NONE);
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let graph = frames.app.session.graph().unwrap();
+    assert!(graph.pins.is_empty() && graph.comments.is_empty() && graph.frames.is_empty(), "the parent graph keeps its annotations");
+    let pattern = frames.app.pattern_editor.as_ref().unwrap().current(&frames.app).unwrap();
+    assert_eq!((pattern.annotations.pins.len(), pattern.annotations.comments.len(), pattern.annotations.frames.len()), (1, 1, 1));
+    assert!(pattern.nodes.iter().any(|node| node.kind == materialcraft_engine::core::PatternNodeKind::Dot));
 }
 
 /// Guards the Add node menus' icons (review on #347): every Function operation and every FX-Map node has an icon the
@@ -1658,6 +1687,44 @@ fn mac_trackpad_scroll_pans_the_graph_while_pinching_and_wheeling_zoom() {
     }
 }
 
+#[test]
+fn node_buttons_keep_their_face_and_glyph_while_hovered() {
+    let helpers = &["Dot", "Pin", "Comment", "Frame"][..];
+    for (kind, labels) in [
+        ("material", &["Blend", "Dot Node", "Pin", "Comment", "Frame"][..]),
+        ("function", helpers),
+        ("pixel_processor", helpers),
+        ("value_processor", helpers),
+        ("fx_map", &["Quadrant", "Switch", "Iterate", "Dot", "Pin", "Comment", "Frame"]),
+    ] {
+        let mut frames = match kind {
+            "material" => Frames::new(new_session()),
+            "function" => {
+                let mut session = new_session();
+                materialcraft_engine::execute(&mut session, "file.new", &json!({"kind": "function"})).unwrap();
+                Frames::new(session)
+            }
+            definition => open_embedded(definition),
+        };
+        frames.size.x = 3200.0;
+        for _ in 0..4 {
+            frames.run(Vec::new(), Modifiers::NONE);
+        }
+
+        for label in labels {
+            let button = frames.rect_of(egui::accesskit::Role::Button, label);
+            let resting = frames.tile_vertices(button);
+            assert!(!resting.is_empty(), "{label} paints a glyph");
+            frames.run(vec![Event::PointerMoved(button.center())], Modifiers::NONE);
+            for _ in 0..3 {
+                frames.run(Vec::new(), Modifiers::NONE);
+            }
+            assert!(frames.tile_vertices(button) == resting, "{kind}: {label} changed on hover");
+            frames.run(vec![Event::PointerMoved(frames.app.graph.view.center())], Modifiers::NONE);
+        }
+    }
+}
+
 /// A material definition keeps its tile colour on the canvas and in both node pickers.
 #[test]
 fn blend_uses_one_node_tone_on_the_toolbar_card_menu_and_search() {
@@ -1672,7 +1739,7 @@ fn blend_uses_one_node_tone_on_the_toolbar_card_menu_and_search() {
     let node = super::NodeType::Material("blend");
     frames.assert_node_badge(frames.rect_of(Role::Button, "Blend"), node, "subtract-square-fill");
     let card = frames.app.graph.rects.iter().find(|(id, _)| *id == blend).unwrap().1;
-    frames.assert_node_tone(card, node);
+    assert!(frames.paints_node_tone(card, node), "the Blend card paints its node colour");
 
     let at = frames.app.graph.view.left_top() + vec2(40.0, 40.0);
     open_add_node(&mut frames, at);
@@ -1685,6 +1752,12 @@ fn blend_uses_one_node_tone_on_the_toolbar_card_menu_and_search() {
         frames.run(Vec::new(), Modifiers::NONE);
     }
     frames.assert_node_badge(frames.rect_of(Role::ListItem, "Blend"), node, "subtract-square-fill");
+    frames.app.graph.search.as_mut().unwrap().text = "dot".into();
+    for _ in 0..3 {
+        frames.run(Vec::new(), Modifiers::NONE);
+    }
+    let dot = frames.rect_of(Role::ListItem, "Dot");
+    assert_unfilled_dot(&mut frames, dot, super::NodeType::Material("dot"));
 }
 
 #[test]
@@ -1720,6 +1793,7 @@ fn function_and_processor_quick_toolbars_contain_only_graph_helpers_and_add_a_do
         assert_eq!(buttons, BTreeSet::from(["Pin", "Comment", "Frame", "Dot"]), "{kind}");
 
         let button = frames.rect_of(egui::accesskit::Role::Button, "Dot");
+        assert_unfilled_dot(&mut frames, button, super::NodeType::Function("passthrough"));
         frames.click(button.center(), Modifiers::NONE);
         frames.run(Vec::new(), Modifiers::NONE);
         let editor = frames.app.function_editor.as_ref().unwrap();

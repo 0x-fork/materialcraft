@@ -28,6 +28,16 @@ impl NodePalette {
             NodeType::Pattern(kind) => self.graph.fx_kind(kind),
         }
     }
+
+    pub(super) fn material_title_ink(&self, tone: Rgba, contrast: craft_theme::Contrast) -> Rgba {
+        let preferred = self.graph.header_title();
+        let minimum = craft_theme::text_contrast_min(contrast);
+        if craft_theme::contrast_ratio(preferred, tone) >= minimum {
+            preferred
+        } else {
+            craft_theme::ensure_contrast(self.material.glyph_ink(tone, contrast), tone, minimum)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -61,11 +71,24 @@ mod tests {
                 assert_eq!(palette.tone(NodeType::Pattern(kind)), palette.graph.fx_kind(kind));
             }
 
+            let material = |id| palette.tone(NodeType::Material(id));
+            for family in [
+                &["pixel_processor", "value_processor"][..],
+                &["channels_shuffle", "grayscale_conversion", "blend"],
+                &["bitmap", "text", "svg"],
+                &["input_color", "input_grayscale", "input_value", "output"],
+            ] {
+                assert!(family.iter().all(|id| material(id) == material(family[0])), "{family:?}");
+            }
+            let fx_lightness = material("fx_map").to_oklch().l;
+            assert!(material("pixel_processor").to_oklch().l < fx_lightness && fx_lightness < material("blend").to_oklch().l);
+
             let nodes = nodes::catalog().iter().map(|def| NodeType::Material(def.id));
             for node in nodes {
                 let tone = palette.tone(node);
                 assert_ne!(tone, palette.material.unknown);
-                assert!(contrast_ratio(tone, Rgba::WHITE) >= text_contrast_min(appearance.contrast), "header contrast for {tone:?} in {mode:?}");
+                let title = palette.material_title_ink(tone, appearance.contrast);
+                assert!(contrast_ratio(tone, title) >= text_contrast_min(appearance.contrast), "header contrast for {tone:?} in {mode:?}");
             }
         }
     }

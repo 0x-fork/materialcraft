@@ -2,21 +2,26 @@ use super::NodePalette;
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::DocKey;
 use craft_behavior::IconId;
+use craft_behavior::overlay::MinWidth;
 use craft_theme::{ControlSize, Variant};
 use craft_ui::dialog::{Alert, HostedAlert};
-use craft_ui::runtime::env::WindowKey;
-use craft_ui::runtime::focus::{self, FocusTarget};
+use craft_ui::runtime::env::{Env, WindowKey};
+use craft_ui::runtime::focus::{self, FocusPolicy, FocusTarget, Initial};
 use craft_ui::shell::WindowDialogs;
 use craft_ui::{
     bars::{Bar, BarItem, BarItems, BarKind},
     buttons::{ActiveLook, IconButton, PopupMark, ToggleButton},
     canvas::{ViewCommands, ViewRequest},
     choice::Checkbox,
-    contract::{Bind, Entry, Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, TooltipSpec, Trigger, overlay::Anchor},
+    contract::{
+        Bind, Entry, Gap, LeastWidth, POPOVER_PAD, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Sizing, TooltipSpec, Trigger,
+        overlay::Anchor, pad_of,
+    },
     display::{Divider, Shade, Text},
-    layout_components::Row,
+    layout_components::{Row, Stack},
     menu::{Menu, MenuItem},
     pickers::Select,
+    popover::Popover,
     primitives::IconSpec,
     runtime::commands::CommandRef,
     style::{DataColor, GlyphRole, rgba_color},
@@ -71,13 +76,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         return;
     }
 
-    let shared = std::cell::RefCell::new(&mut *app);
+    let show_nodes = app.ui.prefs.show_node_toolbar;
     let bar = Bar::new(tr("Quick nodes"), BarKind::Tool).control_size(ControlSize::Md).pad_edges(PadEdges::Inline);
-
-    // Keep the FX-Map annotations visible when its node types fold into More
-    let trailing_annotations = if pattern { annotations.as_slice() } else { &[] };
-    let _ = bar.trailing(|ui, _| node_tools(&mut shared.borrow_mut(), ui, trailing_annotations)).show(ui, |ui, _| {
-        if !shared.borrow().ui.prefs.show_node_toolbar {
+    let _ = bar.trailing(|ui, _| node_tools(app, ui)).show(ui, |ui, _| {
+        if !show_nodes {
             return;
         }
 
@@ -87,7 +89,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                 super::quick_strip::function_dot(ui);
             });
         } else {
-            super::quick_strip::pattern(ui);
+            super::quick_strip::pattern(ui, &annotations);
         }
     });
 }
@@ -97,6 +99,24 @@ const SEARCH_FIELD: DocKey = DocKey::new("materialcraft.graph-search");
 /// The characters the search field is wide, about 250 points.
 const SEARCH_CHARS: u16 = 34;
 
+fn search_field_id(app: &MaterialCraftApp) -> egui::Id {
+    egui::Id::unique((SEARCH_FIELD, app.view_tabs.active_id()))
+}
+
+/// The field owns arrow keys while editing. Route Alt+Down to its variable list before the text editor takes the key.
+pub(crate) fn variables_shortcut(app: &mut MaterialCraftApp, ctx: &egui::Context, raw: &egui::RawInput) {
+    // The menu bar must see the Down press too, so releasing Alt ends a chord instead of focusing File.
+    let shortcut = raw.events.iter().any(|event| {
+        matches!(event, egui::Event::Key {
+        key: egui::Key::ArrowDown, pressed: true, repeat: false, modifiers, ..
+    } if *modifiers == egui::Modifiers::ALT)
+    });
+    if shortcut && focus::is_focused(ctx, search_field_id(app)) {
+        app.graph.variables_open = true;
+        app.graph.focus_first_variable = true;
+    }
+}
+
 /// The graph search field at the end of row 1, with its variable list, Node type filter and search options. While it holds text or the
 /// filter a type, the nodes that do not match fade on the canvas, as the text is typed (`graph_filter`); the view and the
 /// selection stay as they are.
@@ -104,7 +124,9 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     let navigate = app.function_editor.is_some() || app.pattern_editor.is_some();
     Row::new().gap(Gap::None).show(ui, |ui, _| {
         let found = app.graph.filter.matches().map(std::collections::HashSet::len);
+        let field_id = search_field_id(app);
         let mut field = TextField::search(tr("Search in the graph"), Bind::bound(&mut app.graph.filter.text))
+            .id(field_id)
             .doc_key(SEARCH_FIELD)
             .placeholder(tr("Search"))
             .width_chars(SEARCH_CHARS)
@@ -139,13 +161,13 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         .glyphs(GlyphRole::ToolRail)
         .show(ui);
     Menu::new(label).values().opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
-        if MenuItem::new(tr("All node types")).radio_mark(!filtered).show(ui).ran {
+        if MenuItem::new(tr("All")).check(!filtered).show(ui).ran {
             app.graph.filter.kind = None;
         }
 
         for (def, name) in node_types(app) {
-            if MenuItem::new(name).radio_mark(app.graph.filter.kind.as_deref() == Some(&def)).show(ui).ran {
-                app.graph.filter.kind = Some(def);
+            if MenuItem::new(name).check(app.graph.filter.kind.as_deref() == Some(def)).show(ui).ran {
+                app.graph.filter.kind = Some(def.to_owned());
             }
         }
     });
@@ -162,12 +184,13 @@ fn graph_search(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
 }
 
 /// The arrow at the search field's end, which Alt+Down in the field presses too, and the list it opens: the variables
-/// the graph's nodes can read. A pick becomes the search.
+/// built into the active editor's finder. A pick becomes the search.
 fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Response) {
     let label = tr("Variables");
     let arrow = IconButton::new(tool_icon("caret-down-bold")).label(label).tooltip(label).popup(PopupKind::Menu).variant(Variant::SECONDARY).show(ui);
-    if arrow.clicked() || field.has_focus() && ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown)) {
+    if arrow.clicked() {
         app.graph.variables_open = !app.graph.variables_open;
+        app.graph.focus_first_variable = app.graph.variables_open;
     }
 
     if !app.graph.variables_open {
@@ -175,41 +198,71 @@ fn variable_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui, field: &egui::Re
     }
 
     let mut open = true;
-    let shown = Menu::new(label).opened_by(&arrow.response, Trigger::Manual).open(Bind::bound(&mut open)).show(ui, |ui, _| {
-        let target = super::graph_filter::target(app);
-        for name in materialcraft_engine::search_variables(&app.session, target.as_ref()) {
-            if MenuItem::new(name.clone()).show(ui).ran {
-                app.graph.filter.text = name;
-            }
-        }
-    });
-    app.graph.variables_open = open && shown.output.closed.is_none();
+    let bounds = field.rect.union(arrow.response.rect);
+    let inner_width = (bounds.width() - 2.0 * pad_of(&Env::of(ui).tokens, POPOVER_PAD)).round() as u16;
+    let mut picked = None;
+    let shown = Popover::new(label, Bind::bound(&mut open))
+        .overlay(|_| {
+            craft_ui::menu::layer(false)
+                .opened_by(field, Trigger::Manual)
+                .opener_anchor(Anchor::Rect(bounds))
+                .min_width(MinWidth::Anchor)
+                .focus(FocusPolicy::MENU.initial(Initial::Default))
+        })
+        .show(ui, |ui, _| {
+            Stack::new().least_width(LeastWidth::Points(inner_width)).show(ui, |ui, _| {
+                Menu::inline(label).sizing(Sizing::FillWidth).show(ui, |ui, _| {
+                    let target = super::graph_filter::target(app);
+                    for (index, name) in materialcraft_engine::finder_variables(&app.session, target.as_ref()).into_iter().enumerate() {
+                        let row = MenuItem::new(name);
+                        let row = if index == 0 { row.default_stop() } else { row };
+                        let shown = row.show(ui);
+                        if index == 0 && app.graph.focus_first_variable {
+                            let id = shown.response.id;
+                            if focus::is_focused(ui.ctx(), id) {
+                                app.graph.focus_first_variable = false;
+                            } else {
+                                focus::request(ui.ctx(), FocusTarget::Id(id));
+                            }
+                        }
+                        if shown.ran {
+                            picked = Some(name);
+                        }
+                    }
+                });
+            });
+        });
+    app.graph.variables_open = open && shown.output.closed.is_none() && picked.is_none();
+    if let Some(name) = picked {
+        app.graph.filter.text = name.to_owned();
+        app.graph.focus_search = true;
+    }
 }
 
 /// The node types of the open graph, by their names, for the Node type filter.
-fn node_types(app: &MaterialCraftApp) -> Vec<(String, String)> {
-    // Several instances can have different card labels and share a single type
+fn node_types(app: &MaterialCraftApp) -> Vec<(&'static str, &'static str)> {
     let mut types = std::collections::BTreeMap::new();
-    if let Some(editor) = &app.function_editor {
-        let Some(graph) = editor.current(app) else { return Vec::new() };
-        for node in &graph.nodes {
-            types.entry(node.op.as_str()).or_insert_with(|| super::graph_filter::function_type_label(node).to_owned());
+    if app.function_editor.is_some() {
+        types.insert("instance", tr("Instance"));
+        for def in materialcraft_engine::nodes::function::FUNCTIONS {
+            types.insert(def.id, tr(def.label));
         }
-    } else if let Some(editor) = &app.pattern_editor {
-        let Some(graph) = editor.current(app) else { return Vec::new() };
-        for node in &graph.nodes {
-            types.entry(node.kind.native_id()).or_insert_with(|| tr(node.kind.label()).to_owned());
+    } else if app.pattern_editor.is_some() {
+        // A search criterion even though no current pattern node has this type.
+        types.insert("multi_switch", tr("Multi-switch"));
+        for kind in materialcraft_engine::core::PatternNodeKind::ALL {
+            types.insert(kind.native_id(), tr(kind.label()));
         }
-    } else if let Ok(graph) = app.session.graph() {
-        for node in &graph.nodes {
-            types
-                .entry(node.def.as_str())
-                .or_insert_with(|| materialcraft_engine::nodes::find(&node.def).map_or_else(|| node.def.clone(), |def| tr(def.label).to_owned()));
+    } else {
+        types.insert("graph_instance", tr("Instance"));
+        for def in materialcraft_engine::nodes::catalog().iter().filter(|def| def.id != "dot") {
+            let kind = materialcraft_engine::NodeSearch::material_type_id(def.id);
+            types.entry(kind).or_insert_with(|| tr(if kind == "input" { "Input" } else { def.label }));
         }
     }
 
-    let mut types: Vec<_> = types.into_iter().map(|(id, label)| (id.to_owned(), label)).collect();
-    types.sort_by(|a, b| a.1.cmp(&b.1));
+    let mut types: Vec<_> = types.into_iter().collect();
+    types.sort_by_cached_key(|(_, label)| label.to_lowercase());
     types
 }
 
@@ -432,14 +485,9 @@ fn tools_menu(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// The end of row 2 in the Function and FX-Map editors, each group while its row-1 toggle shows it: the annotation
-/// buttons (Node toolbar), the alignment tools (Node alignment tools), then the node image cache (Thumbs toolbar).
-fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui, annotations: &[(&'static str, CommandRef, &'static str)]) {
+/// The alignment tools and node image cache at the end of the Function and FX-Map toolbars.
+fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
     Row::new().show(ui, |ui, _| {
-        if app.ui.prefs.show_node_toolbar {
-            annotation_buttons(ui, annotations);
-        }
-
         if app.ui.prefs.show_align_tools {
             stack_checkbox(app, ui);
             alignment_tools(ui);
@@ -451,9 +499,14 @@ fn node_tools(app: &mut MaterialCraftApp, ui: &mut egui::Ui, annotations: &[(&'s
     });
 }
 
-fn annotation_buttons(ui: &mut egui::Ui, annotations: &[(&'static str, CommandRef, &'static str)]) {
+pub(super) fn annotation_buttons(ui: &mut egui::Ui, annotations: &[(&'static str, CommandRef, &'static str)]) {
     for (icon, command, label) in annotations {
-        IconButton::command(IconSpec::svg(IconId::new(icon)), command.clone()).label(tr(label)).tooltip(tr(label)).glyphs(GlyphRole::Tool).show(ui);
+        IconButton::command(IconSpec::svg(IconId::new(icon)), command.clone())
+            .label(tr(label))
+            .tooltip(tr(label))
+            .glyphs(GlyphRole::Tool)
+            .variant(Variant::Custom(super::quick_strip::ANNOTATION_BUTTON))
+            .show(ui);
     }
 }
 
@@ -539,6 +592,7 @@ pub(super) fn parent_size(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
         ToggleButton::new(tr("Lock parent width and height"), Bind::bound(&mut app.ui.parent_size_linked))
             .icon(icon(if linked { "lock" } else { "lock_open" }))
             .icon_only()
+            .active_look(ActiveLook::Pressed)
             .tooltip(tr("Keep the width and height the same"))
             .show(ui);
         if !linked && app.ui.parent_size_linked && width != height {

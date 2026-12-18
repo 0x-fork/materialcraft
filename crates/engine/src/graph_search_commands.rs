@@ -14,7 +14,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         "Search in the graph",
         [],
         None,
-        "{query, type?: node type id, recursive?: bool, fuzzy?: bool, function?: FunctionGraphTarget, pattern?: owner id} returns matching node ids in the target graph. Searches names, variables and UIDs. Recursive mode includes nested graphs. Fuzzy mode matches letters in order. Selects matches in standalone graphs.",
+        "{query, type?: node type id, recursive?: bool, fuzzy?: bool, function?: FunctionGraphTarget, pattern?: owner id} returns matching node ids in the target graph. In a material graph, type input includes all input variants. Searches names, variables and UIDs. Recursive mode includes nested graphs. Fuzzy mode also matches letters in order or a name with a substitution or adjacent transposition. Selects matches in standalone graphs.",
         has_graph,
         find
     )]
@@ -48,7 +48,7 @@ fn find(session: &mut Session, parameters: &J) -> Result<J> {
         None => {
             let graph = session.graph()?;
             let found = search.matches(&session.pkg, graph);
-            graph.nodes.iter().filter(|node| kind_matches(&node.def) && found.contains(&node.id)).map(|node| node.id).collect()
+            graph.nodes.iter().filter(|node| NodeSearch::matches_material_type(node, kind) && found.contains(&node.id)).map(|node| node.id).collect()
         }
     };
 

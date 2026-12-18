@@ -11,14 +11,7 @@ pub fn graph_variables(session: &Session) -> Vec<String> {
 
 /// System variables, graph inputs and variable names used in the active editor.
 pub fn search_variables(session: &Session, target: Option<&SelectionTarget>) -> Vec<String> {
-    let scope = match target {
-        Some(SelectionTarget::Function(target)) => crate::function_variables::variable_scope(target, session),
-        Some(SelectionTarget::Pattern(_)) => FunctionScope::FxMap,
-        None => FunctionScope::Node,
-    };
-
-    let mut names: Vec<_> =
-        SystemVariable::ALL.into_iter().filter(|variable| variable.available_in(scope)).map(|variable| variable.name().to_owned()).collect();
+    let mut names = system_variables(scope(session, target)).map(str::to_owned).collect::<Vec<_>>();
     if let Ok(graph) = session.graph() {
         names.extend(graph.exposed.iter().map(|input| input.id.clone()));
         let owner = target.and_then(|target| match target {
@@ -56,4 +49,27 @@ pub fn search_variables(session: &Session, target: Option<&SelectionTarget>) -> 
     names.sort_by_key(|name| name.to_lowercase());
     names.dedup();
     names
+}
+
+/// The finder lists built-in variable names. A Value Processor offers the global names there.
+pub fn finder_variables(session: &Session, target: Option<&SelectionTarget>) -> Vec<&'static str> {
+    let scope = match scope(session, target) {
+        FunctionScope::ValueProcessor => FunctionScope::Node,
+        scope => scope,
+    };
+    let mut names: Vec<_> = system_variables(scope).collect();
+    names.sort_unstable();
+    names
+}
+
+fn scope(session: &Session, target: Option<&SelectionTarget>) -> FunctionScope {
+    match target {
+        Some(SelectionTarget::Function(target)) => crate::function_variables::variable_scope(target, session),
+        Some(SelectionTarget::Pattern(_)) => FunctionScope::FxMap,
+        None => FunctionScope::Node,
+    }
+}
+
+fn system_variables(scope: FunctionScope) -> impl Iterator<Item = &'static str> {
+    SystemVariable::ALL.into_iter().filter(move |variable| variable.available_in(scope)).map(SystemVariable::name)
 }

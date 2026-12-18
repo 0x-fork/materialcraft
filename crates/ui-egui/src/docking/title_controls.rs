@@ -4,11 +4,33 @@ use super::Panel;
 use super::title_actions::{self, PanelTitleAction, PanelTitleTarget};
 use crate::{MaterialCraftApp, i18n::trf};
 use craft_behavior::IconId;
+use craft_i18n::Direction;
 use craft_theme::{ControlSize, Rgba, Tokens, Variant};
 use craft_ui::buttons::{IconButton, PressFocus};
 use craft_ui::contract::{Meta, Props as _, Show as _};
-use craft_ui::primitives::IconSpec;
+use craft_ui::primitives::{Glyph, IconSpec, paint_icon};
 use craft_ui::runtime::env::Env;
+use craft_ui::style::{GlyphRole, UiTokens};
+use egui::emath::GuiRounding as _;
+
+/// Keep each title action on the same device pixel grid when a dock divider or document tab starts between pixels.
+#[derive(craft_ui::contract::MemoProps)]
+struct TitleGlyph {
+    icon: IconId,
+}
+
+impl Glyph for TitleGlyph {
+    fn directional(&self) -> bool {
+        true
+    }
+
+    fn paint(&self, painter: &egui::Painter, tokens: &UiTokens, rect: egui::Rect, color: egui::Color32, mirrored: bool) {
+        let scale = painter.pixels_per_point();
+        let rect = egui::Rect::from_min_size(rect.min.round_to_pixels(scale), rect.size().round_to_pixels(scale));
+        let direction = if mirrored { Direction::Rtl } else { Direction::Ltr };
+        paint_icon(painter, tokens, direction, rect, &IconSpec::svg(self.icon.clone()).data_color(color.into()));
+    }
+}
 
 // Keep the hover tint visible on both the rail and the selected toolbar
 fn hover_fill(tokens: &Tokens) -> Rgba {
@@ -116,7 +138,8 @@ pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: Panel
         }
 
         let glyph = egui::Rect::from_center_size(close.center(), egui::Vec2::splat(env.tokens.size.icon.glyph_sm));
-        craft_ui::primitives::paint_icon(&painter, &env.tokens, env.direction, glyph, &IconSpec::svg(IconId::new("close")));
+        let icon = TitleGlyph { icon: IconId::new("close") };
+        paint_icon(&painter, &env.tokens, env.direction, glyph, &IconSpec::glyph(&icon));
     }
 
     let band = env.tokens.typography.body_strong.line_height.max(env.tokens.size.icon.sm).min(rect.height());
@@ -184,12 +207,14 @@ pub(crate) fn show(app: &MaterialCraftApp, ui: &mut egui::Ui, target: PanelTitle
         let name = label(template);
         let pin = (command == PanelTitleAction::Pin).then(|| title_actions::is_pinned(app, target));
         let plate = pin.filter(|&pinned| pinned).map(|_| ui.painter().add(egui::Shape::Noop));
-        let button = IconButton::new(IconId::new(glyph))
+        let icon = TitleGlyph { icon: IconId::new(glyph) };
+        let button = IconButton::new(IconSpec::glyph(&icon))
             .id_salt(suffix)
             .automation_key(format!("{key}.{suffix}"))
             .label(name.clone())
             .tooltip(name)
             .size(ControlSize::Sm)
+            .glyphs(GlyphRole::Compact)
             .variant(TITLE_BUTTON)
             .press_focus(PressFocus::Keep)
             .show(ui);

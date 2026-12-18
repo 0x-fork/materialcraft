@@ -32,10 +32,13 @@ pub(crate) fn port_y(index: usize, count: usize, side: f32) -> f32 {
     HEADER_HEIGHT + (room - count as f32 * gap) * 0.5 + gap * 0.5 + index as f32 * gap
 }
 
-/// The header band every graph type's cards share, in `tone`: a white, centred title, elided when too long, and no
-/// icon. An overlay band keeps its title, white over a dark shadow, while it clears under the pointer.
+/// The centred title band shared by Function and FX-Map nodes.
 pub(crate) fn node_header(tone: craft_theme::Rgba, cx: &StyleCx<'_>) -> NodeHeader {
-    let title = DataColor::new(craft_ui::style::rgba_color(cx.token_group::<NodeColors>().header_title()));
+    header_with_ink(tone, cx.token_group::<NodeColors>().header_title())
+}
+
+fn header_with_ink(tone: craft_theme::Rgba, ink: craft_theme::Rgba) -> NodeHeader {
+    let title = DataColor::new(craft_ui::style::rgba_color(ink));
     NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(tone)), HEADER_HEIGHT).ink(title).centered().keeps_title()
 }
 
@@ -88,7 +91,9 @@ impl NodeKind<()> for MaterialKind {
             return None;
         }
 
-        let header = node_header(NodePalette::from_style(cx).tone(NodeType::Material(&self.def)), cx);
+        let palette = NodePalette::from_style(cx);
+        let tone = palette.tone(NodeType::Material(&self.def));
+        let header = header_with_ink(tone, palette.material_title_ink(tone, cx.contrast()));
 
         // Hide the overlay on hover to reveal the entire picture
         Some(if self.texture.get().is_some_and(Option::is_some) { header.overlay() } else { header })

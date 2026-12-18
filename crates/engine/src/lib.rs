@@ -70,7 +70,7 @@ pub use node_search::NodeSearch;
 mod aligned_node;
 pub use aligned_node::{DOT_NODE_DIAMETER, NODE_CAPTION_HEIGHT, NODE_CARD_SIDE};
 mod graph_variables;
-pub use graph_variables::{graph_variables, search_variables};
+pub use graph_variables::{finder_variables, graph_variables, search_variables};
 mod graph_tab;
 pub use graph_tab::GraphTab;
 mod graph_tabs;

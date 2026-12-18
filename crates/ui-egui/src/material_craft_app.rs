@@ -727,6 +727,7 @@ impl eframe::App for MaterialCraftApp {
         }
 
         crate::preferences::record(self, ctx, raw);
+        crate::graph::toolbar::variables_shortcut(self, ctx, raw);
         crate::explorer::route_row_keys(self, ctx, raw);
         crate::canvas_navigation::route(self, ctx, raw);
         crate::menus::release_submenu_hover(ctx, raw);

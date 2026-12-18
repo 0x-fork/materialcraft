@@ -48,6 +48,22 @@ impl Frames {
         self.draw_frame(events, modifiers);
     }
 
+    /// The painted vertices inside one toolbar button, including its face, edge and glyph.
+    pub(super) fn tile_vertices(&mut self, bounds: Rect) -> Vec<egui::epaint::Vertex> {
+        let shapes = self.draw_frame(Vec::new(), egui::Modifiers::NONE);
+        self.ctx
+            .tessellate(shapes, self.ctx.pixels_per_point())
+            .into_iter()
+            .filter(|draw| draw.clip_rect.intersects(bounds))
+            .filter_map(|draw| match draw.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => Some(mesh.vertices),
+                _ => None,
+            })
+            .flatten()
+            .filter(|vertex| bounds.contains(vertex.pos))
+            .collect()
+    }
+
     fn draw_frame(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) -> Vec<egui::epaint::ClippedShape> {
         self.time += 0.05;
         let events = std::iter::once(egui::Event::ModifiersChanged(modifiers)).chain(events).collect();
@@ -89,17 +105,16 @@ impl Frames {
         output.shapes
     }
 
-    /// Checks the current theme's node colour in the actual paint output for one control or card.
-    pub(super) fn assert_node_tone(&mut self, bounds: Rect, node: super::NodeType<'_>) {
+    /// Looks for the theme's node colour in the actual paint output for one control or card.
+    pub(super) fn paints_node_tone(&mut self, bounds: Rect, node: super::NodeType<'_>) -> bool {
         let env = craft_ui::runtime::env::Env::of_root(&self.ctx);
         let cx = craft_ui::style::StyleCx::of_env(&self.ctx, &env);
         let tone = craft_ui::style::rgba_color(super::NodePalette::from_style(&cx).tone(node));
         let shapes = self.draw_frame(Vec::new(), egui::Modifiers::NONE);
-        let present = shapes.iter().any(|shape| match &shape.shape {
+        shapes.iter().any(|shape| match &shape.shape {
             egui::Shape::Rect(fill) => bounds.expand(1.0).contains_rect(fill.rect) && shape.clip_rect.intersects(fill.rect) && fill.fill == tone,
             _ => false,
-        });
-        assert!(present, "the control or card at {bounds:?} paints its node colour {tone:?}");
+        })
     }
 
     /// Verifies the glyph, ink and coloured square together. The expected icon uses the active icon pack and atlas.

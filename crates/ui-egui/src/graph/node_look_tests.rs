@@ -1,6 +1,4 @@
-//! The node cards every graph type draws (review on #347): one square size, a white, centred title with no icon in the
-//! header, pin names outside the card while the pointer is over it, the resolution under the card, and a material
-//! node's title band clearing over its picture while its title stays, white over a dark shadow.
+//! Node card layout, title ink, hover labels and picture overlays across graph types.
 
 use egui::{Color32, Event, Key, Modifiers, Rect};
 use materialcraft_engine::{core::NodeId, new_session};
@@ -46,6 +44,7 @@ fn each_graph_type() -> Vec<(&'static str, Frames)> {
     add(&mut material, "input_value", [300.0, 0.0]);
     add(&mut material, "blend", [600.0, 0.0]);
     add(&mut material, "output", [900.0, 0.0]);
+    add(&mut material, "pixel_processor", [0.0, 240.0]);
     material.app.ui.frame_all = true;
     settle(&mut material);
 
@@ -67,11 +66,6 @@ fn each_graph_type() -> Vec<(&'static str, Frames)> {
     vec![("material", material), ("fx_map", fx_map), ("function", function)]
 }
 
-/// The cards on the canvas, Dots left out.
-fn cards(frames: &Frames) -> Vec<Rect> {
-    frames.app.graph.rects.iter().map(|(_, rect)| *rect).filter(|rect| rect.width() > 30.0).collect()
-}
-
 /// `card`'s header band on screen: 18 of the card's 100 units, from its top.
 fn band_of(card: Rect) -> Rect {
     Rect::from_min_size(card.min, egui::vec2(card.width(), 18.0 * card.height() / 100.0))
@@ -84,17 +78,31 @@ fn every_graph_type_draws_its_cards_as_one_square_size() {
     }
 }
 
-/// Every graph type titles each card in white, centred in the header band, whatever the band's colour (an FX-Map
-/// root's band is light), and puts no icon in the band.
+/// Material titles keep the preferred white on dark bands and contrast against light bands.
+/// Every graph type centres the title and leaves the band free of icons.
 #[test]
-fn every_graph_type_titles_its_cards_white_and_centred_with_no_icon() {
+fn every_graph_type_centres_its_card_titles_and_material_ink_contrasts_with_its_band() {
     for (graph, frames) in each_graph_type() {
-        for card in cards(&frames) {
+        let env = craft_ui::runtime::env::Env::of_root(&frames.ctx);
+        let cx = craft_ui::style::StyleCx::of_env(&frames.ctx, &env);
+        let palette = super::NodePalette::from_style(&cx);
+        for &(id, card) in frames.app.graph.rects.iter().filter(|(_, rect)| rect.width() > 30.0) {
             let band = band_of(card);
             let titles: Vec<_> = frames.canvas_runs.iter().filter(|(_, run, _)| band.expand(1.0).contains(run.center())).collect();
             assert!(!titles.is_empty(), "{graph}: the card {card:?} shows a title in its band: {:?}", frames.canvas_runs);
             for (text, run, ink) in titles {
-                assert_eq!(*ink, Color32::WHITE, "{graph}: the title {text:?} on {card:?} is white");
+                if graph == "material" {
+                    let node = frames.app.session.graph().unwrap().node(id).unwrap();
+                    let tone = palette.tone(super::NodeType::Material(&node.def));
+                    let painted = craft_theme::Rgba::from(*ink);
+                    let minimum = craft_theme::text_contrast_min(cx.contrast());
+                    assert!(craft_theme::contrast_ratio(painted, tone) >= minimum, "{}: title {painted:?} over {tone:?}", node.def);
+                    if craft_theme::contrast_ratio(craft_theme::Rgba::WHITE, tone) >= minimum {
+                        assert_eq!(*ink, Color32::WHITE, "white remains readable on {}", node.def);
+                    }
+                } else {
+                    assert_eq!(*ink, Color32::WHITE, "{graph}: the title {text:?} on {card:?} is white");
+                }
                 assert!((run.center().x - card.center().x).abs() < 1.5, "{graph}: the title {text:?} {run:?} centres on the card {card:?}");
             }
             let icon = frames.textured.iter().find(|mark| mark.height() <= band.height() + 1.0 && band.intersects(**mark));
@@ -148,8 +156,14 @@ fn a_hovered_node_names_its_pins_outside_and_its_size_shows_under_it() {
     let footer = frames.canvas_runs.iter().find(|(text, _, _)| text.contains('x') && text.chars().next().is_some_and(|c| c.is_ascii_digit()));
     let (_, footer, _) = footer.unwrap_or_else(|| panic!("the resolution shows: {:?}", frames.canvas_runs));
     assert!(footer.top() >= card.bottom() - 1.0, "the resolution {footer:?} lies under the card {card:?}");
-    let title = run_of(&frames, "Blur").expect("the title shows at rest");
+    let (_, title, resting_ink) = frames.canvas_runs.iter().find(|(text, _, _)| text == "Blur").expect("the title shows at rest");
+    let resting_ink = *resting_ink;
     assert!(title.top() >= card.top() - 1.0 && title.top() < card.top() + 18.0 * card.height() / 100.0, "the title band lies at the card's top");
+    let env = craft_ui::runtime::env::Env::of_root(&frames.ctx);
+    let cx = craft_ui::style::StyleCx::of_env(&frames.ctx, &env);
+    let tone = super::NodePalette::from_style(&cx).tone(super::NodeType::Material("blur"));
+    let minimum = craft_theme::text_contrast_min(cx.contrast());
+    assert!(craft_theme::contrast_ratio(resting_ink.into(), tone) >= minimum, "the resting title reads over the Blur band");
 
     let (input, output) = {
         let ports: Vec<_> = frames.app.graph.ports.iter().filter(|port| port.node == blur).collect();
@@ -164,9 +178,9 @@ fn a_hovered_node_names_its_pins_outside_and_its_size_shows_under_it() {
     let named = |frames: &Frames, name: &str| run_of(frames, name).unwrap_or_else(|| panic!("{name} shows: {:?}", frames.canvas_runs));
     assert!(named(&frames, &input).right() <= card.left(), "the input's name lies left of the card");
     assert!(named(&frames, &output).left() >= card.right(), "the output's name lies right of the card");
-    // The band clears over the picture; the title stays, white, painted last over a dark shadow around it.
+    // When hover clears the band, the same title ink is painted last over a contrasting ring.
     let inks: Vec<Color32> = frames.canvas_runs.iter().filter(|(text, _, _)| text == "Blur").map(|(_, _, ink)| *ink).collect();
-    assert_eq!(inks.last(), Some(&Color32::WHITE), "the title stays white while hovered: {inks:?}");
-    let dark = inks.iter().filter(|ink| egui::Rgba::from(**ink).intensity() < 0.5).count();
-    assert!(dark > 1, "a dark shadow rings the title while hovered: {inks:?}");
+    assert_eq!(inks.last(), Some(&resting_ink), "the title keeps its readable ink while hovered: {inks:?}");
+    let shadows = inks.iter().filter(|ink| craft_theme::contrast_ratio((**ink).into(), resting_ink.into()) >= minimum).count();
+    assert!(shadows > 1, "a contrasting shadow rings the title while hovered: {inks:?}");
 }

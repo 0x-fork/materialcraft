@@ -316,24 +316,24 @@ mod tests {
         h
     }
 
+    fn icon_in(shape: &egui::Shape, bounds: egui::Rect) -> Option<&egui::Mesh> {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| icon_in(shape, bounds)),
+            egui::Shape::PaintChunk(shapes) => shapes.iter().find_map(|shape| icon_in(&shape.shape, bounds.intersect(shape.clip_rect))),
+            egui::Shape::Mesh(mesh)
+                if mesh.texture_id != egui::TextureId::default()
+                    && bounds.contains_rect(mesh.calc_bounds())
+                    && !mesh.indices.is_empty()
+                    && mesh.vertices.iter().all(|v| v.color.a() > 0) =>
+            {
+                Some(mesh)
+            }
+            _ => None,
+        }
+    }
+
     /// Match the inked atlas image inside the closed button to the active icon pack's right chevron.
     fn assert_caret_painted(h: &egui_kittest::Harness<'_, MaterialCraftApp>, bounds: egui::Rect) {
-        fn icon_in(shape: &egui::Shape, bounds: egui::Rect) -> Option<&egui::Mesh> {
-            match shape {
-                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| icon_in(shape, bounds)),
-                egui::Shape::PaintChunk(shapes) => shapes.iter().find_map(|shape| icon_in(&shape.shape, bounds.intersect(shape.clip_rect))),
-                egui::Shape::Mesh(mesh)
-                    if mesh.texture_id != egui::TextureId::default()
-                        && bounds.contains_rect(mesh.calc_bounds())
-                        && !mesh.indices.is_empty()
-                        && mesh.vertices.iter().all(|v| v.color.a() > 0) =>
-                {
-                    Some(mesh)
-                }
-                _ => None,
-            }
-        }
-
         let actual =
             h.output().shapes.iter().find_map(|shape| icon_in(&shape.shape, bounds.intersect(shape.clip_rect))).expect("visible icon inside the child chooser");
         let env = Env::of_root(&h.ctx);
@@ -493,6 +493,15 @@ mod tests {
         let mut h = window(app);
         let control = |template, title: &str| crate::i18n::trf(template, &[("title", &title)]);
         let properties = crate::properties::title(h.state());
+        let sizes = |h: &egui_kittest::Harness<'_, MaterialCraftApp>, button: egui::Rect| {
+            let glyph = h.output().shapes.iter().find_map(|s| icon_in(&s.shape, button.intersect(s.clip_rect))).expect("visible title glyph").calc_bounds();
+            let pixels = glyph.min.to_vec2() * h.ctx.pixels_per_point();
+            let rounded = egui::vec2(pixels.x.round(), pixels.y.round());
+            assert!((pixels - rounded).length() < 0.05, "title glyph starts on a device pixel: {glyph:?}");
+            (button.size(), glyph.size())
+        };
+        let graph_close = h.get(By::new().role(Role::Button).label("Close Surface - Graph")).rect();
+        let graph_sizes = sizes(&h, graph_close);
         for (panel, title) in [(Panel::Graph, "Surface - Graph"), (Panel::Properties, properties.as_str()), (Panel::Explorer, "Explorer")] {
             let body = h.state().ui.dock.body_rect(panel).unwrap();
             let close = h.get(By::new().role(Role::Button).label(&control("Close {title}", title))).rect();
@@ -506,6 +515,7 @@ mod tests {
                 .find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with(&format!("{action} ")) && label.ends_with(panel)))
                 .unwrap()
                 .rect();
+            assert_eq!(sizes(&h, button), graph_sizes, "{panel} {action} uses the graph title's control and glyph sizes");
             h.event(egui::Event::PointerMoved(button.center()));
             h.run_steps(5);
             let hover = |rect: egui::Rect, ink: egui::Color32| rect.min.distance(button.min) < 1.0 && rect.max.distance(button.max) < 1.0 && ink.a() > 0;
@@ -530,6 +540,7 @@ mod tests {
             let rect = active.rect();
             for action in ["Pin {title}", "Undock {title}", "Maximize {title}", "Close {title}"] {
                 let button = h.get(By::new().role(Role::Button).label(&control(action, current))).rect();
+                assert_eq!(sizes(&h, button), graph_sizes, "the graph tab strip uses the single title's sizes");
                 assert!(rect.y_range().contains(button.center().y));
                 let inactive = h.query(By::new().role(Role::Button).label(&control(action, background))).is_some();
                 assert_eq!(inactive, action == "Close {title}");
@@ -567,6 +578,7 @@ mod tests {
             }
 
             let close = h.get(By::new().role(Role::Button).label(&control("Close {title}", background))).rect();
+            assert_eq!(sizes(&h, close), graph_sizes, "the inactive tab's Close uses the same sizes");
             let margin = egui::pos2(close.right() + (group.height() - close.height()) / 4.0, close.center().y);
             for point in [other.center(), close.center(), margin] {
                 h.event(egui::Event::PointerMoved(point));

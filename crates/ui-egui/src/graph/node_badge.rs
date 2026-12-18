@@ -11,6 +11,7 @@ use egui::{Color32, CornerRadius, Painter, Rect};
 #[derive(craft_ui::contract::MemoProps)]
 pub(crate) struct NodeBadge {
     glyph: Option<IconId>,
+    routing_dot: bool,
     tone: Color32,
     ink: Color32,
     glyph_share: f32,
@@ -23,10 +24,15 @@ impl NodeBadge {
 
         // Scale the toolbar's large glyph and standard control together to fit the row
         let glyph_share = (cx.tokens.size.icon.lg / cx.tokens.size.control.md.max(1.0)).min(1.0);
-        Self { glyph: node.icon(), tone: rgba_color(tone), ink: rgba_color(ink), glyph_share }
+        Self { glyph: node.icon(), routing_dot: node.is_routing_dot(), tone: rgba_color(tone), ink: rgba_color(ink), glyph_share }
     }
 
     pub(super) fn icon(&self) -> IconSpec<'_> {
+        if self.routing_dot
+            && let Some(glyph) = &self.glyph
+        {
+            return IconSpec::svg(glyph.clone());
+        }
         IconSpec::glyph(self)
     }
 
