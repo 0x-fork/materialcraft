@@ -4,10 +4,10 @@ use craft_behavior::{ColumnWidth, IconId, Proposal};
 use craft_color_ui::ui::{
     AreaMode, ChannelRow, ChannelRule, ColorArea, ColorRamp, ColorStrip, RampKind, RampPick, ScreenColorPicker, ScreenPick, ScreenPickerWords,
 };
-use craft_theme::{ModelValues, Srgba, Variant};
-use craft_ui::buttons::{ActiveLook, IconButton, ToggleButton};
-use craft_ui::choice::{Swatch, SwatchFace};
-use craft_ui::contract::{Bind, FieldLayout, Gap, Meta, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_theme::{ModelValues, Srgba};
+use craft_ui::buttons::IconButton;
+use craft_ui::choice::{Checkbox, Swatch, SwatchFace};
+use craft_ui::contract::{Bind, FieldLayout, Gap, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Picture, PictureSize};
 use craft_ui::form::Field;
@@ -120,11 +120,11 @@ impl Control {
             });
             Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
                 if self.channels == Channels::Gray {
-                    mode_buttons(ui, modes, false);
+                    mode_checkboxes(ui, modes, false);
                     gray_channel(self, ui, modes);
                     return;
                 }
-                mode_buttons(ui, modes, true);
+                mode_checkboxes(ui, modes, true);
                 let hsv = modes.hsv;
                 Stack::new().fill_width().gap(Gap::None).show(ui, |ui, _| channels(self, ui, modes, hsv, self.channels != Channels::Rgb));
             });
@@ -200,22 +200,12 @@ pub(crate) fn display_input(
     input(app, ui, owner, label, color, channels, false)
 }
 
-// The rectangular plate sits behind the shared toggle's label and keyboard focus ring
-const COLOR_MODE_BUTTON: Variant =
-    Variant::Custom(craft_theme::CustomVariant::new::<<ToggleButton<'static> as Meta>::StyleKey>("materialcraft.property-color-mode", |tokens| {
-        let mut look = Variant::GHOST.resolve(tokens);
-        let clear = craft_theme::Rgba::TRANSPARENT;
-        look.fill = craft_theme::States::new(clear, clear, clear, clear);
-        look.edge = None;
-        look
-    }));
-
-fn mode_button<'a>(name: &'static str, value: Bind<'a, bool>) -> ToggleButton<'a> {
-    ToggleButton::new(tr(name), value).variant(COLOR_MODE_BUTTON).active_look(ActiveLook::Bare)
+fn mode_checkbox<'a>(name: &'static str, value: Bind<'a, bool>) -> Checkbox<'a> {
+    Checkbox::new(value).label(tr(name))
 }
 
-fn mode_buttons(ui: &mut Ui, modes: &mut ColorModes, stacked: bool) {
-    let width = ["sRGB", "Float", "HSV"].into_iter().map(|name| mode_button(name, Bind::given(false)).measure_in(ui, Proposal::Ideal).x).fold(0.0, f32::max);
+fn mode_checkboxes(ui: &mut Ui, modes: &mut ColorModes, stacked: bool) {
+    let width = ["sRGB", "Float", "HSV"].into_iter().map(|name| mode_checkbox(name, Bind::given(false)).measure_in(ui, Proposal::Ideal).x).fold(0.0, f32::max);
     let columns = vec![ColumnWidth::Fixed(width.ceil()); if stacked { 1 } else { 2 }];
     Grid::of_columns(columns).gap(if stacked { Gap::None } else { Gap::Row }).show(ui, |ui, _| {
         toggle(ui, "sRGB", &mut modes.srgb);
@@ -227,19 +217,7 @@ fn mode_buttons(ui: &mut Ui, modes: &mut ColorModes, stacked: bool) {
 }
 
 fn toggle(ui: &mut Ui, name: &'static str, on: &mut bool) {
-    use craft_ui::style::rgba_color;
-    let plate = ui.painter().add(egui::Shape::Noop);
-    let button = mode_button(name, Bind::bound(on)).sizing(Sizing::FillWidth).show(ui);
-    let env = Env::of(ui);
-    let colors = &env.tokens.color;
-    let (mut rest, mut pressed) = (colors.surface.control, colors.surface.sunken);
-    if craft_theme::relative_luminance(pressed) > craft_theme::relative_luminance(rest) {
-        std::mem::swap(&mut rest, &mut pressed);
-    }
-    let fill = if *on || button.response.is_pointer_button_down_on() { pressed } else { rest };
-    let edge = if button.response.hovered() { colors.text.muted } else { colors.line.control_edge };
-    ui.painter().set(plate, egui::Shape::rect_filled(button.response.rect, 0, rgba_color(fill)));
-    ui.painter().rect_stroke(button.response.rect, 0, egui::Stroke::new(env.tokens.stroke.thin, rgba_color(edge)), egui::StrokeKind::Inside);
+    mode_checkbox(name, Bind::bound(on)).sizing(Sizing::FillWidth).show(ui);
 }
 
 fn eyedropper(app: &mut MaterialCraftApp, ui: &mut Ui, target: egui::Id) {
@@ -457,7 +435,7 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut Control, modes:
                     }
                 }
             });
-            mode_buttons(ui, modes, false);
+            mode_checkboxes(ui, modes, false);
         });
         Stack::new().fill_width().show(ui, |ui, _| {
             channels(control, ui, modes, false, control.channels != Channels::Rgb);

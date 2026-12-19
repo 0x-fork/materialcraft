@@ -247,8 +247,8 @@ pub(super) fn param_row(
             return;
         }
     }
-    let angle_limits = materialcraft_engine::nodes::numeric_limits(definition, parameter).unwrap_or((f32::MIN, f32::MAX));
-    param_row_with(app, ui, node, parameter, current, unsaved, angle_limits, &mut out, actions);
+    let numeric_limits = materialcraft_engine::nodes::numeric_limits(definition, parameter).unwrap_or((f32::MIN, f32::MAX));
+    param_row_with(app, ui, node, parameter, current, unsaved, numeric_limits, &mut out, actions);
 }
 
 /// `param_row` with the edits handed to `out`: the FX-Map's node parameters share the material node's rows.
@@ -259,7 +259,7 @@ pub(crate) fn param_row_with(
     parameter: &ParameterDefinition,
     current: Value,
     unsaved: bool,
-    angle_limits: (f32, f32),
+    numeric_limits: (f32, f32),
     out: Sender<'_>,
     actions: Actions<'_>,
 ) {
@@ -292,7 +292,7 @@ pub(crate) fn param_row_with(
     }
 
     match current {
-        Value::Float(value) if parameter.angle => angle_row(app, ui, out, label, f64::from(value), angle_limits),
+        Value::Float(value) if parameter.angle => angle_row(app, ui, out, label, f64::from(value), numeric_limits),
         Value::Float(value) => {
             let range = f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value));
             let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
@@ -306,32 +306,25 @@ pub(crate) fn param_row_with(
             // Send Begin to close the previous undo step even when the value has not changed
             send(app, out, &events, |shown| json!(shown.round() as i32));
         }
-        Value::Float2(value) => {
-            for (index, axis) in ["X", "Y"].into_iter().enumerate() {
-                let range = f64::from(parameter.min.min(value[index]))..=f64::from(parameter.max.max(value[index]));
-                let events = slider(axis, f64::from(value[index]), range, 3).show(ui).edit.events;
-                send(app, out, &events, |shown| {
-                    let mut components = value;
-                    components[index] = *shown as f32;
-                    json!(components)
-                });
-            }
-        }
-        Value::Int2(value) => {
-            for (index, axis) in ["X", "Y"].into_iter().enumerate() {
-                let range = f64::from(parameter.min)..=f64::from(parameter.max);
-                let events = slider(axis, f64::from(value[index]), range.clone(), 0).show(ui).edit.events;
-                send(app, out, &events, |shown| {
-                    let mut components = value;
-                    components[index] = shown.round() as i32;
-                    json!(components)
-                });
-            }
-        }
         Value::Bool(_) | Value::PatternGraph(_) => {}
-        Value::Float3(_) | Value::Float4(_) | Value::Int3(_) | Value::Int4(_) => {
-            let events = crate::value_editor::show(ui, &current);
-            send(app, out, &events, |shown| serde_json::to_value(shown).unwrap_or_default());
+        Value::Float2(_) | Value::Float3(_) | Value::Float4(_) | Value::Int2(_) | Value::Int3(_) | Value::Int4(_) => {
+            let names: Option<&[&str]> = match parameter.id {
+                "crop" | "render_region" | "tiling_region" => Some(&["Left", "Right", "Top", "Bottom"]),
+                "patternsize" => Some(&["Width", "Height"]),
+                _ => None,
+            };
+            let events = if names.is_some() || matches!(current, Value::Float2(_) | Value::Int2(_)) {
+                let track = if names.is_some() || matches!(parameter.id, "branchoffset" | "frameoffset") {
+                    0.0..=1.0
+                } else {
+                    f64::from(parameter.min)..=f64::from(parameter.max)
+                };
+                let limits = f64::from(numeric_limits.0)..=f64::from(numeric_limits.1);
+                crate::value_editor::component_sliders(ui, &current, names, track, limits)
+            } else {
+                crate::value_editor::show(ui, &current)
+            };
+            send(app, out, &events, |shown| json!(shown));
         }
         Value::Color(color) => {
             let events = property_colors::graph_input(app, ui, (node, parameter.id), label, color, Channels::Rgba);

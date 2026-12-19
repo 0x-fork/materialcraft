@@ -57,7 +57,12 @@ pub(crate) fn default_value(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node
         crate::view3d::property_colors::graph_input(app, ui, (node.id, "default"), tr("Default value"), *rgba, crate::view3d::property_colors::Channels::Rgba)
             .map(Value::Color)
     } else {
-        crate::value_editor::show(ui, &value)
+        let identifier = materialcraft_engine::eval::identifier(node);
+        let authored = app.session.graph().ok().and_then(|graph| graph.exposed.iter().find(|input| input.id == identifier));
+        let (track, clamp) = authored
+            .filter(|input| input.min.is_finite() && input.max.is_finite() && input.min <= input.max)
+            .map_or((0.0..=1.0, false), |input| (f64::from(input.min)..=f64::from(input.max), input.clamp));
+        crate::value_editor::literal(ui, &value, track, clamp)
     };
     let _ = edit_commit::send(app, &edited, "graph.node.param", |value| json!({"id": node.id.0, "param": "default", "value": value}));
 }

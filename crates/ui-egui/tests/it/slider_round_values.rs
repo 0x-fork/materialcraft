@@ -142,6 +142,33 @@ fn fractional_parameter_values_remain_reachable() {
 }
 
 #[test]
+fn region_sliders_edit_individual_edges_in_document_order() {
+    for (def, groups) in [("blend", &["crop"][..]), ("fx_map", &["render_region", "tiling_region"][..])] {
+        let (mut h, id) = harness(1.0, def);
+        for (index, group) in groups.iter().enumerate() {
+            let tracks = ["Left", "Right", "Top", "Bottom"].map(|label| slider(&h, label, index));
+            assert!(tracks.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()));
+            let edges = || By::new().role(egui::accesskit::Role::Slider).label("Bottom");
+            h.get_all(edges()).nth(index).unwrap().scroll_to_me();
+            h.run_steps(3);
+            let rect = slider(&h, "Bottom", index);
+            drag(&mut h, "Bottom", index, 0.8, rect.center().x);
+            let def = materialcraft_engine::nodes::find(def).unwrap();
+            let initial = def.param(group).unwrap().default.as_vec4().unwrap();
+            let region = |h: &Harness<'_, MaterialCraftApp>| {
+                let node = h.state().session.graph().unwrap().node(id).unwrap();
+                node.params.get(*group).and_then(Value::as_vec4).unwrap_or(initial)
+            };
+            assert_eq!(region(&h)[..3], initial[..3]);
+            assert!(region(&h)[3] > 0.0 && region(&h)[3] < 1.0);
+            h.state_mut().run("edit.undo", json!({})).unwrap();
+            assert_eq!(region(&h), initial);
+            assert!(!h.state().session.can_undo());
+        }
+    }
+}
+
+#[test]
 fn the_dial_reports_and_sets_absolute_document_degrees() {
     use egui::accesskit::Role;
     use egui_kittest::kittest::NodeT as _;

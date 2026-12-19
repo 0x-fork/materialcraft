@@ -89,7 +89,7 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialc
                     crate::properties::caption::line(ui, |ui| caption(ui, tr(parameter.label), unsaved), &mut actions);
                     let _ = craft_ui::display::Text::new(tr("Function")).tone(craft_theme::variant::Tone::Accent).show(ui);
                 } else {
-                    super::parameter_value::show(app, ui, owner, node.id, parameter, value, unsaved, &mut actions);
+                    super::parameter_value::show(app, ui, owner, node.id, parameter, node.parameters.get(parameter.id), unsaved, &mut actions);
                 }
             });
             let target = || FunctionTarget::Pattern { node: node.id, parameter: parameter.id.to_string() };
@@ -202,12 +202,12 @@ mod tests {
 
         harness.get(By::new().role(Role::Button).label("Reset")).click();
         harness.run();
-        let image_input = By::new().role(Role::SpinButton).label("Image input");
+        let image_input = By::new().role(Role::ComboBox).label("Image input");
 
         assert!(harness.get(image_input).accesskit_node().is_disabled(), "the literal image input is inactive for Square");
 
         set(&mut harness, "patterntype", Value::Int(1));
 
-        assert!(!harness.get(By::new().role(Role::SpinButton).label("Image input")).accesskit_node().is_disabled());
+        assert!(!harness.get(By::new().role(Role::ComboBox).label("Image input")).accesskit_node().is_disabled());
     }
 }

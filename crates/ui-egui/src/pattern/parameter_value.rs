@@ -13,11 +13,12 @@ pub(super) fn show(
     owner: materialcraft_engine::core::NodeId,
     node: u32,
     definition: &ParameterDefinition,
-    value: &Value,
+    stored: Option<&Value>,
     unsaved: bool,
     actions: crate::properties::parameter::Actions<'_>,
 ) {
     let parameter = definition.id;
+    let value = stored.unwrap_or(&definition.default);
     let send = |app: &mut MaterialCraftApp, events: &EditEvents<Value>| {
         let _ = crate::edit_commit::send(
             app,
@@ -26,6 +27,26 @@ pub(super) fn show(
             |v| serde_json::json!({"id":owner.0,"edit":materialcraft_engine::PatternEdit::Value{id:node,parameter:parameter.into(),value:Some(v.clone())},"merge":true}),
         );
     };
+    if parameter == "imageindex"
+        && let Some(current) = value.as_i32()
+    {
+        let target = materialcraft_engine::GraphTarget::active(&app.session);
+        let images = target
+            .get(&app.session)
+            .ok()
+            .and_then(|graph| {
+                let fx = graph.node(owner).ok()?;
+                let package = target.package(&app.session).ok()?;
+                Some(crate::function::properties::image_slots(package, graph, fx, true, stored.and_then(Value::as_i32)))
+            })
+            .unwrap_or_default();
+        let entries: Vec<_> = images.iter().map(|index| craft_ui::contract::Entry::new(*index, index.to_string())).collect();
+        let label = tr(definition.label);
+        crate::properties::caption::line(ui, |ui| crate::properties::caption::caption(ui, label, unsaved), actions);
+        let picked = craft_ui::pickers::Select::new(label, craft_ui::contract::Bind::given(current), &entries).sizing(Sizing::FillWidth).show(ui);
+        send(app, &picked.events.map(Value::Int));
+        return;
+    }
     if parameter == "opacity"
         && let Some(rgba) = value.as_vec4()
     {

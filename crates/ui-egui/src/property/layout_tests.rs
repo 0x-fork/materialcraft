@@ -6,7 +6,7 @@ use crate::{MaterialCraftApp, UiState};
 use craft_host::{PickKind, Picked, ScriptedFiles};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{By, Queryable};
+use egui_kittest::kittest::{By, NodeT as _, Queryable};
 use serde_json::json;
 
 /// The panel's width, as narrow as a docked Properties panel usually is.
@@ -84,8 +84,20 @@ fn the_value_input_shows_its_default_in_a_group_without_an_image_usage() {
 
     assert!(harness.query_all_by_label("Value").count() > 0, "the default value sits in a Value group");
     assert!(harness.query_all_by_label("Default value").count() > 0, "the default value row is shown");
+    let track = harness.get_by_role_and_label(Role::Slider, "Value");
+    assert_eq!((track.accesskit_node().min_numeric_value(), track.accesskit_node().max_numeric_value()), (Some(0.0), Some(1.0)));
     assert!(harness.query_all_by_label("Component Usage").count() == 0, "an image usage does not apply to a value");
     assert!(harness.query_all_by_label("Specific parameters").count() == 0, "the identifier sits in the Value group, not in a second one");
+}
+
+#[test]
+fn the_value_input_track_uses_its_authored_range() {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    app.run("graph.exposed.add", json!({"id": "amount", "label": "Amount", "default": 0.25, "min": -7.0, "max": 42.0})).unwrap();
+    app.run("graph.node.add", json!({"def": "input_value", "params": {"identifier": "amount"}})).unwrap();
+    let harness = panel(app, "input_value");
+    let track = harness.get_by_role_and_label(Role::Slider, "Value");
+    assert_eq!((track.accesskit_node().min_numeric_value(), track.accesskit_node().max_numeric_value()), (Some(-7.0), Some(42.0)));
 }
 
 #[test]

@@ -584,7 +584,7 @@ fn light_colors_are_inline_and_point_lights_only_add_intensity() {
         let color = light.get_by_role_and_label(Role::Label, "Color").rect();
         assert_eq!(created.left(), enabled.left());
         assert_eq!(color.top() - created.bottom(), exposure.top() - enabled.bottom());
-        let widths = ["sRGB", "Float", "HSV"].map(|name| light.get_by_role_and_label(Role::Button, name).rect().width());
+        let widths = ["sRGB", "Float", "HSV"].map(|name| light.get_by_role_and_label(Role::CheckBox, name).rect().width());
         assert_eq!(widths, [widths[0]; 3]);
     }
 
@@ -661,7 +661,7 @@ fn the_camera_background_picker_writes_the_camera_color_independently_of_the_lig
     click(&mut h, Role::ComboBox, "Background Type");
     click(&mut h, Role::ListBoxOption, "Uniform Color");
     for name in ["sRGB", "Float", "HSV"] {
-        assert!(!h.get_by_role_and_label(Role::Button, name).accesskit_node().is_disabled());
+        assert!(!h.get_by_role_and_label(Role::CheckBox, name).accesskit_node().is_disabled());
     }
     click(&mut h, Role::ColorWell, "Background Color");
     assert!(h.query_by_role_and_label(Role::Dialog, "Color Editor").is_some());
@@ -688,7 +688,7 @@ fn the_light_swatch_opens_a_live_rgba_editor_for_its_own_light() {
     h.query_all_by_role_and_label(Role::ColorWell, "Color").next().unwrap().click();
     h.run_steps(4);
     let editor = h.get_by_role_and_label(Role::Dialog, "Color Editor");
-    assert_eq!(editor.get_by_role_and_label(Role::Button, "sRGB").rect().width(), editor.get_by_role_and_label(Role::Button, "Float").rect().width());
+    assert_eq!(editor.get_by_role_and_label(Role::CheckBox, "sRGB").rect().width(), editor.get_by_role_and_label(Role::CheckBox, "Float").rect().width());
     h.get_by_label("Hex color").click();
     h.run_steps(2);
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);

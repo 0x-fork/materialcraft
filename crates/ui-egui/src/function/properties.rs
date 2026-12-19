@@ -84,7 +84,11 @@ pub(crate) fn show_at(
                 let graph = document_graph.get(&app.session).ok()?;
                 let owner = graph.node(id).ok()?;
                 let package = document_graph.package(&app.session).ok()?;
-                Some(sampler_images(package, graph, owner, matches!(target, materialcraft_engine::FunctionGraphTarget::Pattern { .. })))
+                let current = match value {
+                    Value::Int2([index, _]) => Some(*index),
+                    _ => None,
+                };
+                Some(image_slots(package, graph, owner, matches!(target, materialcraft_engine::FunctionGraphTarget::Pattern { .. }), current))
             })
         } else {
             None
@@ -120,6 +124,9 @@ pub(crate) fn show_at(
                     crate::view3d::property_colors::Channels::Rgba,
                 )
                 .map(Value::Color)
+            } else if op.starts_with("const_") {
+                let track = if op.starts_with("const_int") { -5.0..=5.0 } else { -1.0..=1.0 };
+                crate::value_editor::literal(ui, value, track, false)
             } else {
                 crate::value_editor::show(ui, value)
             }
@@ -135,15 +142,29 @@ pub(crate) fn show_at(
     true
 }
 
-fn sampler_images(
+/// Connected image slots in evaluator order, plus a stored selection that lost its wire.
+pub(crate) fn image_slots(
     package: &materialcraft_engine::core::Package,
     graph: &materialcraft_engine::core::Graph,
     owner: &materialcraft_engine::core::Node,
     pattern: bool,
+    stored: Option<i32>,
 ) -> Vec<i32> {
     // The evaluator removes value ports before indexing images. Pattern functions also omit the FX-Map background
     let ports = materialcraft_engine::eval::ports(package, graph, owner).0;
-    ports.iter().filter(|port| port.value_type.is_none()).skip(usize::from(pattern)).enumerate().filter_map(|(index, _)| i32::try_from(index).ok()).collect()
+    let mut slots: Vec<_> = ports
+        .iter()
+        .filter(|port| port.value_type.is_none())
+        .skip(usize::from(pattern))
+        .enumerate()
+        .filter_map(|(index, port)| graph.input_of(owner.id, &port.id).and_then(|_| i32::try_from(index).ok()))
+        .collect();
+    if let Some(stored) = stored
+        && !slots.contains(&stored)
+    {
+        slots.push(stored);
+    }
+    slots
 }
 
 #[cfg(test)]
@@ -204,6 +225,58 @@ mod tests {
     }
 
     #[test]
+    fn function_constants_show_one_track_per_component_and_keep_precise_typed_values() {
+        use egui::{Event, Key, Modifiers};
+        use egui_kittest::kittest::NodeT as _;
+
+        let constants = [
+            ("const_float1", Value::Float(0.0)),
+            ("const_float2", Value::Float2([0.0; 2])),
+            ("const_float3", Value::Float3([0.0; 3])),
+            ("const_float4", Value::Float4([0.0; 4])),
+            ("const_int1", Value::Int(0)),
+            ("const_int2", Value::Int2([0; 2])),
+            ("const_int3", Value::Int3([0; 3])),
+            ("const_int4", Value::Int4([0; 4])),
+        ];
+        for (index, (op, initial)) in constants.into_iter().enumerate() {
+            let mut harness = standalone(op, initial.clone());
+            let id = super::current(harness.state()).unwrap().1;
+            harness.state_mut().session.reset_history();
+            let count = index % 4 + 1;
+            let names: &[&str] = if count == 1 { &["Value"] } else { &["X", "Y", "Z", "W"][..count] };
+            let limit = if index < 4 { 1.0 } else { 5.0 };
+            let tracks: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    let track = harness.get_by_role_and_label(Role::Slider, name);
+                    assert_eq!((track.accesskit_node().min_numeric_value(), track.accesskit_node().max_numeric_value()), (Some(-limit), Some(limit)));
+                    track.rect()
+                })
+                .collect();
+            assert!(tracks.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "{op} stacks its tracks vertically");
+            let field = names.last().unwrap();
+            harness.get_by_role_and_label(Role::SpinButton, field).click();
+            harness.step();
+            harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            harness.step();
+            let number = if index < 4 { -123.45678_f64 } else { 1_234_567_891.0 };
+            let separator = craft_i18n::Format::new(&craft_i18n::Region::system(), craft_i18n::Digits::Locale).separators().0;
+            harness.event(Event::Text(number.to_string().replace('.', &separator.to_string())));
+            harness.step();
+            harness.key_press(Key::Enter);
+            harness.run();
+            let current = |app: &MaterialCraftApp| {
+                materialcraft_engine::FunctionGraphTarget::Graph.current(&app.session).unwrap().node(id).unwrap().value.clone().unwrap()
+            };
+            assert_eq!(current(harness.state()), crate::value_editor::with_component(&initial, count - 1, number), "{op} keeps the typed value");
+            harness.state_mut().run("edit.undo", json!({})).unwrap();
+            assert_eq!(current(harness.state()), initial);
+            assert!(!harness.state().session.can_undo());
+        }
+    }
+
+    #[test]
     fn unsupported_setting_shapes_keep_the_caption_and_number_field() {
         for (op, value) in [("swizzle2", Value::Float(1.0)), ("samplecol", Value::Int(0))] {
             let harness = standalone(op, value);
@@ -223,11 +296,13 @@ mod tests {
         for (def, prefix, pattern) in [("pixel_processor", "input", false), ("fx_map", "pattern", true)] {
             let owner = graph.add_node(def, [0.0; 2]);
             graph.node_mut(owner).unwrap().input_values.insert("exposure".to_owned(), ValueType::Float);
-            let indices = |g: &Graph| super::sampler_images(&package, g, g.node(owner).unwrap(), pattern);
+            let indices = |g: &Graph, stored| super::image_slots(&package, g, g.node(owner).unwrap(), pattern, stored);
 
-            assert_eq!(indices(&graph), [0]);
+            assert!(indices(&graph, None).is_empty());
+            assert_eq!(indices(&graph, Some(0)), [0]);
             graph.connect(source, "output", owner, &format!("{prefix}2")).unwrap();
-            assert_eq!(indices(&graph), [0, 1, 2, 3]);
+            assert_eq!(indices(&graph, Some(2)), [2]);
+            assert_eq!(indices(&graph, Some(1)), [2, 1]);
         }
     }
 
