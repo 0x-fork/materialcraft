@@ -58,61 +58,63 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         let title = marked(tr("Base parameters"), BaseParameter::ALL.into_iter().any(base_unsaved));
         section(ui, "base", &title, |ui| base_params(app, ui, node));
     }
-    crate::value_input_editor::show(app, ui, node);
+    // The node's parameters come before its value inputs
+    'own: {
+        // Compare against the saved package to mark unsaved parameters
+        let unsaved = |id: &str| saved.as_ref().is_some_and(|saved| saved.params.get(id) != node.params.get(id));
+        if node.def == "input_value" {
+            // The value input's settings share one group; its image usage does not apply to a value.
+            let title = marked(tr("Value"), unsaved("identifier") || unsaved("default"));
+            section(ui, "value", &title, |ui| {
+                if let Some(parameter) = definition.and_then(|definition| definition.param("identifier")) {
+                    specific_row(app, ui, node, parameter, unsaved(parameter.id));
+                }
+                if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default") {
+                    let changed = unsaved("default");
+                    super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
+                        super::caption::line(ui, |ui| super::caption::caption(ui, tr("Default value"), changed), actions);
+                        crate::value_input_editor::default_value(app, ui, node);
+                    });
+                }
+            });
+            break 'own;
+        }
+        if node.def == "graph_instance" {
+            let any = saved.as_ref().is_some_and(|saved| saved.params != node.params);
+            section(ui, "instance", &marked(tr("Instance parameters"), any), |ui| instance_params(app, ui, node));
+            break 'own;
+        }
 
-    // Compare against the saved package to mark unsaved parameters
-    let unsaved = |id: &str| saved.as_ref().is_some_and(|saved| saved.params.get(id) != node.params.get(id));
-    if node.def == "input_value" {
-        // The value input's settings share one group; its image usage does not apply to a value.
-        let title = marked(tr("Value"), unsaved("identifier") || unsaved("default"));
-        section(ui, "value", &title, |ui| {
-            if let Some(parameter) = definition.and_then(|definition| definition.param("identifier")) {
-                specific_row(app, ui, node, parameter, unsaved(parameter.id));
+        let Some(definition) = definition else { break 'own };
+
+        if definition.params.is_empty() {
+            break 'own;
+        }
+
+        let any = definition.params.iter().any(|parameter| unsaved(parameter.id));
+        section(ui, "specific", &marked(tr("Specific parameters"), any), |ui| {
+            if node.def == "levels" {
+                crate::levels_editor::show(app, ui, node);
             }
-            if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default") {
-                let changed = unsaved("default");
-                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
-                    super::caption::line(ui, |ui| super::caption::caption(ui, tr("Default value"), changed), actions);
-                    crate::value_input_editor::default_value(app, ui, node);
+
+            for parameter in &definition.params {
+                let driven = |id: &str| node.functions.contains_key(id) || node.bindings.contains_key(id);
+                // A literal value; a driven one is known only when the graph cooks, so it gives none
+                let value = |id: &str| {
+                    (!driven(id))
+                        .then(|| node.params.get(id).or_else(|| definition.params.iter().find(|other| other.id == id).map(|other| &other.default)))
+                        .flatten()
+                };
+                // A row that has no effect in the node's current state stays visible but disabled. A driven row stays enabled,
+                // so its function or binding can still be edited or removed.
+                let connected = |port: &str| app.session.graph().ok().and_then(|graph| graph.input_of(node.id, port)).is_some();
+                ui.add_enabled_ui(driven(parameter.id) || applies(&node.def, parameter.id, value, connected), |ui| {
+                    specific_row(app, ui, node, parameter, unsaved(parameter.id));
                 });
             }
         });
-        return;
     }
-    if node.def == "graph_instance" {
-        let any = saved.as_ref().is_some_and(|saved| saved.params != node.params);
-        section(ui, "instance", &marked(tr("Instance parameters"), any), |ui| instance_params(app, ui, node));
-        return;
-    }
-
-    let Some(definition) = definition else { return };
-
-    if definition.params.is_empty() {
-        return;
-    }
-
-    let any = definition.params.iter().any(|parameter| unsaved(parameter.id));
-    section(ui, "specific", &marked(tr("Specific parameters"), any), |ui| {
-        if node.def == "levels" {
-            crate::levels_editor::show(app, ui, node);
-        }
-
-        for parameter in &definition.params {
-            let driven = |id: &str| node.functions.contains_key(id) || node.bindings.contains_key(id);
-            // A literal value; a driven one is known only when the graph cooks, so it gives none
-            let value = |id: &str| {
-                (!driven(id))
-                    .then(|| node.params.get(id).or_else(|| definition.params.iter().find(|other| other.id == id).map(|other| &other.default)))
-                    .flatten()
-            };
-            // A row that has no effect in the node's current state stays visible but disabled. A driven row stays enabled,
-            // so its function or binding can still be edited or removed.
-            let connected = |port: &str| app.session.graph().ok().and_then(|graph| graph.input_of(node.id, port)).is_some();
-            ui.add_enabled_ui(driven(parameter.id) || applies(&node.def, parameter.id, value, connected), |ui| {
-                specific_row(app, ui, node, parameter, unsaved(parameter.id));
-            });
-        }
-    });
+    crate::value_input_editor::show(app, ui, node);
 }
 
 /// One node parameter's row; a parameter that accepts a function is drawn with its function control.

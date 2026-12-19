@@ -85,18 +85,20 @@ impl Snapshot {
 /// The inspector of a graph: attributes, and for a material graph its base parameters, and for the active one its
 /// inputs, input previews and outputs.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
-    super::graph_attributes::show(app, ui, target);
     let Ok(graph) = target.get(&app.session) else {
         let _ = Text::new(tr("No graph is open")).show(ui);
         return;
     };
     if graph.function.is_some() {
+        super::graph_attributes::show(app, ui, target);
         return;
     }
 
     let snapshot = Snapshot::of(graph);
     let name = graph.name.clone();
     base_parameters(app, ui, target, &snapshot);
+    // Attributes follow the base parameters, as on a node
+    super::graph_attributes::show(app, ui, target);
     if target != GraphTarget::active(&app.session) {
         return;
     }
