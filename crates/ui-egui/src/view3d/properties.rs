@@ -3,10 +3,9 @@
 
 use std::ops::RangeInclusive;
 
+use super::property_colors::Channels;
 use craft_behavior::value::EditEvents;
 use craft_behavior::{IconId, Value as BoundValue};
-use craft_color_ui::ui::{ColorPopover, PickedColor};
-use craft_theme::Srgba;
 use craft_ui::buttons::Button;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, FieldLayout, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
@@ -25,7 +24,6 @@ use materialcraft_engine::View3d;
 use materialcraft_engine::geom::view::{
     Background, DiagnosticMode, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PARAMETERS, ParameterKind, PointLight, Projection, Shader,
 };
-use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 use serde_json::{Value, json};
 
 use super::{Subject, color_target::ColorTarget, for_material};
@@ -123,15 +121,16 @@ fn repeats(ui: &mut Ui, label: &'static str, value: f32) -> EditEvents<f32> {
 }
 
 /// A colour well for a linear colour, and its edits as linear colours
-fn color_row(ui: &mut Ui, label: &'static str, color: [f32; 3], enabled: bool) -> EditEvents<[f32; 3]> {
-    let [r, g, b] = color.map(linear_to_srgb);
+fn color_row(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, label: &'static str, color: [f32; 3], enabled: bool) -> EditEvents<[f32; 3]> {
     Field::new(tr(label))
         .layout(FieldLayout::Above)
         .enabled(enabled)
-        .show(ui, |ui, _| ColorPopover::new(tr(label), Bind::given(PickedColor::rgb(Srgba::rgb(r, g, b)))).show(ui).events)
+        .show(ui, |ui, _| {
+            let [r, g, b] = color;
+            super::property_colors::graph_input(app, ui, ("material", index, label), tr(label), [r, g, b, 1.0], Channels::Rgb).map(|[r, g, b, _]| [r, g, b])
+        })
         .inner
         .unwrap_or_default()
-        .map(|picked| picked.color.to_rgb_array().map(srgb_to_linear))
 }
 
 /// A labelled number field dragged `speed` per point, and its edits
@@ -506,7 +505,7 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: 
                     let _ = Text::new(tr("Graph output")).shade(Shade::Muted).show(ui);
                 });
             } else {
-                changed = parameter_control(ui, parameter, value, enabled);
+                changed = parameter_control(app, ui, index, parameter, value, enabled);
             }
         });
     });
@@ -515,7 +514,14 @@ fn parameter_row(app: &mut MaterialCraftApp, ui: &mut Ui, view: &View3d, index: 
 }
 
 /// The control of a material parameter, and its edits
-fn parameter_control(ui: &mut Ui, parameter: &MaterialParameter, value: MaterialValue, enabled: bool) -> EditEvents<MaterialValue> {
+fn parameter_control(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    index: usize,
+    parameter: &MaterialParameter,
+    value: MaterialValue,
+    enabled: bool,
+) -> EditEvents<MaterialValue> {
     match (parameter.kind, value) {
         (ParameterKind::Slider { min, max, .. }, MaterialValue::Number(number)) => {
             slider(ui, parameter.label, number, min..=max, None, 2, enabled).map(MaterialValue::Number)
@@ -523,7 +529,7 @@ fn parameter_control(ui: &mut Ui, parameter: &MaterialParameter, value: Material
         (ParameterKind::Level { .. }, MaterialValue::Number(number)) => {
             slider(ui, parameter.label, number, 0.0..=1.0, None, 2, enabled).map(MaterialValue::Number)
         }
-        (ParameterKind::Color { .. }, MaterialValue::Color(color)) => color_row(ui, parameter.label, color, enabled).map(MaterialValue::Color),
+        (ParameterKind::Color { .. }, MaterialValue::Color(color)) => color_row(app, ui, index, parameter.label, color, enabled).map(MaterialValue::Color),
         (ParameterKind::Toggle { .. }, MaterialValue::Toggle(on)) => checkbox(ui, parameter.label, on, enabled).map(MaterialValue::Toggle),
         _ => EditEvents::default(),
     }

@@ -207,7 +207,7 @@ impl SbsWriter {
         for node in graph.nodes.iter().filter(|n| matches!(n.def.as_str(), "input_color" | "input_grayscale" | "input_value")) {
             let uid = self.next_uid();
             entries.insert(node.id, uid);
-            let fallback = if node.def == "input_value" { Value::Float(0.0) } else { Value::Color([0.5, 0.5, 0.5, 1.0]) };
+            let fallback = if node.def == "input_value" { Value::Float(0.0) } else { Value::Color([0.0; 4]) };
 
             let value = node.params.get("default").unwrap_or(&fallback);
 

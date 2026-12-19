@@ -317,10 +317,9 @@ impl<'text> SbsReader<'text, '_> {
             let id = child_value(input, "identifier").unwrap_or("input").to_string();
             let code = child_value(input, "type").and_then(|t| t.trim().parse::<i64>().ok()).unwrap_or(type_code::FLOAT1);
             if code == type_code::COLOR_IMAGE || code == type_code::GRAY_IMAGE {
-                let default = child_element(input, "defaultValue")
-                    .and_then(sbs_constant)
-                    .and_then(|value| to_param_value(&Value::Color([0.5, 0.5, 0.5, 1.0]), &value, 0))
-                    .unwrap_or(Value::Color([0.5, 0.5, 0.5, 1.0]));
+                let fallback = Value::Color([0.0, 0.0, 0.0, if code == type_code::GRAY_IMAGE { 1.0 } else { 0.0 }]);
+                let default =
+                    child_element(input, "defaultValue").and_then(sbs_constant).and_then(|value| to_param_value(&fallback, &value, 0)).unwrap_or(fallback);
                 image_inputs.insert(
                     child_value(input, "uid").unwrap_or("").to_string(),
                     InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default, texts: input_texts(input) },

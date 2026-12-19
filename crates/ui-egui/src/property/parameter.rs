@@ -2,16 +2,16 @@
 //! `edit_commit::send`, so one gesture is one undo step.
 
 use super::caption::{caption, line, marked};
+use crate::view3d::property_colors::{self, Channels};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
 use craft_behavior::value::{EditEvent, EditEvents, GestureId};
-use craft_color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRows, StopRules};
-use craft_color_ui::ui::{ColorPopover, PickedColor};
+use craft_color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRef, StopRows, StopRules};
 use craft_imaging::ui::histogram::ChannelColor;
 use craft_imaging::ui::{Curve as CurveShape, CurveChannel, CurveEditor, PointHandles};
 use craft_theme::Srgba;
 use craft_ui::buttons::Button;
-use craft_ui::choice::Checkbox;
+use craft_ui::choice::{Checkbox, Segmented};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
 use craft_ui::display::Text;
 use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
@@ -173,16 +173,6 @@ fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &s
     send(app, &mut *out, &events, |shown| json!((shown / 360.0) as f32));
 }
 
-/// A colour of the engine (linear RGBA) as the picker shows it (encoded sRGB).
-pub(super) fn to_picked(color: [f32; 4]) -> PickedColor {
-    PickedColor::rgb(Srgba::new(linear_to_srgb(color[0]), linear_to_srgb(color[1]), linear_to_srgb(color[2]), color[3]))
-}
-
-/// The linear RGB of a colour the picker made; the alpha is the caller's, since the picker here edits colour only.
-pub(super) fn from_picked(picked: &PickedColor) -> [f32; 3] {
-    [srgb_to_linear(picked.color.r), srgb_to_linear(picked.color.g), srgb_to_linear(picked.color.b)]
-}
-
 /// A slider field over `range` showing `decimals` places: the track, then the number on the same line, under the
 /// row's caption.
 pub(super) fn slider<'a>(label: &str, value: f64, range: std::ops::RangeInclusive<f64>, decimals: usize) -> SliderField<'a> {
@@ -219,6 +209,44 @@ pub(super) fn param_row(
     let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<JsonValue>| {
         let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": shown}));
     };
+    if let Some(owner) = app.session.graph().ok().and_then(|graph| graph.node(node).ok()) {
+        let label = tr(parameter.label);
+        if parameter.id == "color_mode"
+            && let Value::Bool(color) = current
+        {
+            let name = tr("Color Mode");
+            line(ui, |ui| caption(ui, name, unsaved), actions);
+            let modes = [Entry::new(true, tr("Color")), Entry::new(false, tr("Grayscale"))];
+            let events = Segmented::new(name, Bind::given(color), &modes).sizing(Sizing::FillWidth).show(ui).events;
+            send(app, &mut out, &events, |value| json!(value));
+            return;
+        }
+        let grayscale = !owner
+            .params
+            .get("color_mode")
+            .or_else(|| materialcraft_engine::nodes::find(&owner.def)?.param("color_mode").map(|p| &p.default))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let gray = match (owner.def.as_str(), parameter.id) {
+            ("input_grayscale", "default") => current.as_vec4().map(|rgba| rgba[0]),
+            ("uniform", "color") | ("text", "background" | "font_color") | ("svg" | "fx_map", "background") if grayscale => {
+                current.as_vec4().map(|[r, g, b, _]| (r + g + b) / 3.0)
+            }
+            ("bitmap", "padding") if grayscale => current.as_vec4().map(materialcraft_engine::image::luminance),
+            ("grayscale_conversion", "matte") => current.as_f32(),
+            _ => None,
+        };
+        if let Some(level) = gray {
+            line(ui, |ui| caption(ui, label, unsaved), actions);
+            let events = property_colors::grayscale(app, ui, (node, parameter.id), label, level);
+            send(app, &mut out, &events, |v| match current {
+                Value::Float(_) => json!(v),
+                _ if *v == level => json!(current.as_vec4()),
+                _ => json!([v, v, v, 1.0]),
+            });
+            return;
+        }
+    }
     let angle_limits = materialcraft_engine::nodes::numeric_limits(definition, parameter).unwrap_or((f32::MIN, f32::MAX));
     param_row_with(app, ui, node, parameter, current, unsaved, angle_limits, &mut out, actions);
 }
@@ -306,13 +334,8 @@ pub(crate) fn param_row_with(
             send(app, out, &events, |shown| serde_json::to_value(shown).unwrap_or_default());
         }
         Value::Color(color) => {
-            let events = ColorPopover::new(label, Bind::given(to_picked(color))).wide().show(ui).events;
-
-            // Keep the parameter's alpha when the picker edits its colour
-            send(app, out, &events, |picked| {
-                let [r, g, b] = from_picked(picked);
-                json!([r, g, b, color[3]])
-            });
+            let events = property_colors::graph_input(app, ui, (node, parameter.id), label, color, Channels::Rgba);
+            send(app, out, &events, |value| json!(value));
         }
         Value::Enum(selected) => {
             let entries: Vec<Entry<u32>> = parameter.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, tr(option))).collect();
@@ -380,36 +403,62 @@ pub(crate) fn param_row_with(
             });
         }
         Value::Gradient(gradient) => {
+            let gray =
+                app.session.graph().ok().and_then(|g| g.node(node).ok()).and_then(|n| n.params.get("color_mode")).and_then(Value::as_bool) == Some(false);
+            let preview = |[r, g, b, a]: [f32; 4]| {
+                let rgb = if gray { [(r + g + b) / 3.0; 3] } else { [r, g, b] };
+                Srgba::from_rgb_array(rgb.map(linear_to_srgb)).with_alpha(a)
+            };
             let stops = GradientStops::new(
                 gradient
                     .keys
                     .iter()
-                    .map(|key| {
-                        let [r, g, b, a] = key.color;
-                        ColorStop::new(key.pos, Srgba::new(linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b), a)).with_midpoint(key.midpoint)
-                    })
+                    .enumerate()
+                    .map(|(i, key)| ColorStop::new(key.pos, preview(key.color)).with_midpoint(key.midpoint).with_tag(i as u64 + 1))
                     .collect(),
             );
 
-            let events = GradientEditor::new(label, Bind::given(stops))
-                .rules(StopRules::new(StopRows::Combined))
-                .midpoints(false)
-                .opacity_midpoints(false)
-                .show(ui)
-                .edit
-                .events;
-            send(app, out, &events, |shown| {
+            let output =
+                GradientEditor::new(label, Bind::given(stops)).rules(StopRules::new(StopRows::Combined)).midpoints(false).opacity_midpoints(false).show(ui);
+            send(app, out, &output.edit.events, |shown| {
                 let keys = shown
                     .color
                     .iter()
-                    .map(|stop| GradientKey {
-                        pos: stop.location,
-                        color: [srgb_to_linear(stop.color.r), srgb_to_linear(stop.color.g), srgb_to_linear(stop.color.b), stop.color.a],
-                        midpoint: stop.midpoint,
+                    .map(|stop| {
+                        let source = stop.tag.checked_sub(1).and_then(|tag| gradient.keys.get(tag as usize));
+                        let rgb = if let Some(key) = source
+                            && preview(key.color).to_rgb_array() == stop.color.to_rgb_array()
+                        {
+                            [key.color[0], key.color[1], key.color[2]]
+                        } else {
+                            stop.color.to_rgb_array().map(srgb_to_linear)
+                        };
+                        GradientKey { pos: stop.location, color: [rgb[0], rgb[1], rgb[2], stop.color.a], midpoint: stop.midpoint }
                     })
                     .collect();
                 serde_json::to_value(Value::Gradient(Gradient { keys })).unwrap_or_default()
             });
+            if let Some(StopRef::Color(index)) = output.selected
+                && let Some(stop) = gradient.keys.get(index)
+            {
+                // The stop's own well and keyboard activation open the same picker as a color parameter.
+                let owner = (node, parameter.id, index);
+                if output.color_requested.is_some() {
+                    property_colors::open(app, ui, owner);
+                }
+                let edits = if gray {
+                    let [r, g, b, _] = stop.color;
+                    let level = (r + g + b) / 3.0;
+                    property_colors::grayscale(app, ui, owner, tr("Stop color"), level).map(|v| if v == level { stop.color } else { [v, v, v, 1.0] })
+                } else {
+                    property_colors::graph_input(app, ui, owner, tr("Stop color"), stop.color, Channels::Rgba)
+                };
+                send(app, out, &edits, |color| {
+                    let mut updated = gradient.clone();
+                    updated.keys[index].color = *color;
+                    serde_json::to_value(Value::Gradient(updated)).unwrap_or_default()
+                });
+            }
         }
         Value::Function(function) => {
             super::function_card::show(app, ui, node, parameter.id, &function);

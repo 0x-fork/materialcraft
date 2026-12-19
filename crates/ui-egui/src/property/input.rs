@@ -1,9 +1,8 @@
 //! The editor of one exposed graph input's value: a framework control per value type. The control's edit events go
 //! to the caller's `send`, which decides the command, the commit-only route or the draft they reach.
 
-use super::parameter::{from_picked, to_picked};
+use crate::view3d::property_colors::{self, Channels};
 use craft_behavior::value::EditEvents;
-use craft_color_ui::ui::ColorPopover;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
@@ -42,7 +41,7 @@ pub(super) fn input_editor(
                 return line.unwrap_or_default().map(Value::Bool);
             }
             super::caption::line(ui, |ui| super::caption::caption(ui, label.as_str(), unsaved), &mut *actions);
-            edit(ui, exposed, current, &label)
+            edit(app, ui, exposed, current, &label)
         })
         .inner
         .unwrap_or_default();
@@ -51,7 +50,7 @@ pub(super) fn input_editor(
     }
 }
 
-fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label) -> EditEvents<Value> {
+fn edit(app: &mut crate::MaterialCraftApp, ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label) -> EditEvents<Value> {
     if exposed.editor() == ParameterEditor::Input {
         return numeric_fields(ui, exposed, current);
     }
@@ -59,12 +58,9 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label)
     if exposed.editor() == ParameterEditor::Color
         && let Some(value) = current.as_vec4().filter(|_| matches!(current, Value::Float3(_) | Value::Float4(_)))
     {
-        let events = ColorPopover::new(label.clone(), Bind::given(to_picked([value[0], value[1], value[2], 1.0]))).wide().show(ui).events;
         let four = matches!(current, Value::Float4(_));
-        return events.map(|picked| {
-            let [r, g, b] = from_picked(&picked);
-            if four { Value::Float4([r, g, b, value[3]]) } else { Value::Float3([r, g, b]) }
-        });
+        let events = property_colors::graph_input(app, ui, &exposed.id, label.as_str(), value, if four { Channels::Rgba } else { Channels::Rgb });
+        return events.map(|[r, g, b, a]| if four { Value::Float4([r, g, b, a]) } else { Value::Float3([r, g, b]) });
     }
 
     // A list whose stored values are not 0, 1, 2, … keeps an integer value and shows its option names
@@ -96,14 +92,7 @@ fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label)
             let entries: Vec<Entry<u32>> = exposed.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, option.clone())).collect();
             Select::new(label.clone(), Bind::given(*selected), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Enum)
         }
-        Value::Color(color) => {
-            let color = *color;
-            let events = ColorPopover::new(label.clone(), Bind::given(to_picked(color))).wide().show(ui).events;
-            events.map(|picked| {
-                let [r, g, b] = from_picked(&picked);
-                Value::Color([r, g, b, color[3]])
-            })
-        }
+        Value::Color(color) => property_colors::graph_input(app, ui, &exposed.id, label.as_str(), *color, Channels::Rgba).map(Value::Color),
         other => numeric_fields(ui, exposed, other),
     }
 }

@@ -26,6 +26,32 @@ pub(super) fn show(
             |v| serde_json::json!({"id":owner.0,"edit":materialcraft_engine::PatternEdit::Value{id:node,parameter:parameter.into(),value:Some(v.clone())},"merge":true}),
         );
     };
+    if parameter == "opacity"
+        && let Some(rgba) = value.as_vec4()
+    {
+        use crate::view3d::property_colors::{self, Channels};
+        let label = tr(definition.label);
+        crate::properties::caption::line(ui, |ui| crate::properties::caption::caption(ui, label, unsaved), actions);
+        let grayscale =
+            app.session.graph().ok().and_then(|g| g.node(owner).ok()).and_then(|n| n.params.get("color_mode")).and_then(Value::as_bool) == Some(false);
+        let events = if grayscale {
+            let level = if matches!(value, Value::Float(_)) { rgba[0] } else { (rgba[0] + rgba[1] + rgba[2]) / 3.0 };
+            property_colors::grayscale(app, ui, (owner, node, parameter), label, level).map(|v| {
+                if v == level {
+                    value.clone()
+                } else if matches!(value, Value::Float(_)) {
+                    Value::Float(v)
+                } else {
+                    Value::Float4([v, v, v, 1.0])
+                }
+            })
+        } else {
+            let rgba = if let Value::Float(opacity) = value { [1.0, 1.0, 1.0, *opacity] } else { rgba };
+            property_colors::graph_input(app, ui, (owner, node, parameter), label, rgba, Channels::Rgba).map(Value::Float4)
+        };
+        send(app, &events);
+        return;
+    }
     let options: &[(i32, &str)] = match parameter {
         "patterntype" => &[
             (0, "None"),

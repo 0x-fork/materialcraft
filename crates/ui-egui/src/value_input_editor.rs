@@ -53,6 +53,11 @@ pub(crate) fn default_value(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node
     let picked = Select::new(tr("Value type"), Bind::given(kind), &type_entries()).show(ui).events;
     let picked = picked.map(|index| ValueType::ALL.get(index).map_or(Value::Float(0.0), |kind| kind.default_value()));
     let _ = edit_commit::send(app, &picked, "graph.node.param", |value| json!({"id": node.id.0, "param": "default", "value": value}));
-    let edited = crate::value_editor::show(ui, &value);
+    let edited = if let Value::Color(rgba) = &value {
+        crate::view3d::property_colors::graph_input(app, ui, (node.id, "default"), tr("Default value"), *rgba, crate::view3d::property_colors::Channels::Rgba)
+            .map(Value::Color)
+    } else {
+        crate::value_editor::show(ui, &value)
+    };
     let _ = edit_commit::send(app, &edited, "graph.node.param", |value| json!({"id": node.id.0, "param": "default", "value": value}));
 }

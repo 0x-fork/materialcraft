@@ -136,10 +136,12 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
             // Delete ends the caption line, so the control takes the panel's width as every other row's does
             let mut delete = false;
             let mut actions = |ui: &mut Ui| delete |= IconButton::new(IconId::new("close")).label(tr("Delete input")).show(ui).clicked();
-            input_editor(app, ui, exposed, current, changed, &mut actions, |app, events| {
-                let _ = edit_commit::send(app, events, "graph.exposed.set", |value| {
-                    params(target, json!({"id": exposed.id, "value": serde_json::to_value(value).unwrap_or(JsonValue::Null)}))
-                });
+            ui.push_id(target, |ui| {
+                input_editor(app, ui, exposed, current, changed, &mut actions, |app, events| {
+                    let _ = edit_commit::send(app, events, "graph.exposed.set", |value| {
+                        params(target, json!({"id": exposed.id, "value": serde_json::to_value(value).unwrap_or(JsonValue::Null)}))
+                    });
+                })
             });
             if delete {
                 app.run("graph.exposed.delete", params(target, json!({"id": exposed.id})));
@@ -250,31 +252,35 @@ fn input_previews(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, 
     if graph.images.is_empty() {
         return;
     }
+    section(ui, "graph-input-images", tr("Input previews"), |ui| {
+        for (id, bound) in &graph.images {
+            input_preview(app, ui, target, id, bound.as_ref(), id);
+        }
+    });
+}
+
+pub(super) fn input_preview(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, id: &str, bound: Option<&String>, label: &str) {
     let resources: Vec<String> = app.session.pkg.resources.iter().map(|resource| resource.name.clone()).collect();
     let mut entries: Vec<Entry<Option<String>>> = vec![Entry::new(None, tr("None").to_owned())];
     entries.extend(resources.iter().map(|name| Entry::new(Some(name.clone()), name.clone())));
-    section(ui, "graph-input-images", tr("Input previews"), |ui| {
-        for (id, bound) in &graph.images {
-            let _ = Field::new(id.clone()).layout(FieldLayout::Above).id_salt(id).show(ui, |ui, _| {
-                Row::new().show(ui, |ui, _| {
-                    let events = Select::new(id.clone(), Bind::given(bound.clone()), &entries).sizing(Sizing::FillWidth).show(ui).events;
-                    for event in events.iter() {
-                        if let EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } = event {
-                            match after {
-                                Some(resource) => app.run("graph.input.bind", params(target, json!({"identifier": id, "resource": resource}))),
-                                None => app.run("graph.input.unbind", params(target, json!({"identifier": id}))),
-                            };
-                        }
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if IconButton::new(IconId::new("folder_open")).label(tr("Pick an image file (a mesh map baked in TextureCraft)")).show(ui).clicked() {
-                        let request = craft_host::PickRequest::open("import").filter("Images", materialcraft_engine::formats::IMAGE_EXTENSIONS);
-                        let then = crate::native_dialogs::Then::BindInput(json!({"identifier": id}), crate::native_dialogs::GraphRef::active(app));
-                        crate::native_dialogs::ask(app, request, then);
-                    }
-                });
-            });
-        }
+    let _ = Field::new(label.to_owned()).layout(FieldLayout::Above).id_salt(id).show(ui, |ui, _| {
+        Row::new().show(ui, |ui, _| {
+            let events = Select::new(label.to_owned(), Bind::given(bound.cloned()), &entries).sizing(Sizing::FillWidth).show(ui).events;
+            for event in events.iter() {
+                if let EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } = event {
+                    match after {
+                        Some(resource) => app.run("graph.input.bind", params(target, json!({"identifier": id, "resource": resource}))),
+                        None => app.run("graph.input.unbind", params(target, json!({"identifier": id}))),
+                    };
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if IconButton::new(IconId::new("folder_open")).label(tr("Pick an image file (a mesh map baked in TextureCraft)")).show(ui).clicked() {
+                let request = craft_host::PickRequest::open("import").filter("Images", materialcraft_engine::formats::IMAGE_EXTENSIONS);
+                let then = crate::native_dialogs::Then::BindInput(json!({"identifier": id}), crate::native_dialogs::GraphRef::active(app));
+                crate::native_dialogs::ask(app, request, then);
+            }
+        });
     });
 }
 

@@ -110,7 +110,19 @@ pub(crate) fn show_at(
             if !matches!(value, Value::Bool(_)) {
                 crate::properties::caption::caption(ui, tr("Value"), false);
             }
-            crate::value_editor::show(ui, value)
+            if let Value::Color(rgba) = value {
+                crate::view3d::property_colors::graph_input(
+                    app,
+                    ui,
+                    (document_graph, target, id),
+                    tr("Value"),
+                    *rgba,
+                    crate::view3d::property_colors::Channels::Rgba,
+                )
+                .map(Value::Color)
+            } else {
+                crate::value_editor::show(ui, value)
+            }
         };
 
         let _ = crate::edit_commit::send(

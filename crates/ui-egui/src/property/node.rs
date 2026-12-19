@@ -114,6 +114,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                 // Keep driven rows editable so the function or binding can be removed
                 let connected = |port: &str| app.session.graph().ok().and_then(|graph| graph.input_of(node.id, port)).is_some();
                 ui.add_enabled_ui(driven(parameter.id) || applies(&node.def, parameter.id, value, connected), |ui| {
+                    if parameter.id == "default"
+                        && matches!(node.def.as_str(), "input_color" | "input_grayscale")
+                        && let Ok(current) = app.session.graph()
+                    {
+                        let identifier = materialcraft_engine::eval::identifier(node);
+                        let bound = current.input_images.get(&identifier).cloned();
+                        super::graph::input_preview(app, ui, materialcraft_engine::GraphTarget::active(&app.session), &identifier, bound.as_ref(), tr("Path"));
+                    }
                     specific_row(app, ui, node, parameter, unsaved(parameter.id));
 
                     // A literal 2×2 transform gets rotate, mirror and scale actions under its values
@@ -352,8 +360,10 @@ fn instance_param(
     let descriptor = ParameterDescriptor::for_node(&app.session.pkg, node, &entry.id);
     let current = node.params.get(&entry.id).unwrap_or_else(|| descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default)).clone();
     let literal = |app: &mut MaterialCraftApp, ui: &mut Ui, actions: super::parameter::Actions<'_>| {
-        input_editor(app, ui, entry, &current, unsaved, actions, |app, events| {
-            let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
+        ui.push_id(node.id, |ui| {
+            input_editor(app, ui, entry, &current, unsaved, actions, |app, events| {
+                let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
+            })
         });
     };
     if let Some(descriptor) = descriptor
@@ -369,6 +379,9 @@ fn instance_param(
 /// shown disabled, as the cook functions ignore them.
 fn applies<'a>(def: &str, id: &str, value: impl Fn(&str) -> Option<&'a Value>, connected: impl Fn(&str) -> bool) -> bool {
     match (def, id) {
+        // Stretch covers the whole output. Native-size placement never resamples the source.
+        ("bitmap", "alignment" | "padding") => value("resize_mode").is_none_or(|mode| mode.as_i32() != Some(0)),
+        ("bitmap", "resize_method") => value("resize_mode").is_none_or(|mode| mode.as_i32() != Some(2)),
         // Combining needs a source image to combine with
         ("distance", "combine") => connected("source"),
         // The matte level only fills transparent pixels when alpha is flattened
@@ -398,6 +411,18 @@ mod tests {
 
         assert!(!applies("grayscale_conversion", "matte", literal, |_| true), "a literal off disables the row");
         assert!(applies("grayscale_conversion", "matte", |_| None, |_| true), "a driven controller keeps it enabled");
+    }
+
+    #[test]
+    fn bitmap_placement_controls_follow_the_resize_mode() {
+        for (mode, placed, resampled) in
+            [(Some(Value::Enum(0)), false, true), (Some(Value::Enum(1)), true, true), (Some(Value::Enum(2)), true, false), (None, true, true)]
+        {
+            let value = |id: &str| (id == "resize_mode").then_some(mode.as_ref()).flatten();
+            assert_eq!(applies("bitmap", "padding", value, |_| false), placed);
+            assert_eq!(applies("bitmap", "alignment", value, |_| false), placed);
+            assert_eq!(applies("bitmap", "resize_method", value, |_| false), resampled);
+        }
     }
 
     /// Guards each base enum showing its own value: a fresh node's Pixel ratio reads production's default, Stretch,
