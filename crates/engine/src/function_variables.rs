@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use materialcraft_core::{FunctionNode, Value, ValueType};
 use materialcraft_nodes::function::{FunctionScope, SystemVariable, node_types};
@@ -31,16 +31,21 @@ pub(crate) fn suggestions(target: &FunctionGraphTarget, session: &Session, id: u
     let command = "graph.function.variables";
     let function = target.current(session)?;
     let node = function.node(id).ok_or_else(|| bad(command, "missing function node"))?;
-    if !node.op.starts_with("get_") && node.op != "isdefined" {
-        return Err(bad(command, "select a Get or Is Defined node"));
+    if !node.op.starts_with("get_") && !matches!(node.op.as_str(), "set" | "isdefined") {
+        return Err(bad(command, "select a Get, Set or Is Defined node"));
     }
 
     let types = node_types(function).map_err(|error| bad(command, error))?;
-    let expected = (node.op != "isdefined").then(|| types.get(&id).and_then(|code| ValueType::from_code(*code))).flatten();
+    let typed_node = match node.op.as_str() {
+        "isdefined" => None,
+        "set" => node.inputs.first().copied().flatten(),
+        _ => Some(id),
+    };
+    let expected = typed_node.and_then(|id| types.get(&id)).and_then(|code| ValueType::from_code(*code));
     let scope = variable_scope(target, session);
     let mut variables: Vec<_> = SystemVariable::ALL
         .into_iter()
-        .filter(|variable| variable.available_in(scope) && expected.is_none_or(|expected| expected == variable.value_type()))
+        .filter(|variable| node.op != "set" && variable.available_in(scope) && expected.is_none_or(|expected| expected == variable.value_type()))
         .map(|variable| FunctionVariable { name: variable.name().into(), value_type: variable.value_type(), system: true })
         .collect();
 
@@ -56,12 +61,16 @@ pub(crate) fn suggestions(target: &FunctionGraphTarget, session: &Session, id: u
         custom.extend(document.node(owner)?.input_values.iter().map(|(name, value_type)| (name.clone(), *value_type)));
     }
 
+    let mut explicitly_set = BTreeSet::new();
     for candidate in &function.nodes {
         if (candidate.op.starts_with("get_") || candidate.op == "set")
             && let Some(Value::Text(name)) = &candidate.value
             && let Some(value_type) = types.get(&candidate.id).and_then(|code| ValueType::from_code(*code))
             && expected.is_none_or(|expected| expected == value_type)
         {
+            if node.op == "set" && candidate.op == "set" {
+                explicitly_set.insert(name.as_str());
+            }
             custom.entry(name.clone()).or_insert(value_type);
         }
     }
@@ -69,7 +78,11 @@ pub(crate) fn suggestions(target: &FunctionGraphTarget, session: &Session, id: u
     variables.extend(
         custom
             .into_iter()
-            .filter(|(name, value_type)| !name.is_empty() && SystemVariable::named(name).is_none() && expected.is_none_or(|expected| expected == *value_type))
+            .filter(|(name, value_type)| {
+                !name.is_empty()
+                    && (SystemVariable::named(name).is_none() || explicitly_set.contains(name.as_str()))
+                    && expected.is_none_or(|expected| expected == *value_type)
+            })
             .map(|(name, value_type)| FunctionVariable { name, value_type, system: false }),
     );
     Ok(variables)

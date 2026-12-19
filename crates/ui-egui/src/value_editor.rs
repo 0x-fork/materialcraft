@@ -105,7 +105,8 @@ pub(crate) fn component_sliders(
         for (index, (number, name)) in numbers.iter().copied().zip(names).enumerate() {
             let name = tr(name);
             let row = |ui: &mut Ui| {
-                let field = SliderField::new(name.to_owned(), Bind::given(number), track.clone()).layout(SliderFieldLayout::Inline).typed_range(limits.clone());
+                let range = crate::properties::parameter::soft_track(ui, (index, name), track.clone(), number, &limits, false);
+                let field = SliderField::new(name.to_owned(), Bind::given(number), range).layout(SliderFieldLayout::Inline).typed_range(limits.clone());
                 let field = if integer { field.step(1.0).typed_decimals(0) } else { field.step(0.001).pointer_model_step(0.001).round_trip_f32(true) };
                 field.show(ui).edit.events
             };

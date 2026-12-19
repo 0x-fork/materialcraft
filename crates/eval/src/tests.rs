@@ -425,6 +425,7 @@ fn cached_instances_distinguish_fixed_and_bound_integer_arguments() {
     let (parent, instance) = instancing("Parent", "Selector");
     let mut child = Graph::new("Selector");
     child.exposed.push(ExposedParameter {
+        widget: None,
         visible_if: String::new(),
         option_values: Vec::new(),
         connectable: false,
@@ -484,6 +485,7 @@ fn assert_instance_angle_precision(argument: Value) {
     let (parent, instance) = instancing("Parent", "Angle");
     let mut child = Graph::new("Angle");
     child.exposed.push(ExposedParameter {
+        widget: None,
         visible_if: String::new(),
         option_values: Vec::new(),
         id: "turn".into(),
@@ -2439,6 +2441,7 @@ fn graph_seed_functions_use_the_child_argument_before_cooking_its_nodes() {
     use materialcraft_core::{ExposedParameter, FunctionGraph, ParameterInheritance, ValueType};
     let (mut package, instance, output) = instanced_seed_field();
     let input = ExposedParameter {
+        widget: None,
         visible_if: String::new(),
         option_values: Vec::new(),
         id: "offset".into(),
@@ -2588,6 +2591,7 @@ fn computed_graph_output_sizes_read_instance_arguments_and_parent_axes() {
     package.graphs[0].size = [5, 4];
     let child = &mut package.graphs[1];
     let input = ExposedParameter {
+        widget: None,
         visible_if: String::new(),
         option_values: Vec::new(),
         id: "axes".into(),

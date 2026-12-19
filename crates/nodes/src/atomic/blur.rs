@@ -9,6 +9,7 @@ pub(super) fn definition() -> NodeDefinition {
         .atomic()
         .any_in("input", "Input")
         .float("intensity", "Intensity", 10.0, 0.0, 32.0)
+        .slider_range(0.0, 20.0)
         .any_out()
         .cook(blur)
 }

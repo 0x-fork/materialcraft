@@ -9,7 +9,9 @@ pub(super) fn definition() -> NodeDefinition {
         .atomic()
         .any_in("input", "Input")
         .float("intensity", "Intensity", 1.0, 0.0, 10.0)
-        .boolean("keep_alpha", "Keep original alpha", false)
+        .slider_range(0.0, 3.0)
+        .boolean("keep_alpha", "Alpha channel", false)
+        .modes(["Preserve alpha", "Sharpen alpha"])
         .any_out()
         .cook(sharpen)
 }

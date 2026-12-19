@@ -154,6 +154,7 @@ fn prepare_input(session: &Session, parameters: &J) -> Result<(ExposedParameter,
         default
     };
     let input = ExposedParameter {
+        widget: None,
         visible_if: String::new(),
         // A dropdown keeps the values its entries store, as its labels are kept; another editor stores no list
         option_values: list.filter(|_| editor == Some(ParameterEditor::Dropdown)).map_or_else(Vec::new, |input| input.option_values.clone()),

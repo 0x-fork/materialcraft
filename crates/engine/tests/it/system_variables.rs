@@ -66,6 +66,21 @@ fn pixel_and_value_processor_suggestions_include_position() {
 }
 
 #[test]
+fn a_set_node_suggests_local_names_of_its_connected_type() {
+    let mut function = FunctionGraph::default();
+    let number = function.add("get_float1", &[], Some(Value::Text("gain".into())));
+    function.add("get_integer1", &[], Some(Value::Text("count".into())));
+    function.add("set", &[number], Some(Value::Text("$time".into())));
+    let set = function.add("set", &[number], Some(Value::Text("local".into())));
+    function.output = Some(set);
+    let mut session = new_session();
+    execute(&mut session, "file.new", &json!({"kind":"function","name":"Variables"})).unwrap();
+    execute(&mut session, "graph.function.set", &json!({"function":function})).unwrap();
+    let names = FunctionGraphTarget::Graph.variables(&session, set).unwrap();
+    assert_eq!(names.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["$time", "gain", "local"]);
+}
+
+#[test]
 fn graph_metadata_and_host_values_cook_and_round_trip_as_native_get_nodes() {
     let mut graph = Graph::new("Context");
     graph.size = [5, 4];

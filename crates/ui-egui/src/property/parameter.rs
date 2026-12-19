@@ -123,7 +123,30 @@ fn turns_after_dial(turns: f64, reading: f64) -> f64 {
 
 /// An angle row: a dial for its direction (0 left, clockwise) above two sliders, turns and degrees, of the same value. The value is
 /// stored in turns and never wrapped, so more than one turn stays as it was typed, up to the parameter's hard limits.
-fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &str, turns: f64, (lowest, highest): (f32, f32)) {
+fn angle_row(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    out: Sender<'_>,
+    node: NodeId,
+    parameter: &ParameterDefinition,
+    turns: f64,
+    (lowest, highest): (f32, f32),
+) {
+    let key = (app.session.document_id, app.session.graph, node, parameter.id);
+    let reset = app.session.graph().ok().and_then(|g| g.node(node).ok()).is_some_and(|n| !n.params.contains_key(parameter.id));
+    let events = angle_control(ui, key, tr(parameter.label), turns, 0.0..=1.0, f64::from(lowest)..=f64::from(highest), reset);
+    send(app, out, &events, |v| json!(v));
+}
+
+pub(crate) fn angle_control(
+    ui: &mut Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    turns: f64,
+    nominal: std::ops::RangeInclusive<f64>,
+    typed: std::ops::RangeInclusive<f64>,
+    reset: bool,
+) -> EditEvents<f32> {
     let degrees = turns * 360.0;
     let dial = AngleDial::new(Bind::given(dial_reading(degrees - 90.0)))
         .label(format!("{label} {}", tr("direction")))
@@ -132,13 +155,16 @@ fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &s
         .value_text(craft_ui::runtime::env::Env::of(ui).units().text(UnitKind::Degrees, degrees, 0..=3))
         .show(ui);
 
-    let (low, high) = (f64::from(lowest), f64::from(highest));
+    let (low, high) = (*typed.start(), *typed.end());
     let id = dial.response.id;
-    ui.ctx().accesskit_node_builder(id, |node| {
-        node.set_numeric_value(degrees);
-        node.set_min_numeric_value(low * 360.0);
-        node.set_max_numeric_value(high * 360.0);
-    });
+    // The sizing pass may omit the dial. Only update a node that the widget attached to the tree.
+    if ui.ctx().has_accesskit_node(id) {
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_numeric_value(degrees);
+            node.set_min_numeric_value(low * 360.0);
+            node.set_max_numeric_value(high * 360.0);
+        });
+    }
     // Assistive SetValue is absolute in the document's coordinate system
     let absolute = ui.input(|input| {
         input.raw.events.iter().rev().find_map(|event| {
@@ -154,23 +180,25 @@ fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &s
             }
         })
     });
+    let mut edits = EditEvents::new();
     if let Some(value) = absolute {
         let mut events = EditEvents::new();
         events.push(EditEvent::set(craft_behavior::value::Mixed::Same(turns), (value / 360.0).clamp(low, high), label.into(), None));
-        send(app, &mut *out, &events, |turns| json!(*turns as f32));
+        edits.extend(events.map(|v| v as f32));
     } else {
-        send(app, &mut *out, &dial.events, |reading| json!(turns_after_dial(turns, *reading + 90.0).clamp(low, high) as f32));
+        edits.extend(dial.events.map(|reading| turns_after_dial(turns, reading + 90.0).clamp(low, high) as f32));
     }
 
     // Typing can extend either track up to the engine limits
-    let typed = f64::from(lowest)..=f64::from(highest);
     let turns_label = format!("{label} {}", tr("in turns"));
-    let range = turns.min(-1.0)..=turns.max(1.0);
+    let range = soft_track(ui, key, nominal, turns, &typed, reset);
+    let degree_range = range.start() * 360.0..=range.end() * 360.0;
     let events = slider(&turns_label, turns, range, 3).typed_range(typed.clone()).unit(tr("turns")).show(ui).edit.events;
-    send(app, &mut *out, &events, |shown| json!(*shown as f32));
-    let range = degrees.min(-360.0)..=degrees.max(360.0);
-    let events = slider(label, degrees, range, 1).typed_range(typed.start() * 360.0..=typed.end() * 360.0).unit_kind(UnitKind::Degrees).show(ui).edit.events;
-    send(app, &mut *out, &events, |shown| json!((shown / 360.0) as f32));
+    edits.extend(events.map(|shown| shown as f32));
+    let events =
+        slider(label, degrees, degree_range, 1).typed_range(typed.start() * 360.0..=typed.end() * 360.0).unit_kind(UnitKind::Degrees).show(ui).edit.events;
+    edits.extend(events.map(|shown| (shown / 360.0) as f32));
+    edits
 }
 
 /// A slider field over `range` showing `decimals` places: the track, then the number on the same line, under the
@@ -194,6 +222,35 @@ pub(super) fn slider_row(ui: &mut Ui, caption: &str, value: f64, range: std::ops
     slider(caption, value, range, decimals).show(ui).edit.events
 }
 
+/// Keep a soft track stable during dragging. An out-of-track value moves to the midpoint,
+/// leaving the opposite endpoint fixed. Editing the declared range starts a fresh track.
+pub(crate) fn soft_track(
+    ui: &Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    nominal: std::ops::RangeInclusive<f64>,
+    value: f64,
+    limits: &std::ops::RangeInclusive<f64>,
+    reset: bool,
+) -> std::ops::RangeInclusive<f64> {
+    let id = ui.make_persistent_id(("slider track", key, nominal.start().to_bits(), nominal.end().to_bits(), limits.start().to_bits(), limits.end().to_bits()));
+    ui.data_mut(|data| {
+        if reset {
+            data.remove::<(f64, f64)>(id);
+        }
+        let (mut low, mut high) = data.get_temp::<(f64, f64)>(id).unwrap_or((*nominal.start(), *nominal.end()));
+        if value < low {
+            low = (2.0 * value - high).max(*limits.start());
+        }
+        if value > high {
+            high = (2.0 * value - low).min(*limits.end());
+        }
+        if low != *nominal.start() || high != *nominal.end() {
+            data.insert_temp(id, (low, high));
+        }
+        low..=high
+    })
+}
+
 /// The literal editor of a parameter as the parameter's row shows it: its caption above its control, italic with a
 /// trailing " *" while `unsaved`, and `actions` at the caption line's end.
 pub(super) fn param_row(
@@ -211,12 +268,12 @@ pub(super) fn param_row(
     };
     if let Some(owner) = app.session.graph().ok().and_then(|graph| graph.node(node).ok()) {
         let label = tr(parameter.label);
-        if parameter.id == "color_mode"
+        if let Some(choices) = parameter.modes.or_else(|| (parameter.id == "color_mode").then_some(["Color", "Grayscale"]))
             && let Value::Bool(color) = current
         {
-            let name = tr("Color Mode");
+            let name = if parameter.id == "color_mode" { tr("Color Mode") } else { label };
             line(ui, |ui| caption(ui, name, unsaved), actions);
-            let modes = [Entry::new(true, tr("Color")), Entry::new(false, tr("Grayscale"))];
+            let modes = [Entry::new(true, tr(choices[0])), Entry::new(false, tr(choices[1]))];
             let events = Segmented::new(name, Bind::given(color), &modes).sizing(Sizing::FillWidth).show(ui).events;
             send(app, &mut out, &events, |value| json!(value));
             return;
@@ -292,16 +349,33 @@ pub(crate) fn param_row_with(
     }
 
     match current {
-        Value::Float(value) if parameter.angle => angle_row(app, ui, out, label, f64::from(value), numeric_limits),
+        Value::Float(value) if parameter.angle => angle_row(app, ui, out, node, parameter, f64::from(value), numeric_limits),
         Value::Float(value) => {
-            let range = f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value));
-            let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
-            let events = slider(label, f64::from(value), range, decimals).show(ui).edit.events;
+            let nominal = f64::from(parameter.min)..=f64::from(parameter.max);
+            let key = (app.session.document_id, app.session.graph, node, parameter.id);
+            let owner = app.session.graph().ok().and_then(|g| g.node(node).ok());
+            let fixed = owner.is_some_and(|n| matches!((n.def.as_str(), parameter.id), ("hsl", _) | ("blend", "opacity") | ("gradient_dynamic", "position")));
+            let decimals = if f64::from(parameter.max) - f64::from(parameter.min) > COARSE_SPAN { 1 } else { 3 };
+            let limits = f64::from(numeric_limits.0)..=f64::from(numeric_limits.1);
+            let limits = if fixed { nominal.clone() } else { limits };
+            let reset = owner.is_some_and(|n| !n.params.contains_key(parameter.id));
+            let range = soft_track(ui, key, nominal, f64::from(value), &limits, reset);
+            let step = 10f64.powi(-decimals);
+            let events = SliderField::new(label.to_owned(), Bind::given(f64::from(value)), range)
+                .layout(SliderFieldLayout::Inline)
+                .step(if parameter.id == "intensity" { 0.01 } else { step })
+                .pointer_model_step(step)
+                .round_trip_f32(true)
+                .typed_range(limits)
+                .show(ui)
+                .edit
+                .events;
             send(app, out, &events, |shown| json!(*shown as f32));
         }
         Value::Int(integer) => {
             let range = f64::from(parameter.min).min(f64::from(integer))..=f64::from(parameter.max).max(f64::from(integer));
-            let events = slider(label, f64::from(integer), range, 0).show(ui).edit.events;
+            let limits = f64::from(numeric_limits.0).max(f64::from(i32::MIN))..=f64::from(numeric_limits.1).min(f64::from(i32::MAX));
+            let events = slider(label, f64::from(integer), range, 0).typed_range(limits).show(ui).edit.events;
 
             // Send Begin to close the previous undo step even when the value has not changed
             send(app, out, &events, |shown| json!(shown.round() as i32));

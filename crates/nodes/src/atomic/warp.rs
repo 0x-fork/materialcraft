@@ -14,7 +14,9 @@ pub(super) fn definition() -> NodeDefinition {
         .any_in("input", "Input")
         .gray_in("gradient", "Gradient input")
         .float("intensity", "Intensity", 1.0, 0.0, 32.0)
-        .boolean("nearest", "Nearest filtering", false)
+        .slider_range(0.0, 1.0)
+        .boolean("nearest", "Filtering", false)
+        .modes(["Nearest", "Bilinear"])
         .any_out()
         .cook(warp)
 }

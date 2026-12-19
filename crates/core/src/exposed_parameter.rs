@@ -36,6 +36,9 @@ pub struct ExposedParameter {
     /// When the input is shown, as a condition over the graph's inputs (see [`crate::visibility`])
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub visible_if: String,
+    /// Native editor-specific options, including component names and alternate presentations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widget: Option<Box<crate::GraphInputWidget>>,
 }
 
 fn one() -> f32 {
@@ -43,6 +46,26 @@ fn one() -> f32 {
 }
 
 impl ExposedParameter {
+    pub fn new(id: &str, default: Value) -> Self {
+        Self {
+            id: id.into(),
+            label: id.into(),
+            default,
+            connectable: false,
+            group: String::new(),
+            description: String::new(),
+            editor: None,
+            clamp: false,
+            step: None,
+            min: 0.0,
+            max: 1.0,
+            options: Vec::new(),
+            option_values: Vec::new(),
+            visible_if: String::new(),
+            widget: None,
+        }
+    }
+
     pub fn has_integer_list(&self) -> bool {
         matches!(self.default, Value::Int(_)) && !self.option_values.is_empty() && self.option_values.len() == self.options.len()
     }

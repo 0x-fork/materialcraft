@@ -350,36 +350,10 @@ impl<'text> SbsReader<'text, '_> {
                 continue;
             }
 
-            let label = child_element(input, "attributes").and_then(|a| child_value(a, "label")).filter(|l| !l.is_empty()).unwrap_or(&id).to_string();
-            let (mut min, mut max) = (0.0, 1.0);
-            let widget_options = child_element(input, "defaultWidget").and_then(|w| child_element(w, "options"));
-            for option in widget_options.into_iter().flat_map(|o| children_named(o, "option")) {
-                let value =
-                    child_value(option, "value").and_then(|v| v.split_whitespace().next()).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
-                match (child_value(option, "name"), value) {
-                    (Some("min"), Some(v)) => min = v,
-                    (Some("max"), Some(v)) => max = v,
-                    _ => {}
-                }
-            }
-
-            let group = child_value(input, "group").unwrap_or("").to_string();
-            let mut exposed = ExposedParameter {
-                visible_if: String::new(),
-                option_values: Vec::new(),
-                id,
-                label,
-                group,
-                default,
-                connectable,
-                min,
-                max,
-                options: Vec::new(),
-                description: String::new(),
-                editor: None,
-                clamp: false,
-                step: None,
-            };
+            let mut exposed = ExposedParameter::new(&id, default);
+            exposed.label = child_element(input, "attributes").and_then(|a| child_value(a, "label")).filter(|label| !label.is_empty()).unwrap_or(&id).into();
+            exposed.group = child_value(input, "group").unwrap_or_default().into();
+            exposed.connectable = connectable;
             super::parameter_widget::read(input, &mut exposed);
             exposed.visible_if = child_value(input, "visibleIf").unwrap_or_default().to_string();
             if let Some(current) =

@@ -8,6 +8,8 @@ pub enum ParameterEditor {
     Slider,
     Input,
     Color,
+    Angle,
+    Function,
     Dropdown,
     Toggle,
     Text,
@@ -16,12 +18,13 @@ pub enum ParameterEditor {
 impl ParameterEditor {
     pub fn choices(value: &Value) -> &'static [Self] {
         match value {
-            Value::Bool(_) => &[Self::Toggle],
-            Value::Text(_) => &[Self::Text],
+            Value::Bool(_) => &[Self::Toggle, Self::Function],
+            Value::Text(_) => &[Self::Text, Self::Function],
             Value::Enum(_) => &[Self::Dropdown],
             Value::Color(_) => &[Self::Color, Self::Input],
-            Value::Float3(_) | Value::Float4(_) => &[Self::Slider, Self::Input, Self::Color],
-            Value::Float(_) | Value::Float2(_) | Value::Int(_) | Value::Int2(_) | Value::Int3(_) | Value::Int4(_) => &[Self::Slider, Self::Input],
+            Value::Float3(_) | Value::Float4(_) => &[Self::Slider, Self::Input, Self::Color, Self::Function],
+            Value::Float(_) => &[Self::Slider, Self::Angle, Self::Color, Self::Function, Self::Input],
+            Value::Float2(_) | Value::Int(_) | Value::Int2(_) | Value::Int3(_) | Value::Int4(_) => &[Self::Slider, Self::Input, Self::Function],
             _ => &[],
         }
     }
@@ -33,6 +36,8 @@ impl ParameterEditor {
     pub fn label(self) -> &'static str {
         match self {
             Self::Slider => "Slider",
+            Self::Angle => "Angle",
+            Self::Function => "Function",
             Self::Input => "Input field",
             Self::Color => "Color",
             Self::Dropdown => "Drop down list",

@@ -52,6 +52,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             set_param
         ),
         cmd!(
+            "graph.node.input_setting",
+            "Set value input setting",
+            [],
+            None,
+            "{id?, setting: editor|choices|min|max|step|clamp|visibleIf, value, document?, graph?}",
+            has_graph,
+            input_setting
+        ),
+        cmd!(
             "graph.node.base",
             "Set base parameters",
             [],
@@ -287,12 +296,80 @@ fn disable(s: &mut Session, p: &J) -> Result<J> {
     })
 }
 
+fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
+    const COMMAND: &str = "graph.node.input_setting";
+    let (target, id) = targeted_node(session, COMMAND, parameters)?;
+    let node = target.get(session)?.node(id)?;
+    if node.def != "input_value" {
+        return Err(bad(COMMAND, "select a value input"));
+    }
+    let setting = strp(parameters, "setting").ok_or_else(|| bad(COMMAND, "missing setting"))?;
+    let supplied = &parameters["value"];
+    let text = match setting {
+        "min" | "max" | "step" => {
+            let n = supplied
+                .as_f64()
+                .map(|n| n as f32)
+                .filter(|n| n.is_finite() && (setting != "step" || *n > 0.0))
+                .ok_or_else(|| bad(COMMAND, "expected a finite number and a positive step"))?;
+            n.to_string()
+        }
+        "clamp" => u8::from(supplied.as_bool().ok_or_else(|| bad(COMMAND, "expected a Boolean"))?).to_string(),
+        "choices" => {
+            let choices = serde_json::from_value::<Vec<(i32, String)>>(supplied.clone()).map_err(|_| bad(COMMAND, "expected integer value and label pairs"))?;
+            let widget = node.port_metadata.as_ref().and_then(|m| m.widget.as_ref());
+            if !widget.is_some_and(|w| w.value_type == ValueType::Integer && matches!(w.name.as_str(), "enumbuttons" | "dropdownlist")) {
+                return Err(bad(COMMAND, "select an integer choice editor"));
+            }
+            let n = node.params.get("default").and_then(Value::as_i32);
+            let mut rows = choices.iter().position(|(number, _)| Some(*number) == n).unwrap_or(0).to_string();
+            for (n, label) in choices {
+                if label.contains(';') {
+                    return Err(bad(COMMAND, "an option label cannot contain a semicolon"));
+                }
+                use std::fmt::Write as _;
+                let _ = write!(rows, ";{n};{label}");
+            }
+            rows
+        }
+        "editor" => supplied.as_str().ok_or_else(|| bad(COMMAND, "expected an editor name"))?.to_owned(),
+        "visibleIf" => supplied.as_str().ok_or_else(|| bad(COMMAND, "expected a visibility expression"))?.to_owned(),
+        _ => return Err(bad(COMMAND, "unknown value input setting")),
+    };
+    target.edit_merged(session, &format!("input-setting:{}:{}:{setting}", target.graph, id.0), "Set value input setting", |pkg| {
+        let node = pkg.graph_mut(target.graph)?.node_mut(id)?;
+        let metadata = std::sync::Arc::make_mut(node.port_metadata.get_or_insert_with(Default::default));
+        if setting == "visibleIf" {
+            metadata.visible_if = text;
+        } else {
+            let value = node.params.entry("default".into()).or_insert(Value::Float(0.0));
+            let kind = ValueType::of(value).ok_or_else(|| bad(COMMAND, "unsupported input type"))?;
+            let widget = metadata.widget.get_or_insert_with(|| materialcraft_core::GraphInputWidget::for_type(kind));
+            if widget.value_type != kind {
+                *widget = materialcraft_core::GraphInputWidget::for_type(kind);
+            }
+            if setting == "editor" {
+                if !materialcraft_core::GraphInputWidget::editors(kind).iter().any(|(name, _)| *name == text) {
+                    return Err(bad(COMMAND, "editor is unavailable for this input type"));
+                }
+                if widget.name != text {
+                    *value = widget.select(text);
+                }
+            } else {
+                widget.set_option(if setting == "choices" { "parameters" } else { setting }, text);
+            }
+            widget.clamp_default(value);
+        }
+        Ok(J::Null)
+    })
+}
+
 fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
     let (target, id) = targeted_node(session, "graph.node.param", parameters)?;
     let parameter = strp(parameters, "param").ok_or_else(|| bad("graph.node.param", "`param` is required"))?.to_string();
     let supplied = parameters.get("value").ok_or_else(|| bad("graph.node.param", "`value` is required"))?;
     let node = target.get(session)?.node(id)?;
-    let value = if node.def == "input_value" && parameter == "default" {
+    let mut value = if node.def == "input_value" && parameter == "default" {
         let current = node.params.get("default").cloned().unwrap_or(Value::Float(0.0));
         serde_json::from_value::<Value>(supplied.clone())
             .ok()
@@ -330,6 +407,12 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
         value
     };
 
+    if node.def == "input_value"
+        && parameter == "default"
+        && let Some(widget) = node.port_metadata.as_ref().and_then(|m| m.widget.as_ref())
+    {
+        widget.clamp_default(&mut value);
+    }
     crate::graph_validation::value(&value).map_err(|error| bad("graph.node.param", error))?;
 
     target.edit_merged(session, &format!("param:{}:{}:{parameter}", target.graph, id.0), "Set parameter", |pkg| {
@@ -341,6 +424,13 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
             && let Some(metadata) = &mut node.port_metadata
         {
             std::sync::Arc::make_mut(metadata).set_first_usage(*index);
+        }
+        if node.def == "input_value"
+            && parameter == "default"
+            && let Some(metadata) = &mut node.port_metadata
+            && metadata.widget.as_ref().is_some_and(|w| Some(w.value_type) != ValueType::of(&value))
+        {
+            std::sync::Arc::make_mut(metadata).widget = None;
         }
         node.params.insert(parameter.clone(), value);
         Ok(J::Null)

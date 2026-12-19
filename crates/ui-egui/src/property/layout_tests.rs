@@ -111,3 +111,58 @@ fn a_dot_shows_no_image_base_parameters() {
     assert!(node_of("transformation").query_all_by_label("Base parameters").count() > 0, "an image node shows its base parameters");
     assert!(node_of("dot").query_all_by_label("Base parameters").count() == 0, "a reroute makes no image of its own");
 }
+
+#[test]
+fn a_directional_filter_can_measure_its_dial_in_a_docked_panel() {
+    let harness = node_of("directional_warp");
+    assert!(harness.query_by_role_and_label(Role::Slider, "Intensity").is_some());
+}
+
+fn input_with_widget(code: u32, default: &str, name: &str, options: &[(&str, &str)]) -> Harness<'static, MaterialCraftApp> {
+    let options: String = options.iter().map(|(key, value)| format!(r#"<option><name v="{key}"/><value v="{value}"/></option>"#)).collect();
+    let xml = format!(
+        r#"<package><content><graph><identifier v="Controls"/><paraminputs><paraminput>
+        <identifier v="amount"/><uid v="31"/><isConnectable v="1"/><type v="{code}"/><defaultValue>{default}</defaultValue>
+        <defaultWidget><name v="{name}"/><options>{options}</options></defaultWidget></paraminput></paraminputs>
+        <compNodes><compNode><uid v="32"/><compImplementation><compInputBridge><entry v="31"/></compInputBridge></compImplementation>
+        </compNode></compNodes></graph></content></package>"#
+    );
+    let package = materialcraft_engine::formats::sbs::read_sbs(xml.as_bytes(), "controls.sbs", &|_| None).unwrap().pkg;
+    let id = package.graphs[0].nodes[0].id;
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::Session::new(package), UiState::default());
+    app.run("graph.select", json!({"ids": [id.0]})).unwrap();
+    panel(app, name)
+}
+
+#[test]
+fn connectable_slider_shows_the_authored_track_and_precision_with_a_soft_limit() {
+    let harness = input_with_widget(256, r#"<constantValueFloat1 v="3.125"/>"#, "slider", &[("min", "-2"), ("max", "4"), ("step", "0.125"), ("clamp", "0")]);
+    let track = harness.get_by_role_and_label(Role::Slider, "Value");
+    assert_eq!((track.accesskit_node().min_numeric_value(), track.accesskit_node().max_numeric_value()), (Some(-2.0), Some(4.0)));
+    assert!(harness.get_all(By::new().label("Value")).any(|control| control.value().as_deref() == Some("3.125")));
+}
+
+#[test]
+fn connectable_integer_menu_shows_the_label_of_its_stored_value() {
+    let harness = input_with_widget(16, r#"<constantValueInt1 v="40"/>"#, "dropdownlist", &[("parameters", "1;10;Fast;40;Fine detail")]);
+    let dropdown = harness.get_by_role_and_label(Role::ComboBox, "Value");
+    assert_eq!(dropdown.value().as_deref(), Some("Fine detail"));
+    assert!(harness.query_all_by_role(Role::Slider).next().is_none());
+}
+
+#[test]
+fn a_connectable_numeric_input_field_does_not_gain_a_slider() {
+    let harness = input_with_widget(16, r#"<constantValueInt1 v="7"/>"#, "inputfield", &[("min", "2"), ("max", "9"), ("clamp", "1")]);
+    let field = harness.get_by_role_and_label(Role::SpinButton, "Value");
+    assert_eq!(field.accesskit_node().numeric_value(), Some(7.0));
+    assert!(harness.query_all_by_role(Role::Slider).next().is_none());
+}
+
+#[test]
+fn sharpen_offers_both_alpha_modes_before_an_image_is_connected() {
+    let harness = node_of("sharpen");
+    for mode in ["Preserve alpha", "Sharpen alpha"] {
+        let entry = harness.get(By::new().label(mode));
+        assert!(!entry.accesskit_node().is_disabled());
+    }
+}

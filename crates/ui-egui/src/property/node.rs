@@ -68,7 +68,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             // The value input's settings share one group; its image usage does not apply to a value
             let title = marked(tr("Value"), unsaved("identifier") || unsaved("default"));
             section(ui, "value", &title, |ui| {
-                if let Some(parameter) = definition.and_then(|definition| definition.param("identifier")) {
+                for parameter in ["identifier", "group", "description"].into_iter().filter_map(|id| definition?.param(id)) {
                     specific_row(app, ui, node, parameter, unsaved(parameter.id));
                 }
                 if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default") {
@@ -78,6 +78,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                         crate::value_input_editor::default_value(app, ui, node);
                     });
                 }
+                if let Some(parameter) = definition.and_then(|d| d.param("user_data")) {
+                    specific_row(app, ui, node, parameter, unsaved(parameter.id));
+                }
+                crate::value_input_editor::visibility(app, ui, node);
             });
             break 'own;
         }
@@ -101,6 +105,15 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             }
 
             for parameter in &definition.params {
+                // Preserve access to the legacy override when a document uses it.
+                if node.def == "blend"
+                    && parameter.id == "alpha"
+                    && !node.params.contains_key("alpha")
+                    && !node.functions.contains_key("alpha")
+                    && !node.bindings.contains_key("alpha")
+                {
+                    continue;
+                }
                 let driven = |id: &str| node.functions.contains_key(id) || node.bindings.contains_key(id);
 
                 // A literal value; a driven one is known only when the graph cooks, so it gives none
@@ -113,7 +126,14 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                 // Inactive settings stay visible but disabled
                 // Keep driven rows editable so the function or binding can be removed
                 let connected = |port: &str| app.session.graph().ok().and_then(|graph| graph.input_of(node.id, port)).is_some();
-                ui.add_enabled_ui(driven(parameter.id) || applies(&node.def, parameter.id, value, connected), |ui| {
+                let active = match (node.def.as_str(), parameter.id) {
+                    ("sharpen", "keep_alpha") => app.session.graph().is_ok_and(|g| {
+                        g.input_of(node.id, "input")
+                            .is_none_or(|wire| materialcraft_engine::nodes::graph_interface::output_type(g, wire.from, &wire.from_port) != 2)
+                    }),
+                    _ => applies(&node.def, parameter.id, value, connected),
+                };
+                ui.add_enabled_ui(driven(parameter.id) || active, |ui| {
                     if parameter.id == "default"
                         && matches!(node.def.as_str(), "input_color" | "input_grayscale")
                         && let Ok(current) = app.session.graph()
@@ -124,7 +144,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                     }
                     specific_row(app, ui, node, parameter, unsaved(parameter.id));
 
-                    // A literal 2×2 transform gets rotate, mirror and scale actions under its values
+                    // A literal 2Ã—2 transform gets rotate, mirror and scale actions under its values
                     if parameter.id == "matrix" && matches!(node.def.as_str(), "transformation" | "text") && !driven(parameter.id) {
                         let current = node.params.get(parameter.id).unwrap_or(&parameter.default);
                         super::transform_action::show(app, ui, node.id, parameter.id, current);
@@ -185,6 +205,7 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
 
                 let value = if descriptor.options.is_empty() { value } else { Value::Enum(value.as_i32().unwrap_or(0).max(0) as u32) };
                 let input = ExposedParameter {
+                    widget: None,
                     visible_if: String::new(),
                     option_values: Vec::new(),
                     connectable: false,
@@ -233,16 +254,16 @@ fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_en
     for (axis, label) in [(0, "Width"), (1, "Height")] {
         let factor = 2f32.powi(node.base.size[axis].clamp(MIN_OFFSET, MAX_SIZE_LOG2 as i32));
 
-        // A relative size names what it scales, so "×2" reads as twice the input or twice the graph size
+        // A relative size names what it scales, so "Ã—2" reads as twice the input or twice the graph size
         let caption = match node.base.size_mode {
             materialcraft_engine::core::SizeMode::Absolute => {
                 format!("{}: {} px", tr(label), 1u32 << node.base.size[axis].clamp(MIN_SIZE_LOG2 as i32, MAX_SIZE_LOG2 as i32))
             }
             materialcraft_engine::core::SizeMode::RelativeToParent => {
-                crate::i18n::trf("{label}: parent ×{factor}", &[("label", &tr(label)), ("factor", &factor)])
+                crate::i18n::trf("{label}: parent Ã—{factor}", &[("label", &tr(label)), ("factor", &factor)])
             }
             materialcraft_engine::core::SizeMode::RelativeToInput => {
-                crate::i18n::trf("{label}: input ×{factor}", &[("label", &tr(label)), ("factor", &factor)])
+                crate::i18n::trf("{label}: input Ã—{factor}", &[("label", &tr(label)), ("factor", &factor)])
             }
         };
         let minimum = if absolute { MIN_SIZE_LOG2 as i32 } else { MIN_OFFSET };
@@ -768,16 +789,17 @@ mod tests {
             );
 
         harness.run();
-        let disabled = |harness: &Harness<'_, MaterialCraftApp>| {
-            harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Matte level")).all(|node| node.accesskit_node().is_disabled())
+        let check = |harness: &Harness<'_, MaterialCraftApp>, disabled: bool| {
+            use egui::accesskit::Role;
+            for (role, label) in [(Role::ColorWell, "Matte level"), (Role::Slider, "Grayscale"), (Role::SpinButton, "Grayscale")] {
+                let control = harness.get_by_role_and_label(role, label);
+                assert_eq!(control.accesskit_node().is_disabled(), disabled, "{label} ({role:?})");
+            }
         };
-
-        assert!(disabled(&harness), "matte level is off while alpha is kept");
-
+        check(&harness, true);
         harness.state_mut().run("graph.node.param", json!({"id": id, "param": "flatten_alpha", "value": true})).unwrap();
         harness.run();
-
-        assert!(!disabled(&harness), "matte level applies once alpha is flattened");
+        check(&harness, false);
     }
 
     /// The node properties of a fresh Blur in a harness.
@@ -816,7 +838,7 @@ mod tests {
 
         harness.run();
 
-        assert!(harness.query_all_by_label("Width: input ×8192").count() > 0);
+        assert!(harness.query_all_by_label("Width: input Ã—8192").count() > 0);
     }
 
     #[test]
@@ -877,19 +899,19 @@ mod tests {
         }
     }
 
-    /// Guards the review's decimals (#347): a slider's number keeps the zeros of its step, as 0.4.1's did ("3.0", not "3").
+    /// Ordinary material scalars show the shortest text that round-trips to the stored float.
     #[test]
-    fn a_parameter_slider_shows_the_decimals_of_its_step() {
+    fn a_parameter_slider_shows_whole_numbers_and_preserves_fractional_precision() {
         let mut harness = blur_harness();
         harness.run();
         let id = harness.state().session.graph().unwrap().nodes.last().map(|node| node.id).unwrap();
-
-        harness.state_mut().run("graph.node.param", json!({"id": id.0, "param": "intensity", "value": 3.0})).unwrap();
-        harness.run();
-
-        let number = harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Intensity")).next().expect("number");
-        let text = number.value().unwrap_or_default();
-        assert!(text.split_once('.').is_some_and(|(_, decimals)| !decimals.is_empty()), "the number shows its decimals: {text}");
+        for value in [3.0_f32, 3.12567] {
+            harness.state_mut().run("graph.node.param", json!({"id": id.0, "param": "intensity", "value": value})).unwrap();
+            harness.run();
+            let field = harness.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Intensity");
+            assert_eq!(field.value().as_deref(), Some(value.to_string().as_str()));
+            assert_eq!(field.accesskit_node().numeric_value().map(|shown| shown as f32), Some(value));
+        }
     }
 
     /// Guards the review's unsaved marks (#347): an edited parameter's caption and its section title end with " *"

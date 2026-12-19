@@ -70,7 +70,7 @@ pub(crate) fn show_at(
             return;
         }
 
-        let getter = (op.starts_with("get_") || op == "isdefined") && matches!(value, Value::Text(_));
+        let variable = op.starts_with("get_") || matches!(op.as_str(), "set" | "isdefined");
 
         // A standalone function can run inside a processor, so its samplers keep their addressing choice
         let scope = match (&target, target.scope(&app.session)) {
@@ -95,15 +95,12 @@ pub(crate) fn show_at(
         };
         let events = if let Some(events) = super::node_setting::show(ui, &op, value, scope, images.as_deref()) {
             events
-        } else if getter && let Value::Text(name) = value {
+        } else if variable && let Value::Text(name) = value {
             crate::properties::caption::caption(ui, tr("Variable name"), false);
-            let entries: Vec<_> = target
-                .variables(&app.session, id)
-                .ok()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|v| craft_ui::contract::Entry::new(v.name.clone(), v.name))
-                .collect();
+            let mut entries = vec![craft_ui::contract::Entry::new(String::new(), String::new())];
+            entries.extend(
+                target.variables(&app.session, id).ok().unwrap_or_default().into_iter().map(|v| craft_ui::contract::Entry::new(v.name.clone(), v.name)),
+            );
             let mut shown = name.clone();
             let output = craft_ui::pickers::ComboBox::new(tr("Variable name"), craft_ui::contract::Bind::bound(&mut shown), &entries)
                 .placeholder(tr("Variable name"))

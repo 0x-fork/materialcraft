@@ -10,7 +10,8 @@ pub(super) fn definition() -> NodeDefinition {
         .any_in("gradient", "Gradient input")
         .float("position", "Position", 0.0, 0.0, 1.0)
         .choice("orientation", "Orientation", &["Horizontal", "Vertical"], 0)
-        .boolean("repeat", "Repeat outside 0 to 1", false)
+        .boolean("repeat", "Addressing", false)
+        .modes(["Repeat", "Clamp"])
         .any_out()
         .cook(gradient_dynamic)
 }

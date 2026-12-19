@@ -362,3 +362,29 @@ fn a_duplicate_snapped_to_a_wide_grid_does_not_cover_its_source() {
     let copy = pattern.nodes.iter().find(|node| node.id == selection[0]).unwrap();
     assert_eq!(copy.position, [128.0, 128.0]);
 }
+
+#[test]
+fn value_input_settings_drive_the_default_and_survive_a_native_save() {
+    let mut session = new_session();
+    let id = add(&mut session, "input_value");
+    let set = |s: &mut Session, key: &str, value: serde_json::Value| {
+        execute(s, "graph.node.input_setting", &json!({"id": id.0,"setting":key,"value":value})).unwrap();
+    };
+    set(&mut session, "editor", json!("angle"));
+    set(&mut session, "max", json!(0.25));
+    execute(&mut session, "graph.node.param", &json!({"id":id.0,"param":"default","value":0.41357})).unwrap();
+    set(&mut session, "clamp", json!(true));
+    set(&mut session, "visibleIf", json!("show_angle"));
+    let data = write_sbs(&session.pkg).unwrap();
+    let restored = read_sbs(&data, "settings.sbs", &|_| None).unwrap().pkg;
+    let input = restored.graphs[0].nodes.iter().find(|n| n.def == "input_value").unwrap();
+    let settings = input.port_metadata.as_ref().unwrap();
+    let default = input.params.get("default").unwrap();
+    let widget = settings.widget.as_ref().unwrap();
+    let param = widget.parameter("value", default).unwrap();
+    assert_eq!(settings.visible_if, "show_angle");
+    assert_eq!(param.editor(), materialcraft_engine::core::ParameterEditor::Angle);
+    assert_eq!(default.as_f32(), Some(param.max));
+    assert!(param.clamp);
+    assert!(widget.options.iter().any(|(key, val)| key == "default" && val.parse::<f32>().ok() == default.as_f32()));
+}

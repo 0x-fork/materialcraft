@@ -244,7 +244,12 @@ impl SbsWriter {
                 "<paraminput><identifier v=\"{}\"/><uid v=\"{uid}\"/>{attributes}<isConnectable v=\"1\"/><type v=\"{code}\"/><defaultValue>{default}</defaultValue>",
                 xml_escape(&text_param(node, "identifier", "input"))
             );
-            super::parameter_widget::write_connectable(out, node.port_metadata.as_ref().and_then(|data| data.widget.as_ref()), value);
+            super::parameter_widget::write_connectable(
+                out,
+                node.port_metadata.as_ref().and_then(|data| data.widget.as_ref()),
+                value,
+                node.def == "input_value",
+            );
             port_metadata::write(out, node, ComponentUsage::ANY_INDEX);
             let group = text_param(node, "group", "");
             if !group.is_empty() {

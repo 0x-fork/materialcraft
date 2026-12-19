@@ -21,6 +21,7 @@ struct ExposeDraft(ExposedParameter);
 impl Default for ExposeDraft {
     fn default() -> Self {
         Self(ExposedParameter {
+            widget: None,
             visible_if: String::new(),
             option_values: Vec::new(),
             id: String::new(),

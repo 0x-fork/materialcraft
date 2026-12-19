@@ -22,6 +22,7 @@ mod transform_action;
 pub(crate) use breadcrumb_properties::pattern_graph;
 pub(crate) use breadcrumb_properties::{BreadcrumbProperties, clear_breadcrumb, clear_stale_breadcrumb, inspect_graph, inspect_owner};
 pub(crate) use expose_parameter_dialog::ExposeParameterDialog;
+pub(crate) use input::edit_input_value;
 pub(crate) use owner_properties::{OwnerProperties, display_value};
 pub(crate) use parameter_control::expose;
 pub(crate) use pinned_properties::{PinnedProperties, is_pinned, refresh_pin, toggle_pin};

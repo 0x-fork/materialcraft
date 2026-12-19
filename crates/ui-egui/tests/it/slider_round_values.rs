@@ -89,12 +89,14 @@ fn drag_to(
     let rect = slider(h, label, 0);
     drag(h, label, 0, 0.2, rect.center().x + rect.width() / 4.0);
     let probed = probe(h);
-    let points_per_unit = rect.width() / 4.0 / probed;
+    drag(h, label, 0, 0.2, rect.center().x);
+    let center = probe(h);
+    let points_per_unit = rect.width() / 4.0 / (probed - center);
     // An end of the range is reached by dragging past it, which holds the value there.
     let past_end = if value.abs() >= half_span { 4.0 * value.signum() } else { 0.0 };
-    let x = rect.center().x + (value + AIM_OFFSET_STEPS * step) * points_per_unit + past_end;
+    let x = rect.center().x + (value - center + AIM_OFFSET_STEPS * step) * points_per_unit + past_end;
     drag(h, label, 0, 0.1, x);
-    probed
+    center
 }
 
 /// The angle in degrees.
@@ -119,7 +121,12 @@ fn dragging_can_reach_exact_round_angles_at_multiple_pixel_scales() {
     for ppp in [1.0, 2.0] {
         let (mut h, id) = harness(ppp, "directional_blur");
         for degrees in [90.0, -90.0, 0.0, 360.0, -360.0] {
-            let probed = drag_to(&mut h, "Angle", degrees, 360.0, ANGLE_STEP, |h| angle(h, id));
+            if degrees < 0.0 {
+                // Typing a negative turn extends the track below its initial zero.
+                h.state_mut().run("graph.node.param", json!({"id": id.0, "param": "angle", "value": -1.0})).unwrap();
+                h.run_steps(3);
+            }
+            let probed = drag_to(&mut h, "Angle", degrees, if degrees < 0.0 { 1080.0 } else { 360.0 }, ANGLE_STEP, |h| angle(h, id));
             let params = &h.state().session.graph().unwrap().node(id).unwrap().params;
             assert_eq!(params.get("angle"), Some(&Value::Float(degrees / 360.0)), "angle={degrees}, pixels_per_point={ppp}");
             if degrees == 90.0 {
@@ -136,8 +143,8 @@ fn dragging_can_reach_exact_round_angles_at_multiple_pixel_scales() {
 #[test]
 fn fractional_parameter_values_remain_reachable() {
     let (mut h, id) = harness(1.0, "transformation");
-    drag_to(&mut h, "Y", 0.25, 1.0, FINE_STEP, |h| offset(h, id)[1]);
-    drag_to(&mut h, "X", -0.5, 1.0, FINE_STEP, |h| offset(h, id)[0]);
+    drag_to(&mut h, "Y", 0.25, 0.5, FINE_STEP, |h| offset(h, id)[1]);
+    drag_to(&mut h, "X", -0.5, 0.5, FINE_STEP, |h| offset(h, id)[0]);
     assert_eq!(offset(&h, id), [-0.5, 0.25]);
 }
 
@@ -188,4 +195,30 @@ fn the_dial_reports_and_sets_absolute_document_degrees() {
     assert_eq!(current(&mut h), Some(450.0));
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert_eq!(Some(f64::from(angle(&h, id))), before);
+}
+
+#[test]
+fn typing_past_a_material_slider_track_recenters_it_on_the_precise_stored_value() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT as _;
+    let intensity = materialcraft_engine::nodes::find("directional_warp").unwrap().param("intensity").unwrap();
+    let typed = intensity.max + 20.12567;
+    let (mut harness, id) = harness(1.0, "directional_warp");
+    reveal(&mut harness, "Intensity");
+    let field = harness.get_by_role_and_label(Role::SpinButton, "Intensity");
+    field.click();
+    harness.step();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.step();
+    harness.event(egui::Event::Text(typed.to_string()));
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let node = harness.state().session.graph().unwrap().node(id).unwrap();
+    assert_eq!(node.params.get("intensity").and_then(materialcraft_engine::core::Value::as_f32), Some(typed));
+    let track = harness.get_by_role_and_label(Role::Slider, "Intensity");
+    assert_eq!(
+        (track.accesskit_node().min_numeric_value(), track.accesskit_node().max_numeric_value()),
+        (Some(f64::from(intensity.min)), Some(f64::from(typed) * 2.0 - f64::from(intensity.min)))
+    );
 }

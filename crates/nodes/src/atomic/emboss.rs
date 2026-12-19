@@ -10,6 +10,7 @@ pub(super) fn definition() -> NodeDefinition {
         .any_in("input", "Input")
         .gray_in("height", "Intensity input")
         .float("intensity", "Intensity", 5.0, 0.0, 32.0)
+        .slider_range(0.0, 10.0)
         .angle("light_angle", "Light angle", 0.0)
         .color("highlight", "Highlight color", [1.0, 1.0, 1.0, 1.0])
         .color("shadow", "Shadow color", [0.0; 4])
