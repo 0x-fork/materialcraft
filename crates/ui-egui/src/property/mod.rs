@@ -17,6 +17,7 @@ mod parameter_control;
 mod pending_edit_tests;
 mod pinned_properties;
 mod section;
+mod transform_actions;
 
 pub(crate) use breadcrumb_properties::pattern_graph;
 pub(crate) use breadcrumb_properties::{BreadcrumbProperties, clear_breadcrumb, clear_stale_breadcrumb, inspect_graph, inspect_owner};

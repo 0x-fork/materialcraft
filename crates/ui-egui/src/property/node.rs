@@ -110,6 +110,11 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                 let connected = |port: &str| app.session.graph().ok().and_then(|graph| graph.input_of(node.id, port)).is_some();
                 ui.add_enabled_ui(driven(parameter.id) || applies(&node.def, parameter.id, value, connected), |ui| {
                     specific_row(app, ui, node, parameter, unsaved(parameter.id));
+                    // A literal 2×2 transform gets rotate, mirror and scale actions under its values
+                    if parameter.id == "matrix" && matches!(node.def.as_str(), "transformation" | "text") && !driven(parameter.id) {
+                        let current = node.params.get(parameter.id).unwrap_or(&parameter.default);
+                        super::transform_actions::show(app, ui, node.id, parameter.id, current);
+                    }
                 });
             }
         });
