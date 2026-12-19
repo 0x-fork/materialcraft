@@ -92,3 +92,17 @@ fn a_value_input_shows_no_image_base_parameters() {
     assert!(node_of("transformation").query_all_by_label("Base parameters").count() > 0, "an image node shows its base parameters");
     assert!(node_of("input_value").query_all_by_label("Base parameters").count() == 0, "a value input makes no image");
 }
+
+/// The Properties panel for a node of `def` in a material graph.
+fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let id = app.run("graph.node.add", json!({"def": def})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.select", json!({"ids": [id]})).unwrap();
+    panel(app, def)
+}
+
+#[test]
+fn a_dot_shows_no_image_base_parameters() {
+    assert!(node_of("transformation").query_all_by_label("Base parameters").count() > 0, "an image node shows its base parameters");
+    assert!(node_of("dot").query_all_by_label("Base parameters").count() == 0, "a reroute makes no image of its own");
+}

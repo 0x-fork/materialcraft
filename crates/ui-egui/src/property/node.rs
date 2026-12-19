@@ -123,9 +123,9 @@ fn specific_row(
     }
 }
 
-/// Whether the node's base parameters (size, format, tiling, seed) apply: a value input outputs a value, not an image.
+/// Whether the node produces an image of its own to which base parameters apply.
 fn has_image_base(def: &str) -> bool {
-    def != "input_value"
+    !matches!(def, "input_value" | "dot")
 }
 
 fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
