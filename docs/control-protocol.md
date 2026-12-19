@@ -387,11 +387,13 @@ outside those folders. `file.saveAll` lists modified bundled packages in `withou
 Explorer graph drags use that document id and graph name with `graph.instance.add`.
 
 A single click on an Explorer graph inspects its properties without changing the open canvas.
-Regular graphs currently show Type, Identifier and Label in Attributes; function graphs show the full
-attribute form.
+Attributes show the identifier, the descriptive texts and an **Include in Library scans** checkbox
+for every graph. Material graphs also show their Type. Clearing the checkbox sets `hideInLibrary`
+to true. This hides the graph from automatic Library scans. An explicit placement in a Library
+layout takes precedence and keeps the graph listed in the category chosen by the layout.
 `graph.properties`, `graph.attributes`, and `graph.rename` accept optional `document` and `graph`
 targets, including graphs in inactive packages. Attribute edits use `label`, `description`,
-`category`, `author`, `authorUrl`, `tags`, `group`, `userData`, and `type`; the identifier uses
+`category`, `author`, `authorUrl`, `tags`, `group`, `userData`, `hideInLibrary` (true or false), and `type`; the identifier uses
 `graph.rename` with `name`. Labels are display text, while identifiers remain the SBS reference
 names. Graph metadata is saved in native SBS attributes for both material and function graphs.
 `type` is one of the ids in `GRAPH_TYPES` (`""` none, `material`, `decal_material`,

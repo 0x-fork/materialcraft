@@ -106,8 +106,9 @@ fn explorer_inspects_unopened_graphs_and_edits_the_selected_package() {
     assert_eq!(source.graphs[1].attributes.description, "First edited line\nSecond edited line");
     assert_eq!(harness.get(field("Identifier")).value().as_deref(), Some("Material"));
     assert!(harness.query(field("Label")).is_some());
+    // Material graphs show the same descriptive attributes as function graphs (#457)
     for label in ["Description", "Category", "Author", "Author URL", "Tags", "Group", "User Data"] {
-        assert!(harness.query(field(label)).is_none(), "unexpected regular graph attribute {label}");
+        assert!(harness.query(field(label)).is_some(), "missing material graph attribute {label}");
     }
     assert!(harness.state().session.graph().unwrap().attributes.description.is_empty());
 

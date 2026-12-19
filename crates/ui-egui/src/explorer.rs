@@ -550,7 +550,8 @@ mod tests {
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "Ctrl+Z restores it");
 
         // A press away from the Explorer takes the list's focus; the keys then belong to the rest of the app.
-        let pos = egui::pos2(1150.0, 700.0);
+        // An empty spot of the graph canvas: the Properties panel's rows (a graph's attributes) reach far down.
+        let pos = egui::pos2(600.0, 300.0);
         for pressed in [true, false] {
             harness.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
         }
