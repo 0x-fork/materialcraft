@@ -272,6 +272,7 @@ fn instance_parameter_functions_work_without_stored_literals_and_use_instance_si
     source.node_mut(color).unwrap().params.insert("color_mode".into(), Value::Bool(false));
     source.node_mut(color).unwrap().functions.insert("color".into(), FunctionGraph::input("amount", ValueType::Float4));
     source.exposed.push(materialcraft_engine::core::ExposedParameter {
+        visible_if: String::new(),
         connectable: false,
         description: String::new(),
         editor: None,

@@ -252,6 +252,9 @@ impl SbsWriter {
                 }
             }
             super::parameter_widget::write(out, exposed);
+            if !exposed.visible_if.is_empty() {
+                let _ = write!(out, "<visibleIf v=\"{}\"/>", xml_escape(&exposed.visible_if));
+            }
             let _ = write!(out, "{group}</paraminput>");
         }
 
