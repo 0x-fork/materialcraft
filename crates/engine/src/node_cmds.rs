@@ -34,6 +34,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             invert_levels
         ),
         cmd!(
+            "graph.node.levels.auto",
+            "Auto level",
+            [],
+            None,
+            "{id?} sets a Levels node's input low and high to the darkest and brightest luminance of its input image",
+            has_graph,
+            auto_levels
+        ),
+        cmd!(
             "graph.node.param",
             "Set parameter",
             [],
@@ -179,6 +188,52 @@ fn invert_levels(s: &mut Session, p: &J) -> Result<J> {
             node.params.insert("out_high".into(), low);
         }
         Ok(J::Null)
+    })
+}
+
+/// The darkest and brightest Rec. 709 luminance in `image`, or `None` when it has no finite pixel.
+fn luminance_range(image: &craft_texture::Image) -> Option<(f32, f32)> {
+    let stride = image.channels().max(1);
+    let gray = image.kind() == craft_texture::Kind::Gray;
+    let mut range: Option<(f32, f32)> = None;
+    for pixel in image.data().chunks(stride) {
+        let value = |channel: usize| pixel.get(channel).copied().unwrap_or(0.0);
+        let luminance = if gray { value(0) } else { 0.2126 * value(0) + 0.7152 * value(1) + 0.0722 * value(2) };
+        if luminance.is_finite() {
+            range = Some(range.map_or((luminance, luminance), |(low, high)| (low.min(luminance), high.max(luminance))));
+        }
+    }
+    range
+}
+
+fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
+    const NAME: &str = "graph.node.levels.auto";
+    let id = levels_node(s, NAME, p)?;
+    let node = s.graph()?.node(id)?;
+    if node.def != "levels" {
+        return Err(bad(NAME, "the node is not a Levels node"));
+    }
+    if ["in_low", "in_high"].iter().any(|name| node.bindings.contains_key(*name) || node.functions.contains_key(*name)) {
+        return Err(bad(NAME, "an input level is driven by an input or a function"));
+    }
+    let definition = materialcraft_nodes::find("levels").ok_or_else(|| bad(NAME, "no Levels definition"))?;
+    let current =
+        |name: &str| node.params.get(name).or_else(|| definition.param(name).map(|parameter| &parameter.default)).and_then(Value::as_vec4).unwrap_or([0.0; 4]);
+    let (low, high) = (current("in_low"), current("in_high"));
+    let connection = s.graph()?.input_of(id, "input").cloned().ok_or_else(|| bad(NAME, "connect an input image first"))?;
+    let port =
+        s.output_ports(connection.from).iter().position(|port| *port == connection.from_port).ok_or_else(|| bad(NAME, "the input port was not found"))?;
+    // Cook here: a background cook may have cleared `dirty` before it published the current image
+    let image = s.cook().image(connection.from, port).ok_or_else(|| bad(NAME, "the input has no cooked image"))?;
+    let (darkest, brightest) = luminance_range(image).ok_or_else(|| bad(NAME, "the input image has no finite pixel"))?;
+    // Red, green and blue take the luminance range; alpha keeps its own ends.
+    let low = Value::Float4([darkest, darkest, darkest, low[3]]);
+    let high = Value::Float4([brightest, brightest, brightest, high[3]]);
+    s.edit("Auto level", |s| {
+        let node = s.graph_mut()?.node_mut(id)?;
+        node.params.insert("in_low".into(), low);
+        node.params.insert("in_high".into(), high);
+        Ok(json!({"low": darkest, "high": brightest}))
     })
 }
 
@@ -378,5 +433,29 @@ mod levels_invert_tests {
         crate::commands::execute(&mut session, "edit.undo", &json!({})).unwrap();
 
         assert_eq!(out(&session, "out_low"), None, "one undo restores the untouched node");
+    }
+
+    #[test]
+    fn auto_level_narrows_the_input_range_to_the_image() {
+        let mut session = crate::new_session();
+        let run = |session: &mut crate::Session, name: &str, parameters: serde_json::Value| crate::commands::execute(session, name, &parameters).unwrap();
+        let source = run(&mut session, "graph.node.add", json!({"def": "uniform"}));
+        let colour = json!({"t": "float4", "v": [0.8, 0.4, 0.2, 1.0]});
+        run(&mut session, "graph.node.param", json!({"id": source["id"], "param": "color", "value": colour}));
+        let levels = run(&mut session, "graph.node.add", json!({"def": "levels"}))["id"].as_u64().unwrap();
+        run(&mut session, "graph.connect", json!({"from": source["id"], "to": levels, "toPort": "input"}));
+
+        run(&mut session, "edit.selectNone", json!({}));
+        run(&mut session, "graph.node.levels.auto", json!({"id": levels}));
+        let get = |session: &crate::Session, name: &str| {
+            session.graph().unwrap().node(materialcraft_core::NodeId(levels)).unwrap().params.get(name).and_then(|value| value.as_vec4())
+        };
+        let (low, high) = (get(&session, "in_low").unwrap(), get(&session, "in_high").unwrap());
+
+        // A flat colour has one luminance, strictly inside the default 0..1 range
+        assert!(low[0] > 0.0 && high[0] < 1.0, "both ends move onto the image");
+        assert!(low[0] <= high[0], "the low end stays below the high end");
+        assert!(low[0] == low[1] && low[1] == low[2], "red, green and blue share the luminance range");
+        assert!(low[3] == 0.0 && high[3] == 1.0, "alpha keeps its range");
     }
 }
