@@ -4,7 +4,18 @@ use serde_json::json;
 
 /// Activate the target package before dispatching its Explorer action.
 pub(super) fn activate(app: &mut MaterialCraftApp, document: u64) -> bool {
-    document == app.session.document_id || app.run("package.activate", json!({"document": document})).is_some()
+    if document == app.session.document_id {
+        return true;
+    }
+
+    if app.run("package.activate", json!({"document": document})).is_none() {
+        return false;
+    }
+
+    // The package brings its own selection back: that is no selection change, so it must not end an inspection the
+    // action requests after the activation
+    app.seen_selection.clone_from(&app.session.selection);
+    true
 }
 
 /// Dispatch an Explorer action using the selected item and its owning package.
@@ -13,8 +24,7 @@ pub(super) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command
         let mut parameters = target.parameters();
         parameters["document"] = json!(target.document());
         if app.run(command, parameters).is_some() {
-            app.inspected_folder = None;
-            app.inspected_graph = None;
+            app.clear_inspection();
         }
         return;
     }

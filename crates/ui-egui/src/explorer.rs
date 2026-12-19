@@ -70,6 +70,8 @@ fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::Graph
     crate::properties::clear_breadcrumb(app);
     app.inspected_graph = Some(target);
     app.inspected_folder = None;
+    // A selection change before this inspection must not end it
+    app.seen_selection.clone_from(&app.session.selection);
     app.ui.dock.reveal(crate::docking::Panel::Properties);
 }
 
@@ -77,6 +79,8 @@ fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::Graph
 fn inspect_folder(app: &mut MaterialCraftApp, target: (u64, String)) {
     app.inspected_folder = Some(target);
     app.inspected_graph = None;
+    // A selection change before this inspection must not end it
+    app.seen_selection.clone_from(&app.session.selection);
     app.ui.dock.reveal(crate::docking::Panel::Properties);
 }
 
@@ -345,8 +349,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
 
         app.pattern_editor = None;
-        app.inspected_graph = None;
-        app.inspected_folder = None;
+        app.clear_inspection();
         app.function_editor = None;
         app.run("graph.annotation.select", json!({}));
         app.run("graph.select", json!({"ids": [node.0]}));

@@ -259,8 +259,7 @@ fn dropped(app: &mut MaterialCraftApp, at: Pos2, payload: &DropPayload) {
         app.run("graph.instance.add", json!({"document": graph.document, "graph": graph.name, "at": corner}));
     } else if let Some(ExplorerTarget::Resource { document, name }) = payload.get::<ExplorerTarget>() {
         if app.run("graph.resource.add", json!({"document": document, "resource": name, "at": corner})).is_some() {
-            app.inspected_folder = None;
-            app.inspected_graph = None;
+            app.clear_inspection();
         }
     } else if let Some(entry) = payload.get::<LibraryDrag>() {
         app.run("library.add", json!({"entry": entry.0, "at": corner, "snapToGrid": app.ui.prefs.snap_to_grid}));

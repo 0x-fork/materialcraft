@@ -132,6 +132,8 @@ pub struct MaterialCraftApp {
     pub(crate) breadcrumb_properties: Option<crate::properties::BreadcrumbProperties>,
     pub(crate) pinned_properties: Option<crate::properties::PinnedProperties>,
     pub(crate) inspected_folder: Option<(u64, String)>,
+    /// The selection the last frame saw, so a change to it can end an Explorer inspection
+    pub(crate) seen_selection: Vec<materialcraft_engine::core::NodeId>,
     pub(crate) expose_parameter_dialog: Option<crate::properties::ExposeParameterDialog>,
     pub(crate) graph_parents: Vec<graph::graph_parent::GraphParent>,
     pub(crate) view_tabs: graph::view_tabs::ViewTabs,
@@ -364,6 +366,7 @@ impl MaterialCraftApp {
             breadcrumb_properties: None,
             pinned_properties: None,
             inspected_folder: None,
+            seen_selection: Vec::new(),
             expose_parameter_dialog: None,
             graph_parents: Vec::new(),
             view_tabs: Default::default(),
@@ -552,8 +555,7 @@ impl MaterialCraftApp {
                     && let Some(materialcraft_engine::AnnotationSelection::Pin(pin)) = self.session.annotation_selection
                 {
                     self.graph.pin_description_focus = Some(pin);
-                    self.inspected_folder = None;
-                    self.inspected_graph = None;
+                    self.clear_inspection();
                     self.ui.dock.focus(docking::Panel::Properties);
                 }
 
@@ -651,8 +653,7 @@ impl MaterialCraftApp {
             || matches!(command, "file.open" | "file.reload" | "graph.open" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste")
         {
             self.graph.inspected_node = None;
-            self.inspected_graph = None;
-            self.inspected_folder = None;
+            self.clear_inspection();
             self.graph_parents.clear();
             crate::graph::graph_header::reset(self, command);
             self.pattern_editor = None;
@@ -687,6 +688,24 @@ impl MaterialCraftApp {
             }
             editor.selection = ids;
         }
+    }
+
+    /// Ends any Explorer inspection: Properties follows the selection again
+    pub(crate) fn clear_inspection(&mut self) {
+        self.inspected_graph = None;
+        self.inspected_folder = None;
+    }
+
+    /// Selecting nodes, by the canvas or a command, shows them in Properties instead of an inspected graph or folder
+    fn end_inspection_on_selection(&mut self) {
+        if self.session.selection == self.seen_selection {
+            return;
+        }
+
+        if !self.session.selection.is_empty() {
+            self.clear_inspection();
+        }
+        self.seen_selection.clone_from(&self.session.selection);
     }
 
     pub(crate) fn reconcile_editors(&mut self) {
@@ -889,6 +908,7 @@ impl MaterialCraftApp {
         let modality = crate::shell::modality::Modality::capture(self, ctx);
         commands::menu_bar(self, modality);
 
+        self.end_inspection_on_selection();
         self.reconcile_editors();
         graph::view_tabs::release_hidden_previews(self);
         graph::view_export::cancel_if_unavailable(self);

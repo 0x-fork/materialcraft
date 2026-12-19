@@ -28,8 +28,7 @@ use std::sync::Arc;
 /// The graph panel: active path, toolbar rows and canvas
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if ui.rect_contains_pointer(ui.available_rect_before_wrap()) && ui.input(|input| input.pointer.primary_pressed() || input.pointer.secondary_pressed()) {
-        app.inspected_graph = None;
-        app.inspected_folder = None;
+        app.clear_inspection();
     }
 
     let platform = craft_ui::runtime::windows::os_of(ui.ctx());

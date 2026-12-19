@@ -179,3 +179,44 @@ fn fit_layers_leaves_what_fit_on_screen_leaves() {
     assert!((zoom_of_frame - zoom_of_padded).abs() < 1e-9, "{zoom_of_frame} against {zoom_of_padded}");
     assert!(frame.width() > layers.width(), "the frame has room around the nodes");
 }
+
+#[test]
+fn selecting_a_node_ends_the_graph_inspection_started_in_the_explorer() {
+    let (mut f, [noise, checker, _]) = three_nodes();
+    let inspect_graph = |f: &mut Frames| {
+        f.app.inspected_graph = Some(materialcraft_engine::GraphTarget::active(&f.app.session));
+        f.run(Vec::new(), egui::Modifiers::NONE);
+        assert!(f.app.inspected_graph.is_some(), "an inspection stands while the selection is unchanged");
+    };
+
+    inspect_graph(&mut f);
+    f.app.run("graph.select", json!({"ids": [noise.0]}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    assert_eq!(f.app.session.selection, vec![noise]);
+    assert!(f.app.inspected_graph.is_none());
+
+    inspect_graph(&mut f);
+    f.app.inspected_folder = Some((f.app.session.document_id, "Folder".into()));
+    let at = f.center(checker);
+    f.click(at, egui::Modifiers::NONE);
+    assert_eq!(f.app.session.selection, vec![checker]);
+    assert!(f.app.inspected_graph.is_none() && f.app.inspected_folder.is_none());
+}
+
+#[test]
+fn an_inspection_an_explorer_action_requests_after_activating_a_package_is_kept() {
+    let (mut f, [noise, ..]) = three_nodes();
+    let source = f.app.session.document_id;
+    f.app.run("graph.select", json!({"ids": [noise.0]}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    // The other package, with no selection, is the active one; the source keeps its selected node
+    f.app.run("file.newPackage", json!({"name": "Other"}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+    assert!(f.app.session.document_id != source && f.app.session.selection.is_empty());
+
+    crate::explorer::invoke(&mut f.app, crate::explorer::ExplorerTarget::Package { document: source }, "folder.create").unwrap();
+    f.run(Vec::new(), egui::Modifiers::NONE);
+
+    assert!(!f.app.session.selection.is_empty(), "the activated package keeps its selection");
+    assert!(f.app.inspected_folder.is_some(), "the new folder stays inspected");
+}
