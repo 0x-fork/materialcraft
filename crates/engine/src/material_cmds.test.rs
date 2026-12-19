@@ -459,6 +459,7 @@ fn material_resize_uses_overridden_size_expression_without_editing_the_document(
     let mut session = fixture();
     let graph = session.graph_mut().unwrap();
     graph.exposed.push(ExposedParameter {
+        user_data: String::new(),
         widget: None,
         visible_if: String::new(),
         option_values: Vec::new(),

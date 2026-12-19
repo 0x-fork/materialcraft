@@ -15,7 +15,12 @@ use visibility_parser::VisibilityParser;
 /// Whether an input with condition `condition` is shown. `value` returns the current value of
 /// an input by identifier, as a number.
 pub fn visible(condition: &str, value: impl Fn(&str) -> Option<f64>) -> bool {
-    VisibilityParser::visible(condition, value)
+    evaluate(condition, value).unwrap_or(true)
+}
+
+/// Evaluate a visibility condition, returning no result when its syntax or input values cannot be resolved.
+pub fn evaluate(condition: &str, value: impl Fn(&str) -> Option<f64>) -> Option<bool> {
+    VisibilityParser::evaluate(condition, value)
 }
 
 #[cfg(test)]

@@ -9,6 +9,8 @@ mod input;
 #[cfg(test)]
 mod layout_tests;
 mod node;
+pub(crate) use node::condition_number;
+mod output;
 mod owner_properties;
 mod package;
 pub(crate) mod parameter;

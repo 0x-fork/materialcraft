@@ -110,7 +110,9 @@ fn read_widget(input: Node, value_type: ValueType) -> Option<GraphInputWidget> {
         .flat_map(|options| children_named(options, "option"))
         .filter_map(|entry| Some((child_value(entry, "name")?.to_owned(), child_value(entry, "value")?.to_owned())))
         .collect();
-    Some(GraphInputWidget { value_type, name, options })
+    let mut widget = GraphInputWidget { value_type, name, options };
+    widget.normalize_range();
+    Some(widget)
 }
 
 pub(super) fn write_connectable(out: &mut String, widget: Option<&GraphInputWidget>, value: &Value, value_input: bool) {

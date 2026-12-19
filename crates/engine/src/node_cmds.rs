@@ -61,6 +61,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             input_setting
         ),
         cmd!(
+            "graph.node.output_settings",
+            "Set output settings",
+            [],
+            None,
+            "{id?, usages?: [{name, components?, colorSpace?}], visibleIf?, document?, graph?}",
+            has_graph,
+            output_settings
+        ),
+        cmd!(
             "graph.node.base",
             "Set base parameters",
             [],
@@ -296,6 +305,54 @@ fn disable(s: &mut Session, p: &J) -> Result<J> {
     })
 }
 
+fn output_settings(session: &mut Session, parameters: &J) -> Result<J> {
+    const COMMAND: &str = "graph.node.output_settings";
+    let (target, id) = targeted_node(session, COMMAND, parameters)?;
+    if target.get(session)?.node(id)?.def != "output" {
+        return Err(bad(COMMAND, "select a graph output"));
+    }
+
+    let usages = parameters
+        .get("usages")
+        .map(|rows| {
+            serde_json::from_value::<Vec<materialcraft_core::UsageBinding>>(rows.clone())
+                .map_err(|_| bad(COMMAND, "expected ordered usage records with a name and optional components and colorSpace"))
+        })
+        .transpose()?;
+    let visible = parameters.get("visibleIf").map(|v| v.as_str().ok_or_else(|| bad(COMMAND, "expected a visibility expression"))).transpose()?;
+    if usages.is_none() && visible.is_none() {
+        return Err(bad(COMMAND, "supply usages or visibleIf"));
+    }
+
+    target.edit_merged(session, &format!("output-settings:{}:{}", target.graph, id.0), "Set output settings", |pkg| {
+        let node = pkg.graph_mut(target.graph)?.node_mut(id)?;
+        if let Some(rows) = usages {
+            node.set_usage_bindings(rows);
+        }
+        if let Some(condition) = visible {
+            if node.port_metadata.is_none() {
+                let usages = node.usage_bindings(materialcraft_core::ComponentUsage::index("baseColor"));
+                node.port_metadata = Some(std::sync::Arc::new(materialcraft_core::GraphPortMetadata { usages, ..Default::default() }));
+            }
+            std::sync::Arc::make_mut(node.port_metadata.get_or_insert_with(Default::default)).visible_if = condition.into();
+        }
+        Ok(J::Null)
+    })
+}
+
+/// Older packages can keep a value port's editor on the matching graph input.
+fn inherited_value_input<'a>(
+    graph: &'a materialcraft_core::Graph,
+    node: &materialcraft_core::Node,
+    value: &Value,
+) -> Option<&'a materialcraft_core::ExposedParameter> {
+    if node.port_metadata.as_ref().is_some_and(|data| data.widget.is_some()) {
+        return None;
+    }
+    let identifier = materialcraft_eval::identifier(node);
+    graph.exposed.iter().find(|input| input.id == identifier && ValueType::of(&input.default) == ValueType::of(value))
+}
+
 fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
     const COMMAND: &str = "graph.node.input_setting";
     let (target, id) = targeted_node(session, COMMAND, parameters)?;
@@ -305,6 +362,20 @@ fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
     }
     let setting = strp(parameters, "setting").ok_or_else(|| bad(COMMAND, "missing setting"))?;
     let supplied = &parameters["value"];
+    let default = node.params.get("default").cloned().unwrap_or(Value::Float(0.0));
+    let inherited = inherited_value_input(target.get(session)?, node, &default);
+    let inherited_widget = inherited.and_then(|input| {
+        let mut widget = input.widget.as_deref().cloned().unwrap_or(materialcraft_core::GraphInputWidget::for_type(ValueType::of(&default)?));
+        if matches!(setting, "min" | "max" | "clamp" | "step") {
+            widget.set_option("min", input.min.to_string());
+            widget.set_option("max", input.max.to_string());
+            widget.set_option("clamp", u8::from(input.clamp).to_string());
+            widget.set_option("step", input.step().to_string());
+        }
+        Some(widget)
+    });
+    let authored = node.port_metadata.as_ref().and_then(|m| m.widget.as_ref()).or(inherited_widget.as_ref());
+    let mut new_choice = None;
     let text = match setting {
         "min" | "max" | "step" => {
             let n = supplied
@@ -312,17 +383,23 @@ fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
                 .map(|n| n as f32)
                 .filter(|n| n.is_finite() && (setting != "step" || *n > 0.0))
                 .ok_or_else(|| bad(COMMAND, "expected a finite number and a positive step"))?;
+            let (min, max) = authored.map_or((0.0, 1.0), |w| w.range());
+            if (setting == "min" && n > max) || (setting == "max" && n < min) {
+                return Err(bad(COMMAND, "minimum must not exceed maximum"));
+            }
             n.to_string()
         }
         "clamp" => u8::from(supplied.as_bool().ok_or_else(|| bad(COMMAND, "expected a Boolean"))?).to_string(),
         "choices" => {
             let choices = serde_json::from_value::<Vec<(i32, String)>>(supplied.clone()).map_err(|_| bad(COMMAND, "expected integer value and label pairs"))?;
-            let widget = node.port_metadata.as_ref().and_then(|m| m.widget.as_ref());
-            if !widget.is_some_and(|w| w.value_type == ValueType::Integer && matches!(w.name.as_str(), "enumbuttons" | "dropdownlist")) {
+            if !authored.is_some_and(|w| w.value_type == ValueType::Integer && matches!(w.name.as_str(), "enumbuttons" | "dropdownlist")) {
                 return Err(bad(COMMAND, "select an integer choice editor"));
             }
             let n = node.params.get("default").and_then(Value::as_i32);
-            let mut rows = choices.iter().position(|(number, _)| Some(*number) == n).unwrap_or(0).to_string();
+            let selected = choices.iter().position(|(number, _)| Some(*number) == n).unwrap_or(0);
+            let chosen = choices.get(selected).ok_or_else(|| bad(COMMAND, "keep at least one choice"))?;
+            new_choice = Some(chosen.0);
+            let mut rows = selected.to_string();
             for (n, label) in choices {
                 if label.contains(';') {
                     return Err(bad(COMMAND, "an option label cannot contain a semicolon"));
@@ -344,7 +421,7 @@ fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
         } else {
             let value = node.params.entry("default".into()).or_insert(Value::Float(0.0));
             let kind = ValueType::of(value).ok_or_else(|| bad(COMMAND, "unsupported input type"))?;
-            let widget = metadata.widget.get_or_insert_with(|| materialcraft_core::GraphInputWidget::for_type(kind));
+            let widget = metadata.widget.get_or_insert_with(|| inherited_widget.unwrap_or_else(|| materialcraft_core::GraphInputWidget::for_type(kind)));
             if widget.value_type != kind {
                 *widget = materialcraft_core::GraphInputWidget::for_type(kind);
             }
@@ -358,7 +435,11 @@ fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
             } else {
                 widget.set_option(if setting == "choices" { "parameters" } else { setting }, text);
             }
-            widget.clamp_default(value);
+            if let Some(chosen) = new_choice {
+                *value = Value::Int(chosen);
+            } else {
+                widget.clamp_default(value);
+            }
         }
         Ok(J::Null)
     })
@@ -389,7 +470,10 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
                 .iter()
                 .find(|input| input.id == parameter)
                 .ok_or_else(|| bad("graph.node.param", format!("the graph has no input `{parameter}`")))?;
-            input.default.coerce_json(supplied).ok_or_else(|| bad("graph.node.param", format!("`{parameter}` takes a {}", input.default.type_name())))?
+            let mut value =
+                input.default.coerce_json(supplied).ok_or_else(|| bad("graph.node.param", format!("`{parameter}` takes a {}", input.default.type_name())))?;
+            input.clamp_value(&mut value);
+            value
         }
     } else {
         let definition = materialcraft_nodes::find(&node.def).ok_or_else(|| bad("graph.node.param", format!("unknown node `{}`", node.def)))?;
@@ -411,7 +495,21 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
         && parameter == "default"
         && let Some(widget) = node.port_metadata.as_ref().and_then(|m| m.widget.as_ref())
     {
+        if matches!(widget.name.as_str(), "dropdownlist" | "enumbuttons")
+            && widget.value_type == ValueType::Integer
+            && let Some(input) = widget.parameter("", &value)
+            && !input.option_values.is_empty()
+            && !value.as_i32().is_some_and(|n| input.option_values.contains(&n))
+            && node.params.get("default") != Some(&value)
+        {
+            return Err(bad("graph.node.param", "select a stored value from the choice list"));
+        }
         widget.clamp_default(&mut value);
+    } else if node.def == "input_value"
+        && parameter == "default"
+        && let Some(input) = inherited_value_input(target.get(session)?, node, &value)
+    {
+        input.clamp_value(&mut value);
     }
     crate::graph_validation::value(&value).map_err(|error| bad("graph.node.param", error))?;
 

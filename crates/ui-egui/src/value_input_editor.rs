@@ -93,12 +93,13 @@ pub(crate) fn default_value(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node
                 continue;
             }
             crate::properties::caption::caption(ui, tr(label), false);
-            let events = craft_ui::text::NumberField::new(tr(label), Bind::given(Some(f64::from(number))))
-                .round_trip_f32(true)
-                .sizing(Sizing::FillWidth)
-                .show(ui)
-                .edit
-                .events;
+            let field = craft_ui::text::NumberField::new(tr(label), Bind::given(Some(f64::from(number)))).round_trip_f32(true).sizing(Sizing::FillWidth);
+            let field = match key {
+                "min" => field.range(f64::from(f32::MIN)..=f64::from(input.max)),
+                "max" => field.range(f64::from(input.min)..=f64::from(f32::MAX)),
+                _ => field,
+            };
+            let events = field.show(ui).edit.events;
             let _ = edit_commit::send(app, &events, "graph.node.input_setting", |v| json!({"id":node.id.0,"setting":key,"value":v}));
         }
         let events = craft_ui::choice::Checkbox::new(Bind::given(input.clamp)).label(tr("Clamp")).show(ui).events;
@@ -136,7 +137,7 @@ fn choice_options(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, input: &
                 updated[index].1.clone_from(v);
                 set(updated)
             });
-            if Button::new(tr("Remove option")).show(ui).response.clicked() {
+            if ui.add_enabled_ui(options.len() > 1, |ui| Button::new(tr("Remove option")).show(ui).response.clicked()).inner {
                 let mut updated = options.clone();
                 updated.remove(index);
                 app.run("graph.node.input_setting", set(updated));
@@ -153,8 +154,32 @@ fn choice_options(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, input: &
 
 pub(crate) fn visibility(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
     let name = tr("Visible if");
-    crate::properties::caption::caption(ui, name, false);
-    let expression = node.port_metadata.as_ref().map(|m| m.visible_if.clone()).unwrap_or_default();
+    let condition = |node: &Node| node.port_metadata.as_ref().map(|m| m.visible_if.clone()).unwrap_or_default();
+    let expression = condition(node);
+    let changed = crate::properties::caption::saved_node(app, node.id).is_some_and(|saved| condition(saved) != expression);
+    crate::properties::caption::caption(ui, name, changed);
+    let unresolved = !expression.is_empty()
+        && app.session.graph().is_ok_and(|graph| {
+            materialcraft_engine::core::visibility::evaluate(&expression, |id| {
+                let stored = graph.inputs.get(id).or_else(|| graph.exposed.iter().find(|input| input.id == id).map(|input| &input.default)).or_else(|| {
+                    let port = graph.nodes.iter().find(|n| n.def == "input_value" && materialcraft_engine::eval::identifier(n) == id)?;
+                    port.params.get("default")
+                })?;
+                crate::properties::condition_number(stored)
+            })
+            .is_none()
+        });
     let events = craft_ui::text::TextField::new(name, Bind::given(expression)).sizing(Sizing::FillWidth).show(ui).events;
-    let _ = edit_commit::send(app, &events, "graph.node.input_setting", |v| json!({"id":node.id.0,"setting":"visibleIf","value":v}));
+    if unresolved {
+        let _ = craft_ui::notices::Notice::new(
+            craft_theme::variant::Tone::Warn,
+            tr("The visibility condition could not be evaluated. Check the expression and its input names."),
+        )
+        .show(ui);
+    }
+    if node.def == "output" {
+        let _ = edit_commit::send(app, &events, "graph.node.output_settings", |v| json!({"id":node.id.0,"visibleIf":v}));
+    } else {
+        let _ = edit_commit::send(app, &events, "graph.node.input_setting", |v| json!({"id":node.id.0,"setting":"visibleIf","value":v}));
+    }
 }

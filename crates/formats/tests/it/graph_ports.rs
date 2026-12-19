@@ -90,3 +90,27 @@ fn port_edits_update_the_correct_declarations() {
         .collect();
     assert_eq!(rows, [["R", "roughness", "raw"], ["RGBA", "diffuse", "sRGB"]]);
 }
+
+#[test]
+fn exposed_user_data_and_valid_slider_bounds_survive_archive_and_sbs() {
+    let xml = br#"<package><content><graph><identifier v="Controls"/><paraminputs><paraminput>
+        <identifier v="gain"/><uid v="101"/><type v="256"/><attributes><usertags v="Review &amp; QA"/></attributes>
+        <defaultValue><constantValueFloat1 v="3"/></defaultValue><materialcraftValue><constantValueFloat1 v="-3"/></materialcraftValue>
+        <defaultWidget><name v="slider"/><options><option><name v="min"/><value v="1"/></option>
+        <option><name v="max"/><value v="0"/></option><option><name v="clamp"/><value v="1"/></option></options></defaultWidget>
+        </paraminput></paraminputs></graph></content></package>"#;
+    let initial = sbs::read_sbs(xml, "controls.sbs", &|_| None).unwrap().pkg;
+    let input = &initial.graphs[0].exposed[0];
+    assert_eq!((input.min, input.max), (0.0, 1.0));
+    assert_eq!(input.default, Value::Float(input.max));
+    assert_eq!(initial.graphs[0].inputs.get("gain"), Some(&Value::Float(input.min)));
+
+    let archive = project::ProjectFiles::build(&initial, "controls.mcraft", true).unwrap().zip().unwrap();
+    let restored = project::read(&archive, "controls.mcraft").unwrap().pkg;
+    let xml = String::from_utf8(sbs::write_sbs(&restored).unwrap()).unwrap();
+    let document = Document::parse(&xml).unwrap();
+    let param = document.descendants().find(|n| n.has_tag_name("paraminput")).unwrap();
+    assert_eq!(child_value(child_element(param, "attributes").unwrap(), "usertags"), Some("Review & QA"));
+    let final_input = &sbs::read_sbs(xml.as_bytes(), "final.sbs", &|_| None).unwrap().pkg.graphs[0].exposed[0];
+    assert_eq!(input, final_input);
+}

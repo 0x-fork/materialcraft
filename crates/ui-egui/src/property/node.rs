@@ -98,7 +98,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             break 'own;
         }
 
-        let any = definition.params.iter().any(|parameter| unsaved(parameter.id));
+        let output_changed = node.def == "output" && saved.as_ref().is_some_and(|s| s.port_metadata != node.port_metadata);
+        let any = output_changed || definition.params.iter().any(|parameter| unsaved(parameter.id));
         section(ui, "specific", &marked(tr("Specific parameters"), any), |ui| {
             if node.def == "levels" {
                 crate::levels_editor::show(app, ui, node);
@@ -142,7 +143,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                         let bound = current.input_images.get(&identifier).cloned();
                         super::graph::input_preview(app, ui, materialcraft_engine::GraphTarget::active(&app.session), &identifier, bound.as_ref(), tr("Path"));
                     }
-                    specific_row(app, ui, node, parameter, unsaved(parameter.id));
+                    let usages_changed = node.def == "output"
+                        && parameter.id == "usage"
+                        && saved.as_ref().is_some_and(|s| s.port_metadata.as_ref().map(|m| &m.usages) != node.port_metadata.as_ref().map(|m| &m.usages));
+                    specific_row(app, ui, node, parameter, usages_changed || unsaved(parameter.id));
 
                     // A literal 2Ã—2 transform gets rotate, mirror and scale actions under its values
                     if parameter.id == "matrix" && matches!(node.def.as_str(), "transformation" | "text") && !driven(parameter.id) {
@@ -150,6 +154,9 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                         super::transform_action::show(app, ui, node.id, parameter.id, current);
                     }
                 });
+            }
+            if node.def == "output" {
+                crate::value_input_editor::visibility(app, ui, node);
             }
         });
     }
@@ -205,6 +212,7 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
 
                 let value = if descriptor.options.is_empty() { value } else { Value::Enum(value.as_i32().unwrap_or(0).max(0) as u32) };
                 let input = ExposedParameter {
+                    user_data: String::new(),
                     widget: None,
                     visible_if: String::new(),
                     option_values: Vec::new(),
@@ -283,7 +291,7 @@ fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_en
 
 /// An input's value as a visibility condition reads it: integers exactly, and a float as its shortest decimal, which is
 /// how the condition's own literals are read, so `input.amount == 0.1` holds for a stored 0.1.
-fn condition_number(value: &Value) -> Option<f64> {
+pub(crate) fn condition_number(value: &Value) -> Option<f64> {
     match value {
         Value::Int(value) => Some(f64::from(*value)),
         Value::Enum(value) => Some(f64::from(*value)),

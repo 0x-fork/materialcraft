@@ -92,23 +92,12 @@ impl GraphInputWidget {
 
     /// Enforce an authored clamp on the stored scalar or on each vector component.
     pub fn clamp_default(&self, value: &mut Value) {
-        let Some(input) = self.parameter("", value).filter(|input| input.clamp) else { return };
-        let (low, high) = (input.min.min(input.max), input.max.max(input.min));
-        let floats = |xs: &mut [f32]| xs.iter_mut().for_each(|v| *v = v.clamp(low, high));
-        let min = low.ceil() as i32;
-        let max = (high.floor() as i32).max(min);
-        let ints = |xs: &mut [i32]| xs.iter_mut().for_each(|v| *v = (*v).clamp(min, max));
-        match value {
-            Value::Float(x) => floats(std::slice::from_mut(x)),
-            Value::Float2(xs) => floats(xs),
-            Value::Float3(xs) => floats(xs),
-            Value::Float4(xs) => floats(xs),
-            Value::Int(x) => ints(std::slice::from_mut(x)),
-            Value::Int2(xs) => ints(xs),
-            Value::Int3(xs) => ints(xs),
-            Value::Int4(xs) => ints(xs),
-            _ => {}
+        if ValueType::of(value) != Some(self.value_type) || matches!(self.name.as_str(), "dropdownlist" | "enumbuttons") {
+            return;
         }
+        let mut input = ExposedParameter::new("", value.clone());
+        self.configure(&mut input);
+        input.clamp_value(value);
     }
 
     pub fn interprets_color(&self) -> bool {
@@ -126,14 +115,34 @@ impl GraphInputWidget {
         Some(input)
     }
 
+    /// Old declarations may have their endpoints reversed, including an implicit endpoint.
+    pub fn normalize_range(&mut self) {
+        let (min, max) = self.range();
+        if min > max {
+            self.set_option("min", max.to_string());
+            self.set_option("max", min.to_string());
+        }
+    }
+
+    pub fn range(&self) -> (f32, f32) {
+        let mut bounds = (0.0, 1.0);
+        for (key, raw) in &self.options {
+            match key.as_str() {
+                "min" => bounds.0 = numeric_option(raw).unwrap_or(bounds.0),
+                "max" => bounds.1 = numeric_option(raw).unwrap_or(bounds.1),
+                _ => {}
+            }
+        }
+        bounds
+    }
+
     pub fn configure(&self, input: &mut ExposedParameter) {
         for (name, text) in &self.options {
-            let number = || text.trim_start().split(|ch: char| ch == ';' || ch.is_whitespace()).next()?.parse::<f32>().ok().filter(|v| v.is_finite());
             match name.as_str() {
-                "min" => input.min = number().unwrap_or(input.min),
-                "max" => input.max = number().unwrap_or(input.max),
-                "clamp" => input.clamp = number().is_some_and(|v| v != 0.0),
-                "step" => input.step = number().filter(|step| *step > 0.0),
+                "min" => input.min = numeric_option(text).unwrap_or(input.min),
+                "max" => input.max = numeric_option(text).unwrap_or(input.max),
+                "clamp" => input.clamp = numeric_option(text).is_some_and(|v| v != 0.0),
+                "step" => input.step = numeric_option(text).filter(|step| *step > 0.0),
                 "parameters" if matches!(self.name.as_str(), "dropdownlist" | "enumbuttons") => {
                     let mut parts = text.split(';').skip(1);
                     let mut values = Vec::new();
@@ -167,4 +176,8 @@ impl GraphInputWidget {
         };
         input.editor = (input.editor_choices().contains(&editor) && ParameterEditor::for_value(&input.default) != editor).then_some(editor);
     }
+}
+
+fn numeric_option(raw: &str) -> Option<f32> {
+    raw.trim_start().split(|ch: char| ch == ';' || ch.is_whitespace()).next()?.parse::<f32>().ok().filter(|v| v.is_finite())
 }

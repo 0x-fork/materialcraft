@@ -22,7 +22,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Expose parameter",
             [],
             None,
-            "{id?, label?, group?, description?, default?, min?, max?, editor?, clamp?, step?, bind?: {node, param}}",
+            "{id?, label?, group?, description?, userData?, default?, min?, max?, editor?, clamp?, step?, bind?: {node, param}}",
             has_graph,
             add
         ),
@@ -153,7 +153,8 @@ fn prepare_input(session: &Session, parameters: &J) -> Result<(ExposedParameter,
     } else {
         default
     };
-    let input = ExposedParameter {
+    let mut input = ExposedParameter {
+        user_data: strp(parameters, "userData").or_else(|| source_input.map(|input| input.user_data.as_str())).unwrap_or_default().into(),
         widget: None,
         visible_if: String::new(),
         // A dropdown keeps the values its entries store, as its labels are kept; another editor stores no list
@@ -189,5 +190,6 @@ fn prepare_input(session: &Session, parameters: &J) -> Result<(ExposedParameter,
         return Err(bad(command, "step must be greater than zero"));
     }
 
+    input.clamp_default();
     Ok((input, target))
 }

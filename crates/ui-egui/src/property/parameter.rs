@@ -267,6 +267,11 @@ pub(super) fn param_row(
         let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": shown}));
     };
     if let Some(owner) = app.session.graph().ok().and_then(|graph| graph.node(node).ok()) {
+        if definition == "output" && parameter.id == "usage" {
+            let rows = owner.usage_bindings(materialcraft_engine::core::ComponentUsage::index("baseColor"));
+            super::output::usages(app, ui, node, &rows, unsaved, actions);
+            return;
+        }
         let label = tr(parameter.label);
         if let Some(choices) = parameter.modes.or_else(|| (parameter.id == "color_mode").then_some(["Color", "Grayscale"]))
             && let Value::Bool(color) = current

@@ -40,7 +40,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             has_graph,
             cook
         ),
-        cmd!("graph.exposed.set", "Set input value", [], None, "{id, value}", has_graph, exposed_set),
+        cmd!("graph.exposed.set", "Set input value", [], None, "{id, value, document?, graph?}", has_graph, exposed_set),
         cmd!("graph.exposed.delete", "Delete input", [], None, "{id}", has_graph, exposed_delete),
         cmd!(
             "graph.preset.save",
@@ -245,10 +245,12 @@ pub fn nodes_rect(s: &Session, ids: &[NodeId]) -> Option<[f32; 4]> {
 fn exposed_set(s: &mut Session, p: &J) -> Result<J> {
     let id = strp(p, "id").ok_or_else(|| bad("graph.exposed.set", "`id` is required"))?.to_string();
     let v = p.get("value").ok_or_else(|| bad("graph.exposed.set", "`value` is required"))?;
-    let cur = s.graph()?.exposed.iter().find(|e| e.id == id).map(|e| e.default.clone()).ok_or_else(|| bad("graph.exposed.set", format!("no input `{id}`")))?;
-    let val = cur.coerce_json(v).ok_or_else(|| bad("graph.exposed.set", format!("`{id}` takes a {}", cur.type_name())))?;
-    s.edit_merged(&format!("exposed:{id}"), "Set input", |s| {
-        s.graph_mut()?.inputs.insert(id.clone(), val);
+    let target = crate::GraphTarget::resolve(s, p)?;
+    let input = target.get(s)?.exposed.iter().find(|e| e.id == id).ok_or_else(|| bad("graph.exposed.set", format!("no input `{id}`")))?;
+    let mut value = input.default.coerce_json(v).ok_or_else(|| bad("graph.exposed.set", format!("`{id}` takes a {}", input.default.type_name())))?;
+    input.clamp_value(&mut value);
+    target.edit_merged(s, &format!("exposed:{}:{id}", target.graph), "Set input", |pkg| {
+        pkg.graph_mut(target.graph)?.inputs.insert(id.clone(), value);
         Ok(J::Null)
     })
 }

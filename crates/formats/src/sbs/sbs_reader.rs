@@ -323,7 +323,7 @@ impl<'text> SbsReader<'text, '_> {
             if !image && graph.exposed.iter().any(|e| e.id == id) {
                 continue;
             }
-            let default = if image {
+            let mut default = if image {
                 let fallback = Value::Color([0.0, 0.0, 0.0, if code == type_code::GRAY_IMAGE { 1.0 } else { 0.0 }]);
                 child_element(input, "defaultValue").and_then(sbs_constant).and_then(|value| to_param_value(&fallback, &value, 0)).unwrap_or(fallback)
             } else {
@@ -336,6 +336,9 @@ impl<'text> SbsReader<'text, '_> {
             if image || (connectable && !element.has_tag_name("function")) {
                 let mut metadata = port_metadata::read(input);
                 metadata.widget = materialcraft_core::ValueType::from_code(code as u32).and_then(|kind| super::parameter_widget::read_connectable(input, kind));
+                if let Some(widget) = &metadata.widget {
+                    widget.clamp_default(&mut default);
+                }
                 image_inputs.insert(
                     uid.to_owned(),
                     InputBridge {
@@ -355,10 +358,13 @@ impl<'text> SbsReader<'text, '_> {
             exposed.group = child_value(input, "group").unwrap_or_default().into();
             exposed.connectable = connectable;
             super::parameter_widget::read(input, &mut exposed);
+            exposed.clamp_default();
+            exposed.user_data = child_element(input, "attributes").and_then(|a| child_value(a, "usertags")).unwrap_or_default().into();
             exposed.visible_if = child_value(input, "visibleIf").unwrap_or_default().to_string();
-            if let Some(current) =
+            if let Some(mut current) =
                 child_element(input, "materialcraftValue").and_then(sbs_constant).and_then(|raw| to_param_value(&exposed.default, &raw, exposed.options.len()))
             {
+                exposed.clamp_value(&mut current);
                 graph.inputs.insert(exposed.id.clone(), current);
             }
             graph.exposed.push(exposed);

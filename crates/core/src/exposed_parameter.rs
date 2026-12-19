@@ -17,6 +17,8 @@ pub struct ExposedParameter {
     pub connectable: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user_data: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor: Option<ParameterEditor>,
     #[serde(default)]
@@ -54,6 +56,7 @@ impl ExposedParameter {
             connectable: false,
             group: String::new(),
             description: String::new(),
+            user_data: String::new(),
             editor: None,
             clamp: false,
             step: None,
@@ -63,6 +66,37 @@ impl ExposedParameter {
             option_values: Vec::new(),
             visible_if: String::new(),
             widget: None,
+        }
+    }
+
+    /// Apply the input author's limits to each numeric component.
+    pub fn clamp_value(&self, value: &mut Value) {
+        if !self.clamp || self.editor() == ParameterEditor::Dropdown {
+            return;
+        }
+        let (low, high) = (self.min.min(self.max), self.max.max(self.min));
+        let floats = |xs: &mut [f32]| xs.iter_mut().for_each(|v| *v = v.clamp(low, high));
+        let min = low.ceil() as i32;
+        let max = (high.floor() as i32).max(min);
+        let ints = |xs: &mut [i32]| xs.iter_mut().for_each(|v| *v = (*v).clamp(min, max));
+        match value {
+            Value::Float(x) => floats(std::slice::from_mut(x)),
+            Value::Float2(xs) => floats(xs),
+            Value::Float3(xs) => floats(xs),
+            Value::Float4(xs) | Value::Color(xs) => floats(xs),
+            Value::Int(x) => ints(std::slice::from_mut(x)),
+            Value::Int2(xs) => ints(xs),
+            Value::Int3(xs) => ints(xs),
+            Value::Int4(xs) => ints(xs),
+            _ => {}
+        }
+    }
+
+    pub fn clamp_default(&mut self) {
+        if self.clamp {
+            let mut value = self.default.clone();
+            self.clamp_value(&mut value);
+            self.default = value;
         }
     }
 

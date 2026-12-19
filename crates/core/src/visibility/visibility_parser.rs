@@ -11,17 +11,18 @@ pub(super) struct VisibilityParser<'a> {
 }
 
 impl VisibilityParser<'_> {
-    pub(super) fn visible(condition: &str, value: impl Fn(&str) -> Option<f64>) -> bool {
+    pub(super) fn evaluate(condition: &str, value: impl Fn(&str) -> Option<f64>) -> Option<bool> {
         let condition = condition.trim();
-        if condition.is_empty() || condition.len() > MAX_LEN {
-            return true;
+        if condition.is_empty() {
+            return Some(true);
+        }
+        if condition.len() > MAX_LEN {
+            return None;
         }
 
         let mut parser = VisibilityParser { text: condition.as_bytes(), position: 0, value: &value, depth: 0 };
-        match parser.or() {
-            Some(result) if parser.end() => result != 0.0,
-            _ => true,
-        }
+        let result = parser.or()?;
+        parser.end().then_some(result != 0.0)
     }
 
     fn skip(&mut self) {

@@ -166,3 +166,47 @@ fn sharpen_offers_both_alpha_modes_before_an_image_is_connected() {
         assert!(!entry.accesskit_node().is_disabled());
     }
 }
+
+#[test]
+fn output_properties_edit_ordered_channel_assignments_and_visibility() {
+    let mut h = node_of("output");
+    let id = h.state().session.selection[0];
+    let rows = json!([{"name":"height","components":"R","colorSpace":"raw"},{"name":"roughness","components":"G"}]);
+    h.state_mut().run("graph.node.output_settings", json!({"id":id.0,"usages":rows,"visibleIf":"gate"})).unwrap();
+    h.run();
+    assert_eq!(h.get_by_role_and_label(Role::TextInput, "Visible if").value().as_deref(), Some("gate"));
+    let warning = "The visibility condition could not be evaluated. Check the expression and its input names.";
+    assert!(h.query_all_by_label(warning).next().is_some());
+    h.get_by_role_and_label(Role::ComboBox, "Components 2").click();
+    h.run();
+    h.get_by_label("B").click();
+    h.run();
+    assert_eq!(h.state().session.graph().unwrap().node(id).unwrap().usage_bindings(0)[1].components.as_deref(), Some("B"));
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Color space").is_some());
+    h.get_by_role_and_label(Role::TextInput, "Visible if").click();
+    h.step();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.step();
+    h.event(egui::Event::Text("true".into()));
+    h.step();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(h.state().session.graph().unwrap().node(id).unwrap().port_metadata.as_ref().unwrap().visible_if, "true");
+    assert!(h.query_all_by_label(warning).next().is_none());
+    let bindings = |h: &Harness<'_, MaterialCraftApp>| h.state().session.graph().unwrap().node(id).unwrap().usage_bindings(0);
+
+    h.get_by_role_and_label(Role::Button, "Move up 2").focus();
+    h.run();
+    assert!(h.get_by_role_and_label(Role::Button, "Move up 2").is_focused());
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(bindings(&h)[0].name, "roughness");
+    assert_eq!(bindings(&h)[1].color_space.as_deref(), Some("raw"));
+    h.get_by_role_and_label(Role::Button, "Remove usage 2").click();
+    h.run();
+    assert_eq!(bindings(&h).len(), 1);
+    h.get_by_role_and_label(Role::Button, "Add usage").click();
+    h.run();
+    assert_eq!(bindings(&h)[1].name, "any");
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Component Usage 2").is_some());
+}

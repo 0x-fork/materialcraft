@@ -388,3 +388,80 @@ fn value_input_settings_drive_the_default_and_survive_a_native_save() {
     assert!(param.clamp);
     assert!(widget.options.iter().any(|(key, val)| key == "default" && val.parse::<f32>().ok() == default.as_f32()));
 }
+
+#[test]
+fn removing_the_selected_integer_choice_selects_a_surviving_stored_value() {
+    let mut session = new_session();
+    let id = add(&mut session, "input_value");
+    execute(&mut session, "graph.node.param", &json!({"id":id.0, "param":"default", "value":{"t":"int","v":40}})).unwrap();
+    let choices =
+        |s: &mut Session, setting: &str, value: serde_json::Value| execute(s, "graph.node.input_setting", &json!({"id":id.0,"setting":setting,"value":value}));
+    choices(&mut session, "editor", json!("dropdownlist")).unwrap();
+    choices(&mut session, "choices", json!([[10, "Fast"], [40, "Fine"]])).unwrap();
+    execute(&mut session, "graph.node.param", &json!({"id":id.0, "param":"default", "value":40})).unwrap();
+    choices(&mut session, "choices", json!([[-7, "Custom"], [10, "Fast"]])).unwrap();
+    assert!(choices(&mut session, "choices", json!([])).is_err());
+    assert!(execute(&mut session, "graph.node.param", &json!({"id":id.0,"param":"default","value":40})).is_err());
+    let data = write_sbs(&session.pkg).unwrap();
+    let loaded = read_sbs(&data, "choices.sbs", &|_| None).unwrap().pkg;
+    let node = loaded.graphs[0].nodes.iter().find(|n| n.def == "input_value").unwrap();
+    assert_eq!(node.params["default"], Value::Int(-7));
+    let widget = node.port_metadata.as_ref().unwrap().widget.as_ref().unwrap();
+    assert!(widget.options.iter().any(|(key, val)| key == "parameters" && val == "0;-7;Custom;10;Fast"));
+}
+
+#[test]
+fn range_edits_are_atomic_and_clamps_apply_to_automation_and_instances() {
+    let mut session = new_session();
+    let id = add(&mut session, "input_value");
+    let before = session.graph().unwrap().node(id).unwrap().clone();
+    for (key, value) in [("min", 2), ("max", -1)] {
+        assert!(execute(&mut session, "graph.node.input_setting", &json!({"id":id.0,"setting":key,"value":value})).is_err());
+        assert_eq!(session.graph().unwrap().node(id).unwrap(), &before);
+    }
+    execute(&mut session, "graph.exposed.add", &json!({"id":"span","default":0.0,"min":-7,"max":42,"clamp":true})).unwrap();
+    execute(&mut session, "graph.node.param", &json!({"id":id.0,"param":"identifier","value":"span"})).unwrap();
+    execute(&mut session, "graph.node.param", &json!({"id":id.0,"param":"default","value":100})).unwrap();
+    assert_eq!(session.graph().unwrap().node(id).unwrap().params["default"], Value::Float(42.0));
+    execute(&mut session, "graph.node.input_setting", &json!({"id":id.0,"setting":"min","value":16})).unwrap();
+    assert_eq!(session.graph().unwrap().node(id).unwrap().port_metadata.as_ref().unwrap().widget.as_ref().unwrap().range(), (16.0, 42.0));
+    let source = session.graph().unwrap().name.clone();
+    execute(&mut session, "graph.exposed.add", &json!({"id":"gain","default":{"t":"float2","v":[0.25,0.75]},"min":0,"max":1,"clamp":true})).unwrap();
+    execute(&mut session, "graph.exposed.set", &json!({"id":"gain","value":[2.5,-0.5]})).unwrap();
+    assert_eq!(session.graph().unwrap().inputs["gain"], Value::Float2([1.0, 0.0]));
+    add(&mut session, "output");
+    let document = session.document_id;
+    execute(&mut session, "file.new", &json!({"name":"Parent","document":document})).unwrap();
+    let instance = execute(&mut session, "graph.instance.add", &json!({"document":document,"graph":source})).unwrap()["id"].as_u64().unwrap();
+    execute(&mut session, "graph.node.param", &json!({"id":instance,"param":"gain","value":[-1,0.5]})).unwrap();
+    assert_eq!(session.graph().unwrap().node(NodeId(instance)).unwrap().params["gain"], Value::Float2([0.0, 0.5]));
+}
+
+#[test]
+fn output_edits_keep_order_visibility_and_the_primary_preview_usage_in_sync() {
+    let mut session = new_session();
+    let id = add(&mut session, "output");
+    let rows = json!([{"name":"height","components":"R","colorSpace":"raw"},{"name":"custom&packed","components":"GB"}]);
+    execute(&mut session, "graph.node.output_settings", &json!({"id":id.0,"usages":rows,"visibleIf":"gate"})).unwrap();
+    let live = session.graph().unwrap().node(id).unwrap();
+    assert_eq!(materialcraft_engine::eval::output_usage(live), "height");
+    let restored = read_sbs(&write_sbs(&session.pkg).unwrap(), "output.sbs", &|_| None).unwrap().pkg;
+    let metadata = restored.graphs[0]
+        .nodes
+        .iter()
+        .find(|n| n.def == "output" && n.port_metadata.as_ref().is_some_and(|m| m.visible_if == "gate"))
+        .unwrap()
+        .port_metadata
+        .as_ref()
+        .unwrap();
+    assert_eq!(metadata.usages[1].name, "custom&packed");
+    assert_eq!(metadata.usages[1].components.as_deref(), Some("GB"));
+    assert_eq!(metadata.usages[0].color_space.as_deref(), Some("raw"));
+
+    session.finish_edit();
+    execute(&mut session, "graph.node.output_settings", &json!({"id":id.0,"usages":[]})).unwrap();
+    assert!(session.graph().unwrap().node(id).unwrap().usage_bindings(0).is_empty());
+    assert!(!session.graph().unwrap().node(id).unwrap().params.contains_key("usage_color_space"));
+    execute(&mut session, "edit.undo", &json!({})).unwrap();
+    assert_eq!(session.graph().unwrap().node(id).unwrap().port_metadata.as_ref().unwrap().usages, metadata.usages);
+}
