@@ -1729,6 +1729,15 @@ fn explorer_inputs_and_graph_drop_share_labels_and_material_assignment() {
         assert!(harness.query_all(By::new().label("Identifier")).next().is_some());
 
         let before = harness.state().session.graph().unwrap().node(id).unwrap().clone();
+        if before.def == "input_value" {
+            // A value input has no image usage: its settings sit in the Value group.
+            assert!(harness.query_all(By::new().label("Default value")).next().is_some());
+            assert!(harness.query_all(By::new().role(egui::accesskit::Role::ComboBox).label("Component Usage")).next().is_none());
+
+            save(&mut harness, &directory, "value-input-group");
+            continue;
+        }
+
         let default = &materialcraft_engine::nodes::find(&before.def).unwrap().param("usage").unwrap().default;
 
         assert_eq!(before.params.get("usage").unwrap_or(default), &materialcraft_engine::core::Value::Enum(ComponentUsage::ANY_INDEX));

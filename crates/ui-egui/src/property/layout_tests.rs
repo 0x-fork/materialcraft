@@ -69,3 +69,26 @@ fn svg_resource_picker_opens_an_svg_file_dialog() {
 fn bitmap_resource_picker_opens_a_bitmap_file_dialog() {
     verify_resource_picker("bitmap", "Import bitmap...", "Import SVG...", "png", "svg");
 }
+
+/// The Properties panel for a node of `def` in a material graph.
+fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let id = app.run("graph.node.add", json!({"def": def})).unwrap()["id"].as_u64().unwrap();
+    app.run("graph.select", json!({"ids": [id]})).unwrap();
+    panel(app, def)
+}
+
+#[test]
+fn the_value_input_shows_its_default_in_a_group_without_an_image_usage() {
+    let harness = node_of("input_value");
+    assert!(harness.query_all_by_label("Value").count() > 0, "the default value sits in a Value group");
+    assert!(harness.query_all_by_label("Default value").count() > 0, "the default value row is shown");
+    assert!(harness.query_all_by_label("Component Usage").count() == 0, "an image usage does not apply to a value");
+    assert!(harness.query_all_by_label("Specific parameters").count() == 0, "the identifier sits in the Value group, not in a second one");
+}
+
+#[test]
+fn a_value_input_shows_no_image_base_parameters() {
+    assert!(node_of("transformation").query_all_by_label("Base parameters").count() > 0, "an image node shows its base parameters");
+    assert!(node_of("input_value").query_all_by_label("Base parameters").count() == 0, "a value input makes no image");
+}
