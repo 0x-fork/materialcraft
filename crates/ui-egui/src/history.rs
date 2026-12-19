@@ -5,6 +5,10 @@ pub(crate) fn document(app: &MaterialCraftApp) -> u64 {
         return *document;
     }
 
+    if let Some(document) = app.inspected_package {
+        return document;
+    }
+
     app.inspected_graph.filter(|target| target.get(&app.session).is_ok()).map_or(app.session.document_id, |target| target.document)
 }
 

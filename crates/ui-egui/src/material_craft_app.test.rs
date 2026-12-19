@@ -107,6 +107,33 @@ mod lib_tests {
         assert!(app.session.embedded_clipboard.is_some());
     }
 
+    /// Guards the review of #443: a keyboard selection in an embedded editor does not reach `session.selection`, yet it
+    /// ends a package inspection as a canvas press does.
+    #[test]
+    fn a_selection_in_an_embedded_editor_ends_the_package_inspection() {
+        use crate::function::{FunctionEditor, FunctionTarget};
+        use materialcraft_engine::core::{FunctionGraph, NodeId, Value};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let owner = NodeId(app.run("graph.node.add", json!({"def": "pixel_processor"})).unwrap()["id"].as_u64().unwrap());
+        let target = materialcraft_engine::FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
+        app.run("graph.function.set", json!({"target": target, "function": FunctionGraph::constant(Value::Float(0.5))})).unwrap();
+        let context = egui::Context::default();
+        MaterialCraftApp::install_headless_runtime(&context, None).unwrap();
+        app.session.selection.clear();
+        app.function_editor = Some(FunctionEditor::new(app.session.graph, owner, FunctionTarget::Parameter("function".into())));
+        app.end_inspection_on_selection();
+
+        app.inspected_package = Some(app.session.document_id);
+        app.end_inspection_on_selection();
+        assert!(app.inspected_package.is_some(), "an unchanged selection keeps the inspection");
+
+        crate::menus::invoke(&mut app, &context, "edit.selectAll");
+        assert!(app.session.selection.is_empty(), "the editor's selection is its own");
+        app.end_inspection_on_selection();
+        assert!(app.inspected_package.is_none(), "the editor's selection ends the inspection");
+    }
+
     #[test]
     fn run_reports_errors_as_toasts_and_keeps_the_session() {
         let mut app = MaterialCraftApp::headless(sample_session(), UiState::default());

@@ -10,6 +10,7 @@ mod input;
 mod layout_tests;
 mod node;
 mod owner_properties;
+mod package;
 pub(crate) mod parameter;
 mod parameter_control;
 #[cfg(test)]
@@ -38,7 +39,7 @@ pub(crate) fn panel_context(app: &MaterialCraftApp) -> u64 {
     let mut hasher = DefaultHasher::new();
     let session = &app.session;
     (session.document_id, session.graph, &session.selection, app.graph.inspected_node, &app.inspected_folder).hash(&mut hasher);
-    format!("{:?} {:?}", app.inspected_graph, session.annotation_selection).hash(&mut hasher);
+    format!("{:?} {:?} {:?}", app.inspected_graph, app.inspected_package, session.annotation_selection).hash(&mut hasher);
     app.function_editor.as_ref().map(|editor| (editor.node, &editor.target)).hash(&mut hasher);
     app.pattern_editor.as_ref().map(|editor| editor.node).hash(&mut hasher);
     app.function_editor.as_ref().map(|editor| (&editor.selection, editor.inspected_node)).hash(&mut hasher);
@@ -58,6 +59,12 @@ pub fn title(app: &MaterialCraftApp) -> String {
 
     if let Some((_, path)) = &app.inspected_folder {
         return format!("{} - {}", path.rsplit('/').next().unwrap_or(path), tr("Properties"));
+    }
+
+    if let Some(document) = app.inspected_package
+        && let Ok(package) = app.session.package(document)
+    {
+        return format!("{} - {}", package.name, tr("Properties"));
     }
 
     if let Some(target) = app.inspected_graph
@@ -138,6 +145,15 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some((document, path)) = app.inspected_folder.clone() {
         inspect(app, ui, (document, path.clone()), |app, ui| folder::show(app, ui, document, &path));
         return;
+    }
+
+    if let Some(document) = app.inspected_package {
+        if app.session.package(document).is_ok() {
+            inspect(app, ui, (document, "package"), |app, ui| package::show(app, ui, document));
+            return;
+        }
+
+        app.inspected_package = None;
     }
 
     if let Some(target) = app.inspected_graph {
