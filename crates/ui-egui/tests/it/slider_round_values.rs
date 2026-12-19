@@ -147,6 +147,7 @@ fn region_sliders_edit_individual_edges_in_document_order() {
         let (mut h, id) = harness(1.0, def);
         for (index, group) in groups.iter().enumerate() {
             let tracks = ["Left", "Right", "Top", "Bottom"].map(|label| slider(&h, label, index));
+            assert!(tracks.windows(2).all(|pair| (pair[0].left() - pair[1].left()).abs() < 1.0), "edge tracks share a label column");
             assert!(tracks.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()));
             let edges = || By::new().role(egui::accesskit::Role::Slider).label("Bottom");
             h.get_all(edges()).nth(index).unwrap().scroll_to_me();

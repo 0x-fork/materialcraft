@@ -5,7 +5,7 @@
 use craft_behavior::value::EditEvents;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, FieldLayout, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
-use craft_ui::form::{Field, SliderField, SliderFieldLayout};
+use craft_ui::form::{Field, FieldGroup, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::Row;
 use craft_ui::text::{NumberField, TextField};
 use egui::Ui;
@@ -101,19 +101,26 @@ pub(crate) fn component_sliders(
     let (numbers, integer) = parts.numbers();
     let names = names.unwrap_or(axes);
     let mut events = EditEvents::new();
-    for (index, (number, name)) in numbers.into_iter().zip(names).enumerate() {
-        let name = tr(name);
-        let row = |ui: &mut Ui| {
-            let field = SliderField::new(name.to_owned(), Bind::given(number), track.clone()).layout(SliderFieldLayout::Inline).typed_range(limits.clone());
-            let field = if integer { field.step(1.0).typed_decimals(0) } else { field.step(0.001).pointer_model_step(0.001).round_trip_f32(true) };
-            field.show(ui).edit.events
-        };
-        let edit = if names.len() == 1 {
-            row(ui)
-        } else {
-            Field::new(name.to_owned()).layout(FieldLayout::Beside).show(ui, |ui, _| row(ui)).inner.unwrap_or_default()
-        };
-        events.extend(edit.map(|number| with_component(value, index, number)));
+    let mut rows = |ui: &mut Ui| {
+        for (index, (number, name)) in numbers.iter().copied().zip(names).enumerate() {
+            let name = tr(name);
+            let row = |ui: &mut Ui| {
+                let field = SliderField::new(name.to_owned(), Bind::given(number), track.clone()).layout(SliderFieldLayout::Inline).typed_range(limits.clone());
+                let field = if integer { field.step(1.0).typed_decimals(0) } else { field.step(0.001).pointer_model_step(0.001).round_trip_f32(true) };
+                field.show(ui).edit.events
+            };
+            let edit = if names.len() == 1 {
+                row(ui)
+            } else {
+                Field::new(name.to_owned()).layout(FieldLayout::Beside).show(ui, |ui, _| row(ui)).inner.unwrap_or_default()
+            };
+            events.extend(edit.map(|number| with_component(value, index, number)));
+        }
+    };
+    if names.len() == 1 {
+        rows(ui);
+    } else {
+        FieldGroup::new(tr("Components")).show(ui, |ui, _| rows(ui));
     }
     events
 }

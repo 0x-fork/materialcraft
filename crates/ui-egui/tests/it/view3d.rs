@@ -662,6 +662,11 @@ fn the_camera_background_picker_writes_the_camera_color_independently_of_the_lig
     click(&mut h, Role::ListBoxOption, "Uniform Color");
     for name in ["sRGB", "Float", "HSV"] {
         assert!(!h.get_by_role_and_label(Role::CheckBox, name).accesskit_node().is_disabled());
+        let caption = h.get_by_role_and_label(Role::Label, name).rect();
+        assert!(
+            caption.width() > 0.0 && caption.left() >= h.get_by_role_and_label(Role::CheckBox, name).rect().right() - 1.0,
+            "{name} caption beside checkbox"
+        );
     }
     click(&mut h, Role::ColorWell, "Background Color");
     assert!(h.query_by_role_and_label(Role::Dialog, "Color Editor").is_some());
