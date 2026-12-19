@@ -132,13 +132,36 @@ pub(super) fn definition() -> NodeDefinition {
         .cook(text)
 }
 
+/// The most a stored matrix may enlarge the drawing. A nearly singular matrix has a huge inverse that would draw strokes
+/// far past the canvas, which tiling then wraps across every bin; the cook refuses it instead of running for minutes.
+const MAX_DRAW_SCALE: f64 = 1e4;
+
+/// The matrix glyphs are drawn through, in the stored order. Files store a Text node's matrix as Transformation 2D's,
+/// mapping output positions to the drawing (a stored `0.5 0 0 0.5` draws twice as large), so glyphs are drawn through
+/// its inverse, as the package-font renderer does. A singular matrix draws untransformed, as there; one whose inverse
+/// would enlarge more than [`MAX_DRAW_SCALE`] is an error.
+fn drawing_matrix(matrix: [f32; 4]) -> Result<[f32; 4], String> {
+    // In f64, as the package font computes it, so a nearly singular but invertible matrix keeps its inverse
+    let [a, b, c, d] = matrix.map(f64::from);
+    let determinant = a * d - b * c;
+    let inverse = [d / determinant, -b / determinant, -c / determinant, a / determinant];
+    if determinant == 0.0 || !inverse.iter().all(|value| value.is_finite()) {
+        return Ok([1.0, 0.0, 0.0, 1.0]);
+    }
+    if inverse.iter().any(|value| value.abs() > MAX_DRAW_SCALE) {
+        return Err("the transform matrix is nearly singular: the text would be drawn more than 10000 times its size".into());
+    }
+    Ok(inverse.map(|value| value as f32))
+}
+
 /// The capsule segments of `text` in pixel space
-fn layout(context: &CookContext, text: &str) -> Vec<CapsuleSegment> {
+fn layout(context: &CookContext, text: &str) -> Result<Vec<CapsuleSegment>, String> {
     let unit = context.f("fontsize").max(0.0) * context.h as f32 / 8.0;
     let (advance, line_height) = (6.0, 10.0);
     let (alignment, position) = (context.i("alignment"), context.v2("position"));
-    let matrix = context.v4("matrix");
-    let anchor = [(0.5 + position[0]) * context.w as f32, (0.5 + position[1]) * context.h as f32];
+    let matrix = drawing_matrix(context.v4("matrix"))?;
+    let (width_px, height_px) = (context.w.max(1) as f32, context.h.max(1) as f32);
+    let anchor = [(0.5 + position[0]) * width_px, (0.5 + position[1]) * height_px];
     let lines: Vec<&str> = text.split('\n').collect();
 
     // The block is centered vertically on the anchor (cap height of the first line to baseline of the last)
@@ -161,7 +184,10 @@ fn layout(context: &CookContext, text: &str) -> Vec<CapsuleSegment> {
                     .iter()
                     .map(|p| {
                         let (x, y) = ((glyph_x + p[0]) * unit, (y0 + p[1]) * unit);
-                        [anchor[0] + x * matrix[0] + y * matrix[1], anchor[1] + x * matrix[2] + y * matrix[3]]
+                        // In the canvas's unit square, as the package font applies it, then back to pixels; column-wise,
+                        // as Transformation 2D reads the stored order: x' = a·x + c·y, y' = b·x + d·y
+                        let (u, v) = (x / width_px, y / height_px);
+                        [anchor[0] + width_px * (u * matrix[0] + v * matrix[2]), anchor[1] + height_px * (u * matrix[1] + v * matrix[3])]
                     })
                     .collect();
                 match points.as_slice() {
@@ -172,7 +198,7 @@ fn layout(context: &CookContext, text: &str) -> Vec<CapsuleSegment> {
         }
     }
 
-    segments
+    Ok(segments)
 }
 
 fn raster(context: &CookContext, max_bin: usize) -> Result<CapsuleRaster, String> {
@@ -182,7 +208,7 @@ fn raster(context: &CookContext, max_bin: usize) -> Result<CapsuleRaster, String
 
     let text: String = context.text("text").replace("\\n", "\n").chars().take(MAX_CHARS).collect();
     let radius = 0.7 * context.f("fontsize").max(0.0) * context.h as f32 / 16.0;
-    CapsuleRaster::try_new(layout(context, &text), radius, context.w, context.h, context.tile, max_bin)
+    CapsuleRaster::try_new(layout(context, &text)?, radius, context.w, context.h, context.tile, max_bin)
         .ok_or_else(|| "too many overlapping text strokes".into())
 }
 
@@ -202,6 +228,44 @@ mod tests {
 
     use super::*;
     use crate::{find, resolve_params};
+
+    /// Guards the matrix's direction: a stored half scale draws the text larger, as the package font and files read it.
+    #[test]
+    fn a_stored_half_scale_draws_the_text_larger() {
+        let definition = find("text").unwrap();
+        let vars = BTreeMap::new();
+        let extent = |matrix: [f32; 4]| {
+            use materialcraft_core::Value;
+            let controls = BTreeMap::from([("text".into(), Value::Text("AB".into())), ("matrix".into(), Value::Float4(matrix))]);
+            let params = resolve_params(definition, &controls);
+            let context = CookContext {
+                w: 256,
+                h: 256,
+                seed: 0,
+                format: materialcraft_core::OutputFormat::U16,
+                tile: false,
+                inputs: &[],
+                input_formats: &[],
+                params: &params,
+                resource: &|_| None,
+                vars: &vars,
+            };
+            let xs: Vec<f32> = layout(&context, "AB").unwrap().iter().flat_map(|segment| [segment.start[0], segment.end[0]]).collect();
+            xs.iter().copied().fold(f32::MIN, f32::max) - xs.iter().copied().fold(f32::MAX, f32::min)
+        };
+        assert!(extent([0.5, 0.0, 0.0, 0.5]) > extent([1.0, 0.0, 0.0, 1.0]), "half the stored scale is twice the drawn size");
+        // The stored order: b couples y to x in Transformation 2D, so it leaves the drawn width alone
+        assert!((extent([1.0, 0.5, 0.0, 1.0]) - extent([1.0, 0.0, 0.0, 1.0])).abs() < 0.5, "b shears y by x, leaving the x extent");
+    }
+
+    /// Guards the cook against nearly singular matrices: their huge inverse is refused, not drawn for minutes or
+    /// silently replaced; a singular one still draws untransformed.
+    #[test]
+    fn a_nearly_singular_matrix_is_refused() {
+        assert!(drawing_matrix([1.0, 1.0, 1.0, 1.000_001]).is_err());
+        assert!(drawing_matrix([1e-39, 0.0, 0.0, 1.0]).is_err());
+        assert_eq!(drawing_matrix([0.0; 4]), Ok([1.0, 0.0, 0.0, 1.0]));
+    }
 
     #[test]
     fn font_data_is_well_formed() {
