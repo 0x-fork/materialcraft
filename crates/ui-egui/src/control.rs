@@ -707,6 +707,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             }) {
                 Ok(Ok(v)) => {
                     app.after_command(id, &params, previous_document, view_before_edit);
+                    app.show_pattern_selection(id, &params, &v);
                     ok(v)
                 }
                 Ok(Err(e)) => err(e),

@@ -110,3 +110,32 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialc
         crate::graph::subgraph_navigation::open_function(app, owner, target);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{MaterialCraftApp, UiState};
+    use materialcraft_engine::core::{NodeId, PatternGraph, PatternNodeKind};
+    use serde_json::json;
+
+    /// An agent's `graph.select` aimed at the open FX-Map graph selects in its editor, so Properties and `ui.inspect` show
+    /// it as they show a click (#449).
+    #[test]
+    fn an_automation_selection_reaches_the_open_fx_map_editor() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let owner = NodeId(app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
+        let graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+        let root = graph.nodes[0].id;
+        app.run("graph.pattern.set", json!({"id": owner.0, "pattern": graph})).unwrap();
+        app.pattern_editor = Some(crate::pattern::PatternEditor::new(app.session.graph, owner));
+        assert!(app.pattern_editor.as_ref().is_some_and(|editor| editor.selection.is_empty()));
+
+        app.run("graph.comment.add", json!({"pattern": owner.0})).unwrap();
+        assert!(app.session.annotation_selection.is_some());
+        app.run("graph.select", json!({"ids": [root], "pattern": owner.0})).unwrap();
+        assert_eq!(app.pattern_editor.as_ref().map(|editor| editor.selection.clone()), Some(vec![root]));
+        assert!(app.session.annotation_selection.is_none(), "a selected node replaces the selected annotation");
+
+        app.run("edit.selectNone", json!({"pattern": owner.0})).unwrap();
+        assert!(app.pattern_editor.as_ref().is_some_and(|editor| editor.selection.is_empty()));
+    }
+}
