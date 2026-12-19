@@ -85,7 +85,9 @@ fn graph_context(session: &mut Session, parameters: &Json) -> Result<Json> {
     if (graph.physical_size, graph.pixel_ratio, graph.tiling, graph.pixel_ratio_mode, graph.tiling_mode)
         != (physical_size, pixel_ratio, tiling, pixel_ratio_mode, tiling_mode)
     {
-        session.edit("Graph evaluation context", |session| {
+        // A slider drag sends one update per frame; they merge into one undo step until the gesture ends
+        let key = format!("graph.context:{}:{}", session.document_id, session.graph);
+        session.edit_merged(&key, "Graph evaluation context", |session| {
             let graph = session.graph_mut()?;
             graph.physical_size = physical_size;
             graph.pixel_ratio = pixel_ratio;

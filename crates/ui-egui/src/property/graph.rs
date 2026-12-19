@@ -102,6 +102,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
     if target != GraphTarget::active(&app.session) {
         return;
     }
+    physical_size(app, ui);
 
     // An input has unsaved changes while its value differs from the one the saved package's graph holds.
     let saved: Vec<(String, Value)> = app
@@ -160,6 +161,32 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
             {
                 app.run("view.2d", json!({"node": node.0}));
             }
+        }
+    });
+}
+
+/// The open material graph's physical size in centimetres: three sliders, x, y and z. Zero means none.
+fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    section(ui, "graph-physical-size", tr("Physical size (cm)"), |ui| {
+        for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+            // Read for each axis, so an edit committed by an earlier axis in this frame is kept
+            let Ok(size) = app.session.graph().map(|graph| graph.physical_size) else { return };
+            let value = f64::from(size[axis]);
+            // The track covers a metre; a typed size may be larger, never negative
+            super::caption::caption(ui, label, false);
+            let name = format!("{label} {}", tr("physical size"));
+            // The track steps in hundredths; a typed size keeps its own precision, so a small size is not rounded to none
+            let field = super::parameter::slider(&name, value, 0.0..=value.max(100.0), 2)
+                .typed_range(0.0..=f64::from(f32::MAX))
+                .typed_decimals(6)
+                // The number shows what typing kept, up to those six decimals, not the track step's two
+                .field_decimals(craft_ui::form::FieldDecimals::Look);
+            let events = field.show(ui).edit.events;
+            let _ = edit_commit::send(app, &events, "graph.context", |shown| {
+                let mut edited = size;
+                edited[axis] = *shown as f32;
+                json!({"physicalSize": edited})
+            });
         }
     });
 }
@@ -261,4 +288,54 @@ fn presets_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, gra
             app.run("graph.preset.delete", params(target, json!({"name": app.preset_name})));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{MaterialCraftApp, UiState};
+    use egui::{Event, Modifiers, PointerButton, accesskit::Role};
+    use egui_kittest::{
+        Harness,
+        kittest::{By, Queryable},
+    };
+    use serde_json::json;
+
+    #[test]
+    fn one_physical_width_drag_undoes_in_one_step_without_changing_height_or_depth() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let initial = [10.0, 25.0, 50.0];
+        app.session.graph_mut().unwrap().physical_size = initial;
+        app.session.reset_history();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 600.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app: &mut MaterialCraftApp| super::physical_size(app, ui), app);
+        harness.run();
+        let track = harness.get(By::new().role(Role::Slider).label("X physical size")).rect();
+        let at = |fraction: f32| egui::pos2(track.left() + track.width() * fraction, track.center().y);
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+
+        harness.event(Event::PointerMoved(at(0.1)));
+        harness.step();
+        harness.event(button(at(0.1), true));
+        harness.step();
+        harness.event(Event::PointerMoved(at(0.4)));
+        harness.step();
+        let during = harness.state().session.graph().unwrap().physical_size;
+        harness.event(Event::PointerMoved(at(0.8)));
+        harness.step();
+        harness.event(button(at(0.8), false));
+        harness.run();
+
+        let after = harness.state().session.graph().unwrap().physical_size;
+        assert!(initial[0] < during[0] && during[0] < after[0], "the drag sends multiple width edits");
+        assert_eq!(during[1..], initial[1..]);
+        assert_eq!(after[1..], initial[1..]);
+
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(harness.state().session.graph().unwrap().physical_size, initial);
+        assert!(!harness.state().session.can_undo());
+    }
 }
