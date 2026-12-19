@@ -12,15 +12,17 @@ pub mod preview;
 mod displacement;
 mod light;
 mod look;
+mod mesh_materials;
 mod relief;
 mod view_settings;
 pub use displacement::Displacement;
 pub use light::Light;
 pub use look::Look;
+pub use mesh_materials::{MATERIAL_GROUPS, MeshMaterials};
 pub use relief::Relief;
 pub use view_settings::{raised, raised_height, relief_of, relief_triangles, uv_repeats};
 
-pub use preview::{Lighting, Maps, Scene, Settings, VIEW_TRIANGLES, builtin_mesh, camera, pan, render, render_cancellable};
+pub use preview::{Ground, Lighting, Maps, PathPass, Scene, Settings, VIEW_TRIANGLES, builtin_mesh, camera, pan, render, render_cancellable};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod compute;
@@ -30,6 +32,14 @@ pub mod gpu_viewport;
 mod gpu_wait;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod image_display;
+#[cfg(windows)]
+mod windows_gpu;
+#[cfg(not(any(windows, target_arch = "wasm32")))]
+pub(crate) use craft_gpu_device::native_instance as native_gpu_instance;
+#[cfg(windows)]
+pub use windows_gpu::configure_windows_dxc;
+#[cfg(windows)]
+pub(crate) use windows_gpu::native_gpu_instance;
 
 // A headless EGL context can conflict with another render test on a parallel test thread.
 // Only tests that open a native adapter take this lock; CPU tests still run in parallel.

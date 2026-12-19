@@ -10,9 +10,28 @@ use crate::commands::bad;
 
 /// One immutable view snapshot, shared with the view only until its command returns
 pub enum DisplaySnapshot {
-    Render { width: u32, height: u32, pixels: Arc<Vec<u8>>, path: Option<PathBuf> },
-    Geometry { mesh: Arc<Mesh>, path: Option<PathBuf> },
-    Image { width: u32, height: u32, pixels: Arc<Vec<u8>>, premultiplied: bool },
+    Render {
+        width: u32,
+        height: u32,
+        pixels: Arc<Vec<u8>>,
+        path: Option<PathBuf>,
+    },
+    Geometry {
+        mesh: Arc<Mesh>,
+        path: Option<PathBuf>,
+    },
+    /// Part assignments captured with the geometry, before the scene or the destination changes.
+    Layers {
+        mesh: Arc<Mesh>,
+        materials: Vec<materialcraft_geom::view::SceneMaterial>,
+        path: Option<PathBuf>,
+    },
+    Image {
+        width: u32,
+        height: u32,
+        pixels: Arc<Vec<u8>>,
+        premultiplied: bool,
+    },
 }
 
 impl DisplaySnapshot {
@@ -58,6 +77,7 @@ impl DisplaySnapshot {
         if pixels.len() != expected {
             return Err(bad(command, format!("displayed RGBA has {} bytes; expected {expected}", pixels.len())));
         }
+
         Ok(())
     }
 
@@ -78,6 +98,7 @@ impl DisplaySnapshot {
         {
             return Err(bad(command, "displayed mesh is empty, invalid or exceeds the export size limit"));
         }
+
         Ok(())
     }
 }

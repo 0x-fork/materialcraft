@@ -107,6 +107,9 @@ sample. The tools are listed in [MCP tools](#mcp-tools).
 | `view.screenshot {view?: "3d"\|"2d"}` | app | the 3D or 2D view's shown image: `{base64, png, mime: "image/png", width, height}` in image pixels (`png`, the original key, carries the same base64 as `base64`) |
 | `ui.screenshot {region?}` | app | the whole window, or `region` `[x0, y0, x1, y1]` of it in points, once it has settled: `{base64, mime: "image/png", width, height, pixels_per_point}`. The app has no automation write root, so a `path` is refused |
 | `ui.resize {width, height}` | app | window size in points |
+| `ui.graph.openTab {breadcrumb?}` | app | open a separate view of the current editor or of the indicated breadcrumb (zero-based from the root). Returns `{tab}` with the new view ID |
+| `ui.graph.activateTab {tab}` | app | switch to the view with this ID from `graphTabs`. Returns `{tab}` |
+| `ui.panel.titleAction {panel, action, tab?}` | app | invoke a panel title button (`pin`, `undock`, `maximize`, or `close`). For `panel: "graph"`, `tab` chooses a view by ID. Returns `open`, `pinned`, `floating`, and `maximized` |
 
 ### Undo preferences and document history
 
@@ -196,7 +199,7 @@ Methods that drive the app into a state a capture shows, or report what is on sc
 | `ui.toast {text, error?}` | post a toast as the app does |
 | `ui.update.status {status, version?, message?}` | show an updater outcome without the network: `idle`, `checking`, `upToDate`, `available`, `failed` (desktop only) |
 | `ui.explorer.select {target}` | select an Explorer row as a click does |
-| `ui.explorer.menu {target, open?, pick?}` | open the row's context menu, then hover the submenu labelled `open`, or run the menu command `pick` |
+| `ui.explorer.menu {target, open?, pick?}` | open the row's context menu, then hover the submenu labelled `open`, or run the menu command `pick`. Save and imports are refused for bundled packages. `ui.explorer.exportMaterialX` requires a material graph row. |
 | `ui.explorer.rename {target, name?}` | open the rename field with `name` typed in; replies once the input is processed, so read the text with a following `ui.inspect` |
 | `ui.properties.parameterMenu {id, param, base?, menu?}` | open a parameter's actions menu, or with `menu: "inheritance"` a base parameter's inheritance menu |
 | `ui.properties.expose {id, param, identifier?, label?, group?, description?, open?}` | open the Expose Parameter dialog with fields filled; `open: "group"` opens its group list |
@@ -206,7 +209,9 @@ Methods that drive the app into a state a capture shows, or report what is on sc
 | `ui.drag.hold {graph, document?, pos}` / `ui.drag.release {drop?}` | hold a graph drag payload with the pointer at `pos`; release it there (`drop`, default true) or cancel it |
 
 `ui.set` keys: `preferencesPage`, `cookHold` (holds cooking and thumbnails), `view3d
-{sceneBrowser, tool, displayToolsHidden, selected, inspected}`. `ui.inspect` adds `wires`,
+{sceneBrowser, tool, navigationTool, selectionTool, displayToolsHidden, selected, inspected}`.
+`navigationTool` chooses the camera or light for dragging. `selectionTool` enables mesh picking
+on click. The legacy `tool` field also accepts `select`. `ui.inspect` adds `wires`,
 `nodeSearch`, `view3d`, `view2dImage`, `view3dPicture`, `cookProgress` (parent dimensions, completed and total nodes during a native editor cook), `preferencesPage`, `cookHold`,
 `librarySelected`, `explorerRows`, `drag` and `hookErrors` (requests no panel served, drained by
 the read).
@@ -251,14 +256,19 @@ the read).
 | `view.3d.frame` | `{}` centers the mesh and moves the camera to where all of it is in view |
 | `view.3d.resetCamera` | `{properties?}` puts the camera back where a new view has it; with `properties` also the lens, projection, background, resolution and clip planes |
 | `view.3d.resetLights`, `view.3d.resetEnvironment` | `{}` the lights, or the environment, of a new view |
-| `view.3d.resetMaterial` | `{common?}` puts the material model back to its defaults; with `common` only the parameters several shaders share, and the shader stays. The assigned images stay |
+| `view.3d.resetMaterial` | `{common?, materialIndex?}` puts the material model back to its defaults; with `common` only the parameters several shaders share, and the shader stays. The assigned images stay. With `materialIndex` (1 onward) an added material resets its shader and values only |
+| `view.3d.material.add` | `{name?}` adds a material (default name `Material`) to the scene, on no mesh part yet, and returns its `materialIndex`. A scene holds at most 7 added materials. Add, rename and assignment reject edits exceeding the 1 MiB encoded state limit. |
+| `view.3d.material.remove` | `{materialIndex}` removes an added material; its mesh parts show the default material again |
 | `view.3d.saveDefault` | `{}` makes the current view the one `view.3d.reset` and a new package start from. The app keeps it in its preferences |
-| `view.3d.saveState`, `view.3d.loadState` | `{path}` writes the view's settings to a `.mcview` file (JSON); `{path, mesh?}` applies one, switching to its mesh only with `mesh`. Numbers out of range are clamped; a file that is not a state changes nothing |
+| `view.3d.saveState`, `view.3d.loadState` | `{path}` writes version 2 JSON to a `.mcview` file. `{path, mesh?}` applies settings from version 1 or 2 and switches scenes only with `mesh`. Part assignments require the saved scene. For a custom mesh, load the original source bytes first. The saved SHA-256 must match, so legacy custom assignments without that identity are refused. Numbers are clamped to range. Invalid files leave the view unchanged. |
 | `view.3d.reset` | `{}` back to the saved default view, or the built-in one |
 | `view.3d.loadMesh` | `{path}` shows an OBJ, glTF or GLB mesh (scene `custom`) |
+| `view.3d.useResource` | `{resource}` shows a 3D resource of the package (OBJ, glTF, GLB) like `view.3d.loadMesh`; double-clicking it in the Explorer does the same |
+| `view.3d.exportLayers` | `{path, replaceMaterials?}` writes the displayed mesh including displacement to OBJ. Each part uses its displayed material name or its original group name when unassigned. The MTL uses matte definitions without baking shaders or graph textures. The command returns the library path in `materials` and the source part count in `parts`. Overlapping ranges use the first matching part at each triangle start. Gaps use the default material. The picker selects a numbered companion if needed. A command requires `replaceMaterials: true` to replace the same-stem library. Both files are staged. If OBJ publication fails, the command rolls back the library and reports any rollback error. The two renames cannot be atomic across a process interruption. |
+| `view.3d.createResource` | `{name?}` stores the mesh the 3D view shows, displacement included, as an OBJ resource in `Resources` (one undo step). The app supplies the displayed mesh; the menu entry is Scene > Create 3D Resource From Current Scene... |
 | `library.list` | `{filter?, category?}`: every node with ports and parameters |
-| `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern)}`: the Library panel's category tree and its entries. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
-| `library.add` | `{entry, at?, snapToGrid?, function?: FunctionGraphTarget, pattern?: owner node id}`: add a `library.tree` entry to the open graph (function entries to a Function canvas; FX-Map nodes use `graph.pattern.edit`). Entries with `missing` refuse with the reason |
+| `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern\|view3d)}`: the Library panel's category tree and its entries. The category "FxMap nodes" is now "FX-Map nodes"; the old spelling is still accepted. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`, `environment`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
+| `library.add` | `{entry, at?, snapToGrid?, function?: FunctionGraphTarget, pattern?: owner node id}`: assign an environment to the 3D view or add a `library.tree` entry to the open graph (function entries to a Function canvas; FX-Map nodes use `graph.pattern.edit`). Entries with `missing` refuse with the reason |
 | `library.reload` | `{}`: read the SBS library folder again |
 | `graph.cook` | `{full?, graph?: index}` cooks now and returns per-node timings, execution backend and errors. Another material graph of the package cooks at full size into the cache. |
 
@@ -420,16 +430,22 @@ and changes nothing. One mesh unit is 50 scene units; a built-in mesh is 100 acr
 | Group | Parameters |
 |---|---|
 | Scene | `scene` (`cube`, `cylinder`, `hollow_box`, `inner_box`, `plane`, `plane_hi_res`, `sphere`, `cloth`, `material_ball`, `rounded_cube`, `rounded_cylinder`, `sphere_2_tiles`, `torus`, or `custom` after `view.3d.loadMesh`) |
-| Camera | `yaw`, `pitch` (degrees), `distance` (mesh radii), `target` (`[x, y, z]` in mesh radii from the center, within the pan limit preference), `focalLength` (mm on a 36 × 24 frame, 0.01 to 100), `projection` (`perspective`, `orthographic`), `background` (`studio`: a gray backdrop that darkens toward the corners, the default; `color`; `environment`), `backgroundColor` (linear `[r, g, b]`, for `color`), `autoClip`, `nearClip`, `farClip` (scene units) |
-| Render resolution | `overrideResolution`, `viewportResolution` (start from the view's size), `renderResolution` (`[width, height]`, 16 to 4096), `renderScale` (25, 50, 100 or 200 percent). A resolution of its own is shown fitted in the view, with bars around it |
-| Environment | `environment` (`studio`, `sunset`, `overcast`, `night`), `envEnabled` (it lights the scene), `envRotation` (degrees), `exposure` (stops, -10 to 10) |
-| Lights | `ambient` (`{enabled?, color?}`), `light1`, `light2` (`{enabled?, color?, intensity?, yaw?, pitch?, distance?}`: a point light that orbits the scene's center), `shadows` (the point lights cast them) |
-| Display | `wireframe`, `backfaceCulling`, `axis` (the world axes with a scale), `grid`, `boundingBox`, `lightHelpers`, `vertexTangentSpace`, `sceneStats`, `resolution`, `fps` |
+| Camera | `yaw`, `pitch` (degrees), `distance` (mesh radii), `target` (`[x, y, z]` in mesh radii from the center, within the pan limit preference), `focalLength` (mm on a 36 × 24 frame, 0.01 to 100), `projection` (`perspective`, `orthographic`), `background` (`studio`: the default, a gray backdrop that darkens toward the corners; `color`: one uniform color; `environment`), `backgroundColor` (linear `[r, g, b]`, for `color`), `backgroundAlpha` (0 to 1, default 1), `autoClip`, `nearClip`, `farClip` (scene units) |
+| Render resolution | `rendererResolution` accepts individual edits to `viewport`, `size` (width and height, 8 to 4096), and `scale` (25, 50, 66, 100 or 200 percent). New scenes start at 1920 by 1080 and 100 percent. The camera has independent `viewportResolution`, `renderResolution` and `renderScale` settings that take precedence while `overrideResolution` is on. A resolution of its own is shown fitted in the view, with bars around it |
+| Environment | `environment` accepts the EXR filename from `library.tree` with `{"canvas":"view3d"}`. The saved IDs `studio`, `sunset`, `overcast` and `night` also work. `envEnabled` controls image-based lighting, `envRotation` rotates the panorama in degrees (0 to 360 inclusive) and `exposure` adjusts exposure in stops (-10 to 10). In the desktop app, drag an EXR from Library → 3D view → HDRI environments onto the viewport. |
+| Lights | `ambient` (`{enabled?, color?, alpha?}`), `light1`, `light2` (`{enabled?, color?, alpha?, intensity?, yaw?, pitch?, distance?}`: a point light that orbits the scene's center), `shadows` (the point lights cast them; on by default), `shadowSamples` (rays toward each light per shaded point, 1..16, default 4: more give softer edges), `shadowOpacity` (how much light a shadow takes away, 0..1, default 0.75) |
+| Display | `wireframe`, `backfaceCulling` (on by default), `axis` (the world axes with a scale), `grid`, `boundingBox`, `lightHelpers`, `vertexTangentSpace`, `sceneStats`, `resolution`, `fps`, `renderTime` and `showSamples` (both off by default) |
 | Material model | `shader` (`openPbr`, `blinn`, `lambert`, `meshInfo`, `metallicRoughness`, `metallicRoughnessCoated`, `metallicRoughnessSss`, `specularGlossiness`, `unlit`), `technique` (`tessellation`, `parallax`: how the height output shows), `meshInfo` (`normal`, `tangent`, `binormal`, `uv`, `uvTile`, `vertexColor`, `position`) |
 | Material values | `material` (`{parameter: number, [r, g, b] or bool}`; `null` puts a parameter back to its default), `channels` (`{parameter: bool}` switches a parameter, and the image a graph output gives it, on or off) |
 | UVs | `tiling`, `uvScale` (`[u, v]`), `physicalSize` (size the material by the physical size of its graph: a graph a meter wide covers a built-in mesh once) |
-| Height | `displacement` (raise the mesh), `heightScale` (mesh radii, 0 to 0.5), `heightLevel` (the height that stays on the surface; 0 = the relief rises out of it), `tessellation` (1 to 8), `normalYFlip` (DirectX normal maps; default false, OpenGL) |
-| Renderer | `samples` (rays per pixel side of a resting frame, 1 to 4), `ambientOcclusion` (rays, 0 to 32), `transparency` (see through where the alpha is below one), `alphaView` (show the alpha channel), `viewChannels` (`rgb`, `r`, `g`, `b`), `colorSpace` (`aces`, `srgb`) |
+| Height | `displacement` (raise the mesh), `heightScaleFactor` (0 to 10, default 1, where 1 is 0.04 mesh radii), `heightScale` (stored depth in mesh radii, 0 to 0.5), `heightLevel` (0 to 1, default 0.5, the height that stays on the surface), `tessellation` (1 to 16, default 1), `normalYFlip` (DirectX normal maps; default false, OpenGL) |
+| Materials | `materialIndex` (1 onward: an added material; absent: the default) makes `shader`, `material` and `channels` in the same call edit that material. With it, `materialName` renames it and `parts` (list of the mesh's material group names: OBJ `usemtl`, glTF materials, the built-in meshes' parts) gives it those parts, taking them from any other added material. Only the first 64 mesh material groups can be assigned. Assigning a later group fails without changing the view. The default material paints every part no added material has. Another `scene` removes the added materials |
+| Path tracer | `pathTracer` (the GPU path tracer: while the camera rests the frame keeps adding rays, with one diffuse bounce between surfaces, until it has `pathSamples` per pixel, 1 to 4096, default 256; a moving camera shows the ray tracer, and a view without a GPU shows the CPU ray tracer), `groundReflections`, `reflectionsOpacity` (0 to 1, default 1), `reflectionsRoughness` (0 to 1, default 0): the ground plane mirrors the scene in the path tracer |
+| Renderer | `samples` (rays per pixel of a resting frame, 1 to 16), `diagnosticMode` (shown in place of the lit material: `none`, `emission`, `vertexColors`, `uvs`, `geometricNormals`, `interpolatedNormals`, `shadingNormals`, `shadingTangents`, `shadingBitangents`, `primitives`; normals and tangents as 0.5 + 0.5 × direction, a color per triangle for `primitives`), `ambientOcclusion` (rays, 0 to 32), `ambientOcclusionOpacity` (how strongly occlusion darkens, 0 to 1), `sss` (the scattering and scattering color outputs drive the subsurface scattering), `groundPlane`, `groundHeight` (scene units above the mesh's lowest point), `groundShadowIntensity` (0 to 1), `transparency` (see through where the alpha is below one), `alphaView` (show the alpha channel), `viewChannels` (`rgb`, `r`, `g`, `b`), `colorSpace` (`aces`, `srgb`) |
+
+The camera and light color editors save alpha with the swatch. It has no effect on illumination
+or the rendered image, including PNG exports. The sRGB switch changes how RGB numbers are
+displayed and entered. Hex colors and screen samples always use sRGB.
 
 The material parameters follow the public OpenPBR Surface model: `baseWeight`, `baseColor`,
 `baseMetalness`, `baseDiffuseRoughness`, `specularWeight`, `specularColor`, `specularRoughness`,
@@ -446,8 +462,9 @@ In the app the view's menus (Scene, Materials, Lights, Camera, Environment, Disp
 its tool strip run these commands, and Edit properties shows the material, the lights, the camera,
 the environment or the renderer in the Properties panel. Drag in the view to orbit. Middle drag or
 Ctrl+right drag (Command+right drag on Mac) pans. The wheel and Alt+right drag zoom.
-Physical Control+Shift+right drag turns the environment. Hold Shift to move the first point
-light with the left or right button, or Shift+click a mesh to select it. F frames the mesh,
+Physical Control+Shift+right drag turns the environment. Hold Shift to move the point light selected in the scene browser
+(Point Light 1 by default) with the left or right button, or Shift+click a mesh to select it. V toggles mesh selection
+on click. The active camera or light still handles drags. F frames the mesh,
 R resets position, and Shift+R resets the selected camera or light. Alt+S saves the render
 and Alt+C copies it. See the [platform shortcut guide](keyboard-shortcuts.md).
 
@@ -531,6 +548,9 @@ Equal values from different output pins remain eligible. `ui.inspect` exposes
 embedded selections as `subgraph.selectedWires`.
 `graph.pattern.edit` accepts the FX-Map owner `id` and
 `edit: {action: add|move|connect|disconnect|root|value, ...}`.
+A pattern `add` can connect the new node in the same undo step. Pass
+`connect: {direction: "output", node, slot}` to attach it to an existing parent's child slot, or
+`connect: {direction: "input", node}` to put the existing child in the new node's first slot.
 Use `command.list` for command descriptions and the serialized `FunctionEdit`/`PatternEdit` types
 in `crates/engine/src/` for the action fields. Value edits are individual undo steps by default;
 `merge: true` groups repeated updates to the same target and value until `edit.finish` or another
@@ -549,7 +569,50 @@ embedded graph, pass `function: <FunctionGraphTarget>` or `pattern: <owner node 
 `ids` for selection-dependent operations. `edit.selectAll` returns those IDs. An optional numeric
 `graph` guards against the owning graph no longer being active. `graph.align` accepts the same
 Function and FX-Map targets with explicit IDs. Its `grid` mode snaps one or more nodes to
-the active grid size in a single undo step, even when snapping during drags is off.
+the active grid size in a single undo step, even when snapping during drags is off. With
+`stack: true`, an align mode moves the nodes that would overlap once aligned apart, in their order,
+by whole grid steps; nodes that do not overlap stay. `graph.find` takes `recursive: true` to match a
+node by the nodes inside it too. With `fuzzy: true`, it matches names that hold the query's letters in
+order or differ by one substitution or adjacent transposition. Use `type: "input"` to match all
+material input variants, or pass an exact definition ID such as `input_value`.
+It selects and returns the matching IDs in material and standalone
+Function graphs. With a `function` or `pattern` target for an embedded graph it returns that editor's
+matching IDs and preserves the parent selection. The toolbar fades nonmatching cards while typing.
+Ctrl+F focuses its search field. The toolbar's fuzzy finder matches abbreviations within individual
+words. Its Variables menu lists built-in names, and typing also finds variables defined in the graph.
+In a Function, processor or FX-Map editor, Enter selects and frames
+the next match.
+
+Opening a graph from Explorer or with `graph.open` replaces the graph in the active tab.
+The breadcrumb highlights the current editor. Selecting an ancestor keeps its descendants on
+the path so you can return to them. Each caret lists the subgraphs previously visited from
+that segment in this tab. Choosing a sibling changes the displayed branch.
+
+Right-click a breadcrumb or focus it and press Shift+F10. **Open in new tab** opens a second
+view at that segment. It starts with the path from the root through the chosen editor.
+The original view keeps its breadcrumb history, selection and camera. Both views edit the
+same graphs. Docked graph views share the Graph panel’s title row. The selected view has
+Pin, Undock, Maximize and Close buttons. Each other view has a Close button. The breadcrumb
+and toolbars remain directly below the title row. Pinning a graph view keeps it open as
+you open other graphs. Pinning Properties holds its current inspection target. Unpinning
+Properties shows the latest selection. The 2D and 3D view pins hold an image port and a
+material respectively. Reloading their package releases the image, material and
+node or annotation pins. A pinned graph or folder can still follow its saved path.
+Views of the reloaded graph clear their local selections and embedded editors.
+Switching graph views stops an active graph PNG export and restores the original camera.
+The same context menu can show the root graph’s or the child owner’s properties.
+**Clear breadcrumb** removes that child and its descendants from this tab’s history.
+Clearing the active branch returns to its parent.
+
+In the window, `ui.inspect` and `session.inspect` list the views in `graphTabs`. Each view
+has a stable `id`, a root (`rootDocument`, `rootGraph`, `label`), and its current graph
+(`document`, `graph`, `name`, `path`). The `active` flag identifies the visible view.
+Two views can share a label and root. Use `ui.graph.activateTab {tab}` to select one by ID.
+Use `command.run` with `graph.tab.next` or `graph.tab.previous` to cycle through the views,
+or `graph.tab.close` to close the current view. To close a particular view, pass its ID in
+`params.tab`. Closing a view keeps the package open. The tab command keeps the last
+view open. Its title-bar Close button hides the Graph panel, which you can reopen from Windows.
+Headless sessions continue to address graph tabs by document and graph.
 
 Results include `ids` and `selected`; copy/cut also return `copied` and a typed `clip` accepted by
 paste. In the app, Copy and Cut from a menu, a shortcut or `ui.menu.invoke` also put that `clip` on
@@ -560,6 +623,11 @@ return their selection without changing the parent selection. Invalid operations
 document, clipboard, selection and undo history. Creation and all function/pattern setters share
 cycle, capacity, ID and position validation.
 
+In a headless session, `command.run` can run `file.exportPsd` with
+`{"path":"layers.psd","layers":[{"node":42,"name":"Base color"}]}`. Use a path relative to the
+granted write root. Add `port` to choose a different output, or use a folder entry such as
+`{"group":"Maps","layers":[{"node":42}]}`. The command computes the requested nodes at full size
+and returns the written path and layer count.
 
 A function has `nodes` and an optional `output` node id. Each node has `id`, native `op`,
 `inputs` (source ids or null for unwired ports), optional `value`, `type_code` and `pos`. Function instances use `op: "instance"` and
@@ -699,3 +767,42 @@ Function-library conversion preserves Category and Tags, including empty values.
 function tags select Library filters before category-path and package-path fallbacks; multiple
 recognized tags can place the function in multiple filters. The tag `Easing` maps to the
 `Functions/Easings` filter. This does not implement project-configurable Library filters.
+
+## Command line
+
+`materialcraft-cli` follows [RFC-0018](https://github.com/storytold/craft-contrib/blob/main/rfcs/0018-cli-conventions.md)
+(command-line conventions); `materialcraft-cli --help` and `<subcommand> --help` are the reference for every flag.
+Exit status: 0 success, 1 a command failed, 2 a usage error (an unknown or repeated flag, a bad value, flags that
+conflict or that the subcommand doesn't use, all checked before any file is touched), and 128 plus the signal number
+when a signal ends the process. Errors are `error: <message>` on stderr. `--version`/`-V` work on every subcommand,
+and no arguments print the help on stderr and exit 2. The listings (`info`, `commands`, `nodes`, `cook`, `render`)
+print JSON because agents read them; there is no `--json` flag to ask for it.
+
+- **Environment.** Two variables. `MATERIALCRAFT_CONTROL_TOKEN` is the token of `mcp --bridge` when `--token` is
+  not given; the flag wins, an empty or blank variable counts as unset, a variable that isn't a valid token is refused
+  with exit 2 that names it (never its value), and `--help` never shows its value.
+  `MATERIALCRAFT_COMPUTE` picks the cooking device of one command: `cpu` (the default for a single command), `auto`
+  or `gpu` (eligible GPU filters). Batches and servers select GPU filters themselves. No variable grants file access
+  (roots come from `--read-root`/`--write-root`) or replaces a file. The app's own `MATERIALCRAFT_NO_PREFS` is a
+  setting of the engine, not a flag fallback.
+- **`mcp`.** Plain `mcp` uses the open MaterialCraft window while agents may use it (Edit > Preferences > AI Agents >
+  Let AI agents use this window), and its files are the agent folders there. `--headless` is a session without a
+  window: it needs both `--automation-read-root` and `--automation-write-root`, and it refuses to start without them
+  (plain `mcp` without a window needs them too). `--when-closed launch|headless|error` decides what happens while the
+  app is closed; it doesn't combine with `--headless` or `--bridge`. `--bridge <port> [--token <token>]` drives an app
+  started with `--control`; it is deprecated and prints a notice on stderr.
+- **Replacing files.** `run -o` onto the file it opened needs `--in-place`; `publish` and `render` never replace
+  their input. `-o` names the file the engine writes: `.sbs` is added unless the name already ends in `.sbs` or
+  `.mcraft`, so `-o package` writes `package.sbs`, and that is what is compared with the input.
+- **Packages.** The Linux packages (deb, rpm, tar.gz) and the FreeBSD package install `materialcraft-cli`'s man pages
+  and its bash, zsh and fish completions. The Nightly builds rename the CLI (`materialcraft-nightly-cli`) and ship
+  none; macOS and Windows are outside RFC-0018's scope.
+- **Views.** `render` is the 3D view unless `--view 2d` is given. `--node` is for the 2D view; the scene, camera,
+  `--tiling`, `--hq` and `--displacement` are for the 3D view. A flag used with the other view is refused with exit 2.
+- **Cook.** `cook --full` on a material (a `.mcmat` input, or one with `--size`, `--input` or `--preset`) is refused with
+  exit 2 before the package is opened: a material cooks at its own size.
+- **Paths.** The engine's commands take paths as JSON text, so an input or saved path that isn't valid Unicode is
+  refused by name by the commands that open a package or write through the engine (`info`, `publish`, `run`, `batch`,
+  `new`, `cook`, `export` and `render`'s input). `render`'s output path and `batch`'s script are used as given. This is
+  an unmet rule of RFC-0018: its paths must stay usable through execution, and the JSON protocol can't carry them.
+- **Not yet.** The ast-grep scan of RFC-0018 section 3 is not switched on.

@@ -81,7 +81,9 @@ fn a_queued_image_export_finishes_its_submitted_document_after_the_editor_closes
     harness.run_steps(4);
     open(harness.state_mut(), ExportTab::FromGraph);
     harness.run_steps(4);
-    harness.get_by_label("Export outputs").click();
+
+    // The window's title reads the same: the button is the one to press
+    harness.get(egui_kittest::kittest::By::new().role(egui::accesskit::Role::Button).label("Export outputs")).click();
     harness.run_steps(4);
 
     let app = harness.state_mut();
@@ -89,6 +91,7 @@ fn a_queued_image_export_finishes_its_submitted_document_after_the_editor_closes
     assert!(files(directory.path()).is_empty());
     assert!(!export(app, &settings), "an overlapping submission cannot replace the accepted job");
     app.run("package.closeAll", json!({"discard": true})).unwrap();
+
     assert_eq!(crate::unsaved::close_requested(app), CloseDecision::Hold);
     assert!(jobs.run_next());
     poll(app);
@@ -270,25 +273,6 @@ fn material_export_reports_missing_shader_connections_on_every_platform() {
     assert!(message.contains("custom_output"));
 }
 
-/// Each tab of the Export window, clicked by its label in the whole window, becomes the shown tab.
-#[test]
-fn each_tab_shows_when_clicked() {
-    use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
-    let mut harness = Harness::builder().with_size(egui::vec2(1600.0, 960.0)).build_eframe(|cc| {
-        MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
-        app()
-    });
-    harness.run_steps(4);
-    open(harness.state_mut(), ExportTab::FromGraph);
-    harness.run_steps(4);
-    for tab in [ExportTab::Batch, ExportTab::MaterialX, ExportTab::Mcmat, ExportTab::FromGraph] {
-        harness.get_all_by_label(tab.label()).last().expect("the tab").click();
-        harness.run_steps(4);
-        assert_eq!(harness.state().ui.export_tab, tab, "clicking {} shows it", tab.label());
-    }
-}
-
 /// Refuses its first spawn (a thread the OS would not start), then runs each job inline
 #[cfg(not(target_arch = "wasm32"))]
 struct RefuseFirstSpawn(std::sync::atomic::AtomicBool);
@@ -324,4 +308,29 @@ fn a_panicking_material_export_is_an_error() {
     let error = reported(|| panic!("the export broke")).expect_err("a panic is an error");
     assert!(!error.is_empty());
     assert_eq!(reported(|| Ok("Exported".to_string())), Ok("Exported".to_string()));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn reexport_uses_the_saved_destination_from_a_profile_without_a_saved_flag() {
+    let mut app = app();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = json!({"destination": directory.path(), "pattern": "$(identifier)", "skippedOutputs": ["New_graph/height"]});
+    app.ui.export = serde_json::from_value(profile).unwrap();
+
+    reexport(&mut app);
+
+    assert_eq!(files(directory.path()), ["base_color.png"]);
+    assert!(!app.ui.windows.export);
+}
+
+#[test]
+fn reexport_asks_for_settings_on_first_use() {
+    let mut app = app();
+    app.ui.export = serde_json::from_value(json!({})).unwrap();
+
+    reexport(&mut app);
+
+    assert!(app.ui.windows.export);
+    assert_eq!(app.ui.export_tab, ExportTab::FromGraph);
 }

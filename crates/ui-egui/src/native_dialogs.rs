@@ -19,6 +19,8 @@ pub(crate) enum Then {
         before_action: bool,
     },
     ImportBitmap(GraphRef),
+    /// The SVG quick button's file: an SVG resource and its node in the graph
+    ImportVector(GraphRef),
     ImportResource {
         document: u64,
         vector: bool,
@@ -34,6 +36,8 @@ pub(crate) enum Then {
     SaveRender(Box<(u32, u32, std::sync::Arc<Vec<u8>>)>),
     /// The mesh the 3D view shows, to write as an OBJ file
     ExportGeometry(std::sync::Arc<materialcraft_engine::geom::Mesh>),
+    /// The mesh the 3D view shows, to write as an OBJ file with a group per part and an MTL library beside it
+    ExportLayers(materialcraft_engine::DisplaySnapshot),
     SaveViewState,
     /// Apply a saved 3D view state, also switching to its mesh when `with_mesh` is set
     LoadViewState {
@@ -59,6 +63,12 @@ pub(crate) enum Then {
         /// The package the bytes were made from: a later edit is not in the download.
         saved: Box<materialcraft_engine::core::Package>,
     },
+    /// The graph view export's PNG: the export runs once the path is picked, if the graph is still the active one
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportView(GraphRef),
+    /// The layered PSD panel's file
+    #[cfg(not(target_arch = "wasm32"))]
+    PsdFile(GraphRef),
     /// A download with no follow-up beyond its toast (the browser build's exports).
     #[cfg(any(target_arch = "wasm32", test))]
     Download,
@@ -68,13 +78,23 @@ pub(crate) enum Then {
 #[derive(Clone, PartialEq)]
 pub(crate) struct GraphRef {
     document: u64,
+    generation: u64,
     graph: usize,
     path: String,
 }
 
 impl GraphRef {
+    pub(crate) fn document(&self) -> u64 {
+        self.document
+    }
+
     pub(crate) fn active(app: &MaterialCraftApp) -> GraphRef {
-        GraphRef { document: app.session.document_id, graph: app.session.graph, path: app.session.graph().map(|g| g.sbs_path()).unwrap_or_default() }
+        GraphRef {
+            document: app.session.document_id,
+            generation: app.session.package_generation(),
+            graph: app.session.graph,
+            path: app.session.graph().map(|g| g.sbs_path()).unwrap_or_default(),
+        }
     }
 }
 
@@ -267,13 +287,17 @@ fn downloaded(app: &mut MaterialCraftApp, then: Then) {
 /// A browser open: the picked file's name and bytes. Only opens of a package, a bitmap, a resource or a mesh are
 /// answered with contents in the browser
 fn chosen_bytes(app: &mut MaterialCraftApp, then: Then, name: &str, bytes: Vec<u8>) {
+    let vector_pick = matches!(then, Then::ImportVector(_));
     match then {
         Then::OpenPackage => crate::web_files::load(app, name, bytes, false),
-        Then::ImportBitmap(target) => {
-            if GraphRef::active(app) == target {
-                crate::web_files::load(app, name, bytes, true);
-            } else {
-                not_applied(app);
+        Then::ImportBitmap(target) | Then::ImportVector(target) => {
+            if GraphRef::active(app) != target {
+                return not_applied(app);
+            }
+
+            match materialcraft_engine::file_cmds::validate_resource_extension(name, vector_pick) {
+                Ok(()) => crate::graph::import_bitmap_bytes(app, name, bytes),
+                Err(error) => app.toast(error.to_string(), true),
             }
         }
         Then::LoadMesh { document } => {
@@ -305,6 +329,13 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
         Then::ImportBitmap(target) => {
             if GraphRef::active(app) == target {
                 crate::graph::import_bitmap_file(app, &picked);
+            } else {
+                not_applied(app);
+            }
+        }
+        Then::ImportVector(target) => {
+            if GraphRef::active(app) == target {
+                crate::graph::import_vector_file(app, &picked);
             } else {
                 not_applied(app);
             }
@@ -347,6 +378,15 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
                 app.toast(format!("{} {picked}", tr("Saved")), false);
             }
         }
+        Then::ExportLayers(mut snapshot) => {
+            if let materialcraft_engine::DisplaySnapshot::Layers { path: destination, .. } = &mut snapshot {
+                *destination = Some(path.to_path_buf());
+            }
+
+            if app.run_with_display_snapshot("view.3d.exportLayers", json!({}), snapshot).0.is_some() {
+                app.toast(format!("{} {picked}", tr("Saved")), false);
+            }
+        }
         Then::ExportLog(text) => match materialcraft_engine::formats::write_atomic(path, text.as_bytes()) {
             Ok(()) => app.toast_only(format!("{} {picked}", tr("Saved")), false),
             Err(error) => app.toast_only(format!("{}: {error}", tr("The log could not be saved")), true),
@@ -369,7 +409,22 @@ fn chosen(app: &mut MaterialCraftApp, then: Then, path: &std::path::Path) {
             parameters["path"] = json!(picked);
             app.run("graph.input.bind", parameters);
         }
+        Then::ExportView(target) => {
+            if GraphRef::active(app) != target {
+                not_applied(app);
+            } else {
+                crate::graph::view_export::request(app, Some(picked));
+            }
+        }
+        Then::PsdFile(target) => {
+            if GraphRef::active(app) != target {
+                not_applied(app);
+            } else {
+                crate::graph::psd_exporter::picked_file(app, picked);
+            }
+        }
         then @ Then::DownloadPackage { .. } => downloaded(app, then),
+
         // The host wrote the bytes where the user picked
         #[cfg(any(target_arch = "wasm32", test))]
         Then::Download => app.toast(format!("{} {picked}", tr("Saved")), false),

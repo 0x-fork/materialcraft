@@ -128,12 +128,48 @@ pub(super) fn export_geometry(app: &mut MaterialCraftApp) {
         app.toast(tr("The 3D view has not drawn a mesh yet"), true);
         return;
     };
+
     let name = format!("{}.obj", materialcraft_engine::formats::safe_file_name(&super::frame::shown_label(app)));
     let dialog = craft_host::PickRequest::save("export").file_name(name).filter("Wavefront OBJ", &["obj"]);
     crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::ExportGeometry(mesh));
 }
 
+/// Ask where to save the mesh the view shows as an OBJ file with one group per part and its material, the MTL library
+/// beside it
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) fn export_layers(app: &mut MaterialCraftApp) {
+    let Some(snapshot) = displayed_layers(app) else {
+        app.toast(tr("The 3D view has not drawn a mesh yet"), true);
+        return;
+    };
+
+    let name = format!("{}.obj", materialcraft_engine::formats::safe_file_name(&super::frame::shown_label(app)));
+    let dialog = craft_host::PickRequest::save("export").file_name(name).filter("Wavefront OBJ", &["obj"]);
+    crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::ExportLayers(snapshot));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn displayed_layers(app: &MaterialCraftApp) -> Option<materialcraft_engine::DisplaySnapshot> {
+    let frame = app.view3d.shown_scene.as_ref()?;
+
+    Some(materialcraft_engine::DisplaySnapshot::Layers { mesh: frame.scene.mesh.clone(), materials: frame.view.materials.clone(), path: None })
+}
+
+/// Keep the mesh the view shows, raised by the height output when it is, as an OBJ resource of the open package
+pub(super) fn create_resource(app: &mut MaterialCraftApp) {
+    let Some(mesh) = displayed_mesh(app) else {
+        app.toast(tr("The 3D view has not drawn a mesh yet"), true);
+        return;
+    };
+
+    let name = super::frame::shown_label(app);
+    let snapshot = materialcraft_engine::DisplaySnapshot::geometry(mesh);
+    if let Some(result) = app.run_with_display_snapshot("view.3d.createResource", serde_json::json!({"name": name}), snapshot).0 {
+        let created = result.get("name").and_then(|name| name.as_str()).unwrap_or_default();
+        app.toast(format!("{} {created}", tr("Created 3D resource")), false);
+    }
+}
+
 pub(crate) fn displayed_mesh(app: &MaterialCraftApp) -> Option<std::sync::Arc<materialcraft_engine::geom::Mesh>> {
     app.view3d.shown_scene.as_ref().map(|frame| frame.scene.mesh.clone())
 }
@@ -156,6 +192,47 @@ pub(super) fn load_state(app: &mut MaterialCraftApp, with_mesh: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn layered_exports_capture_the_shown_assignment_before_the_picker_opens() {
+        use std::sync::Arc;
+
+        use craft_host::{Picked, ScriptedFiles};
+        use materialcraft_engine::geom::view::SceneMaterial;
+        use serde_json::json;
+
+        let directory = tempfile::tempdir().unwrap();
+        let command_path = directory.path().join("command.obj");
+        let picked_path = directory.path().join("picked.obj");
+        let occupied = picked_path.with_extension("mtl");
+        std::fs::write(&occupied, "newmtl Existing").unwrap();
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let files = Arc::new(ScriptedFiles::held());
+        app.host = Arc::new(app.host.with_files(files.clone()));
+        let scene = Arc::new(materialcraft_render::Scene::builtin("cube"));
+        let mut view = app.session.view3d.clone();
+        view.materials.push(SceneMaterial { name: "Varnish".into(), parts: scene.mesh.materials.clone(), ..Default::default() });
+        app.view3d.shown_scene = Some(super::super::frame_scene::FrameScene { scene, view, label: "Cube".into() });
+        let request = json!({"id": "view.3d.exportLayers", "params": {"path": command_path}});
+
+        let result = crate::control::handle(&mut app, &egui::Context::default(), "command.run", &request);
+        export_layers(&mut app);
+        app.view3d.shown_scene = None;
+        files.answer(Picked::Saved { path: picked_path.clone(), file_type: None }).unwrap();
+        crate::native_dialogs::poll(&mut app);
+
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(std::fs::read_to_string(occupied).unwrap(), "newmtl Existing");
+        for path in [command_path, picked_path] {
+            let geometry = std::fs::read_to_string(&path).unwrap();
+            let name = geometry.lines().find_map(|line| line.strip_prefix("mtllib ")).unwrap();
+            let library = std::fs::read_to_string(directory.path().join(name)).unwrap();
+
+            assert!(geometry.contains("usemtl Varnish"), "missing displayed material in the OBJ");
+            assert!(library.contains("newmtl Varnish"), "{library}");
+        }
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

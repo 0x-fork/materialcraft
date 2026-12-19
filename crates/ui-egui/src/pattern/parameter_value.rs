@@ -45,10 +45,10 @@ pub(super) fn show(
             (14, "Crescent"),
             (15, "Capsule"),
             (16, "Cone"),
-            (17, "Hemisphere"),
-            (18, "Offset gradation"),
+            (17, "Offset gradation"),
+            (18, "Hemisphere"),
         ],
-        "blendingmode" => &[(0, "Add"), (1, "Blend"), (2, "Max")],
+        "blendingmode" => &[(0, "Add"), (1, "Max"), (2, "Alpha blend")],
         "imagefiltering" => &[(0, "Bilinear with mipmaps"), (1, "Bilinear"), (2, "Nearest")],
         _ => {
             // The rows the material panel draws, the edits sent as pattern edits of the value's own type.

@@ -3,7 +3,7 @@ use materialcraft_geom::view::{HeightTechnique, UNITS_PER_MESH_UNIT, View3d};
 use crate::{Light, Look, Maps, Relief, Scene, Settings, VIEW_TRIANGLES};
 
 /// The tessellation setting that subdivides the displaced mesh to [`VIEW_TRIANGLES`]
-const DEFAULT_TESSELLATION: f32 = 4.0;
+const TESSELLATION_AT_VIEW_BUDGET: f32 = 4.0;
 
 impl Settings {
     /// The render settings of a view, for one ray per pixel
@@ -16,10 +16,11 @@ impl Settings {
             tiling: view.tiling,
             uv_scale: view.uv_scale,
             exposure: view.exposure,
-            env_rotation: view.env_rotation,
+            env_rotation: view.env_rotation.rem_euclid(360.0),
             normal_y_flip: view.normal_y_flip,
             supersample: 1,
             ao_rays: view.ambient_occlusion.min(View3d::MAX_AMBIENT_OCCLUSION),
+            ao_opacity: view.ambient_occlusion_opacity,
             key_light: 0.0,
             transparency: view.transparency,
             alpha_view: view.alpha_view,
@@ -31,13 +32,23 @@ impl Settings {
             env_light: view.env_enabled,
             ambient: if view.ambient.enabled { view.ambient.color } else { [0.0; 3] },
             lights: [Light::of(&view.lights[0]), Light::of(&view.lights[1])],
+            diagnostic: view.diagnostic_mode,
+            // The caller sets the pass from the frame’s ray count
+            path: None,
+            // The scene supplies the mesh parts
+            materials: crate::MeshMaterials::default(),
             shadows: view.shadows,
+            shadow_samples: view.shadow_samples.clamp(1, View3d::MAX_SHADOW_SAMPLES),
+            shadow_opacity: view.shadow_opacity.clamp(0.0, 1.0),
             backface_culling: view.backface_culling,
             wireframe: view.wireframe,
             channels: view.view_channels,
             color_space: view.color_space,
             look: Look::of(view),
             relief: Relief { depth: view.height_scale, level: view.height_level },
+            ground: view
+                .ground_plane
+                .then_some(crate::preview::Ground { height: view.ground_height / UNITS_PER_MESH_UNIT, shadow_intensity: view.ground_shadow_intensity }),
         }
     }
 }
@@ -67,9 +78,12 @@ pub fn raised_height(scene: &Scene, height: &craft_texture::Image, has_normal: b
 
 /// The triangle budget of the view's displaced mesh
 pub fn relief_triangles(view: &View3d) -> usize {
-    let tessellation =
-        if view.tessellation.is_finite() { view.tessellation.clamp(*View3d::TESSELLATION.start(), *View3d::TESSELLATION.end()) } else { DEFAULT_TESSELLATION };
-    (VIEW_TRIANGLES as f32 * tessellation / DEFAULT_TESSELLATION) as usize
+    let tessellation = if view.tessellation.is_finite() {
+        view.tessellation.clamp(*View3d::TESSELLATION.start(), *View3d::TESSELLATION.end())
+    } else {
+        *View3d::TESSELLATION.start()
+    };
+    (VIEW_TRIANGLES as f32 * tessellation / TESSELLATION_AT_VIEW_BUDGET) as usize
 }
 
 #[cfg(test)]
@@ -119,7 +133,7 @@ mod tests {
     #[test]
     fn the_mesh_is_displaced_only_by_tessellation_of_a_shader_that_shows_height() {
         let view = View3d::default();
-        assert_eq!(relief_of(&view), Some(Relief { depth: 0.04, level: 0.0 }));
+        assert_eq!(relief_of(&view), Some(Relief { depth: 0.04, level: 0.5 }));
 
         assert_eq!(relief_of(&View3d { displacement: false, ..view.clone() }), None);
         assert_eq!(relief_of(&View3d { technique: HeightTechnique::Parallax, ..view.clone() }), None);
@@ -127,9 +141,9 @@ mod tests {
         assert_eq!(relief_of(&View3d { disabled: ["height".to_string()].into(), ..view.clone() }), None);
 
         assert_eq!(uv_repeats(&View3d { tiling: 2.0, uv_scale: [1.0, 3.0], ..view.clone() }), [2.0, 6.0]);
-        assert_eq!(relief_triangles(&view), VIEW_TRIANGLES);
+        assert_eq!(relief_triangles(&View3d { tessellation: 4.0, ..view.clone() }), VIEW_TRIANGLES);
         assert_eq!(relief_triangles(&View3d { tessellation: 1.0, ..view.clone() }), VIEW_TRIANGLES / 4);
-        assert_eq!(relief_triangles(&View3d { tessellation: f32::NAN, ..view }), VIEW_TRIANGLES);
+        assert_eq!(relief_triangles(&View3d { tessellation: f32::NAN, ..view.clone() }), relief_triangles(&view));
     }
 
     #[test]

@@ -56,6 +56,8 @@ pub struct NodeThumb {
 pub enum LibraryThumb {
     /// The preview of the node definition with this id.
     Node(String),
+    /// A bundled HDR panorama, identified by its exact filename.
+    Environment(String),
     /// The preview of a graph of a package in the library.
     Graph {
         /// The package.
@@ -78,7 +80,7 @@ impl ThumbSource<LibraryThumb> for LibrarySource {
     fn revision(&self, key: &LibraryThumb, _request: &ThumbRequest) -> Revision {
         match key {
             // Native node previews come from the built-in catalog, which a library reload does not change
-            LibraryThumb::Node(_) => Revision::new(0),
+            LibraryThumb::Node(_) | LibraryThumb::Environment(_) => Revision::new(0),
             LibraryThumb::Graph { package, graph } => Revision::new(self.library.preview_revision(package, graph)),
         }
     }
@@ -106,7 +108,8 @@ impl ThumbSource<LibraryThumb> for LibrarySource {
             });
             #[cfg(target_arch = "wasm32")]
             let rgba = library_render(&library, &key, side, cancel);
-            Ok(rgba.map_or(LoadedPicture::Blank, |rgba| LoadedPicture::Image(ColorImage::from_rgba_unmultiplied([side as usize; 2], &rgba))))
+            let height = if matches!(key, LibraryThumb::Environment(_)) { (side / 2).max(1) } else { side };
+            Ok(rgba.map_or(LoadedPicture::Blank, |rgba| LoadedPicture::Image(ColorImage::from_rgba_unmultiplied([side as usize, height as usize], &rgba))))
         }))
     }
 }
@@ -128,6 +131,7 @@ fn library_pixels(
             Some(sha2::Sha256::digest(format!("materialcraft-atomic-preview-v1:{id}")).into())
         }
         LibraryThumb::Graph { package, graph } => library.preview_fingerprint(package, graph, cancel.flag()),
+        LibraryThumb::Environment(_) => None,
     });
     match (disk, fingerprint) {
         (Some(disk), Some(fingerprint)) => disk.get_or_render(fingerprint, side, cancel, render),
@@ -143,6 +147,38 @@ fn library_render(library: &Arc<NodeLibrary>, key: &LibraryThumb, side: u32, can
 
     match key {
         LibraryThumb::Node(id) => render_native(id, side),
+        LibraryThumb::Environment(file) => {
+            let mut photo = materialcraft_render::ibl::panorama(file)?;
+            let height = (side / 2).max(1);
+            while photo.width / 2 >= side.max(1) {
+                if cancel.is_cancelled() {
+                    return None;
+                }
+
+                photo = photo.half();
+            }
+
+            if cancel.is_cancelled() {
+                return None;
+            }
+
+            let mut pixels = Vec::with_capacity((side * height * 4) as usize);
+            for y in 0..height {
+                if cancel.flag().load(std::sync::atomic::Ordering::Relaxed) {
+                    return None;
+                }
+
+                for x in 0..side {
+                    let direction = materialcraft_render::ibl::dir_of((x as f32 + 0.5) / side as f32, (y as f32 + 0.5) / height as f32);
+                    let rgb = photo
+                        .sample(direction)
+                        .to_array()
+                        .map(|v| (materialcraft_engine::image::linear_to_srgb(v / (1.0 + v.max(0.0))).clamp(0.0, 1.0) * 255.0).round() as u8);
+                    pixels.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+                }
+            }
+            Some(pixels)
+        }
         LibraryThumb::Graph { package, graph } => NodeLibrary::preview_cancellable(library, package, graph, side, cancel.flag())
             .map(|image| crate::graph_pixels::rgba8(&image.resize(side, side, true), true)),
     }
@@ -195,14 +231,25 @@ impl Thumbs {
     pub fn library_thumbs(&self, ctx: &egui::Context) -> Thumbnails<LibraryThumb> {
         const MAX_LIBRARY_SIDE_PX: u32 = 80;
 
+        self.library_store(ctx, "materialcraft-library-thumbs", MAX_LIBRARY_SIDE_PX)
+    }
+
+    /// Properties can show the same HDR as a Library tile at a different size in the same frame.
+    pub(crate) fn environment_previews(&self, ctx: &egui::Context) -> Thumbnails<LibraryThumb> {
+        const PANORAMA_WIDTH_PX: u32 = 1024;
+
+        self.library_store(ctx, "materialcraft-environment-previews", PANORAMA_WIDTH_PX)
+    }
+
+    fn library_store(&self, ctx: &egui::Context, name: &'static str, max_side: u32) -> Thumbnails<LibraryThumb> {
         // Zero lanes runs one job per frame inline in the browser
         let lanes = if cfg!(target_arch = "wasm32") { 0 } else { 1 };
-        let options = ThumbnailOptions::new().max_side(MAX_LIBRARY_SIDE_PX).lanes(lanes);
+        let options = ThumbnailOptions::new().max_side(max_side).lanes(lanes);
 
         // Use native workers even when the headless host runs its jobs inline
         #[cfg(not(target_arch = "wasm32"))]
         let options = options.jobs(craft_host::default_jobs());
-        Thumbnails::in_context(ctx, "materialcraft-library-thumbs", options)
+        Thumbnails::in_context(ctx, name, options)
     }
 
     /// The store of template pictures, kept in the context.
@@ -246,6 +293,7 @@ impl Thumbs {
         let (error, clear_pending) = (None, false);
 
         self.library_thumbs(ctx).hold(busy || clear_pending);
+        self.environment_previews(ctx).hold(busy || clear_pending);
         self.templates(ctx).hold(busy || clear_pending);
 
         error
@@ -269,6 +317,7 @@ impl Thumbs {
         if clear {
             // Retire pending jobs as well as textures so old results cannot republish
             self.library_thumbs(ctx).retain(ctx, |_| false);
+            self.environment_previews(ctx).retain(ctx, |_| false);
             self.templates(ctx).retain(ctx, |_| false);
         }
     }
@@ -411,6 +460,35 @@ mod tests {
         }
         assert!(weak.upgrade().is_none());
         assert!(store.waited(&ctx, &key).is_none());
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn environment_jobs_release_the_library_on_drop_cancellation_and_completion() {
+        let request = ThumbRequest::for_cell(80.0, 1.0);
+        for &(id, _) in materialcraft_engine::geom::view::ENVIRONMENTS {
+            let file = materialcraft_engine::geom::view::environment_asset(id).unwrap().1;
+            let key = LibraryThumb::Environment(file.into());
+            let source = LibrarySource { library: Arc::new(NodeLibrary::default()), render_count: None, persistence: None };
+            let weak = Arc::downgrade(&source.library);
+            let queued = || {
+                let ThumbRender::Later(job) = source.render(&key, &request) else { panic!("expected a queued environment") };
+
+                job
+            };
+
+            let (abandoned, cancelled, completed) = (queued(), queued(), queued());
+            drop(source);
+            drop(abandoned);
+            let cancel = Cancel::new();
+            cancel.cancel();
+
+            assert!(matches!(cancelled(&cancel).unwrap(), LoadedPicture::Blank));
+            let LoadedPicture::Image(picture) = completed(&Cancel::new()).unwrap() else { panic!("missing panorama") };
+
+            assert_eq!(picture.size[0], picture.size[1] * 2);
+            assert!(weak.upgrade().is_none());
+        }
     }
 
     #[test]

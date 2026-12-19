@@ -1,4 +1,6 @@
 mod levels_tables;
+mod metal_partitions;
+mod pipelines;
 
 use super::blur_device::{BlurDevice, WORKGROUP_SIDE};
 use super::blur_source::BlurSource;
@@ -33,10 +35,10 @@ fn material_samples(image: &Image) -> (u32, &[u8]) {
 }
 
 pub(super) struct MaterialDevice {
-    module: wgpu::ShaderModule,
+    module: Option<wgpu::ShaderModule>,
     scalar: super::function_device::FunctionDevice,
-    distance: OnceLock<DistanceDevice>,
-    pipeline: wgpu::ComputePipeline,
+    distance: Option<DistanceDevice>,
+    pipelines: pipelines::Pipelines,
     empty: wgpu::Buffer,
     uploads: Vec<(ImageBacking, wgpu::Buffer)>,
     levels: levels_tables::LevelsTables,
@@ -144,30 +146,14 @@ impl MaterialDevice {
         self.levels.trim(limit - bytes)
     }
 
-    fn new(device: &wgpu::Device) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Material blend, gradient and normal"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("material.wgsl"),
-                    include_str!("text.wgsl"),
-                    include_str!("material_adjust.wgsl"),
-                    include_str!("pixel_math.wgsl"),
-                    include_str!("distance.wgsl"),
-                    include_str!("normalized_address.wgsl"),
-                    include_str!("normalized.wgsl")
-                )
-                .into(),
-            ),
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("Material blend, gradient and normal"),
-            layout: None,
-            module: &module,
-            entry_point: Some("material"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+    pub(super) fn new(device: &wgpu::Device, metal: bool) -> Self {
+        let (module, pipelines) = if metal {
+            (None, pipelines::Pipelines::metal())
+        } else {
+            let module = pipelines::module(device, pipelines::SOURCE.into());
+            let pipelines = pipelines::Pipelines::fused(device, &module);
+            (Some(module), pipelines)
+        };
 
         // A fourth lane gives each coefficient triple the array stride required by WGSL uniforms
         let coefficients = materialcraft_nodes::function::gpu_reciprocal_coefficients().map(|[a, b, c]| [a, b, c, 0]);
@@ -176,16 +162,35 @@ impl MaterialDevice {
             contents: bytemuck::bytes_of(&coefficients),
             usage: Usage::UNIFORM,
         });
+
         Self {
             module,
             scalar: Default::default(),
-            distance: OnceLock::new(),
-            pipeline,
+            distance: None,
+            pipelines,
             empty: buffer(device, "Unused material input", 16, Usage::STORAGE),
             uploads: Vec::new(),
             levels: Default::default(),
             reciprocal,
         }
+    }
+
+    fn prepare_distance(&mut self, device: &wgpu::Device) -> Option<()> {
+        if self.distance.is_none() {
+            self.distance = Some(super::function_device::scoped(device, || {
+                let distance_module;
+                let module = if let Some(module) = &self.module {
+                    module
+                } else {
+                    distance_module = pipelines::module(device, pipelines::SOURCE.into());
+                    &distance_module
+                };
+
+                Some(DistanceDevice::new(device, module))
+            })?);
+        }
+
+        Some(())
     }
 
     fn input(&mut self, device: &wgpu::Device, input: MaterialInput<'_>, previous: Option<wgpu::Buffer>, uploaded: &mut u64) -> Option<(u32, wgpu::Buffer)> {
@@ -304,12 +309,14 @@ impl BlurDevice {
             MaterialPass::DynamicProperties { filter, functions } => (filter.as_ref(), Some(functions)),
             _ => (pass, None),
         };
+
         let blur = match pass {
             MaterialPass::Blur { passes } => Some((passes.as_slice(), None)),
             MaterialPass::AxisBlur { axis } => Some((std::slice::from_ref(axis), None)),
             MaterialPass::ShearedBlur { axis, uv_slope } => Some((std::slice::from_ref(axis), Some(*uv_slope))),
             _ => None,
         };
+
         if let Some((passes, uv_slope)) = blur {
             let input = inputs.first().copied().flatten()?;
             if input.kind() != kind || input.size() != size {
@@ -338,6 +345,7 @@ impl BlurDevice {
                 }
                 MaterialInput::Host(_) => return None,
             };
+
             let source = BlurSource::Resident { buffer: &buffer, private, uv_slope };
             let job = self.submit_source(size, kind, source, passes, maximum, cancelled)?;
             let output = if kind == Kind::Color {
@@ -347,6 +355,7 @@ impl BlurDevice {
             } else {
                 job.output
             };
+
             let stats = BlurExecution {
                 adapter: self.name.clone(),
                 dispatches: job.dispatches + u32::from(unpack) + u32::from(kind == Kind::Color),
@@ -360,12 +369,14 @@ impl BlurDevice {
                 submit_to_host_ms: 0.0,
                 device_pass_ms: None,
             };
+
             return Some((self.device_plane(output, size, kind), stats));
         }
 
         let device = &self.opened.device;
         let limits = device.limits();
         let bytes = u64::from(size[0]) * u64::from(size[1]) * if kind == Kind::Gray { 4 } else { 8 };
+
         if limits.max_storage_buffers_per_shader_stage < 5
             || bytes > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size)
             || size.into_iter().any(|side| side.div_ceil(WORKGROUP_SIDE) > limits.max_compute_workgroups_per_dimension)
@@ -391,6 +402,7 @@ impl BlurDevice {
             }
             _ => None,
         };
+
         if let Some((image, key)) = reduction
             && let Some(plane) = self.resizes.get(image, &key)
         {
@@ -407,6 +419,7 @@ impl BlurDevice {
                 submit_to_host_ms: 0.0,
                 device_pass_ms: None,
             };
+
             return Some((plane, stats));
         }
 
@@ -423,11 +436,13 @@ impl BlurDevice {
             largest = largest.max(upload);
             working = working.saturating_add(upload.saturating_mul(2));
         }
+
         if matches!(pass, MaterialPass::Distance { .. }) {
             let sites = (u64::from(size[0]) * u64::from(size[1]) + 1) * size_of::<u32>() as u64;
             largest = largest.max(sites);
             working = working.saturating_add(sites.saturating_mul(2));
         }
+
         if !self.admits_planes(largest, working) {
             return None;
         }
@@ -442,23 +457,25 @@ impl BlurDevice {
                     return None;
                 }
 
-                // Integer sampling also tags intermediate images with fractional values
-                let mut canonical = true;
-                image.visit_float_samples(|samples| {
-                    canonical &= samples.iter().all(|&value| ((value * 65535.0).round() / 65535.0).to_bits() == value.to_bits());
-                });
-                if !canonical {
+                // Packed U8 and U16 codes are already canonical
+                // Float intermediates tagged for integer sampling may carry fractional values
+                if let StoredSamples::Float(samples) = image.stored_samples()
+                    && !samples.iter().all(|&value| ((value * 65535.0).round() / 65535.0).to_bits() == value.to_bits())
+                {
                     return None;
                 }
             }
         }
+
         let previous = |input| match input {
             MaterialInput::Host(image) if image.integer_sampling() && image.is_portable_unorm() => self.resident(image).cloned(),
             _ => None,
         };
         let previous = [input(0).and_then(previous), input(1).and_then(previous), input(2).and_then(previous)];
-        let material = self.material_device.get_or_insert_with(|| MaterialDevice::new(device));
+
+        let material = self.material_device.get_or_insert_with(|| MaterialDevice::new(device, self.opened.info.backend == wgpu::Backend::Metal));
         material.uploads.retain(|(backing, _)| backing.is_live());
+
         let mut uploaded = 0;
         let mut reused = 0;
         let empty = material.empty.clone();
@@ -474,10 +491,12 @@ impl BlurDevice {
             seen[i] = Some(buffer.clone());
             Some((mode, buffer))
         };
+
         let (a_mode, a) = if let Some(source) = input(0) { load(0, source)? } else { (0, empty.clone()) };
         let [aw, ah] = input(0).map_or(size, |image| image.size());
         let [bw, bh] = input(1).map_or(size, |image| image.size());
         let mut source_sizes = [aw, ah, bw, bh];
+
         let (operation, parameters, (b_mode, b), (mask_mode, mask)) = match pass {
             MaterialPass::DynamicProperties { .. } | MaterialPass::Blur { .. } | MaterialPass::AxisBlur { .. } | MaterialPass::ShearedBlur { .. } => {
                 return None;
@@ -612,6 +631,7 @@ impl BlurDevice {
             }
             _ => [a_mode, b_mode, mask_mode, 0],
         };
+
         let settings = [[size[0], size[1], maximum, kind.channels() as u32], inputs, operation, parameters, source_sizes];
         let (scalar, angle) = match pass {
             MaterialPass::DynamicBlend { opacity, .. } => (Some(opacity), None),
@@ -620,6 +640,13 @@ impl BlurDevice {
             MaterialPass::DynamicTransform { offset, .. } => (Some(offset), None),
             _ => (None, None),
         };
+
+        // Prepare fallible pipelines before allocating the output or distance site planes
+        if matches!(pass, MaterialPass::Distance { .. }) {
+            material.prepare_distance(device)?;
+        }
+
+        let pipeline = material.pipelines.for_operation(device, operation[0])?;
         let parameter_passes = u32::from(scalar.is_some()) + u32::from(angle.is_some()) + properties.map_or(0, |values| values.len() as u32);
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Material filter settings"),
@@ -628,6 +655,7 @@ impl BlurDevice {
         });
         let output = buffer(device, "Material intermediate", bytes, Usage::STORAGE | Usage::COPY_SRC);
         let mut encoder = device.create_command_encoder(&Default::default());
+
         if let Some(properties) = properties {
             for (name, shader) in properties {
                 material.scalar.encode_scalar(device, &mut encoder, shader, &uniform, name)?;
@@ -641,25 +669,27 @@ impl BlurDevice {
         }
 
         let (mask, coefficients, dispatches, storage) = if let MaterialPass::Distance { jumps, .. } = pass {
-            let distance = material.distance.get_or_init(|| DistanceDevice::new(device, &material.module));
+            let distance = material.distance.as_ref()?;
             let sites = distance.propagate(device, &mut encoder, &a, &self.normalized, settings, jumps, cancelled)?;
             let bytes = output.size() + 2 * sites.size();
             (sites, &distance.roots, 2 + jumps.len() as u32, bytes)
         } else {
             (mask, &material.reciprocal, 1 + parameter_passes, output.size())
         };
+
         let bound = [&uniform, &a, &b, &mask, &output, &self.normalized, coefficients];
         let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Material filter inputs"),
-            layout: &material.pipeline.get_bind_group_layout(0),
+            layout: &pipeline.get_bind_group_layout(0),
             entries: &std::array::from_fn::<_, 7, _>(|slot| wgpu::BindGroupEntry { binding: slot as u32, resource: bound[slot].as_entire_binding() }),
         });
         {
             let mut compute = encoder.begin_compute_pass(&Default::default());
-            compute.set_pipeline(&material.pipeline);
+            compute.set_pipeline(pipeline);
             compute.set_bind_group(0, &binding, &[]);
             compute.dispatch_workgroups(size[0].div_ceil(WORKGROUP_SIDE), size[1].div_ceil(WORKGROUP_SIDE), 1);
         }
+
         if cancelled() || self.opened.health.fault().is_some() {
             return None;
         }
@@ -678,10 +708,12 @@ impl BlurDevice {
             submit_to_host_ms: 0.0,
             device_pass_ms: None,
         };
+
         let plane = self.device_plane(output, size, kind);
         if let Some((image, key)) = reduction {
             self.resizes.insert(image, key, plane.clone(), plane.bytes());
         }
+
         Some((plane, execution))
     }
 }

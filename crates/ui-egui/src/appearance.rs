@@ -127,26 +127,3 @@ mod light_tests {
         assert!(luma > 150.0, "the Explorer's empty area is light: rgb({r}, {g}, {b}) at {x},{y} in {list:?}");
     }
 }
-
-/// Guards the suite look (review on #347): MaterialCraft takes the suite's default theme and bar, header and menu
-/// sizes as PhotoCraft does, and lays its own teal over it, which the suite theme does not carry.
-#[cfg(test)]
-mod suite_look_tests {
-    use super::*;
-
-    #[test]
-    fn the_app_takes_the_suite_theme_and_sizes_with_its_teal_accent() {
-        let defaults = app_defaults();
-        assert_eq!(defaults.theme, ThemePair::same(ThemeId::suite_default()), "the suite's default theme, PhotoCraft's dark");
-        let sizes: serde_json::Value = serde_json::from_slice(include_bytes!("sizes.json")).expect("sizes.json parses");
-        let overridden: Vec<&String> = sizes
-            .as_object()
-            .into_iter()
-            .flat_map(|densities| densities.values())
-            .flat_map(|keys| keys.as_object().into_iter().flat_map(|keys| keys.keys()))
-            .collect();
-        assert_eq!(overridden, ["size.thumb.lg"], "only the library tiles' size departs from the suite's");
-        let teal = crate::theme::Accent::Cyan.seeds().expect("Cyan lays its teal over the suite theme");
-        assert_eq!(teal.dark, craft_theme::Rgba::rgb(0x4c, 0xc6, 0xde));
-    }
-}

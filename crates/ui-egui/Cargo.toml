@@ -42,6 +42,8 @@ craft-zip = { workspace = true }
 craft-quit = { workspace = true, features = ["ui"] }
 
 [build-dependencies]
+serde_json.workspace = true
+toml = "1"
 craft-i18n-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

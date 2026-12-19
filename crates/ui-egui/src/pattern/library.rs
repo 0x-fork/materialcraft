@@ -11,7 +11,7 @@ pub(crate) fn add(app: &mut MaterialCraftApp, kind: PatternNodeKind) {
 
 pub(crate) fn add_at(app: &mut MaterialCraftApp, kind: PatternNodeKind, at: [f32; 2]) {
     if let Some(mut editor) = app.pattern_editor.take() {
-        editor.edit(app, materialcraft_engine::PatternEdit::Add { kind, at, snap: app.ui.prefs.snap_to_grid }, false);
+        editor.edit(app, materialcraft_engine::PatternEdit::Add { kind, at, snap: app.ui.prefs.snap_to_grid, connect: None }, false);
         app.pattern_editor = Some(editor);
     }
 }

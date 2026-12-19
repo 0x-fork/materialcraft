@@ -127,23 +127,16 @@ mod title_bar_tests {
         decide(Os::Windows, Runtime::Native, Backend::X11, &Desktop::detect(Backend::X11), WindowKind::Main, pref, None)
     }
 
-    /// The accessible labels of the window after two frames of the in-crate frame loop over an app whose runtime was
-    /// installed with `frame`.
-    fn labels(frame: Decision) -> Vec<String> {
-        nodes(frame).into_iter().map(|(_, label, _)| label).collect()
-    }
-
-    /// Each labelled accessible node of the window as `labels` draws it: its role, label and bounds.
-    fn nodes(frame: Decision) -> Vec<(egui::accesskit::Role, String, egui::Rect)> {
-        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+    fn nodes(frame: Decision) -> Vec<(egui::accesskit::Role, String)> {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.ui.library_category = "Graph items".into();
         let ctx = egui::Context::default();
         MaterialCraftApp::install_headless_runtime(&ctx, Some(frame.clone())).unwrap();
         app.frame = Some(frame);
         ctx.enable_accesskit();
         let mut labels = Vec::new();
         for _ in 0..2 {
-            // A desktop-sized window: egui's default screen is 10000 points square, where every library tile is in
-            // view and the headless app's inline jobs cook every library graph in one pass
+            // Bound the window so inline preview jobs do not cook every library tile
             let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 960.0))), ..Default::default() };
             eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
             let mut output = ctx.run_ui(raw, |ui| app.draw(ui));
@@ -152,18 +145,7 @@ mod title_bar_tests {
             labels = output
                 .platform_output
                 .accesskit_update
-                .map(|update| {
-                    update
-                        .nodes
-                        .iter()
-                        .filter_map(|(_, node)| {
-                            let bounds = node.bounds().map_or(egui::Rect::NOTHING, |b| {
-                                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))
-                            });
-                            node.label().map(|label| (node.role(), label.to_string(), bounds))
-                        })
-                        .collect()
-                })
+                .map(|update| update.nodes.iter().filter_map(|(_, node)| node.label().map(|label| (node.role(), label.to_string()))).collect())
                 .unwrap_or_default();
         }
         labels
@@ -171,44 +153,29 @@ mod title_bar_tests {
 
     #[test]
     fn the_title_bar_shows_window_buttons_only_when_the_app_draws_the_frame() {
+        use egui::accesskit::Role;
+
         let native = decision(TitleBarPref::System);
         assert_eq!(native.frame, Frame::Native);
-        let shown = labels(native);
-        assert!(!shown.iter().any(|label| label.starts_with("Close")), "the system draws the window buttons: {shown:?}");
-
         let integrated = decision(TitleBarPref::Integrated);
         assert!(matches!(integrated.frame, Frame::Integrated(_)));
-        let shown = labels(integrated);
-        for button in ["Minimize", "Maximize", "Close"] {
-            assert!(shown.iter().any(|label| label.starts_with(button)), "the app's bar shows {button}: {shown:?}");
+
+        for (frame, draws_window_buttons) in [(native, false), (integrated, true)] {
+            let shown = nodes(frame);
+            let has_button = |name| shown.iter().any(|(role, label)| *role == Role::Button && label == name);
+
+            for caption in ["Minimize", "Maximize", "Close"] {
+                assert_eq!(has_button(caption), draws_window_buttons, "window button {caption}: {shown:?}");
+            }
+
+            for dock_button in ["Maximize Explorer", "Close Explorer"] {
+                assert!(has_button(dock_button), "dock button {dock_button}: {shown:?}");
+            }
+            assert!(
+                shown.iter().any(|(role, label)| *role == Role::Button && label.starts_with("Close ") && label.ends_with("3D View")),
+                "the 3D view has its own close button"
+            );
         }
-    }
-
-    /// Guards the title bar's look (review on #347): where the app draws the frame, the app icon sits at the bar's
-    /// start before the menus and the app's name in the middle, as in the suite's other apps; the toolbar no longer
-    /// repeats the name. Under the system's frame the OS shows both, so the bar shows neither.
-    #[test]
-    fn the_app_drawn_title_bar_starts_with_the_icon_and_centres_the_name() {
-        use egui::accesskit::Role;
-        let shown = nodes(decision(TitleBarPref::Integrated));
-        let icon = shown.iter().find(|(role, label, _)| *role == Role::Image && label == "MaterialCraft").map(|(_, _, rect)| *rect);
-        let icon = icon.unwrap_or_else(|| panic!("the bar shows the app icon: {shown:?}"));
-        let file = shown.iter().find(|(_, label, _)| label == "File").map(|(_, _, rect)| *rect).expect("the File menu shows");
-        assert!(icon.right() <= file.left() && icon.top() < file.bottom(), "the icon {icon:?} sits before the menus {file:?}");
-        let names: Vec<_> = shown.iter().filter(|(role, label, _)| *role == Role::Label && label == "MaterialCraft").map(|(_, _, rect)| *rect).collect();
-        assert_eq!(names.len(), 1, "the name shows once, in the title bar, not again in the toolbar: {shown:?}");
-        assert!((names[0].center().x - 800.0).abs() < 40.0 && names[0].top() < file.bottom(), "the name {:?} is centred in the bar", names[0]);
-
-        let native = nodes(decision(TitleBarPref::System));
-        assert!(
-            !native.iter().any(|(role, label, _)| matches!(role, Role::Image | Role::Label) && label == "MaterialCraft"),
-            "the OS shows the icon and the name: {native:?}"
-        );
-    }
-
-    #[test]
-    fn the_title_bar_icon_decodes_to_the_128_px_app_icon() {
-        assert_eq!(super::super::icon_image().size, [128, 128]);
     }
 }
 

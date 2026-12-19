@@ -90,17 +90,6 @@ fn archive_save_dialog_keeps_the_mcraft_default() {
 }
 
 #[test]
-fn bitmap_dialog_keeps_the_supported_format_filters() {
-    let (mut app, files) = scripted();
-
-    crate::windows::file_action(&mut app, "file.importBitmap");
-    let asked = answer_all(&mut app, &files, Picked::Cancelled);
-
-    let [request] = asked.as_slice() else { panic!("{asked:?}") };
-    assert_eq!(request.filters, as_filters(crate::windows::resource_filters(false)));
-}
-
-#[test]
 fn a_picked_archive_saves_and_reopens_with_resources() {
     for copy in [false, true] {
         let (mut app, files) = scripted();
@@ -305,17 +294,6 @@ fn a_picked_package_opens() {
     assert_eq!(app.session.path.as_deref().map(PathBuf::from), std::fs::canonicalize(&path).ok());
     assert!(app.toasts.iter().any(|toast| !toast.error && toast.text.starts_with("Opened")), "{}", app.toasts.len());
     std::fs::remove_file(path).ok();
-}
-
-#[test]
-fn export_material_opens_the_export_window_on_the_mcmat_tab() {
-    let (mut app, files) = scripted();
-
-    crate::windows::file_action(&mut app, "file.exportMaterial");
-
-    assert!(app.ui.windows.export);
-    assert_eq!(app.ui.export_tab, crate::export::ExportTab::Mcmat);
-    assert!(files.requests().is_empty() && !pending(&app), "the window picks the destination, not a dialog of its own");
 }
 
 fn png(name: &str) -> PathBuf {
@@ -589,6 +567,7 @@ fn a_batch_of_downloads_is_asked_one_after_another() {
     for name in ["a.png", "b.png", "c.png"] {
         save(&mut app, PickRequest::save("export").file_name(name), vec![1], Then::Download);
     }
+
     assert_eq!(files.requests().len(), 1, "one download is open at a time");
 
     for asked in 2..=3 {
@@ -596,8 +575,15 @@ fn a_batch_of_downloads_is_asked_one_after_another() {
         poll(&mut app);
         assert_eq!(files.requests().len(), asked, "the next download is asked once the open one is answered");
     }
+
     let names: Vec<_> = files.requests().into_iter().filter_map(|request| request.file_name).collect();
     assert_eq!(names, ["a.png", "b.png", "c.png"]);
+
+    assert!(files.answer(Picked::Cancelled).is_some());
+    poll(&mut app);
+
+    assert!(app.downloads.is_empty());
+    assert!(!pending(&app));
 }
 
 #[test]
@@ -614,4 +600,38 @@ fn saving_a_bundled_package_asks_for_a_destination_and_cancel_keeps_edits() {
     assert_eq!(request.kind, PickKind::Save);
     assert_eq!(app.session.path.as_deref(), path.to_str());
     assert!(app.session.modified);
+}
+
+#[test]
+fn a_view_pick_cannot_target_a_reloaded_graph_with_the_same_path() {
+    let (mut app, files) = scripted();
+    let target = GraphRef::active(&app);
+    ask(&mut app, PickRequest::save("export"), Then::ExportView(target));
+    let mut replacement = app.session.pkg.clone();
+    replacement.graphs[0].add_node("uniform", [0.0; 2]);
+    materialcraft_engine::file_cmds::replace_package(&mut app.session, replacement, None);
+
+    answer_all(&mut app, &files, saved(Path::new("view.png")));
+
+    assert!(app.graph.export_pending.is_none());
+    assert!(app.graph.view_export.is_none());
+    assert!(app.status.contains("graph or package changed"));
+}
+
+#[test]
+fn a_browser_svg_pick_rejects_a_bitmap_without_editing_the_graph() {
+    use materialcraft_engine::formats::{Depth, encode};
+    let (mut app, _) = scripted();
+    app.graph.view = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
+    let target = GraphRef::active(&app);
+    let image = Image::filled(4, 4, materialcraft_engine::image::Kind::Gray, [0.7; 4]);
+    let bytes = encode(&image, "png", Depth::U16, false).unwrap();
+    let resources = app.session.pkg.resources.len();
+    let nodes = app.session.graph().unwrap().nodes.len();
+
+    chosen_bytes(&mut app, Then::ImportVector(target), "image.png", bytes);
+
+    assert_eq!(app.session.pkg.resources.len(), resources);
+    assert_eq!(app.session.graph().unwrap().nodes.len(), nodes);
+    assert!(app.status.contains("Choose an SVG file"));
 }

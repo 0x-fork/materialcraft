@@ -117,7 +117,17 @@ impl Session {
         Ok(result)
     }
 
+    /// Makes package `id` the active one and gives its open graph a tab, for callers outside a command; a command
+    /// switches with [`Self::switch_document`] and leaves the tabs to the update after it.
     pub fn activate_document(&mut self, id: u64) -> Result<()> {
+        self.switch_document(id)?;
+        self.sync_graph_tabs();
+        Ok(())
+    }
+
+    /// Makes package `id` the active one, leaving the graph tabs as they are: a command that passes through other
+    /// packages (Save all) must not give their graphs tabs.
+    pub(crate) fn switch_document(&mut self, id: u64) -> Result<()> {
         if self.document_open && id == self.document_id {
             return Ok(());
         }
@@ -163,6 +173,35 @@ impl Session {
         packages.extend(self.documents.values().map(|document| (document.id, &document.pkg, document.path.as_deref(), document.modified)));
         packages.sort_by_key(|entry| entry.0);
         packages
+    }
+
+    /// A read-only window view of a graph and its breadcrumb packages. It shares immutable
+    /// resources without switching the editing session or disturbing its cook and undo history.
+    pub fn graph_view_snapshot(&self, target: crate::GraphTarget, ancestors: &[u64]) -> Result<Self> {
+        target.get(self)?;
+        let mut snapshot = Self::with_library(target.package(self)?.clone(), self.library.clone());
+        snapshot.document_id = target.document;
+        snapshot.graph = target.graph;
+        snapshot.environment = self.environment;
+        for (id, package, path, modified) in self.open_packages() {
+            if id == target.document {
+                snapshot.path = path.map(str::to_owned);
+                snapshot.modified = modified;
+            } else if ancestors.contains(&id) {
+                let background = OpenDocument::new(id, package.clone(), path.map(str::to_owned), Default::default(), false);
+                snapshot.documents.insert(id, background);
+            }
+        }
+
+        if target.document == self.document_id {
+            if target.graph == self.graph {
+                snapshot.cooked.clone_from(&self.cooked);
+            } else if let Some(cooked) = self.material_cooked.get(&target.graph) {
+                snapshot.cooked.clone_from(cooked);
+            }
+        }
+
+        Ok(snapshot)
     }
 
     pub fn inspect_documents(&self) -> Value {

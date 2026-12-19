@@ -9,7 +9,7 @@ use craft_ui::contract::{Pad, Scroll, ShowContainer as _};
 use craft_ui::display::Text;
 use craft_ui::layout_components::Stack;
 use craft_ui::list::EventLevel;
-use craft_ui::patterns::form_dialogs::{AboutDialog, AboutInfo, AboutLink, Credits};
+use craft_ui::patterns::form_dialogs::{AboutDialog, AboutInfo, AboutLink};
 use craft_ui::patterns::panels::{HistoryEvent, HistoryKey, HistoryPanel, HistoryRow};
 use craft_ui::style::TypeRole;
 use egui::Ui;
@@ -24,67 +24,80 @@ use crate::i18n::tr;
 /// Shortcuts, Home, Plug-in manager, the unsaved-changes prompt, Expose parameter, then the browser's Save package
 /// dialog or the update dialogs
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    crate::view3d::property_colors::windows(app, ui);
     if app.ui.windows.new_graph {
         crate::new_graph_dialog::show(app, ui);
     }
+
     if app.ui.windows.export {
         crate::export::show(app, ui);
     }
+
     if app.ui.windows.preferences {
         crate::preferences::show(app, ui);
     }
+
     if app.ui.windows.about {
         about(app, ui);
     }
+
     if app.ui.windows.shortcuts {
         crate::shortcuts_list::show(app, ui);
     } else {
-        // Closing through ui.set also discards an uncommitted edit.
+        // Closing through ui.set also discards an uncommitted edit
         app.shortcuts = None;
     }
+
     if app.ui.windows.home {
         crate::home_screen::show(app, ui);
     }
+
     if app.ui.windows.plugin_manager {
         crate::plugin_manager::show(app, ui);
     }
+    crate::graph::psd_exporter::show(app, ui);
     crate::unsaved::show(app, ui);
     crate::properties::ExposeParameterDialog::show(app, ui);
+    crate::view3d::show_material_name_dialog(app, ui);
     #[cfg(target_arch = "wasm32")]
     crate::web_files::save_dialog(app, ui);
     #[cfg(not(target_arch = "wasm32"))]
     crate::updates_ui::show(app, ui);
 }
 
-/// Help ▸ About: the version, with the build's commit on a Nightly, the app's links, and on a Nightly a way to report
-/// a problem
+/// Help ▸ About: the version, app links, and contributor and model credits.
+/// Nightly builds also show the build commit and a link to report problems.
 fn about(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let identity = crate::os_window::identity();
     let nightly = identity == crate::os_window::LaunchIdentity::NightlyV1;
     let version = if nightly {
-        // The exact commit the feed names, when the build recorded one. Nothing is invented.
+        // Use the recorded commit so the version matches the update feed
         let commit = if app.build_commit.is_empty() { tr("unavailable") } else { app.build_commit.as_str() };
         format!("{} ({commit})", app.build_version)
     } else {
         app.build_version.clone()
     };
+
     let mut links = vec![
         AboutLink::new("getartcraft.com/apps/materialcraft", "https://getartcraft.com/apps/materialcraft"),
         AboutLink::new("discord.gg/artcraft", "https://discord.gg/artcraft"),
     ];
     if nightly {
-        // Opens only after a click. No diagnostics, paths or documents are sent automatically.
+        // Opening the issue form leaves diagnostics and documents local
         links.push(AboutLink::new(tr("Report a problem"), "https://github.com/storytold/materialcraft/issues/new"));
     }
+
     let blurb =
         format!("{} {}", tr("Node-based procedural materials, built in pure Rust."), tr("An open-source Crafting App by the ArtCraft team and community."));
     let info = AboutInfo::new(crate::os_window::name_for(identity), blurb, version).links(links).built_with("MIT OR Apache-2.0");
 
     let mut open = true;
-    let shown = AboutDialog::new(&info, &Credits::default()).opened(Bind::bound(&mut open)).show(ui);
+    let shown = AboutDialog::new(&info, crate::credits_data::embedded()).opened(Bind::bound(&mut open)).show(ui);
+
     if let Some(url) = shown.link {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
+
     app.ui.windows.about = open;
 }
 
@@ -189,6 +202,18 @@ pub(crate) fn resource_filters(vector: bool) -> Vec<(String, &'static [&'static 
 /// Import an asset into the active package without creating a graph node.
 pub fn import_resource(app: &mut MaterialCraftApp, vector: bool) {
     import_resource_into(app, vector, "Resources");
+}
+
+/// The Bitmap or SVG quick button's From file...: pick an image, then add it as a resource with its node in the open
+/// graph.
+pub(crate) fn import_node(app: &mut MaterialCraftApp, vector: bool) {
+    if !app.session.has_package() {
+        return;
+    }
+
+    let target = crate::native_dialogs::GraphRef::active(app);
+    let then = if vector { crate::native_dialogs::Then::ImportVector(target) } else { crate::native_dialogs::Then::ImportBitmap(target) };
+    crate::native_dialogs::ask(app, resource_dialog(vector), then);
 }
 
 /// Import an asset into `folder` of the active package, which the pick keeps as its target

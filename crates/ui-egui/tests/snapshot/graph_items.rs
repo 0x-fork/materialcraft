@@ -6,7 +6,7 @@ use serde_json::json;
 #[ignore = "requires an offscreen GPU; run explicitly with --ignored"]
 fn toolbar_can_select_small_rectangular_parents() {
     let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-    let mut harness = harness(app, 1600.0, 960.0);
+    let mut harness = harness(app, 2400.0, 960.0);
     settle(&mut harness, 4);
     assert!(harness.state().ui.parent_size_linked);
     harness.get(By::new().role(Role::Button).label("Lock parent width and height")).click();
@@ -20,6 +20,7 @@ fn toolbar_can_select_small_rectangular_parents() {
         harness.get_by_label(pixels).click();
         settle(&mut harness, 3);
     }
+
     assert_eq!(harness.state().session.graph().unwrap().size_px(), [1, 8]);
     if let Some(directory) = std::env::var_os("MC_SNAPSHOT_DIR").map(std::path::PathBuf::from) {
         std::fs::create_dir_all(&directory).unwrap();
@@ -113,5 +114,42 @@ fn navigation_pin_library_drop_and_properties_in_every_canvas() {
         assert!(target.items(&harness.state().session).unwrap().pins.is_empty(), "Delete must remove the selected pin in {kind}");
         harness.state_mut().session.undo().unwrap();
         assert_eq!(target.items(&harness.state().session).unwrap().pins[0].name, "Review checkpoint");
+    }
+}
+
+/// The graph toolbar wide and narrow, and the canvas while a search fades the nodes that do not match.
+#[test]
+#[ignore = "requires an offscreen GPU; run explicitly with --ignored"]
+fn graph_toolbar_and_search() {
+    let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").unwrap());
+    std::fs::create_dir_all(&directory).unwrap();
+    for (name, width) in [("wide", 2400.0), ("narrow", 1280.0)] {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
+        app.ui.windows.home = false;
+        let mut harness = harness(app, width, 900.0);
+        settle(&mut harness, 30);
+        save(&mut harness, &directory, &format!("graph-toolbar-{name}"));
+        harness.get_by_label("Search in the graph").focus();
+        settle(&mut harness, 2);
+        harness.event(Event::Text("br".into()));
+        settle(&mut harness, 6);
+        save(&mut harness, &directory, &format!("graph-search-{name}"));
+        if name == "narrow" {
+            harness.get_by_label("More nodes").click();
+            settle(&mut harness, 4);
+            save(&mut harness, &directory, "graph-toolbar-more-nodes");
+            harness.key_press(Key::Escape);
+            settle(&mut harness, 2);
+            harness.get_by_label("Show the parent size").click();
+            settle(&mut harness, 4);
+            save(&mut harness, &directory, "graph-toolbar-parent-size");
+            for (button, name) in [("More alignment tools", "alignment"), ("Search options", "search-options"), ("Variables", "variables")] {
+                harness.key_press(Key::Escape);
+                settle(&mut harness, 2);
+                harness.get(By::new().role(Role::Button).label(button)).click();
+                settle(&mut harness, 4);
+                save(&mut harness, &directory, &format!("graph-toolbar-{name}"));
+            }
+        }
     }
 }

@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use materialcraft_engine::{CameraPrefs, CookResources, HistoryPrefs, LibraryCachePrefs};
 
+use super::LibraryIcons;
+
 /// Preferences (Edit ▸ Preferences)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -19,6 +21,10 @@ pub struct Prefs {
     pub grid_size: u32,
     /// Library tiles: large icons or a list
     pub library_list: bool,
+    /// The size of the Library's tiles
+    pub library_icons: LibraryIcons,
+    /// The Library's tiles show their names (Toggle icon label)
+    pub library_labels: bool,
     /// Open the home screen when the app starts
     pub show_home: bool,
     /// 3D view camera: pan limit and speed
@@ -43,6 +49,25 @@ pub struct Prefs {
     pub view_outputs_on_open: bool,
     /// Windows ▸ Main toolbar
     pub show_toolbar: bool,
+    /// The quick-node, annotation and Dot Node buttons of the graph toolbar's second row (Node toolbar)
+    pub show_node_toolbar: bool,
+    /// The parent size group of the graph toolbar's second row (Parent toolbar)
+    pub show_parent_toolbar: bool,
+    /// The node image cache checkbox at the end of the graph toolbar's second row (Thumbs toolbar)
+    pub show_thumbs_toolbar: bool,
+    /// The alignment tools at the end of the graph toolbar's second row (Node alignment tools)
+    pub show_align_tools: bool,
+    /// Aligning moves the nodes that would overlap apart (Stack, beside the alignment tools)
+    pub align_stack: bool,
+    /// The graph search also looks inside nodes, and takes a query's letters apart (its Search options)
+    pub search_recursive: bool,
+    pub search_fuzzy: bool,
+    /// Information ▸ Display connector name: port names beside a node's ports while the pointer is over it
+    pub display_connector_names: bool,
+    /// Information ▸ Display node format: the output size and format under each node
+    pub display_node_format: bool,
+    /// Information ▸ Display timings: each node's last compute time under it
+    pub display_timings: bool,
     /// The app's own theme, mode and size choice over the app's defaults (`appearance::root_env`). A file without it
     /// loads the fresh-install choice, which follows the defaults; the old `brightness` value is the migration's.
     pub appearance: craft_theme::AppChoice,
@@ -75,6 +100,8 @@ impl Default for Prefs {
             snap_to_grid: true,
             grid_size: materialcraft_engine::graph_grid::GRID_SPACING,
             library_list: false,
+            library_icons: LibraryIcons::default(),
+            library_labels: true,
             show_home: true,
             camera: CameraPrefs::default(),
             default_view3d: None,
@@ -88,6 +115,16 @@ impl Default for Prefs {
             wire_drop_opens_node_search: true,
             view_outputs_on_open: true,
             show_toolbar: true,
+            show_node_toolbar: true,
+            show_parent_toolbar: true,
+            show_thumbs_toolbar: false,
+            show_align_tools: true,
+            align_stack: true,
+            search_recursive: false,
+            search_fuzzy: false,
+            display_connector_names: true,
+            display_node_format: true,
+            display_timings: false,
             appearance: craft_theme::AppChoice::new(None, None, None),
             accent: crate::theme::Accent::default(),
         }

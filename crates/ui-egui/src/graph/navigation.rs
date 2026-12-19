@@ -66,6 +66,15 @@ pub fn import_bitmap_file(app: &mut MaterialCraftApp, path: &str) {
     });
 }
 
+/// Imports the SVG file at `path` as a resource and adds its SVG node, as [`import_bitmap_file`] does for a bitmap.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn import_vector_file(app: &mut MaterialCraftApp, path: &str) {
+    import_bitmap(app, |session| {
+        let result = materialcraft_engine::execute(session, "file.importVector", &json!({"path": path}))?;
+        Ok(result["name"].as_str().unwrap_or_default().to_string())
+    });
+}
+
 pub fn import_bitmap_bytes(app: &mut MaterialCraftApp, name: &str, bytes: Vec<u8>) {
     import_bitmap(app, |session| materialcraft_engine::file_cmds::add_resource(session, name, bytes, None));
 }

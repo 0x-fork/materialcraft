@@ -53,7 +53,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let size = shown.size;
     let document = Size::new(f64::from(size[0]), f64::from(size[1]));
     let settings = app.session.view2d.clone();
-    let parent = app.session.graph().ok().map(|g| (app.session.document_id, app.session.graph, g.parent_size_px()));
+    let graph = super::pinned_image::graph(app);
+    let parent = graph.get(&app.session).ok().map(|g| (graph.document, graph.graph, g.parent_size_px()));
     let parent_changed = app
         .view2d
         .parent_size
@@ -69,8 +70,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let revision = revision(shown, &settings, app.view2d.background_generation);
     let pixels = display_source(app, shown, revision);
     let premultiplied = app.view2d.shown_premultiplied;
-    // When a small source covers the viewport, drawing its integer enlargement directly avoids uploading duplicated texels
-    // The display stretches a device texture to the shown extent
+
+    // Stretch the source texture to avoid uploading duplicate texels
     let compact = pixels.is_some()
         && app.view2d.viewport_side.is_some_and(|screen| original_size[0].max(original_size[1]) < screen && size[0].max(size[1]) > screen)
         && (0..2).all(|axis| size[axis].is_multiple_of(original_size[axis]))
@@ -84,18 +85,22 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let sampler_mark = settings.sampler.filter(|_| settings.information);
 
     let ppp = ui.ctx().pixels_per_point();
+
     // Canvas fits an unplaced view to this pass's actual viewport before handling input
-    // A manual camera already has a placement; Canvas replaces its rect and preserves its zoom and centre
+    // A manual view keeps its zoom and centre across viewport changes
     let area = if camera.fit { Rect::ZERO } else { Rect::from_min_size(Pos2::ZERO, vec2(1.0, 1.0)) };
     let given = camera.view(area).aspect(f64::from(physical_stretch(app, size)));
+
     // The fitted image fills the view edge to edge, as in production
     let target = ViewTarget::new(document).fit_margin(0.0).fit_ceiling(super::ZOOM_SCHEME.with_hundred(f64::from(ppp)).max_device());
     let mut navigation = NavigationOptions::default();
     navigation.wheel = WheelScheme::Zoom;
     navigation.invert_wheel_zoom = app.ui.prefs.invert_zoom;
-    // A drag pans the image 1:1 and stops with the pointer, as in production: no glide after the release
+
+    // Stop panning when the pointer stops
     navigation.flick_panning = false;
-    // The image pans freely past its edges, a fitted one too, as in production: no clamp to the document
+
+    // Allow panning beyond the image even when fitted
     navigation.overscroll = true;
     let sampling = settings.information;
     let mut sampler = SamplerTool { size, tiled: settings.tiled, picked: None, hover: None };
@@ -110,7 +115,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let canvas = Canvas::new(tr("2D view")).document(target).navigation(navigation).pasteboard(PasteboardColor::DarkGray).view(Bind::given(given)).show(
         ui,
         |ui, body| {
-            // The host runs only in the real run of the body, so a pass's press and drags reach the tool once.
+            // Skip tool input on measuring passes to avoid handling gestures twice
             let pass = tool_pass(&body.env);
             let measuring = pass.is_none();
             if let Some(pass) = pass {
@@ -126,13 +131,16 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
                 None if wrapped => device_tiled_display(&mut device, size, ppp, measuring, all_channels && settings.checkerboard),
                 None => device_display(&mut device, size, ppp, measuring),
             };
+
             let mut display = display.picture();
             if all_channels && settings.checkerboard && !wrapped {
                 display = display.checkerboard(checker());
             }
+
             if settings.tiled && !wrapped {
                 display = display.extent(Extent::Tiled).uncapped(true);
             }
+
             if raster_size == size {
                 display.show_at(ui, body.rect);
             } else if let Some(mut space) = canvas_space(&body.env) {
@@ -143,6 +151,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
                 space.view.aspect *= sx / sy;
                 with_canvas_space(ui, space, |ui| display.show_at(ui, body.rect));
             }
+
             let paint = AppPaint::new(|painter, view: CanvasView| {
                 paint_overlays(painter, &view, size, settings.tiled, edges.as_deref().map(Vec::as_slice), sampler_mark)
             });
@@ -160,18 +169,21 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     app.view2d.image_size = Some(size);
     app.view2d.parent_size = parent;
     let hosted = hosted.unwrap_or_default();
-    // The Hand's pan is the host's report, the wheel, a middle pan and the view commands the canvas's: either ends the fit.
+
+    // Both tool panning and canvas navigation end the fit
     let moved = output.navigated || hosted.pan.is_some();
-    // The host's view is the pass's own unless its tool moved it, so the canvas's navigation (a middle pan) wins then
+
+    // Prefer canvas navigation unless the tool moved the view
     let next = if output.navigated && hosted.pan.is_none() { output.view.or(hosted.view) } else { hosted.view.or(output.view) }.unwrap_or(given);
     camera = ImageCamera::from_view(&next, camera.fit && !moved);
     app.ui.image_camera = camera;
     app.view2d.viewport_side = Some((area.width().max(area.height()) * ppp).ceil() as u32);
 
-    // A press and every drag step place the sampler; the readout keeps the last pixel the pointer was over.
+    // Keep the last sampled pixel in the readout after the drag ends
     if let Some(fraction) = sampler.picked {
         app.run("view.2d", json!({"sampler": fraction}));
     }
+
     if let Some(fraction) = sampler.hover {
         app.view2d.hover = Some(super::pixel_readout::PixelReadout::position(size, fraction));
     }
@@ -423,7 +435,7 @@ fn physical_stretch(app: &MaterialCraftApp, size: [u32; 2]) -> f32 {
         return 1.0;
     }
 
-    let Ok(graph) = app.session.graph() else { return 1.0 };
+    let Ok(graph) = super::pinned_image::graph(app).get(&app.session) else { return 1.0 };
     stretch_for(graph.physical_size, size)
 }
 

@@ -24,7 +24,7 @@ L3  engine    Session (open packages, active graph, selection, 2D/3D view state,
 L3  render    the 3D view: BVH ray casts, the height output displacing a subdivided mesh, the
               OpenPBR Surface model and simpler shaders with prefiltered IBL + SH diffuse, point
               lights with shadows, alpha transparency (layered ray compositing) and an alpha
-              channel view, ACES or plain sRGB tone mapping; procedural environments.
+              channel view, ACES or plain sRGB tone mapping; image-based lighting and backgrounds from bundled EXRs.
               Native Vulkan compute for eligible blurs, directional warps and connected grayscale Switch blends
 L4  automation MCP server (rmcp), JSON-lines RPC (stdio/TCP with token), bridge client, workspace sandbox
 L5  ui-egui   the egui shell: docking (craft-ui), graph editor, library, properties, 2D/3D views,

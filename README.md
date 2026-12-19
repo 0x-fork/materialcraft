@@ -240,10 +240,12 @@ are in [`AGENTS.md`](AGENTS.md). Every bundled asset is listed with its licence 
 
 ### macOS
 
+Choose `aarch64` for Apple silicon or `x86_64` for Intel wherever the filename uses `<arch>`. The `universal` download runs on either Mac.
+
 | Build | File | Notes |
 |---|---|---|
-| App, universal (Apple silicon + Intel) | `materialcraft-<ver>-macos-universal.dmg` | Signed and notarized |
-| Command-line tool, universal | `materialcraft-cli-<ver>-macos-universal.zip` | Signed and notarized; the app also carries it as `MaterialCraft.app/Contents/MacOS/materialcraft-cli` |
+| App, Apple silicon or Intel | `materialcraft-<ver>-macos-<arch>.dmg` | Signed and notarized |
+| Command-line tool, Apple silicon or Intel | `materialcraft-cli-<ver>-macos-<arch>.zip` | Signed and notarized; the app also carries it as `MaterialCraft.app/Contents/MacOS/materialcraft-cli` |
 
 ### Linux
 

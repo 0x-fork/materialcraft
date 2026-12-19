@@ -129,9 +129,12 @@ pub struct MaterialCraftApp {
     pub pattern_editor: Option<pattern::PatternEditor>,
     pub function_editor: Option<function::FunctionEditor>,
     pub(crate) inspected_graph: Option<materialcraft_engine::GraphTarget>,
+    pub(crate) breadcrumb_properties: Option<crate::properties::BreadcrumbProperties>,
+    pub(crate) pinned_properties: Option<crate::properties::PinnedProperties>,
     pub(crate) inspected_folder: Option<(u64, String)>,
     pub(crate) expose_parameter_dialog: Option<crate::properties::ExposeParameterDialog>,
     pub(crate) graph_parents: Vec<graph::graph_parent::GraphParent>,
+    pub(crate) view_tabs: graph::view_tabs::ViewTabs,
     pub fps: f32,
     /// Smoothed CPU time spent building the UI per frame (ms)
     pub ui_ms: f32,
@@ -182,6 +185,7 @@ impl MaterialCraftApp {
         ctx: &egui::Context,
         frame: Option<craft_window::policy::Decision>,
     ) -> Result<craft_ui::fonts::Stack, craft_ui::InstallError> {
+        crate::app_icons::register();
         Self::install_runtime_with_system(ctx, frame, Arc::new(craft_window::system::NoWindows), false)
     }
 
@@ -300,6 +304,7 @@ impl MaterialCraftApp {
     }
 
     pub(crate) fn for_platform(mut session: Session, mut ui: UiState, platform: craft_keymap::Platform) -> MaterialCraftApp {
+        session.use_single_graph_view();
         session.install_blur_factory(materialcraft_render::blur_executor);
         ui.windows = crate::state::Windows::default();
         ui.frame_all = true;
@@ -356,9 +361,12 @@ impl MaterialCraftApp {
             view2d: view2d::View2dState::default(),
             function_editor: None,
             inspected_graph: None,
+            breadcrumb_properties: None,
+            pinned_properties: None,
             inspected_folder: None,
             expose_parameter_dialog: None,
             graph_parents: Vec::new(),
+            view_tabs: Default::default(),
             pattern_editor: None,
             fps: 0.0,
             ui_ms: 0.0,
@@ -460,9 +468,7 @@ impl MaterialCraftApp {
 
     /// Run an engine command, reporting errors as toasts. Returns the result on success
     pub fn run(&mut self, id: &str, mut params: Value) -> Option<Value> {
-        // What an agent's clicks and shortcuts start may not read or write files outside the agent
-        // folders (File > Save to the package's own file, Open Recent, Send to TextureCraft): the same
-        // rule as for its command_run
+        // Agent clicks and shortcuts must respect the same file roots as command.run
         #[cfg(not(target_arch = "wasm32"))]
         if self.agent_driven()
             && let Err(error) = materialcraft_automation::workspace::authorize_command(id, &params)
@@ -470,9 +476,19 @@ impl MaterialCraftApp {
             self.toast(format!("{} ({id}): {error}", crate::i18n::tr("An AI agent can't do this")), true);
             return None;
         }
-        // Text held in a graph or folder field commits first, against the target it was typed for: a later command
-        // can delete, rename or save that target
+
+        // Commit pending text before a command can delete, rename or save its target
         crate::edit_commit::flush_pending_text(self);
+        if let Some(result) = graph::view_tabs::run(self, id, &params) {
+            return match result {
+                Ok(value) => Some(value),
+                Err(error) => {
+                    self.toast(error, true);
+                    None
+                }
+            };
+        }
+
         if id.starts_with("graph.annotation.")
             || id.starts_with("graph.frame.")
             || id.starts_with("graph.comment.")
@@ -482,6 +498,7 @@ impl MaterialCraftApp {
             if params.is_null() {
                 params = serde_json::json!({});
             }
+
             if let (Some(parameters), Some(target)) = (params.as_object_mut(), self.graph.annotation_target.parameters().as_object()) {
                 for (name, value) in target {
                     parameters.entry(name).or_insert_with(|| value.clone());
@@ -493,6 +510,7 @@ impl MaterialCraftApp {
             if params.is_null() {
                 params = serde_json::json!({});
             }
+
             if let Some(parameters) = params.as_object_mut() {
                 parameters.entry("document").or_insert_with(|| Value::from(crate::history::document(self)));
             }
@@ -519,6 +537,8 @@ impl MaterialCraftApp {
             }
         }
 
+        let view_before_edit = graph::view_tabs::before_edit(self, id);
+        let previous_document = self.session.has_package().then_some(self.session.document_id);
         match cook::execute_guarded(&mut self.session, id, &params) {
             Ok(v) => {
                 // The desktop sends no Paste event while the system clipboard is empty, so Copy and Cut fill it
@@ -537,8 +557,7 @@ impl MaterialCraftApp {
                     self.ui.dock.focus(docking::Panel::Properties);
                 }
 
-                self.sync_preferences_after_command(id);
-                self.close_subgraph_after(id);
+                self.after_command(id, &params, previous_document, view_before_edit);
                 if id == "graph.node.function.edit"
                     && let Ok(target) = serde_json::from_value::<materialcraft_engine::FunctionGraphTarget>(v["target"].clone())
                 {
@@ -547,6 +566,7 @@ impl MaterialCraftApp {
                         materialcraft_engine::FunctionGraphTarget::Dynamic { node, parameter } => Some((node, function::FunctionTarget::Dynamic(parameter))),
                         _ => None,
                     };
+
                     if let Some((node, target)) = target {
                         crate::graph::subgraph_navigation::open_function(self, node, target);
                     }
@@ -565,8 +585,16 @@ impl MaterialCraftApp {
         }
     }
 
-    /// Commands that change a preference write it to the preferences, which the settings store saves
-    pub(crate) fn sync_preferences_after_command(&mut self, id: &str) {
+    /// Keep inspection and persisted preferences in sync after a successful command on either route.
+    /// Package activation and close preserve the selected material while the same package stays active.
+    pub(crate) fn sync_after_command(&mut self, id: &str, params: &Value, previous_document: Option<u64>) {
+        if matches!(id, "package.activate" | "package.close") && self.session.has_package() && previous_document == Some(self.session.document_id) {
+            return;
+        }
+
+        let current_document = self.session.has_package().then_some(self.session.document_id);
+        self.view3d.reconcile_material(id, params, self.session.view3d.materials.len(), previous_document != current_document);
+
         let prefs = &mut self.ui.prefs;
         match id {
             "view.3d.saveDefault" => prefs.default_view3d.clone_from(&self.session.default_view3d),
@@ -578,21 +606,61 @@ impl MaterialCraftApp {
         }
     }
 
+    pub(crate) fn after_command(
+        &mut self,
+        command: &str,
+        params: &Value,
+        previous_document: Option<u64>,
+        before: Option<graph::graph_view_before_edit::GraphViewBeforeEdit>,
+    ) {
+        self.sync_after_command(command, params, previous_document);
+        graph::psd_exporter::after_history(self, command, params);
+        self.close_subgraph_after(command);
+        graph::view_tabs::after_edit(self, command, before);
+
+        // Embedded searches return matches without changing the parent selection
+        if command == "graph.find" && params.get("pattern").is_none() && params.get("function").is_none_or(|target| target["kind"] == "graph") {
+            self.graph.selected_wires = Default::default();
+            crate::properties::clear_breadcrumb(self);
+            if let Some(editor) = &mut self.function_editor
+                && matches!(editor.target, function::FunctionTarget::Graph)
+            {
+                editor.selection = self.session.selection.iter().filter_map(|id| u32::try_from(id.0).ok()).collect();
+                editor.selected_wires = Default::default();
+            }
+        }
+    }
+
     pub(crate) fn close_subgraph_after(&mut self, command: &str) {
+        crate::properties::refresh_pin(self, command);
+        crate::view2d::refresh_pin(self, command);
+        crate::view3d::refresh_pin(self, command);
+        graph::view_tabs::reconcile(self, command);
+        if matches!(command, "graph.select" | "graph.annotation.select" | "edit.selectAll" | "edit.selectNone") {
+            crate::properties::clear_breadcrumb(self);
+        }
+
+        // Closing a background tab must preserve the current editor and view
+        let shown = (self.session.document_id, self.session.graph);
+        let tab_changed = command.starts_with("graph.tab.") && self.graph.shown_graph != Some(shown);
+        self.graph.shown_graph = Some(shown);
         if command.starts_with("file.new")
             || command.starts_with("package.")
+            || tab_changed
             || matches!(command, "file.open" | "file.reload" | "graph.open" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste")
         {
             self.graph.inspected_node = None;
             self.inspected_graph = None;
             self.inspected_folder = None;
             self.graph_parents.clear();
+            crate::graph::graph_header::reset(self, command);
             self.pattern_editor = None;
             self.function_editor = None;
             self.graph.search = None;
             self.graph.selected_wires = Default::default();
             self.graph.cancel_gesture();
         }
+
         self.reconcile_editors();
         if (materialcraft_engine::selection_commands::supports(command) || matches!(command, "edit.undo" | "edit.redo"))
             && let Some(editor) = &mut self.function_editor
@@ -603,6 +671,7 @@ impl MaterialCraftApp {
     }
 
     pub(crate) fn reconcile_editors(&mut self) {
+        crate::properties::clear_stale_breadcrumb(self);
         if self
             .inspected_folder
             .as_ref()
@@ -610,12 +679,15 @@ impl MaterialCraftApp {
         {
             self.inspected_folder = None;
         }
+
         if self.inspected_graph.is_some_and(|target| target.get(&self.session).is_err()) {
             self.inspected_graph = None;
         }
+
         if self.function_editor.as_ref().is_some_and(|editor| editor.current(self).is_none()) {
             self.function_editor = None;
         }
+
         if self.pattern_editor.as_ref().is_some_and(|editor| editor.current(self).is_none()) {
             self.pattern_editor = None;
         }
@@ -671,6 +743,7 @@ impl eframe::App for MaterialCraftApp {
         }
 
         crate::preferences::record(self, ctx, raw);
+        crate::graph::toolbar::variables_shortcut(self, ctx, raw);
         crate::explorer::route_row_keys(self, ctx, raw);
         crate::canvas_navigation::route(self, ctx, raw);
         crate::menus::release_submenu_hover(ctx, raw);
@@ -734,8 +807,10 @@ impl MaterialCraftApp {
         let now = ctx.input(|i| i.time);
         let dt = (now - self.last_time) as f32;
         if dt > 0.0 {
-            self.fps = self.fps * 0.9 + (1.0 / dt) * 0.1;
+            const SAMPLE_WEIGHT: f32 = 0.1;
+            self.fps = self.fps * (1.0 - SAMPLE_WEIGHT) + (1.0 / dt) * SAMPLE_WEIGHT;
         }
+
         self.last_time = now;
 
         control::poll(self, ctx);
@@ -748,6 +823,7 @@ impl MaterialCraftApp {
             if self.material_export.waiting() {
                 ctx.request_repaint_after(crate::export::RETRY_AFTER);
             }
+
             if self.material_export.quit_after_export && !self.material_export.busy() {
                 self.material_export.quit_after_export = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -795,6 +871,8 @@ impl MaterialCraftApp {
         commands::menu_bar(self, modality);
 
         self.reconcile_editors();
+        graph::view_tabs::release_hidden_previews(self);
+        graph::view_export::cancel_if_unavailable(self);
         self.publish_clipboard(ctx);
         for toast in std::mem::take(&mut self.toasts) {
             let tone = if toast.error { craft_theme::variant::Tone::Bad } else { craft_theme::variant::Tone::Neutral };

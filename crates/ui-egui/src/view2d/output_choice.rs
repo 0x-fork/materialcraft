@@ -19,6 +19,10 @@ impl OutputChoice {
 
     /// The outputs to choose from: every output of the graph when an output node is shown, else the outputs of the shown node
     pub(super) fn all(app: &MaterialCraftApp, shown: &Shown) -> Vec<OutputChoice> {
+        if super::is_pinned(app) {
+            return Vec::new();
+        }
+
         let Ok(graph) = app.session.graph() else { return Vec::new() };
 
         if Self::shows_output(app, shown) {

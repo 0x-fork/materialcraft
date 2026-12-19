@@ -73,6 +73,7 @@ pub(crate) const EXPLORER_OPEN_DEPENDENCIES: &str = "ui.explorer.openDependencie
 pub(crate) const EXPLORER_VIEW_OUTPUTS: &str = "ui.explorer.viewOutputs";
 pub(crate) const EXPLORER_EXPORT_OUTPUTS: &str = "ui.explorer.exportOutputs";
 pub(crate) const EXPLORER_EXPORT_MATERIAL: &str = "ui.explorer.exportMaterial";
+pub(crate) const EXPLORER_EXPORT_MATERIALX: &str = "ui.explorer.exportMaterialX";
 /// The command of an Explorer row MaterialCraft does not offer yet: shown, never enabled
 pub(crate) const EXPLORER_UNAVAILABLE: &str = "ui.explorer.unavailable";
 const PACKAGE_PARTS: &[&[Row]] = &[
@@ -86,19 +87,21 @@ const PACKAGE_PARTS: &[&[Row]] = &[
         it(PACKAGE, "Save as...", "file.saveAs", None),
         it(PACKAGE, "Save a copy as...", "file.saveCopyAs", None),
         sep(PACKAGE),
-        it(PACKAGE, "Export material...", "file.exportMaterial", None),
+        it(PACKAGE, "Publish .sbsar file", EXPLORER_UNAVAILABLE, None),
+        it(PACKAGE, "Republish .sbsar file", EXPLORER_UNAVAILABLE, None),
         it(PACKAGE, "Export with dependencies...", EXPLORER_UNAVAILABLE, None),
+        it(PACKAGE, "Export material...", "file.exportMaterial", None),
     ],
     EXPLORER_SEND_TO,
     &[
         sep(PACKAGE),
         it(PACKAGE, "Copy", "explorer.copy", None),
         it(PACKAGE, "Paste", "explorer.paste", None),
-        it(PACKAGE, "Close package", "package.close", None),
+        it(PACKAGE, "Close package(s)", "package.close", None),
         sep(PACKAGE),
-        it(PACKAGE, "Compute outputs", EXPLORER_COMPUTE, None),
+        it(PACKAGE, "Compute Outputs", EXPLORER_COMPUTE, None),
         it(PACKAGE, "Show in folder...", EXPLORER_SHOW_IN_FOLDER, None),
-        it(PACKAGE, "Dependency manager...", EXPLORER_UNAVAILABLE, None),
+        it(PACKAGE, "Dependency Manager", EXPLORER_UNAVAILABLE, None),
         it(PACKAGE, "Open dependencies", EXPLORER_OPEN_DEPENDENCIES, None),
     ],
 ];
@@ -116,9 +119,10 @@ pub(crate) const EXPLORER_GRAPH: &[Row] = &[
     it(GRAPH, "Remove", "graph.delete", Some("Delete")),
     it(GRAPH, "Rename", "graph.rename", Some("F2")),
     sep(GRAPH),
-    it(GRAPH, "View outputs in 3D view", EXPLORER_VIEW_OUTPUTS, None),
-    it(GRAPH, "Compute outputs", EXPLORER_COMPUTE, None),
+    it(GRAPH, "View Outputs In 3D View", EXPLORER_VIEW_OUTPUTS, None),
+    it(GRAPH, "Compute Outputs", EXPLORER_COMPUTE, None),
     it(GRAPH, "Export outputs...", EXPLORER_EXPORT_OUTPUTS, None),
+    it(GRAPH, "Export as MaterialX...", EXPLORER_EXPORT_MATERIALX, None),
     it(GRAPH, "Export material...", EXPLORER_EXPORT_MATERIAL, None),
 ];
 
@@ -251,6 +255,10 @@ pub fn enabled(app: &MaterialCraftApp, id: &str) -> bool {
 
 /// Whether the command `id` with `params` can run now; [`enabled`] is this with no parameters.
 pub(crate) fn enabled_with(app: &MaterialCraftApp, id: &str, params: &Value) -> bool {
+    if let Some(enabled) = crate::graph::view_tabs::enabled(app, id) {
+        return enabled;
+    }
+
     if let Some(enabled) = crate::history::enabled(app, id) {
         return enabled;
     }
@@ -295,6 +303,25 @@ pub fn invoke(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) {
 
 /// Runs the command `id` with `params` that nothing blocks: the app's UI action of that id, else the engine command.
 pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, params: &Value) {
+    if id == "ui.panel.titleAction" {
+        if let Err(error) = crate::docking::title_actions::request(app, params) {
+            app.toast(error, true);
+        }
+        return;
+    }
+
+    if let Some(result) = crate::graph::view_tabs::ui_command(app, ctx, id, params) {
+        if let Err(error) = result {
+            app.toast(error, true);
+        }
+        return;
+    }
+
+    if matches!(id, "graph.tab.next" | "graph.tab.previous" | "graph.tab.close") {
+        app.run(id, params.clone());
+        return;
+    }
+
     if let Some(target) = crate::explorer::row_target(params) {
         crate::explorer::fired(app, ctx, target, id, params);
         return;
@@ -319,7 +346,7 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
         "ui.export" => crate::export::open(app, crate::export::ExportTab::FromGraph),
         "ui.quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         "ui.preferences" => app.ui.windows.preferences = true,
-        "ui.view.graph" => {}
+        "ui.view.graph" => crate::graph::view_tabs::reveal(app),
         "ui.maximizePanel" => app.ui.dock.toggle_maximized(),
         "ui.resetLayout" => app.ui.dock.reset(),
         "ui.closeAll" => crate::unsaved::guard(app, crate::unsaved::Guarded::Menu { id: id.to_string() }),
@@ -330,6 +357,7 @@ pub(crate) fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str
             if let Ok(mut c) = app.session.cache.lock() {
                 c.clear();
             }
+
             app.session.dirty = true;
         }
         "ui.home" => app.ui.windows.home = true,

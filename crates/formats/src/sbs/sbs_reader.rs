@@ -453,7 +453,7 @@ impl<'text> SbsReader<'text, '_> {
         graph: &mut Graph,
         comp_node: XmlNode<'_, 'text>,
         image_inputs: &HashMap<String, InputBridge>,
-        outputs: &HashMap<String, (String, u32, u32)>,
+        outputs: &HashMap<String, (String, u32, u32, OutputTexts)>,
     ) -> ReadNode {
         let gpos = child_element(comp_node, "GUILayout").and_then(|l| child_value(l, "gpos")).map(parse_floats).unwrap_or_default();
         let pos = [gpos.first().copied().unwrap_or(0.0) - NODE_HALF_SIZE[0], gpos.get(1).copied().unwrap_or(0.0) - NODE_HALF_SIZE[1]];
@@ -508,10 +508,16 @@ impl<'text> SbsReader<'text, '_> {
             }
             "compOutputBridge" => {
                 let output = child_value(implementation, "output").unwrap_or("");
-                let (identifier, usage, channels) = outputs.get(output).cloned().unwrap_or_else(|| ("output".into(), ComponentUsage::ANY_INDEX, 1));
+                let (identifier, usage, channels, texts) =
+                    outputs.get(output).cloned().unwrap_or_else(|| ("output".into(), ComponentUsage::ANY_INDEX, 1, Default::default()));
                 let (id, index, node) = push_node(graph, "output", pos);
                 if let Some(node) = node {
                     node.params.insert("identifier".into(), Value::Text(identifier));
+                    for (name, text) in ["description", "group", "user_data"].into_iter().zip(texts) {
+                        if !text.is_empty() {
+                            node.params.insert(name.into(), Value::Text(text));
+                        }
+                    }
                     node.params.insert("usage".into(), Value::Enum(usage));
                     if matches!(channels, 1 | 2) {
                         node.params.insert("color_mode".into(), Value::Bool(channels == 1));
@@ -815,13 +821,27 @@ pub(super) fn push_node<'g>(graph: &'g mut Graph, def: &str, pos: [f32; 2]) -> (
     (id, index, graph.nodes.last_mut())
 }
 
-pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u32, u32)> {
+/// The descriptive texts of a graph output: description, group and user data.
+pub(super) type OutputTexts = [String; 3];
+
+pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u32, u32, OutputTexts)> {
+    // User data lives with the output's root entry, matched by the output's uid
+    let tags: HashMap<&str, &str> = child_element(element, "root")
+        .and_then(|root| child_element(root, "rootOutputs"))
+        .into_iter()
+        .flat_map(|outputs| children_named(outputs, "rootOutput"))
+        .filter_map(|entry| Some((child_value(entry, "output")?, child_value(entry, "usertag").unwrap_or(""))))
+        .collect();
     let mut outputs = HashMap::new();
     for output in child_element(element, "graphOutputs").into_iter().flat_map(|o| children_named(o, "graphoutput")) {
         let identifier = child_value(output, "identifier").unwrap_or("output").to_string();
         let usage = component_usage::read(output);
         let channels = child_value(output, "channels").and_then(|value| value.parse().ok()).unwrap_or(1);
-        outputs.insert(child_value(output, "uid").unwrap_or("").to_string(), (identifier, usage, channels));
+        let uid = child_value(output, "uid").unwrap_or("");
+        let description = child_element(output, "attributes").and_then(|attributes| child_value(attributes, "description")).unwrap_or("");
+        let group = child_value(output, "group").unwrap_or("");
+        let texts = [description.to_string(), group.to_string(), tags.get(uid).copied().unwrap_or("").to_string()];
+        outputs.insert(uid.to_string(), (identifier, usage, channels, texts));
     }
 
     outputs

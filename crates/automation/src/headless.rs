@@ -102,6 +102,14 @@ impl Headless {
         }
     }
 
+    fn check_write(&self, path: &str) -> Result<(), AutomationError> {
+        match &self.fs {
+            Filesystem::Denied => Err(bad("file access is not granted: start the server with --write-root <dir>")),
+            Filesystem::Workspace(workspace) => workspace.check_write(path),
+            Filesystem::TrustedLocal => Ok(()),
+        }
+    }
+
     fn create_dir_all(&self, dir: &str) -> Result<(), AutomationError> {
         match &self.fs {
             _ if dir == "." => Ok(()),
@@ -127,9 +135,15 @@ impl Headless {
                 self.read(path).map_err(|e| materialcraft_engine::EngineError::Other(e.to_string()))
             })?);
         }
+
+        if id == "file.exportPsd" && !self.trusted() {
+            return self.export_layered_psd(&params);
+        }
+
         if !self.trusted() {
             authorize_command(id, &params)?;
         }
+
         Ok(materialcraft_engine::commands::execute_request(&mut self.session, id, &params)?)
     }
 
@@ -299,11 +313,7 @@ impl Headless {
     pub fn export_material(&mut self, p: &Value) -> Result<Value, AutomationError> {
         let path = p.get("path").and_then(Value::as_str).ok_or_else(|| bad("`path` is required"))?;
         let path = if path.to_ascii_lowercase().ends_with(&format!(".{MATERIAL_EXT}")) { path.to_string() } else { format!("{path}.{MATERIAL_EXT}") };
-        match &self.fs {
-            Filesystem::Denied => return Err(bad("file access is not granted: start the server with --write-root <dir>")),
-            Filesystem::Workspace(w) => w.check_write(&path)?,
-            Filesystem::TrustedLocal => {}
-        }
+        self.check_write(&path)?;
 
         let gi = material_cmds::publish_graph(&self.session, p)?;
         let bytes = if self.trusted() {
@@ -311,12 +321,24 @@ impl Headless {
         } else {
             material_cmds::material_bytes_with_resource_limit(&self.session, gi, MAX_EXPORTED_MATERIAL_BYTES)?
         };
+
         if bytes.len() as u64 > MAX_EXPORTED_MATERIAL_BYTES {
             return Err(bad(format!("the material is {} bytes (limit {MAX_EXPORTED_MATERIAL_BYTES}); reduce source asset sizes", bytes.len())));
         }
 
         self.write(&path, &bytes)?;
         Ok(json!({"path": path, "bytes": bytes.len()}))
+    }
+
+    fn export_layered_psd(&mut self, parameters: &Value) -> Result<Value, AutomationError> {
+        let path = parameters.get("path").and_then(Value::as_str).ok_or_else(|| bad("`path` is required"))?;
+        self.check_write(path)?;
+
+        let (bytes, count) = materialcraft_engine::layered_psd_commands::encode_session_layers(&self.session, parameters)?;
+        self.write(path, &bytes)?;
+
+        self.session.log(format!("Exported a layered PSD with {count} layer(s) to {path}"));
+        Ok(json!({"path": path, "layers": count}))
     }
 
     /// Render the assigned material or a node output as PNG
@@ -354,7 +376,7 @@ impl Headless {
 
         if self.scene.as_ref().is_none_or(|(id, _)| *id != key) {
             let scene = match custom {
-                Some((_, mesh)) => Scene::new((*mesh).clone()),
+                Some((_, mesh)) => Scene::from_shared(mesh),
                 None => Scene::builtin(&scene_id),
             };
 
@@ -368,20 +390,25 @@ impl Headless {
         let tiling = o.tiling.unwrap_or(v.tiling).clamp(0.1, 64.0);
         let depth = o.displacement.unwrap_or(v.height_scale).clamp(0.0, 0.5);
         let view = materialcraft_engine::View3d { yaw: o.yaw.unwrap_or(v.yaw), pitch: o.pitch.unwrap_or(v.pitch), tiling, height_scale: depth, ..v.clone() };
-        let mut settings = Settings { supersample: view.samples.max(2), ..Settings::for_view(&view) };
+        let mut settings = Settings { supersample: view.samples.max(4), ..Settings::for_view(&view) };
 
         let (w, h) = (o.width.unwrap_or(1024).clamp(16, max), o.height.unwrap_or(768).clamp(16, max));
         let maps = Maps::from_usages(self.session.material_maps());
         let (Some((_, scene)), Some(light)) = (&self.scene, &self.light) else { return (w, h, vec![0; (w * h * 4) as usize]) };
         let triangles = if o.hq { HQ_TRIANGLES } else { materialcraft_render::relief_triangles(&view) };
         let displaced = materialcraft_render::raised(scene, &maps, &view, triangles);
+        let scene = displaced.as_ref().unwrap_or(scene);
 
+        if scene_id == view.scene {
+            settings.materials = materialcraft_render::MeshMaterials::of(&view, &scene.mesh);
+        }
         if o.hq {
-            settings.supersample = 3;
+            settings.supersample = 9;
             settings.ao_rays = 8;
             settings.key_light = 2.5;
         }
-        (w, h, materialcraft_render::render(displaced.as_ref().unwrap_or(scene), &maps, light, &settings, w, h))
+
+        (w, h, materialcraft_render::render(scene, &maps, light, &settings, w, h))
     }
 }
 

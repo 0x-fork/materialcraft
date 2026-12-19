@@ -350,6 +350,8 @@ fn main() {
 
     // The material worker shares the presentation device and its buffer limits
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        #[cfg(windows)]
+        materialcraft_ui_egui::configure_windows_dxc(&mut setup.instance_descriptor);
         let original = setup.device_descriptor.clone();
         setup.device_descriptor = std::sync::Arc::new(move |adapter| {
             let mut descriptor = original(adapter);
@@ -380,6 +382,15 @@ fn main() {
         os_window::name_for(os_window::identity()),
         options,
         Box::new(move |cc| {
+            #[cfg(windows)]
+            if cc.wgpu_render_state.as_ref().is_some_and(|state| state.adapter.get_info().backend == eframe::wgpu::Backend::Dx12)
+                && let Some(window) = cc.winit_window().filter(|window| !window.is_decorated())
+            {
+                use winit::platform::windows::WindowExtWindows as _;
+
+                // DXGI stretches the surface over the extra pixel from the undecorated shadow
+                window.set_undecorated_shadow(false);
+            }
             let mut app = MaterialCraftApp::new(cc, session, start);
             app.build_version = BUILT_VERSION.to_owned();
             app.build_commit = BUILD_SHA.to_owned();

@@ -2,6 +2,7 @@ struct Shaded { color: vec3<f32>, opacity: f32, through: vec3<f32> }
 struct Surface {
     n: vec3<f32>, v: vec3<f32>, bitangent: vec3<f32>, point: vec3<f32>, face: vec3<f32>,
     base: vec3<f32>, roughness: f32, metalness: f32, ao: f32,
+    scattering: f32, scattering_color: vec3<f32>,
 }
 
 fn env_direction(d: vec3<f32>) -> vec3<f32> {
@@ -10,10 +11,13 @@ fn env_direction(d: vec3<f32>) -> vec3<f32> {
     return vec3(d.x * cos_y + d.z * sin_y, d.y, -d.x * sin_y + d.z * cos_y);
 }
 
-fn environment(d: vec3<f32>, rough: f32) -> vec3<f32> {
+fn environment_uv(d: vec3<f32>) -> vec2<f32> {
     let direction = env_direction(d);
-    let uv = vec2(atan2(direction.z, direction.x) / (2.0 * PI), acos(clamp(direction.y, -1.0, 1.0)) / PI);
-    return textureSampleLevel(env_map, env_sampler, uv, rough * p[31].w).rgb;
+    return vec2(atan2(direction.z, direction.x) / (2.0 * PI), acos(clamp(direction.y, -1.0, 1.0)) / PI);
+}
+
+fn environment(d: vec3<f32>, rough: f32) -> vec3<f32> {
+    return textureSampleLevel(env_map, env_sampler, environment_uv(d), rough * p[31].w).rgb;
 }
 
 fn irradiance(normal: vec3<f32>) -> vec3<f32> {
@@ -59,72 +63,90 @@ fn arrived(surface: Surface, index: u32) -> vec3<f32> {
     return direction;
 }
 
-fn classic(surface: Surface) -> vec3<f32> {
+/// The point light's color as much of it reaches the surface: a shadow takes the shadow opacity's share away
+fn reaching(surface: Surface, index: u32) -> vec3<f32> {
+    let light = p[26u + index * 2u];
+    let color = p[27u + index * 2u].rgb;
+    if (light.w == 0.0 || dot(surface.face, light.xyz - surface.point) <= 0.0) { return color; }
+    return color * (1.0 - p[40].w * (1.0 - light_open(surface.point, surface.face, light.xyz)));
+}
+
+fn classic(surface: Surface, bounced: vec3<f32>) -> vec3<f32> {
     let s = surface;
-    let highlights = p[16].w == 3.0;
+    let highlights = q[5].w == 3.0;
     let env = select(0.0, 1.0, flag(6u));
-    let gloss = p[14].w;
-    var color = (irradiance(s.n) * env + p[14].rgb) * s.base * s.ao;
+    let gloss = q[5].z;
+
+    // The path tracer samples the light from around the surface, bounced light included
+    var around = irradiance(s.n) * env;
+    if (path_mode()) { around = bounced; }
+    var color = (around + p[14].rgb) * s.base * s.ao;
     if (highlights && flag(6u)) {
-        color += environment(reflect(-s.v, s.n), 1.0 - gloss) * p[30].rgb * s.ao;
+        color += environment(reflect(-s.v, s.n), 1.0 - gloss) * q[6].rgb * s.ao;
     }
     for (var index = 0u; index < 2u; index++) {
         let direction = arrived(s, index);
-        let light = p[27u + index * 2u].rgb;
+        let light = reaching(s, index);
         let facing = max(dot(s.n, direction), 0.0);
         color += s.base * light * facing / PI;
-        if (highlights) { color += p[30].rgb * light * pow(max(dot(s.n, norm(s.v + direction)), 0.0), 2.0 + gloss * gloss * 256.0) * facing; }
+        if (highlights) { color += q[6].rgb * light * pow(max(dot(s.n, norm(s.v + direction)), 0.0), 2.0 + gloss * gloss * 256.0) * facing; }
     }
     return color;
 }
 
-fn physical(s: Surface) -> vec3<f32> {
+fn physical(s: Surface, bounced: vec3<f32>) -> vec3<f32> {
     let ndv = clamp(dot(s.n, s.v), 1e-4, 1.0);
     let metallic = s.metalness;
     let rough = s.roughness;
-    let glossy = p[16].w == 4.0;
-    var f0 = select(mix(reflectance(p[13].z) * p[11].rgb * p[11].w, s.base * p[11].w, metallic), p[30].rgb, glossy);
-    if (p[38].x > 0.0) {
-        let ior = max(p[38].z, 1.0);
+    let glossy = q[5].w == 4.0;
+    var f0 = select(mix(reflectance(q[5].x) * q[3].rgb * q[3].w, s.base * q[3].w, metallic), q[6].rgb, glossy);
+    if (q[13].x > 0.0) {
+        let ior = max(q[13].z, 1.0);
         let inside = sqrt(max(1.0 - (1.0 - ndv * ndv) / (ior * ior), 0.0));
-        let path = (2.0 * ior * max(p[38].y, 0.0) * inside) * 2.0 * PI;
-        f0 *= mix(vec3(1.0), 1.0 + cos(path / vec3(0.65, 0.53, 0.46)), p[38].x);
+        let path = (2.0 * ior * max(q[13].y, 0.0) * inside) * 2.0 * PI;
+        f0 *= mix(vec3(1.0), 1.0 + cos(path / vec3(0.65, 0.53, 0.46)), q[13].x);
     }
-    let transmitted = p[37].w * (1.0 - metallic);
-    let scattering = mix(s.base, p[32].rgb, p[32].w);
-    let flattening = 1.0 + p[13].w * (0.5 * (1.0 - ndv) - 0.25);
+    let transmitted = q[12].w * (1.0 - metallic);
+    let scattering = mix(s.base, s.scattering_color, s.scattering);
+    let flattening = 1.0 + q[5].y * (0.5 * (1.0 - ndv) - 0.25);
     let diffuse = scattering * (1.0 - metallic) * (1.0 - transmitted) * flattening * select(1.0, 1.0 - max_channel(f0), glossy);
     var color = p[14].rgb * diffuse * s.ao;
     if (flag(6u)) {
         let across = cross(cross(s.bitangent, s.v), s.bitangent);
-        let bent = norm(mix(s.n, across, p[33].w * min(rough * 5.0, 1.0)));
+        let bent = norm(mix(s.n, across, q[8].w * min(rough * 5.0, 1.0)));
         let mirror = reflect(-s.v, bent);
         let r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
         let a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
         let scale_bias = vec2(-1.04, 1.04) * a004 + r.zw;
-        let specular = environment(mirror, rough) * (f0 * scale_bias.x + scale_bias.y * select(max(p[11].w, metallic), 1.0, glossy));
+        let specular = environment(mirror, rough) * (f0 * scale_bias.x + scale_bias.y * select(max(q[3].w, metallic), 1.0, glossy));
         let ambient = irradiance(s.n);
-        color += (ambient * diffuse + specular) * s.ao;
-        if (p[32].w > 0.0) {
-            color += irradiance(-s.n) * p[32].rgb * p[33].rgb * p[32].w * 0.35 * (1.0 - metallic) * s.ao;
+
+        // The path tracer samples the diffuse light instead, bounced light included (below)
+        var diffuse_light = ambient;
+        if (path_mode()) { diffuse_light = vec3(0.0); }
+        color += (diffuse_light * diffuse + specular) * s.ao;
+        if (s.scattering > 0.0) {
+            color += irradiance(-s.n) * s.scattering_color * q[8].rgb * s.scattering * 0.35 * (1.0 - metallic) * s.ao;
         }
-        if (p[34].w > 0.0) {
-            let edge = pow(1.0 - ndv, 1.0 + 4.0 * (1.0 - p[36].w));
-            color += ambient * p[34].rgb * p[34].w * edge * s.ao;
+        if (q[9].w > 0.0) {
+            let edge = pow(1.0 - ndv, 1.0 + 4.0 * (1.0 - q[11].w));
+            color += ambient * q[9].rgb * q[9].w * edge * s.ao;
         }
     }
+    if (path_mode()) { color += bounced * diffuse * s.ao; }
+    let lights = array(reaching(s, 0u), reaching(s, 1u));
     for (var index = 0u; index < 2u; index++) {
-        color += direct(s.n, s.v, arrived(s, index), diffuse, f0, rough) * p[27u + index * 2u].rgb;
+        color += direct(s.n, s.v, arrived(s, index), diffuse, f0, rough) * lights[index];
     }
-    let coat = p[35].w;
+    let coat = q[10].w;
     if (coat > 0.0) {
-        let coat_f0 = reflectance(p[36].x);
+        let coat_f0 = reflectance(q[11].x);
         let fresnel = (coat_f0 + (1.0 - coat_f0) * fifth(1.0 - ndv)) * coat;
-        let coat_rough = clamp(p[36].y, 0.02, 1.0);
-        color *= mix(vec3(1.0), p[35].rgb, coat) * (1.0 - fresnel) * (1.0 - 0.18 * coat * p[36].z);
+        let coat_rough = clamp(q[11].y, 0.02, 1.0);
+        color *= mix(vec3(1.0), q[10].rgb, coat) * (1.0 - fresnel) * (1.0 - 0.18 * coat * q[11].z);
         if (flag(6u)) { color += environment(reflect(-s.v, s.face), coat_rough) * fresnel * s.ao; }
         for (var index = 0u; index < 2u; index++) {
-            color += direct(s.face, s.v, arrived(s, index), vec3(0.0), vec3(coat_f0), coat_rough) * p[27u + index * 2u].rgb * coat;
+            color += direct(s.face, s.v, arrived(s, index), vec3(0.0), vec3(coat_f0), coat_rough) * lights[index] * coat;
         }
     }
     return color;
@@ -141,7 +163,149 @@ fn parallax(uv: vec2<f32>, view: vec3<f32>) -> vec2<f32> {
     return shifted;
 }
 
+/// The shading normal: the normal map (or the material's constant normal) in the tangent frame, or the interpolated
+/// normal where the result faces away from the viewer
+fn shading_normal(uv: vec2<f32>, nrm: vec3<f32>, tan: vec3<f32>, bit: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+    var stored = q[2].rgb;
+    if (has_map(1u)) { stored = textureSampleLevel(normal_map, map_sampler, uv, 0.0).rgb; }
+    let t = stored * 2.0 - 1.0;
+    let n = norm(tan * t.x - bit * t.y * p[30].w + nrm * max(t.z, 0.05));
+    return select(n, nrm, dot(n, v) < 0.0);
+}
+
+/// The path tracer's one diffuse bounce: the light arriving at `point` from one cosine-weighted direction about `n`, a
+/// sample of what the diffuse term gathers. A surface it meets sends back its diffuse share of the environment's
+/// irradiance, the ambient light and the point lights (shadowed), and its emission; the ground plane its sky light; the
+/// open sky the environment
+fn bounce(point: vec3<f32>, face: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let u = fract(shadow_seed + vec2(0.3819660, 0.5698403));
+    let r = sqrt(u.x);
+    let phi = u.y * 2.0 * PI;
+    let side = norm(select(cross(n, vec3(0.0, 1.0, 0.0)), cross(n, vec3(1.0, 0.0, 0.0)), abs(n.y) > 0.9));
+    let up = cross(n, side);
+    let direction = norm(side * (r * cos(phi)) + up * (r * sin(phi)) + n * sqrt(max(1.0 - u.x, 0.0)));
+    if (dot(direction, face) <= 0.0) { return vec3(0.0); }
+
+    let step = p[5].w * 1e-4;
+    var ray = Ray(point + face * step, direction);
+    let floor_t = ground_distance(ray, 3.4e38);
+    var reach = select(3.4e38, floor_t, floor_t > 0.0);
+
+    // Secondary hits change q while the primary material still needs it
+    let shading = q;
+    var through = vec3(1.0);
+    var accumulated = vec3(0.0);
+    var layers = 0u;
+    for (var visit = 0u; visit < MAX_PASSES; visit++) {
+        let hit = closest(ray, reach);
+        if (hit.triangle == MISSED) { break; }
+        let shaded = bounce_layer(ray, hit);
+        accumulated += shaded.color * shaded.opacity * through;
+        through *= shaded.through;
+        if (max_channel(through) < MIN_THROUGHPUT) { break; }
+        if (shaded.opacity > 0.0) {
+            layers += 1u;
+            if (layers >= MAX_LAYERS) { break; }
+        }
+        ray.origin += direction * (hit.distance + step);
+        reach -= hit.distance + step;
+    }
+    q = shading;
+    if (max_channel(through) < MIN_THROUGHPUT) { return accumulated; }
+
+    if (floor_t > 0.0) {
+        var sky = p[14].rgb;
+        if (flag(6u)) { sky += irradiance(vec3(0.0, 1.0, 0.0)); }
+        return accumulated + through * sky * p[40].y;
+    }
+
+    if (flag(6u)) { accumulated += through * environment(direction, 0.0); }
+    return accumulated;
+}
+
+fn surface_alpha(base: vec4<f32>, uv: vec2<f32>) -> f32 {
+    var alpha = base.a * q[1].z;
+    if (has_map(6u)) { alpha = gray(textureSampleLevel(opacity_map, map_sampler, uv, 0.0)); }
+    return clamp(alpha, 0.0, 1.0);
+}
+
+/// One diffuse return without a recursive bounce.
+fn bounce_layer(ray: Ray, hit: Hit) -> Shaded {
+    load_look(hit.triangle);
+    let direction = ray.direction;
+    let corners = triangles[hit.triangle].xyz;
+    let a = vertices[corners.x];
+    let b = vertices[corners.y];
+    let c = vertices[corners.z];
+    let w = hit.weights;
+    var normal = norm(a.normal.xyz * w.x + b.normal.xyz * w.y + c.normal.xyz * w.z);
+    if (dot(normal, direction) > 0.0) { normal = -normal; }
+    var facing = norm(cross(b.position.xyz - a.position.xyz, c.position.xyz - a.position.xyz));
+    if (flag(1u) && dot(facing, direction) > 0.0) { return Shaded(vec3(0.0), 0.0, vec3(1.0)); }
+    if (dot(facing, normal) < 0.0) { facing = -facing; }
+
+    var uv = (a.uv.xy * w.x + b.uv.xy * w.y + c.uv.xy * w.z) * p[6].xy;
+    if (has_map(7u)) {
+        let tangent = norm(a.tangent.xyz * w.x + b.tangent.xyz * w.y + c.tangent.xyz * w.z);
+        let tan = norm(tangent - normal * dot(normal, tangent));
+        let bit = cross(normal, tan) * select(1.0, -1.0, a.tangent.w < 0.0);
+        uv = parallax(uv, vec3(dot(-direction, tan), dot(-direction, bit), dot(-direction, normal)));
+    }
+
+    var base = vec4(q[0].rgb, 1.0);
+    if (has_map(0u)) { base = textureSampleLevel(base_map, map_sampler, uv, 0.0); }
+    var opacity = 1.0;
+    if (flag(2u)) { opacity = surface_alpha(base, uv); }
+    if (opacity == 0.0) { return Shaded(vec3(0.0), 0.0, vec3(1.0)); }
+
+    var metalness = q[1].y;
+    if (has_map(3u)) { metalness = gray(textureSampleLevel(metal_map, map_sampler, uv, 0.0)); }
+    var emission = q[4].rgb * q[4].w;
+    if (has_map(5u)) { emission = textureSampleLevel(emissive_map, map_sampler, uv, 0.0).rgb * select(1.0, q[4].w, q[4].w > 0.0); }
+    let dielectric = 1.0 - clamp(metalness, 0.0, 1.0);
+    let transmitted = select(0.0, q[12].w * dielectric, q[5].w == 0.0 || q[5].w == 4.0);
+
+    var radiance = base.rgb * q[0].w + emission;
+    if (q[5].w != 1.0) {
+        let albedo = base.rgb * q[0].w * dielectric * (1.0 - transmitted);
+        let at = ray.origin + direction * hit.distance;
+        var arriving = p[14].rgb;
+        if (flag(6u)) { arriving += irradiance(normal); }
+        radiance = albedo * arriving + emission;
+        for (var index = 0u; index < 2u; index++) {
+            let lamp = p[26u + index * 2u];
+            let toward = norm(lamp.xyz - at);
+            let ndl = dot(normal, toward);
+            if (lamp.w != 0.0 && ndl > 0.0 && dot(facing, toward) > 0.0) {
+                let shadowed = 1.0 - p[40].w * (1.0 - light_open(at, facing, lamp.xyz));
+                radiance += albedo / PI * ndl * p[27u + index * 2u].rgb * shadowed;
+            }
+        }
+    }
+
+    let through = vec3(1.0 - opacity) + q[12].rgb * transmitted * opacity;
+    return Shaded(radiance, opacity, through);
+}
+
+/// A vertex color stored as red + 256 green + 65536 blue in 8 bits each, an exact float
+fn vertex_color(stored: f32) -> vec3<f32> {
+    let packed = u32(stored);
+    return vec3(f32(packed & 255u), f32((packed >> 8u) & 255u), f32(packed >> 16u)) / 255.0;
+}
+
+/// A color per triangle (`index` as the mesh stores it), so neighbouring triangles differ; matches the CPU's hash
+fn primitive_color(index: u32) -> vec3<f32> {
+    // 0x25AA2643 is the CPU's second hash term, 0x5BD1E995 * 0x85EBCA77 wrapped to 32 bits
+    var h = (index * 0x9E3779B1u) ^ 0x25AA2643u;
+    h ^= h >> 15u;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12u;
+    let hash = vec2(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
+    return 0.2 + 0.8 * vec3(hash.x, hash.y, 1.0 - hash.x * hash.y);
+}
+
 fn shade(hit: Hit, ray: Ray) -> Shaded {
+    load_look(hit.triangle);
     let indices = triangles[hit.triangle].xyz;
     let a = vertices[indices.x];
     let b = vertices[indices.y];
@@ -150,44 +314,75 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     if (flag(1u) && dot(outward, ray.direction) > 0.0) { return Shaded(vec3(0.0), 0.0, vec3(1.0)); }
     let w = hit.weights;
     var nrm = norm(a.normal.xyz * w.x + b.normal.xyz * w.y + c.normal.xyz * w.z);
+    let interpolated = nrm;
     if (dot(nrm, ray.direction) > 0.0) { nrm = -nrm; }
     let tangent = norm(a.tangent.xyz * w.x + b.tangent.xyz * w.y + c.tangent.xyz * w.z);
     let tan = norm(tangent - nrm * dot(nrm, tangent));
     let bit = cross(nrm, tan) * select(1.0, -1.0, a.tangent.w < 0.0);
     let v = -ray.direction;
-    var uv = (a.uv.xy * w.x + b.uv.xy * w.y + c.uv.xy * w.z) * p[6].xy;
-    if (flag(7u) && has_map(7u)) { uv = parallax(uv, vec3(dot(v, tan), dot(v, bit), dot(v, nrm))); }
-    var base = vec4(p[8].rgb, 1.0);
+    let mesh_uv = a.uv.xy * w.x + b.uv.xy * w.y + c.uv.xy * w.z;
+    var uv = mesh_uv * p[6].xy;
+    if (has_map(7u)) { uv = parallax(uv, vec3(dot(v, tan), dot(v, bit), dot(v, nrm))); }
+    var base = vec4(q[0].rgb, 1.0);
     if (has_map(0u)) { base = textureSampleLevel(base_map, map_sampler, uv, 0.0); }
-    var alpha = base.a * p[9].z;
-    if (has_map(6u)) { alpha = gray(textureSampleLevel(opacity_map, map_sampler, uv, 0.0)); }
-    alpha = clamp(alpha, 0.0, 1.0);
+    let alpha = surface_alpha(base, uv);
     if (flag(0u)) { return Shaded(vec3(alpha), 1.0, vec3(0.0)); }
     let opacity = select(1.0, alpha, flag(2u));
-    var emission = p[12].rgb * p[12].w;
+    var emission = q[4].rgb * q[4].w;
     if (has_map(5u)) {
-        emission = textureSampleLevel(emissive_map, map_sampler, uv, 0.0).rgb * select(1.0, p[12].w, p[12].w > 0.0);
+        emission = textureSampleLevel(emissive_map, map_sampler, uv, 0.0).rgb * select(1.0, q[4].w, q[4].w > 0.0);
     }
-    let base_weighted = base.rgb * p[8].w;
-    if (p[16].w == 1.0) { return Shaded(base_weighted + emission, opacity, vec3(1.0 - opacity)); }
-    var roughness = select(p[9].x, 1.0 - p[14].w, p[16].w == 3.0 || p[16].w == 4.0);
-    var metalness = p[9].y;
-    var ao = p[9].w;
+    let base_weighted = base.rgb * q[0].w;
+    let inspected = u32(p[17].w) % 100u;
+    if (inspected != 0u) {
+        var shown = emission;
+        if (inspected == 2u) {
+            shown = mat3x3(vertex_color(a.uv.z), vertex_color(b.uv.z), vertex_color(c.uv.z)) * w;
+        } else if (inspected == 3u) {
+            shown = vec3(fract(mesh_uv), 0.0);
+        } else if (inspected == 4u) {
+            shown = norm(outward) * 0.5 + 0.5;
+        } else if (inspected == 5u) {
+            shown = interpolated * 0.5 + 0.5;
+        } else if (inspected == 6u) {
+            shown = shading_normal(uv, nrm, tan, bit, v) * 0.5 + 0.5;
+        } else if (inspected == 7u) {
+            shown = tan * 0.5 + 0.5;
+        } else if (inspected == 8u) {
+            shown = bit * 0.5 + 0.5;
+        } else if (inspected == 9u) {
+            shown = primitive_color(triangles[hit.triangle].w & PRIMITIVE_MASK);
+        }
+        return Shaded(shown, 1.0, vec3(0.0));
+    }
+
+    if (q[5].w == 1.0) { return Shaded(base_weighted + emission, opacity, vec3(1.0 - opacity)); }
+    var roughness = select(q[1].x, 1.0 - q[5].z, q[5].w == 3.0 || q[5].w == 4.0);
+    var metalness = q[1].y;
+    var ao = q[1].w;
     if (has_map(2u)) { roughness = gray(textureSampleLevel(rough_map, map_sampler, uv, 0.0)); }
     if (has_map(3u)) { metalness = gray(textureSampleLevel(metal_map, map_sampler, uv, 0.0)); }
     if (has_map(4u)) { ao = gray(textureSampleLevel(ao_map, map_sampler, uv, 0.0)); }
-    var stored = p[10].rgb;
-    if (has_map(1u)) { stored = textureSampleLevel(normal_map, map_sampler, uv, 0.0).rgb; }
-    let t = stored * 2.0 - 1.0;
-    var n = norm(tan * t.x - bit * t.y * p[30].w + nrm * max(t.z, 0.05));
-    if (dot(n, v) < 0.0) { n = nrm; }
+
+    // The renderer's occlusion opacity weakens the darkening
+    ao = 1.0 - p[38].w * (1.0 - clamp(ao, 0.0, 1.0));
+    let n = shading_normal(uv, nrm, tan, bit, v);
     var face = norm(outward);
     if (dot(face, nrm) < 0.0) { face = -face; }
+    var scattering = q[7].w;
+    var scattering_color = q[7].rgb;
+    if (has_map(8u)) { scattering = gray(textureSampleLevel(scattering_map, map_sampler, uv, 0.0)); }
+    if (has_map(9u)) { scattering_color = textureSampleLevel(scattering_color_map, map_sampler, uv, 0.0).rgb; }
     let surface = Surface(n, v, bit, ray.origin + ray.direction * hit.distance, face, base_weighted,
-        clamp(roughness, 0.02, 1.0), clamp(metalness, 0.0, 1.0), clamp(ao, 0.0, 1.0));
-    if (p[16].w == 2.0 || p[16].w == 3.0) {
-        return Shaded(classic(surface) + emission, opacity, vec3(1.0 - opacity));
+        clamp(roughness, 0.02, 1.0), clamp(metalness, 0.0, 1.0), clamp(ao, 0.0, 1.0), clamp(scattering, 0.0, 1.0), scattering_color);
+
+    // Share the secondary-ray loop between the two lighting models
+    var bounced = vec3(0.0);
+    if (path_mode()) { bounced = bounce(surface.point, surface.face, surface.n); }
+    if (q[5].w == 2.0 || q[5].w == 3.0) {
+        return Shaded(classic(surface, bounced) + emission, opacity, vec3(1.0 - opacity));
     }
-    let transmitted = p[37].rgb * p[37].w * (1.0 - surface.metalness);
-    return Shaded(physical(surface) + emission, opacity, vec3(1.0 - opacity) + transmitted * opacity);
+
+    let transmitted = q[12].rgb * q[12].w * (1.0 - surface.metalness);
+    return Shaded(physical(surface, bounced) + emission, opacity, vec3(1.0 - opacity) + transmitted * opacity);
 }

@@ -46,6 +46,7 @@ impl EditorTarget {
                 LibraryCanvas::Material => self == Self::Material,
                 LibraryCanvas::Function => self == Self::Function,
                 LibraryCanvas::Pattern => self == Self::Pattern,
+                LibraryCanvas::View3d => false,
             }
     }
 

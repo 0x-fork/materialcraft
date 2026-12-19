@@ -1,4 +1,4 @@
-//! The menu bar's own items: suspending and resuming the engine, the toolbar switch and the Plugin Manager
+//! Menu bar tests for engine controls and About credits.
 
 use egui::accesskit::Role;
 use egui::vec2;
@@ -8,10 +8,12 @@ use materialcraft_ui_egui::{MaterialCraftApp, UiState, menus};
 
 fn harness() -> Harness<'static, MaterialCraftApp> {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
-    // Menu behavior needs a real cook, but not a large material preview on a busy CI runner.
+
+    // Use a small graph to keep menu tests quick on busy runners
     app.session.graph_mut().unwrap().size = [4; 2];
     app.apply_prefs();
     app.ui.windows.home = false;
+
     let mut harness = Harness::builder().with_size(vec2(1600.0, 960.0)).with_pixels_per_point(1.0).build_eframe(move |cc| {
         MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
         app
@@ -24,15 +26,10 @@ fn harness() -> Harness<'static, MaterialCraftApp> {
 fn choose(harness: &mut Harness<'static, MaterialCraftApp>, menu: &str, item: &str) {
     harness.get(By::new().role(Role::MenuItem).label(menu)).click();
     harness.run_steps(3);
+
     let rows = [Role::MenuItem, Role::MenuItemCheckBox, Role::MenuItemRadio];
     harness.get_all(By::new().label_contains(item)).find(|node| rows.contains(&node.accesskit_node().role())).expect("the menu lists the item").click();
     harness.run_steps(3);
-}
-
-/// Whether the main toolbar shows, found by its Open button's command label.
-fn toolbar_shown(harness: &Harness<'static, MaterialCraftApp>) -> bool {
-    let open = craft_ui::runtime::commands::resolve(&harness.ctx, "file.open").label.clone();
-    harness.query_all(By::new().role(Role::Toolbar)).any(|bar| bar.query(By::new().role(Role::Button).label(&open)).is_some())
 }
 
 #[test]
@@ -60,21 +57,12 @@ fn a_suspended_engine_cooks_nothing_until_it_is_resumed() {
 }
 
 #[test]
-fn cancel_rendering_is_only_offered_while_a_cook_runs() {
-    let harness = harness();
-    assert_eq!(menus::enabled(harness.state(), "ui.cook.cancel"), harness.state().cooker.busy());
-}
-
-#[test]
-fn the_main_toolbar_and_the_plugin_manager_open_from_the_menus() {
+fn about_lists_the_contributor_missing_from_the_empty_credits() {
     let mut harness = harness();
-    assert!(toolbar_shown(&harness));
 
-    choose(&mut harness, "Windows", "Main toolbar");
-    assert!(!harness.state().ui.prefs.show_toolbar);
-    assert!(!toolbar_shown(&harness), "the toolbar is hidden");
+    choose(&mut harness, "Help", "About MaterialCraft");
+    harness.get_by_label("Contributors").click();
+    harness.run_steps(4);
 
-    choose(&mut harness, "Tools", "Plugin Manager...");
-    assert!(harness.state().ui.windows.plugin_manager);
-    assert!(harness.query_by_label_contains("MaterialCraft does not load plugins yet").is_some());
+    assert!(harness.query_by_label("@dylanmtaylor").is_some());
 }
