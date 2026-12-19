@@ -32,14 +32,14 @@ pub(crate) fn port_y(index: usize, count: usize, side: f32) -> f32 {
     HEADER_HEIGHT + (room - count as f32 * gap) * 0.5 + gap * 0.5 + index as f32 * gap
 }
 
-/// The centred title band shared by Function and FX-Map nodes.
+/// Function and FX-Map nodes keep their title band visible on hover.
 pub(crate) fn node_header(tone: craft_theme::Rgba, cx: &StyleCx<'_>) -> NodeHeader {
     header_with_ink(tone, cx.token_group::<NodeColors>().header_title())
 }
 
 fn header_with_ink(tone: craft_theme::Rgba, ink: craft_theme::Rgba) -> NodeHeader {
     let title = DataColor::new(craft_ui::style::rgba_color(ink));
-    NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(tone)), HEADER_HEIGHT).ink(title).centered().keeps_title()
+    NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(tone)), HEADER_HEIGHT).ink(title)
 }
 
 /// Paints a dot inside its selection and error outlines.
@@ -93,10 +93,7 @@ impl NodeKind<()> for MaterialKind {
 
         let palette = NodePalette::from_style(cx);
         let tone = palette.tone(NodeType::Material(&self.def));
-        let header = header_with_ink(tone, palette.material_title_ink(tone, cx.contrast()));
-
-        // Hide the overlay on hover to reveal the entire picture
-        Some(if self.texture.get().is_some_and(Option::is_some) { header.overlay() } else { header })
+        Some(header_with_ink(tone, palette.material_title_ink(tone, cx.contrast())).overlay())
     }
     fn footer(&self) -> Option<NodeFooter<'_>> {
         self.footer.as_deref().map(|text| NodeFooter::new(text, FOOTER_HEIGHT).below())
@@ -127,11 +124,16 @@ impl NodeKind<()> for MaterialKind {
             } else {
                 draw.texture(rect.shrink(image_inset * 2.0), id, uv);
             }
-        } else if let Some(value) = &self.value {
-            draw.surface(rect.shrink(text_inset), SurfaceKind::Well, Corners::All);
-            draw.text(rect.shrink(text_inset * 2.0), &TextRun::new(value.clone()));
-        } else if let Some(status) = &self.status {
-            Self::paint_status(draw, rect, cx, status);
+        } else {
+            // Only thumbnails extend underneath the title band
+            let mut body = rect;
+            body.min.y += HEADER_HEIGHT;
+            if let Some(value) = &self.value {
+                draw.surface(body.shrink(text_inset), SurfaceKind::Well, Corners::All);
+                draw.text(body.shrink(text_inset * 2.0), &TextRun::new(value.clone()));
+            } else if let Some(status) = &self.status {
+                Self::paint_status(draw, body, cx, status);
+            }
         }
     }
 }
