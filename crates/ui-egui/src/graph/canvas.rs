@@ -91,7 +91,7 @@ const FRAME_TITLE: f32 = 32.0;
 const GRID_SUBDIVISIONS: u32 = 8;
 
 /// Keep labels legible until the card itself becomes too small to contain them.
-fn node_text(zoom: f32) -> NodeTextBounds {
+pub(super) fn node_text(zoom: f32) -> NodeTextBounds {
     let card_side = super::node_kind::NODE_W * zoom;
     NodeTextBounds::default().title(7.0_f32.min(card_side), 16.0).footer(5.5_f32.min(card_side), 13.0)
 }
@@ -295,8 +295,9 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
                             .takes_drop(DropKind::new(DropPlace::Spot, |_: &LibraryDrag, _| true));
                         graph = graph.zoom(crate::state::graph_transform(&space.view));
                         let thumbnails = app.thumbs.nodes(&ctx);
-                        let response: NodeGraphResponse<()> = graph.show_items(ui, &source, &mut |id, _| {
+                        let response: NodeGraphResponse<()> = graph.show_items(ui, &source, &mut |id, item| {
                             let at = id.0 as usize;
+                            list.kinds[at].prepare_title(item.row.pointer_over, space.view.zoom as f32);
                             list.kinds[at].prepare_thumbnail(app, &ctx, list.topology.ids[at], &thumbnails);
                             let node = Node::new(*id, kinds[at]);
                             node.failed(list.failed.get(at).copied().unwrap_or(false)).bypassed(list.bypassed.get(at).copied().unwrap_or(false))

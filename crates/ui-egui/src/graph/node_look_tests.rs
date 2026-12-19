@@ -19,12 +19,13 @@ fn settle(frames: &mut Frames) {
 fn check_title_hover(frames: &mut Frames, id: NodeId, kind: NodeType<'_>) {
     let card = frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
     let header = Rect::from_min_size(card.min, egui::vec2(card.width(), card.height() * super::node_kind::HEADER_HEIGHT / super::NODE_W));
-    let (title, bounds, _) = frames.canvas_runs.iter().find(|(_, run, _)| header.contains(run.center())).expect("visible title");
+    let (title, bounds, _, font) = frames.canvas_runs.iter().find(|(_, run, ..)| header.contains(run.center())).expect("visible title");
+    assert_eq!(font, &egui::FontFamily::Name(craft_ui::fonts::SEMIBOLD.into()), "{title} should use the emphasis face");
     let title = title.clone();
     let left_gap = bounds.left() - card.left();
     assert!(left_gap > 0.0 && left_gap * 2.0 < card.right() - bounds.right(), "{title} should start inside the left edge of the header: {card:?}, {bounds:?}");
 
-    let title_visible = |frames: &Frames| frames.canvas_runs.iter().any(|(text, run, _)| *text == title && header.contains(run.center()));
+    let title_visible = |frames: &Frames| frames.canvas_runs.iter().any(|(text, run, ..)| *text == title && header.contains(run.center()));
     let visible_on_hover = matches!(kind, NodeType::Function(_) | NodeType::Pattern(_));
     assert!(frames.paints_node_tone(header, kind), "missing header band on {title}");
     for point in [header.center(), card.center()] {
@@ -95,9 +96,9 @@ fn material_node_titles_contrast_with_their_bands() {
         let node = graph.node(id).unwrap();
         let tone = palette.tone(super::NodeType::Material(&node.def));
         let band = Rect::from_min_size(card.min, egui::vec2(card.width(), 0.18 * card.height()));
-        let mut titles = frames.canvas_runs.iter().filter(|(_, run, _)| band.expand(1.0).contains(run.center())).peekable();
+        let mut titles = frames.canvas_runs.iter().filter(|(_, run, ..)| band.expand(1.0).contains(run.center())).peekable();
         assert!(titles.peek().is_some(), "{} has no visible title", node.def);
-        for (_, _, ink) in titles {
+        for (_, _, ink, _) in titles {
             let painted = craft_theme::Rgba::from(*ink);
             assert!(craft_theme::contrast_ratio(painted, tone) >= minimum, "{}: title {painted:?} over {tone:?}", node.def);
         }

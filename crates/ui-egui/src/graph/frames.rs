@@ -10,7 +10,7 @@ pub(super) struct Frames {
     pub(super) time: f64,
     pub(super) canvas_text: Vec<String>,
     /// Each text painted over the canvas last frame, with its rect on screen and its ink.
-    pub(super) canvas_runs: Vec<(String, Rect, egui::Color32)>,
+    pub(super) canvas_runs: Vec<(String, Rect, egui::Color32, egui::FontFamily)>,
     pub(super) access: Option<AccessTree>,
     /// The bounds of each textured shape (an icon or a picture) painted last frame, in every layer.
     pub(super) textured: Vec<Rect>,
@@ -70,9 +70,10 @@ impl Frames {
             .iter()
             .filter_map(|shape| match shape {
                 egui::Shape::Text(text) => {
-                    let section = text.galley.job.sections.first().map(|section| section.format.color);
-                    let ink = section.filter(|color| *color != egui::Color32::PLACEHOLDER).unwrap_or(text.fallback_color);
-                    Some((text.galley.text().to_owned(), Rect::from_min_size(text.pos, text.galley.size()), ink))
+                    let format = &text.galley.job.sections.first()?.format;
+                    let ink = if format.color == egui::Color32::PLACEHOLDER { text.fallback_color } else { format.color };
+                    (ink.a() != 0)
+                        .then(|| (text.galley.text().to_owned(), Rect::from_min_size(text.pos, text.galley.size()), ink, format.font_id.family.clone()))
                 }
                 _ => None,
             })

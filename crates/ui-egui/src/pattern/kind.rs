@@ -160,7 +160,12 @@ impl NodeKind<()> for FxMapKind {
     }
 
     fn header(&self, cx: &StyleCx<'_>) -> Option<NodeHeader> {
-        (self.kind != PatternNodeKind::Dot).then(|| crate::graph::node_header(NodePalette::from_style(cx).tone(NodeType::Pattern(self.kind)), cx))
+        (self.kind != PatternNodeKind::Dot).then(|| crate::graph::node_header(NodePalette::from_style(cx).tone(NodeType::Pattern(self.kind))))
+    }
+
+    fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: Rect) -> Option<()> {
+        crate::graph::paint_title(ui, rect, self.title(), None, |cx| cx.token_group::<NodeColors>().header_title());
+        None
     }
 
     fn shape(&self) -> NodeShape {

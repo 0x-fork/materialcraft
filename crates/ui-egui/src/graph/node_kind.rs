@@ -10,7 +10,7 @@ use materialcraft_engine::{
     core::{Node, NodeId},
     eval::Port,
 };
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::sync::Arc;
 
 use super::{NodePalette, NodeType};
@@ -33,13 +33,33 @@ pub(crate) fn port_y(index: usize, count: usize, side: f32) -> f32 {
 }
 
 /// Function and FX-Map nodes keep their title band visible on hover.
-pub(crate) fn node_header(tone: craft_theme::Rgba, cx: &StyleCx<'_>) -> NodeHeader {
-    header_with_ink(tone, cx.token_group::<NodeColors>().header_title())
+pub(crate) fn node_header(tone: craft_theme::Rgba) -> NodeHeader {
+    // The card supplies the band, hover hit testing, accessible title and tooltip. Its
+    // built-in label uses regular type. The title below uses our emphasis face.
+    NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(tone)), HEADER_HEIGHT).ink(DataColor::new(egui::Color32::TRANSPARENT))
 }
 
-fn header_with_ink(tone: craft_theme::Rgba, ink: craft_theme::Rgba) -> NodeHeader {
-    let title = DataColor::new(craft_ui::style::rgba_color(ink));
-    NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(tone)), HEADER_HEIGHT).ink(title)
+/// Draws the title in the header directly above the inline-control area. Both areas
+/// use the card's horizontal padding. Only material cards constrain title size at zoom.
+pub(crate) fn paint_title(
+    ui: &craft_ui::contract::PaintUi<'_>,
+    controls: egui::Rect,
+    title: &str,
+    zoom: Option<f32>,
+    ink: impl FnOnce(&StyleCx<'_>) -> craft_theme::Rgba,
+) {
+    use craft_ui::style::TypeRole;
+    ui.with_style(craft_theme::Variant::GHOST, |cx| {
+        let bottom = controls.top() - cx.control().pad_x;
+        let band = egui::Rect::from_x_y_ranges(controls.x_range(), bottom - HEADER_HEIGHT..=bottom);
+        let size = cx.tokens.typography.label.size;
+        let size = zoom.filter(|zoom| *zoom > 0.0).map_or(size, |zoom| {
+            let (least, most) = super::canvas::node_text(zoom).title;
+            (size * zoom).clamp(least, most) / zoom
+        });
+        let run = TextRun::new(title).role(TypeRole::BodyStrong).size_scale(size / cx.tokens.typography.body_strong.size).elide();
+        ui.draw().text(band, &run.data_color(DataColor::new(craft_ui::style::rgba_color(ink(cx)))));
+    });
 }
 
 /// Paints a dot inside its selection and error outlines.
@@ -56,6 +76,7 @@ pub(crate) struct MaterialKind {
     footer: Option<String>,
     tooltip: Option<String>,
     texture: OnceCell<Option<(egui::TextureId, egui::Rect)>>,
+    title_zoom: Cell<Option<f32>>,
     value: Option<String>,
     status: Option<String>,
     dot: bool,
@@ -93,7 +114,16 @@ impl NodeKind<()> for MaterialKind {
 
         let palette = NodePalette::from_style(cx);
         let tone = palette.tone(NodeType::Material(&self.def));
-        Some(header_with_ink(tone, palette.material_title_ink(tone, cx.contrast())).overlay())
+        Some(node_header(tone).overlay())
+    }
+    fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: egui::Rect) -> Option<()> {
+        if let Some(zoom) = self.title_zoom.get() {
+            paint_title(ui, rect, &self.title, Some(zoom), |cx| {
+                let palette = NodePalette::from_style(cx);
+                palette.material_title_ink(palette.tone(NodeType::Material(&self.def)), cx.contrast())
+            });
+        }
+        None
     }
     fn footer(&self) -> Option<NodeFooter<'_>> {
         self.footer.as_deref().map(|text| NodeFooter::new(text, FOOTER_HEIGHT).below())
@@ -180,11 +210,16 @@ impl MaterialKind {
             footer,
             tooltip,
             texture: OnceCell::new(),
+            title_zoom: Cell::new(None),
             value,
             status,
             dot: node.def == "dot",
             disabled: node.disabled,
         }
+    }
+
+    pub(super) fn prepare_title(&self, hovered: bool, zoom: f32) {
+        self.title_zoom.set((!hovered).then_some(zoom));
     }
 
     /// Request a node picture only when the graph builds its visible row.

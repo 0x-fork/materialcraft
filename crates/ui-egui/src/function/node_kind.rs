@@ -141,7 +141,12 @@ impl NodeKind<()> for FunctionKind<'_> {
 
         let op = if self.node.instance.is_some() { "instance" } else { &self.node.op };
         let tone = if self.missing() { cx.token_group::<NodeColors>().function_missing() } else { NodePalette::from_style(cx).tone(NodeType::Function(op)) };
-        Some(crate::graph::node_header(tone, cx))
+        Some(crate::graph::node_header(tone))
+    }
+
+    fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: Rect) -> Option<()> {
+        crate::graph::paint_title(ui, rect, self.title(), None, |cx| cx.token_group::<NodeColors>().header_title());
+        None
     }
 
     fn port_tone(&self, _port: usize, cx: &StyleCx<'_>) -> Option<DataColor> {
