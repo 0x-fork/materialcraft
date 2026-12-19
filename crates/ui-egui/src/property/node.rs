@@ -153,6 +153,7 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
                 let value = if descriptor.options.is_empty() { value } else { Value::Enum(value.as_i32().unwrap_or(0).max(0) as u32) };
                 let input = ExposedParameter {
                     visible_if: String::new(),
+                    option_values: Vec::new(),
                     connectable: false,
                     description: String::new(),
                     editor: None,
@@ -529,6 +530,41 @@ mod tests {
         harness.run();
 
         assert!(harness.query_all(By::new().label("Amount")).count() > 0);
+    }
+
+    /// Guards #454: an integer list whose stored values skip numbers shows its option names, not a number slider.
+    #[test]
+    fn an_instance_list_with_its_own_values_shows_the_option_names() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "startup", "label": "Startup", "default": {"t": "int", "v": 10}})).unwrap();
+        let graph = app.session.graph_mut().unwrap();
+        if let Some(startup) = graph.exposed.iter_mut().find(|entry| entry.id == "startup") {
+            startup.options = vec!["First".into(), "Tenth".into(), "Custom".into()];
+            startup.option_values = vec![0, 10, 1000];
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 300.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+
+        assert!(
+            harness.query_all(By::new().value("Tenth")).count() + harness.query_all(By::new().label("Tenth")).count() > 0,
+            "the stored 10 shows as its name"
+        );
+        assert_eq!(harness.query_all(By::new().role(egui::accesskit::Role::SpinButton).label("Startup")).count(), 0, "no number field");
     }
 
     /// The node properties of a fresh Blur in a harness.

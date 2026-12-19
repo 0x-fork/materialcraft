@@ -12,6 +12,7 @@ fn source() -> Package {
     let mut graph = Graph::new("Twice");
     graph.exposed.push(ExposedParameter {
         visible_if: String::new(),
+        option_values: Vec::new(),
         connectable: false,
         description: String::new(),
         editor: None,

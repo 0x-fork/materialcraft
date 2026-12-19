@@ -360,6 +360,7 @@ impl<'text> SbsReader<'text, '_> {
             let group = child_value(input, "group").unwrap_or("").to_string();
             let mut exposed = ExposedParameter {
                 visible_if: String::new(),
+                option_values: Vec::new(),
                 id,
                 label,
                 group,

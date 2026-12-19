@@ -20,13 +20,19 @@ pub(super) fn read(element: Node<'_, '_>, input: &mut ExposedParameter) {
             "valueInterpretation" if text == "color" => color = true,
             "parameters" if name == "dropdownlist" => {
                 let mut parts = text.split(';').skip(1);
-                while let (Some(index), Some(label)) = (parts.next(), parts.next()) {
-                    // The model's enum values are contiguous; sparse external lists remain numeric
-                    if index.parse::<usize>().ok() != Some(input.options.len()) {
+                let mut values = Vec::new();
+                while let (Some(value), Some(label)) = (parts.next(), parts.next()) {
+                    let Ok(value) = value.parse::<i32>() else {
                         input.options.clear();
+                        values.clear();
                         break;
-                    }
+                    };
+                    values.push(value);
                     input.options.push(label.into());
+                }
+                // Values 0, 1, 2, … are the model's enum; other lists keep their stored values
+                if values.iter().enumerate().any(|(index, value)| usize::try_from(*value).ok() != Some(index)) {
+                    input.option_values = values;
                 }
             }
             _ => {}
@@ -34,6 +40,7 @@ pub(super) fn read(element: Node<'_, '_>, input: &mut ExposedParameter) {
     }
     if name == "dropdownlist"
         && !input.options.is_empty()
+        && input.option_values.is_empty()
         && let Some(value) = input.default.as_i32()
     {
         input.default = Value::Enum(value.max(0) as u32);
@@ -58,7 +65,7 @@ pub(super) fn read(element: Node<'_, '_>, input: &mut ExposedParameter) {
         "text" => Some(ParameterEditor::Text),
         _ => None,
     };
-    input.editor = editor.filter(|editor| *editor != ParameterEditor::for_value(&input.default) && ParameterEditor::choices(&input.default).contains(editor));
+    input.editor = editor.filter(|editor| *editor != ParameterEditor::for_value(&input.default) && input.editor_choices().contains(editor));
 }
 
 pub(super) fn write(out: &mut String, input: &ExposedParameter) {
@@ -83,7 +90,8 @@ pub(super) fn write(out: &mut String, input: &ExposedParameter) {
     if !input.options.is_empty() {
         let mut values = input.default.as_i32().unwrap_or(0).to_string();
         for (index, label) in input.options.iter().enumerate() {
-            let _ = write!(values, ";{index};{label}");
+            let value = input.option_values.get(index).copied().map_or(index as i64, i64::from);
+            let _ = write!(values, ";{value};{label}");
         }
         option(out, "parameters", &values);
     }

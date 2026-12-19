@@ -27,9 +27,12 @@ pub struct ExposedParameter {
     pub min: f32,
     #[serde(default = "one")]
     pub max: f32,
-    /// Labels when the value is an enum
+    /// Labels for an enum or an integer list
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// The stored value of each option when the values are not 0, 1, 2, …; empty otherwise
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub option_values: Vec<i32>,
     /// When the input is shown, as a condition over the graph's inputs (see [`crate::visibility`])
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub visible_if: String,
@@ -40,8 +43,21 @@ fn one() -> f32 {
 }
 
 impl ExposedParameter {
+    pub fn has_integer_list(&self) -> bool {
+        matches!(self.default, Value::Int(_)) && !self.option_values.is_empty() && self.option_values.len() == self.options.len()
+    }
+
+    pub fn editor_choices(&self) -> &'static [ParameterEditor] {
+        if self.has_integer_list() {
+            &[ParameterEditor::Dropdown, ParameterEditor::Slider, ParameterEditor::Input]
+        } else {
+            ParameterEditor::choices(&self.default)
+        }
+    }
+
     pub fn editor(&self) -> ParameterEditor {
-        self.editor.filter(|editor| ParameterEditor::choices(&self.default).contains(editor)).unwrap_or_else(|| ParameterEditor::for_value(&self.default))
+        let choices = self.editor_choices();
+        self.editor.filter(|editor| choices.contains(editor)).or_else(|| choices.first().copied()).unwrap_or(ParameterEditor::Input)
     }
 
     pub fn step(&self) -> f32 {
