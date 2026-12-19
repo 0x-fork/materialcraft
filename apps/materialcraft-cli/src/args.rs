@@ -11,8 +11,11 @@ use materialcraft_automation::agents::WhenAppClosed;
 use materialcraft_automation::security::{TOKEN_ENV, validate_token};
 use serde_json::{Value, json};
 
-/// The end of the top-level `--help`: how single commands and batches cook, then the exit status.
+/// The end of the top-level `--help`: library lookup, cooking and exit status.
 const AFTER_HELP: &str = concat!(
+    "Library graphs (`sbs://` links) load from one library folder: MATERIALCRAFT_SBS_DIR=<dir> if set, else\n",
+    "assets/sbs beside the executable if it exists, else the build's source checkout. Only when that folder\n",
+    "is missing do they load from the copy built into the program; a graph missing from the folder does not.\n\n",
     "Single commands cook on the CPU by default. Batches and servers select eligible GPU filters automatically.\n",
     "Set MATERIALCRAFT_COMPUTE=auto to enable automatic selection for one command, gpu to prefer eligible GPU\n",
     "filters even on smaller jobs, or cpu to force CPU cooking.\n\n",
