@@ -505,7 +505,8 @@ impl MaterialPass {
             "sharpen" => {
                 let weights = super::sharpen::weights(context);
                 let kind = input(0)?.kind();
-                weights.into_iter().all(f32::is_finite).then_some((Self::Sharpen { weights, tile: context.tiling_axes() }, kind))
+                // The device pass sharpens every channel; a kept alpha cooks on the host
+                (weights.into_iter().all(f32::is_finite) && !context.b("keep_alpha")).then_some((Self::Sharpen { weights, tile: context.tiling_axes() }, kind))
             }
             "emboss" if input(1)?.kind() == Kind::Gray => {
                 let kind = input(0)?.kind();

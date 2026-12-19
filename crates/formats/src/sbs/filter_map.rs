@@ -92,7 +92,7 @@ pub(super) const FILTERS: &[FilterMap] = &[
         params: &[("perpixel", "function"), ("colorswitch", "color_mode")],
     },
     FilterMap { sbs: "valueprocessor", def: "value_processor", inputs: &[("input", "input0")], params: &[("function", "function")] },
-    FilterMap { sbs: "sharpen", def: "sharpen", inputs: &[("input1", "input")], params: &[("intensity", "intensity")] },
+    FilterMap { sbs: "sharpen", def: "sharpen", inputs: &[("input1", "input")], params: &[("intensity", "intensity"), ("punchthrough", "keep_alpha")] },
     FilterMap {
         sbs: "transformation",
         def: "transformation",
