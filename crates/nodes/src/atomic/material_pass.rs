@@ -378,6 +378,10 @@ impl MaterialPass {
 
     /// Resolve a pass from the same parameters used by the CPU implementation.
     pub fn prepare(definition: &str, context: &CookContext<'_>, inputs: &[Option<MaterialInput<'_>>]) -> Option<(Self, Kind)> {
+        // The device lookups clamp; repeated addressing of out-of-range inputs cooks on the host
+        if matches!(definition, "curve" | "gradient_map" | "gradient_dynamic") && context.b("repeat") {
+            return None;
+        }
         if !matches!(context.format, OutputFormat::U8 | OutputFormat::U16 | OutputFormat::Inherit)
             || inputs.iter().enumerate().any(|(index, input)| {
                 let Some(input) = input else { return false };

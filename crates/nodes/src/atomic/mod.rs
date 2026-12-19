@@ -63,3 +63,10 @@ pub use material_pass::MaterialPass;
 pub use material_plane::{ComputedImage, MaterialImage, MaterialInput, MaterialPlane};
 pub use normal::height_to_normal;
 pub use output::output_kind;
+
+/// The lookup position of an input value for nodes that map values through a curve or gradient: values outside
+/// 0..1 wrap to their fractional part with `repeat`, and clamp to the nearer end without it. Values inside 0..1 are
+/// unchanged either way, so 1 stays at the end.
+pub(crate) fn address(value: f32, repeat: bool) -> f32 {
+    if repeat && !(0.0..=1.0).contains(&value) && value.is_finite() { value - value.floor() } else { value.clamp(0.0, 1.0) }
+}

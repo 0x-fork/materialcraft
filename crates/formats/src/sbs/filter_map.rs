@@ -26,7 +26,7 @@ pub(super) const FILTERS: &[FilterMap] = &[
         inputs: &[("input1", "input1"), ("input2", "input2")],
         params: &[("channelred", "red"), ("channelgreen", "green"), ("channelblue", "blue"), ("channelalpha", "alpha")],
     },
-    FilterMap { sbs: "curve", def: "curve", inputs: &[("input1", "input")], params: &[] },
+    FilterMap { sbs: "curve", def: "curve", inputs: &[("input1", "input")], params: &[("addressingrepeat", "repeat")] },
     FilterMap { sbs: "dirmotionblur", def: "directional_blur", inputs: &[("input1", "input")], params: &[("intensity", "intensity"), ("mblurangle", "angle")] },
     FilterMap {
         sbs: "directionalwarp",
@@ -50,13 +50,13 @@ pub(super) const FILTERS: &[FilterMap] = &[
         sbs: "dyngradient",
         def: "gradient_dynamic",
         inputs: &[("input1", "input"), ("input2", "gradient"), ("inputgradient", "gradient")],
-        params: &[("coordinate", "position"), ("uvselector", "orientation")],
+        params: &[("coordinate", "position"), ("uvselector", "orientation"), ("addressingrepeat", "repeat")],
     },
     FilterMap {
         sbs: "gradient",
         def: "gradient_map",
         inputs: &[("input1", "input")],
-        params: &[("colorswitch", "color_mode"), ("interpmode", "interpolation")],
+        params: &[("colorswitch", "color_mode"), ("interpmode", "interpolation"), ("addressingrepeat", "repeat")],
     },
     FilterMap {
         sbs: "grayscaleconversion",

@@ -10,6 +10,7 @@ pub(super) fn definition() -> NodeDefinition {
         .any_in("gradient", "Gradient input")
         .float("position", "Position", 0.0, 0.0, 1.0)
         .choice("orientation", "Orientation", &["Horizontal", "Vertical"], 0)
+        .boolean("repeat", "Repeat outside 0 to 1", false)
         .any_out()
         .cook(gradient_dynamic)
 }
@@ -22,9 +23,10 @@ fn gradient_dynamic(context: &CookContext) -> CookResult {
     let input = context.gray_or(0, 0.0);
     let position = context.f("position");
     let vertical = context.i("orientation") == 1;
+    let repeat = context.b("repeat");
 
     Ok(vec![Image::generate(context.w, context.h, gradient.kind(), |x, y| {
-        let intensity = input.get_gray(i64::from(x), i64::from(y), false).clamp(0.0, 1.0);
+        let intensity = super::address(input.get_gray(i64::from(x), i64::from(y), false), repeat);
         if vertical { gradient.sample(position, intensity, false) } else { gradient.sample(intensity, position, false) }
     })])
 }
