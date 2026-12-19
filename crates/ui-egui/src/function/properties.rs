@@ -79,7 +79,17 @@ pub(crate) fn show_at(
             }
             (_, scope) => scope,
         };
-        let events = if let Some(events) = super::node_setting::show(ui, &op, value, scope) {
+        let images = if matches!(op.as_str(), "samplecol" | "samplelum") {
+            target.owner().and_then(|id| {
+                let graph = document_graph.get(&app.session).ok()?;
+                let owner = graph.node(id).ok()?;
+                let package = document_graph.package(&app.session).ok()?;
+                Some(sampler_images(package, graph, owner, matches!(target, materialcraft_engine::FunctionGraphTarget::Pattern { .. })))
+            })
+        } else {
+            None
+        };
+        let events = if let Some(events) = super::node_setting::show(ui, &op, value, scope, images.as_deref()) {
             events
         } else if getter && let Value::Text(name) = value {
             crate::properties::caption::caption(ui, tr("Variable name"), false);
@@ -111,6 +121,29 @@ pub(crate) fn show_at(
         );
     });
     true
+}
+
+fn sampler_images(
+    package: &materialcraft_engine::core::Package,
+    graph: &materialcraft_engine::core::Graph,
+    owner: &materialcraft_engine::core::Node,
+    pattern: bool,
+) -> Vec<i32> {
+    // The evaluator removes value ports before indexing images. Pattern functions also omit the FX-Map background
+    let ports = materialcraft_engine::eval::ports(package, graph, owner).0;
+    let mut images = ports.iter().filter(|port| port.value_type.is_none()).skip(usize::from(pattern)).peekable();
+    if images.peek().is_none() {
+        return Vec::new();
+    }
+
+    let slots: Vec<_> = images
+        .enumerate()
+        .filter_map(|(index, port)| {
+            graph.input_of(owner.id, &port.id)?;
+            i32::try_from(index).ok()
+        })
+        .collect();
+    if slots.is_empty() { vec![0] } else { slots }
 }
 
 #[cfg(test)]
@@ -178,6 +211,23 @@ mod tests {
             for role in [Role::Label, Role::SpinButton] {
                 assert!(harness.query_all(By::new().role(role).label("Value")).next().is_some(), "{op} shows {role:?}");
             }
+        }
+    }
+
+    #[test]
+    fn sampler_choices_use_image_indices_with_value_inputs_and_sparse_connections() {
+        use materialcraft_engine::core::{Graph, Package, ValueType};
+        let mut graph = Graph::new("Sampler");
+        let package = Package::new("Inputs");
+        let source = graph.add_node("uniform", [0.0; 2]);
+        for (def, prefix, pattern) in [("pixel_processor", "input", false), ("fx_map", "pattern", true)] {
+            let owner = graph.add_node(def, [0.0; 2]);
+            graph.node_mut(owner).unwrap().input_values.insert("exposure".to_owned(), ValueType::Float);
+            let indices = |g: &Graph| super::sampler_images(&package, g, g.node(owner).unwrap(), pattern);
+
+            assert_eq!(indices(&graph), [0]);
+            graph.connect(source, "output", owner, &format!("{prefix}2")).unwrap();
+            assert_eq!(indices(&graph), [2]);
         }
     }
 

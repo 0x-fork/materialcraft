@@ -18,5 +18,9 @@ pub(super) fn write(out: &mut String, node: &Node, default: u32) {
         Some(value) => value.as_i32().map_or(ComponentUsage::ANY_INDEX, |index| index.max(0) as u32),
     };
     let id = ComponentUsage::from_index(index).id;
-    let _ = write!(out, "<usages><usage><components v=\"RGBA\"/><name v=\"{id}\"/></usage></usages>");
+    let _ = write!(out, "<usages><usage><components v=\"RGBA\"/><name v=\"{id}\"/>");
+    if let Some(Value::Text(space)) = node.params.get("usage_color_space") {
+        let _ = write!(out, "<colorspace v=\"{}\"/>", super::xml::xml_escape(space));
+    }
+    out.push_str("</usage></usages>");
 }

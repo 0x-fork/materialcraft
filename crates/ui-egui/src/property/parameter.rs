@@ -121,18 +121,46 @@ fn turns_after_dial(turns: f64, reading: f64) -> f64 {
     (degrees + change) / 360.0
 }
 
-/// An angle row: a dial for its direction (0 up, clockwise) above two sliders, turns and degrees, of the same value. The value is
+/// An angle row: a dial for its direction (0 left, clockwise) above two sliders, turns and degrees, of the same value. The value is
 /// stored in turns and never wrapped, so more than one turn stays as it was typed, up to the parameter's hard limits.
 fn angle_row(app: &mut MaterialCraftApp, ui: &mut Ui, out: Sender<'_>, label: &str, turns: f64, (lowest, highest): (f32, f32)) {
     let degrees = turns * 360.0;
-    let dial = AngleDial::new(Bind::given(dial_reading(degrees)))
+    let dial = AngleDial::new(Bind::given(dial_reading(degrees - 90.0)))
         .label(format!("{label} {}", tr("direction")))
         .range(-180.0..=180.0)
         .orientation(AngleOrientation::Clockwise)
+        .value_text(craft_ui::runtime::env::Env::of(ui).units().text(UnitKind::Degrees, degrees, 0..=3))
         .show(ui);
 
     let (low, high) = (f64::from(lowest), f64::from(highest));
-    send(app, &mut *out, &dial.events, |reading| json!(turns_after_dial(turns, *reading).clamp(low, high) as f32));
+    let id = dial.response.id;
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_numeric_value(degrees);
+        node.set_min_numeric_value(low * 360.0);
+        node.set_max_numeric_value(high * 360.0);
+    });
+    // Assistive SetValue is absolute in the document's coordinate system
+    let absolute = ui.input(|input| {
+        input.raw.events.iter().rev().find_map(|event| {
+            let egui::Event::AccessKitActionRequest(request) = event else { return None };
+            if request.target_node == id.accesskit_id()
+                && request.action == egui::accesskit::Action::SetValue
+                && let Some(egui::accesskit::ActionData::NumericValue(value)) = request.data
+                && value.is_finite()
+            {
+                Some(value)
+            } else {
+                None
+            }
+        })
+    });
+    if let Some(value) = absolute {
+        let mut events = EditEvents::new();
+        events.push(EditEvent::set(craft_behavior::value::Mixed::Same(turns), (value / 360.0).clamp(low, high), label.into(), None));
+        send(app, &mut *out, &events, |turns| json!(*turns as f32));
+    } else {
+        send(app, &mut *out, &dial.events, |reading| json!(turns_after_dial(turns, *reading + 90.0).clamp(low, high) as f32));
+    }
 
     // Typing can extend either track up to the engine limits
     let typed = f64::from(lowest)..=f64::from(highest);
@@ -300,6 +328,27 @@ pub(crate) fn param_row_with(
             if Button::new(import_label).icon(IconId::new("image")).show(ui).clicked() {
                 crate::menus::invoke(app, ui.ctx(), import_command);
             }
+        }
+        Value::Text(mut text) if parameter.id == "fontdata" => {
+            let mut entries = vec![
+                Entry::new(String::new(), tr("None").to_string()),
+                Entry::new(materialcraft_engine::nodes::atomic::BUILTIN_STROKE_FONT.to_owned(), tr("Built-in stroke font (MaterialCraft only)").to_string()),
+            ];
+            entries.extend(
+                app.session
+                    .pkg
+                    .resources
+                    .iter()
+                    .filter(|resource| {
+                        resource
+                            .file
+                            .rsplit_once('.')
+                            .is_some_and(|(_, extension)| ["ttf", "otf", "ttc", "otc"].iter().any(|known| extension.eq_ignore_ascii_case(known)))
+                    })
+                    .map(|resource| Entry::new(resource.name.clone(), resource.name.clone())),
+            );
+            let events = craft_ui::pickers::ComboBox::new(label, Bind::bound(&mut text), &entries).sizing(Sizing::FillWidth).show(ui).edit.events;
+            send(app, out, &events, |shown| json!(shown));
         }
         Value::Text(text) => {
             let events = TextField::new(label, Bind::given(text)).sizing(Sizing::FillWidth).show(ui).events;

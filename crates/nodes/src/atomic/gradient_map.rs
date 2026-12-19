@@ -24,8 +24,8 @@ fn gradient_map(context: &CookContext) -> CookResult {
     let width = table.width() as f32;
     let repeat = context.b("repeat");
     Ok(vec![input.map(kind, |p| {
-        let u = (super::address(p[0], repeat) * (width - 1.0) + 0.5) / width;
-        texture_sampler::sample(&table, [u, 0.5], [false; 2], OutputFormat::F32, None)
+        let u = super::lookup_coordinate(p[0], width, repeat);
+        texture_sampler::sample(&table, [u, 0.5], [repeat, false], OutputFormat::F32, None)
     })])
 }
 

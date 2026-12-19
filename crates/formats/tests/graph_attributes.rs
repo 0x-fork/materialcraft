@@ -47,7 +47,11 @@ fn graph_types_load_in_both_spellings_and_survive_a_save() {
         assert_eq!(saved.graphs[0].attributes.graph_type, id, "{stored} save");
 
         // A graph without a type writes no type line
-        assert_eq!(String::from_utf8(bytes).unwrap().contains("<graphtype"), !id.is_empty(), "{stored} line");
+        let xml = String::from_utf8(bytes).unwrap();
+        assert_eq!(xml.contains("<graphtype"), !id.is_empty(), "{stored} line");
+        if !id.is_empty() {
+            assert!(xml.contains(&format!(r#"<graphtype v="{id}"/>"#)));
+        }
     }
 }
 
@@ -79,7 +83,9 @@ fn a_list_with_its_own_stored_values_keeps_them_through_a_save() {
     assert_eq!(input.option_values, [0, 1, 10, 1000]);
     assert_eq!(input.default.as_i32(), Some(10), "the stored value stays the value, not a position");
 
-    let saved = read_sbs(&write_sbs(&imported).unwrap(), "saved.sbs", &|_| None).unwrap().pkg;
+    let bytes = write_sbs(&imported).unwrap();
+    assert!(std::str::from_utf8(&bytes).unwrap().contains(r#"<value v="2;0;First;1;Second;10;Tenth;1000;Custom"/>"#));
+    let saved = read_sbs(&bytes, "saved.sbs", &|_| None).unwrap().pkg;
     let input = &saved.graphs[0].exposed[0];
 
     assert_eq!((input.options.len(), input.option_values.as_slice(), input.default.as_i32()), (4, [0, 1, 10, 1000].as_slice(), Some(10)));
@@ -89,7 +95,7 @@ fn a_list_with_its_own_stored_values_keeps_them_through_a_save() {
 fn output_description_group_and_user_data_survive_a_save() {
     let xml = br#"<package><content><graph><identifier v="Out"/>
         <graphOutputs><graphoutput><identifier v="basecolor"/><uid v="7"/><attributes><label v="Base"/><description v="Albedo of the surface"/></attributes>
-        <group v="Surface"/></graphoutput></graphOutputs>
+        <usages><usage><name v="baseColor"/><colorspace v="linear"/></usage></usages><group v="Surface"/></graphoutput></graphOutputs>
         <compNodes><compNode><uid v="9"/><compImplementation><compOutputBridge><output v="7"/></compOutputBridge></compImplementation></compNode></compNodes>
         <root><rootOutputs><rootOutput><output v="7"/><format v="0"/><usertag v="pipeline tag"/></rootOutput></rootOutputs></root>
         </graph></content></package>"#;
@@ -98,13 +104,14 @@ fn output_description_group_and_user_data_survive_a_save() {
         _ => String::new(),
     };
     let imported = read_sbs(xml, "out.sbs", &|_| None).unwrap().pkg;
-    let expected = ["Albedo of the surface", "Surface", "pipeline tag"];
+    let expected = ["Albedo of the surface", "Surface", "pipeline tag", "linear"];
 
-    assert_eq!(["description", "group", "user_data"].map(|name| text(&imported, name)), expected);
+    assert_eq!(["description", "group", "user_data", "usage_color_space"].map(|name| text(&imported, name)), expected);
 
     let saved = read_sbs(&write_sbs(&imported).unwrap(), "saved.sbs", &|_| None).unwrap().pkg;
 
-    assert_eq!(["description", "group", "user_data"].map(|name| text(&saved, name)), expected);
+    assert_eq!(saved.graphs[0].nodes[0].label, "Base");
+    assert_eq!(["description", "group", "user_data", "usage_color_space"].map(|name| text(&saved, name)), expected);
 }
 
 #[test]
@@ -151,4 +158,21 @@ fn an_output_export_format_and_mipmaps_survive_a_save() {
 
     assert_eq!(node.params.get("export_format"), imported.graphs[0].nodes[0].params.get("export_format"));
     assert_eq!(node.params.get("mipmaps"), imported.graphs[0].nodes[0].params.get("mipmaps"));
+}
+
+#[test]
+fn an_unassigned_and_an_explicit_stroke_font_remain_distinct_after_save() {
+    use materialcraft_core::{Graph, Package, Value};
+    use materialcraft_nodes::atomic::{BUILTIN_STROKE_FONT, uses_builtin_font};
+
+    let mut graph = Graph::new("Lettering");
+    graph.add_node("text", [0.0; 2]);
+    let strokes = graph.add_node("text", [1.0; 2]);
+    graph.node_mut(strokes).unwrap().params.insert("fontdata".into(), Value::Text(BUILTIN_STROKE_FONT.into()));
+    let mut pkg = Package::new("Labels");
+    pkg.graphs.push(graph);
+    let imported = read_sbs(&write_sbs(&pkg).unwrap(), "labels.sbs", &|_| None).unwrap().pkg;
+    let nodes = &imported.graphs[0].nodes;
+    assert!(!uses_builtin_font(&nodes[0]));
+    assert!(uses_builtin_font(&nodes[1]));
 }

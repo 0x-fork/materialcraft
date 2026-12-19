@@ -30,7 +30,15 @@ impl BitmapPlacement {
     }
 
     /// The source drawn into a `w` × `h` node. Pixels the source does not cover take the padding colour.
-    pub fn image(self, source: &Image, [w, h]: [u32; 2], color: bool, format: OutputFormat, cancel: Option<&AtomicBool>) -> Result<Image, String> {
+    pub fn image(
+        self,
+        source: &Image,
+        [w, h]: [u32; 2],
+        color: bool,
+        source_format: OutputFormat,
+        format: OutputFormat,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Image, String> {
         let (sw, sh) = (source.width().max(1) as f32, source.height().max(1) as f32);
         let (fw, fh) = (w as f32, h as f32);
 
@@ -50,6 +58,11 @@ impl BitmapPlacement {
         let reduced =
             (!self.nearest && (dw < sw || dh < sh)).then(|| box_reduced(source, dw.round().max(1.0) as u32, dh.round().max(1.0) as u32, cancel)).transpose()?;
         let source = reduced.as_ref().unwrap_or(source);
+        let levels = match source_format {
+            OutputFormat::U8 => Some(255.0),
+            OutputFormat::U16 => Some(65535.0),
+            _ => None,
+        };
 
         // BitmapPlacement keeps every channel, padding alpha included; the output conversion comes last
         let kind = if color { Kind::Color } else { Kind::Gray };
@@ -59,6 +72,8 @@ impl BitmapPlacement {
                 self.padding
             } else if self.nearest {
                 source.sample_nearest_axes(u, v, [false; 2])
+            } else if let Some(levels) = levels {
+                sample_normalized(source, u, v, levels)
             } else {
                 crate::texture_sampler::sample(source, [u, v], [false; 2], OutputFormat::F32, None)
             };
@@ -68,6 +83,24 @@ impl BitmapPlacement {
 
         Ok(image.with_integer_sampling(crate::output_precision::integer_sampling(format)))
     }
+}
+
+/// A fitted normalized raster stores the vertical interpolant before filtering the horizontal axis.
+fn sample_normalized(source: &Image, u: f32, v: f32, levels: f64) -> [f32; 4] {
+    let x = f64::from(u) * f64::from(source.width()) - 0.5;
+    let y = f64::from(v) * f64::from(source.height()) - 0.5;
+    let (left, top) = (x.floor() as i64, y.floor() as i64);
+    let vertical = |at| {
+        let upper = source.get(at, top, false);
+        let lower = source.get(at, top + 1, false);
+        std::array::from_fn::<_, 4, _>(|i| {
+            let a = (f64::from(upper[i]) * levels).round();
+            let b = (f64::from(lower[i]) * levels).round();
+            (a + (y - y.floor()) * (b - a)).round()
+        })
+    };
+    let (a, b) = (vertical(left), vertical(left + 1));
+    std::array::from_fn(|i| ((a[i] + (x - x.floor()) * (b[i] - a[i])).round() / levels) as f32)
 }
 
 fn check_cancel(cancel: Option<&AtomicBool>) -> Result<(), String> {
@@ -167,7 +200,7 @@ mod placement_tests {
             resource: &|_| None,
             vars: &vars,
         };
-        BitmapPlacement::of(&context).expect("placed").image(&source, [8, 8], true, OutputFormat::F32, None).unwrap()
+        BitmapPlacement::of(&context).expect("placed").image(&source, [8, 8], true, OutputFormat::F32, OutputFormat::F32, None).unwrap()
     }
 
     #[test]
@@ -196,7 +229,7 @@ mod placement_tests {
     #[test]
     fn a_grayscale_output_converts_the_sampled_colour() {
         let red = Image::filled(4, 4, Kind::Color, [1.0, 0.0, 0.0, 1.0]);
-        let placed = BitmapPlacement { mode: 2, ..placement() }.image(&red, [4, 4], false, OutputFormat::F32, None).unwrap();
+        let placed = BitmapPlacement { mode: 2, ..placement() }.image(&red, [4, 4], false, OutputFormat::F32, OutputFormat::F32, None).unwrap();
 
         // All channels reach the conversion, so red is darker than white
         assert!(placed.get_gray(1, 1, false) < 1.0);
@@ -207,7 +240,7 @@ mod placement_tests {
         // 16 × 1 fitted into 8 × 8 is half a pixel tall; it still covers one row
         let line = Image::filled(16, 1, Kind::Color, [1.0; 4]);
         for nearest in [false, true] {
-            let placed = BitmapPlacement { mode: 1, nearest, ..placement() }.image(&line, [8, 8], true, OutputFormat::F32, None).unwrap();
+            let placed = BitmapPlacement { mode: 1, nearest, ..placement() }.image(&line, [8, 8], true, OutputFormat::F32, OutputFormat::F32, None).unwrap();
             let covered = (0..8).filter(|&y| placed.get(4, y, false)[0] > 0.5).count();
 
             assert!(covered >= 1, "nearest {nearest}: the line shows");
@@ -218,7 +251,7 @@ mod placement_tests {
     fn a_smooth_reduction_keeps_thin_lines_in_proportion() {
         // White columns cover a quarter of the source; 63 is no whole multiple of the drawn 8
         let lines = Image::generate(63, 63, Kind::Gray, |x, _| if x % 8 == 3 || x % 8 == 4 { [1.0; 4] } else { [0.0; 4] });
-        let placed = BitmapPlacement { mode: 1, ..placement() }.image(&lines, [8, 8], false, OutputFormat::F32, None).unwrap();
+        let placed = BitmapPlacement { mode: 1, ..placement() }.image(&lines, [8, 8], false, OutputFormat::F32, OutputFormat::F32, None).unwrap();
         let mean = (0..8).map(|x| placed.get_gray(x, 4, false)).sum::<f32>() / 8.0;
 
         assert!(mean > 0.05 && mean < 0.75, "the reduction averages the lines, mean {mean}");

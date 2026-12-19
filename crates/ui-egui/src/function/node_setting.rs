@@ -6,7 +6,6 @@ use craft_behavior::value::EditEvents;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::{Field, FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::pickers::Select;
-use craft_ui::text::NumberField;
 use egui::Ui;
 use materialcraft_engine::core::Value;
 use materialcraft_engine::nodes::function::FunctionScope;
@@ -58,10 +57,10 @@ pub(crate) fn with_sample_mode(value: &Value, mode: i32) -> Value {
 
 /// Draw the controls for node operation `op` holding `value` in a function of `scope`; `None` when the operation has
 /// no labelled controls.
-pub(crate) fn show(ui: &mut Ui, op: &str, value: &Value, scope: FunctionScope) -> Option<EditEvents<Value>> {
+pub(crate) fn show(ui: &mut Ui, op: &str, value: &Value, scope: FunctionScope, images: Option<&[i32]>) -> Option<EditEvents<Value>> {
     Some(match (setting(op)?, value) {
         (NodeSetting::Swizzle, _) => swizzle(ui, &swizzle_selectors(value, swizzle_width(op))?),
-        (NodeSetting::Sampler, Value::Int2([image, mode])) => sampler(ui, value, *image, *mode, scope),
+        (NodeSetting::Sampler, Value::Int2([image, mode])) => sampler(ui, value, *image, *mode, scope, images),
         (NodeSetting::LoopLimit, Value::Int(limit)) => loop_limit(ui, *limit),
         _ => return None,
     })
@@ -123,29 +122,34 @@ fn filtering_only(scope: FunctionScope) -> bool {
 }
 
 /// The image input's index and the filtering of a sampler, and its addressing where the scope has that choice.
-fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32, scope: FunctionScope) -> EditEvents<Value> {
+fn sampler(ui: &mut Ui, value: &Value, image: i32, mode: i32, scope: FunctionScope, images: Option<&[i32]>) -> EditEvents<Value> {
     let filtering_only = filtering_only(scope);
     let (bilinear, clamp) = if filtering_only { (mode != 0, false) } else { sample_mode_parts(mode) };
     let filtering = [Entry::new(false, tr("Nearest")), Entry::new(true, tr("Bilinear"))];
     let addressing = [Entry::new(false, tr("Repeat")), Entry::new(true, tr("Clamp"))];
     let mut events = EditEvents::new();
 
-    let number = f64::from(image);
     let picked = Field::new(tr("Image input"))
         .show(ui, |ui, _| {
-            NumberField::new(tr("Image input"), Bind::given(Some(number)))
-                .sizing(Sizing::FillWidth)
-                .scrub_step(0.1)
-                .fixed_decimals(0)
-                .commit_decimals(0)
-                .range(0.0..=f64::from(i32::MAX))
-                .show(ui)
-                .edit
-                .events
+            if let Some(images) = images {
+                let choices: Vec<_> = images.iter().map(|&index| Entry::new(index, index.to_string())).collect();
+                Select::new(tr("Image input"), Bind::given(image), &choices).placeholder(image.to_string()).sizing(Sizing::FillWidth).show(ui).events
+            } else {
+                // Caller-supplied images of reusable functions are only known at invocation
+                craft_ui::text::NumberField::new(tr("Image input"), Bind::given(Some(f64::from(image))))
+                    .sizing(Sizing::FillWidth)
+                    .fixed_decimals(0)
+                    .commit_decimals(0)
+                    .range(0.0..=f64::from(i32::MAX))
+                    .show(ui)
+                    .edit
+                    .events
+                    .map(|typed| typed.map_or(image, |number| number as i32))
+            }
         })
         .inner
         .unwrap_or_default();
-    events.extend(picked.map(|typed| with_component(value, 0, typed.unwrap_or(number))));
+    events.extend(picked.map(|index| with_component(value, 0, f64::from(index))));
 
     let picked = Field::new(tr("Filtering"))
         .show(ui, |ui, _| Select::new(tr("Filtering"), Bind::given(bilinear), &filtering).sizing(Sizing::FillWidth).show(ui).events)

@@ -54,7 +54,8 @@ fn environment(session: &mut Session, parameters: &Json) -> Result<Json> {
 
 fn graph_context(session: &mut Session, parameters: &Json) -> Result<Json> {
     let command = "graph.context";
-    let graph = session.graph()?;
+    let target = crate::GraphTarget::resolve(session, parameters)?;
+    let graph = target.get(session)?;
 
     // Reusable functions receive these values from their caller and do not serialize base parameters
     if graph.function.is_some() {
@@ -66,6 +67,7 @@ fn graph_context(session: &mut Session, parameters: &Json) -> Result<Json> {
     let fields = parameters.as_object().ok_or_else(|| bad(command, "expected an object"))?;
     for (name, value) in fields {
         match name.as_str() {
+            "document" | "graph" => {}
             "physicalSize" => physical_size = serde_json::from_value(value.clone()).map_err(|error| bad(command, error.to_string()))?,
             "pixelRatio" => {
                 pixel_ratio = serde_json::from_value(value.clone()).map_err(|error| bad(command, error.to_string()))?;
@@ -87,9 +89,9 @@ fn graph_context(session: &mut Session, parameters: &Json) -> Result<Json> {
         != (physical_size, pixel_ratio, tiling, pixel_ratio_mode, tiling_mode)
     {
         // A slider drag sends one update per frame; they merge into one undo step until the gesture ends
-        let key = format!("graph.context:{}:{}", session.document_id, session.graph);
-        session.edit_merged(&key, "Graph evaluation context", |session| {
-            let graph = session.graph_mut()?;
+        let key = format!("graph.context:{}:{}", target.document, target.graph);
+        target.edit_merged(session, &key, "Graph evaluation context", |package| {
+            let graph = package.graph_mut(target.graph)?;
             graph.physical_size = physical_size;
             graph.pixel_ratio = pixel_ratio;
             graph.tiling = tiling;

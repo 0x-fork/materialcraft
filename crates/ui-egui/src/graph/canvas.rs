@@ -346,7 +346,7 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
 
         app.graph.inspected_node = super::node_selection::inspected(&app.session.selection, app.graph.inspected_node);
-        mark_inspected(app, ui, canvas_rect);
+        mark_inspected(app, ui, canvas_rect, app.session.selection.len(), app.graph.inspected_node);
     }
 
     super::view_export::start_pending(app);
@@ -357,12 +357,12 @@ fn canvas(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 /// With several nodes selected, a small ringed dot on the top-right corner marks the node the Properties panel edits.
-fn mark_inspected(app: &MaterialCraftApp, ui: &Ui, canvas_rect: Rect) {
-    if app.session.selection.len() < 2 {
+pub(crate) fn mark_inspected(app: &MaterialCraftApp, ui: &Ui, canvas_rect: Rect, count: usize, inspected: Option<materialcraft_engine::core::NodeId>) {
+    if count < 2 {
         return;
     }
 
-    let Some(id) = app.graph.inspected_node else { return };
+    let Some(id) = inspected else { return };
     let Some((_, rect)) = app.graph.rects.iter().find(|(node, _)| *node == id) else { return };
     let tokens = crate::theme::Tokens::get(ui.ctx());
 

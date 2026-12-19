@@ -101,11 +101,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
 
     // Attributes follow the base parameters, as on a node
     super::graph_attributes::show(app, ui, target);
+    physical_size(app, ui, target);
     if target != GraphTarget::active(&app.session) {
         return;
     }
-
-    physical_size(app, ui);
 
     // Compare only exposed values before the controls borrow the app mutably
     let unsaved: Vec<bool> = {
@@ -175,13 +174,13 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
 }
 
 /// The open material graph's physical size in centimetres: three sliders, x, y and z. Zero means none.
-fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui) {
+fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
     const TRACK_LENGTH_CM: f64 = 100.0;
 
     section(ui, "graph-physical-size", tr("Physical size (cm)"), |ui| {
         for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
             // Read for each axis, so an edit committed by an earlier axis in this frame is kept
-            let Ok(size) = app.session.graph().map(|graph| graph.physical_size) else { return };
+            let Ok(size) = target.get(&app.session).map(|graph| graph.physical_size) else { return };
             let value = f64::from(size[axis]);
 
             // The track covers a metre; a typed size may be larger, never negative
@@ -198,7 +197,7 @@ fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui) {
             let _ = edit_commit::send(app, &events, "graph.context", |shown| {
                 let mut edited = size;
                 edited[axis] = *shown as f32;
-                json!({"physicalSize": edited})
+                params(target, json!({"physicalSize": edited}))
             });
         }
     });
@@ -324,7 +323,7 @@ mod tests {
             .with_context_setup(|ctx| {
                 MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
             })
-            .build_ui_state(|ui, app: &mut MaterialCraftApp| super::physical_size(app, ui), app);
+            .build_ui_state(|ui, app: &mut MaterialCraftApp| super::physical_size(app, ui, materialcraft_engine::GraphTarget::active(&app.session)), app);
 
         harness.run();
         let track = harness.get(By::new().role(Role::Slider).label("X physical size")).rect();

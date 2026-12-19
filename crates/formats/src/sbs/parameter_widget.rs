@@ -70,7 +70,7 @@ pub(super) fn read(element: Node<'_, '_>, input: &mut ExposedParameter) {
     input.editor = editor.filter(|editor| *editor != ParameterEditor::for_value(&input.default) && input.editor_choices().contains(editor));
 }
 
-pub(super) fn write(out: &mut String, input: &ExposedParameter) {
+pub(super) fn write(out: &mut String, input: &ExposedParameter, stored: &Value) {
     let name = match input.editor() {
         ParameterEditor::Slider => "slider",
         ParameterEditor::Input => "inputfield",
@@ -90,7 +90,8 @@ pub(super) fn write(out: &mut String, input: &ExposedParameter) {
         option(out, "step", &format_float(step));
     }
     if !input.options.is_empty() {
-        let mut values = input.default.as_i32().unwrap_or(0).to_string();
+        let default = stored.as_i32().unwrap_or(0);
+        let mut values = input.option_values.iter().position(|value| *value == default).map_or_else(|| default.to_string(), |index| index.to_string());
         for (index, label) in input.options.iter().enumerate() {
             let value = input.option_values.get(index).copied().map_or(index as i64, i64::from);
             let _ = write!(values, ";{value};{label}");

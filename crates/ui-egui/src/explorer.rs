@@ -125,6 +125,17 @@ fn select_node(app: &mut MaterialCraftApp, document: u64, index: usize, node: ma
     true
 }
 
+fn pick_node(app: &mut MaterialCraftApp, document: u64, graph: usize, node: materialcraft_engine::core::NodeId) -> bool {
+    let target = materialcraft_engine::GraphTarget { document, graph };
+    if target != materialcraft_engine::GraphTarget::active(&app.session)
+        && target.get(&app.session).is_ok_and(|graph| graph.node(node).is_ok_and(|node| node.def == "output"))
+    {
+        crate::properties::inspect_owner(app, target, crate::properties::OwnerProperties::Material(node));
+        return true;
+    }
+    select_node(app, document, graph, node)
+}
+
 /// Selects the row as a click does.
 pub(crate) fn select(app: &mut MaterialCraftApp, target: ExplorerTarget) {
     match &target {
@@ -132,7 +143,7 @@ pub(crate) fn select(app: &mut MaterialCraftApp, target: ExplorerTarget) {
         ExplorerTarget::Folder { document, path } => inspect_folder(app, (*document, path.clone())),
         ExplorerTarget::Package { document } => inspect_package(app, *document),
         ExplorerTarget::Node { document, graph, node } => {
-            select_node(app, *document, *graph, *node);
+            pick_node(app, *document, *graph, *node);
         }
         _ => {}
     }
@@ -387,7 +398,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         inspect_package(app, document);
     }
     if let Some((document, index, node)) = output.picked_node
-        && !select_node(app, document, index, node)
+        && !pick_node(app, document, index, node)
     {
         return;
     }

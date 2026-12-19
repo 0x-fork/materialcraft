@@ -27,7 +27,7 @@ fn bitmap(context: &CookContext) -> CookResult {
     if let Some(placement) = BitmapPlacement::of(context)
         && let Some(source) = source.as_ref()
     {
-        return Ok(vec![placement.image(source, [context.w, context.h], context.b("color_mode"), OutputFormat::F32, None)?]);
+        return Ok(vec![placement.image(source, [context.w, context.h], context.b("color_mode"), OutputFormat::F32, context.format, None)?]);
     }
 
     let image = bitmap_image(source, name, [context.w, context.h], context.b("color_mode"), context.tile, context.format)?;

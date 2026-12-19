@@ -20,6 +20,15 @@ fn background(context: &CookContext) -> Image {
     }
 }
 
+pub(crate) fn text_background(context: &CookContext) -> Image {
+    let background = background(context);
+    if (background.width(), background.height()) == (context.w, context.h) {
+        background
+    } else {
+        Image::filled(context.w, context.h, background.kind(), background.get(0, 0, false))
+    }
+}
+
 pub(crate) fn composite_text(context: &CookContext, coverage: impl Fn(u32, u32) -> f32 + Sync) -> Image {
     let background = background(context);
     let font = context.value("font_color").and_then(materialcraft_core::Value::as_vec4).unwrap_or([1.0; 4]);

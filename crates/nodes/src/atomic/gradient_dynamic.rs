@@ -25,8 +25,10 @@ fn gradient_dynamic(context: &CookContext) -> CookResult {
     let vertical = context.i("orientation") == 1;
     let repeat = context.b("repeat");
 
+    let width = if vertical { gradient.height() } else { gradient.width() } as f32;
     Ok(vec![Image::generate(context.w, context.h, gradient.kind(), |x, y| {
-        let intensity = super::address(input.get_gray(i64::from(x), i64::from(y), false), repeat);
-        if vertical { gradient.sample(position, intensity, false) } else { gradient.sample(intensity, position, false) }
+        let driver = input.get_gray(i64::from(x), i64::from(y), false);
+        let u = super::lookup_coordinate(driver, width, repeat);
+        if vertical { gradient.sample_axes(position, u, [false, repeat]) } else { gradient.sample_axes(u, position, [repeat, false]) }
     })])
 }

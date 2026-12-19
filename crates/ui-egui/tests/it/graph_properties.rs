@@ -363,12 +363,14 @@ fn explorer_package_and_output_rows_show_their_own_properties() {
         assert!(harness.query(field(label)).is_none(), "the package panel shows the graph attribute {label}");
     }
 
+    let active = harness.state().session.document_id;
+    let selection = harness.state().session.selection.clone();
     select(&mut harness, "Albedo_out");
 
     let state = harness.state();
 
-    assert_eq!(state.session.document_id, 0, "the output's package became the open one");
-    assert_eq!(state.session.selection.len(), 1);
+    assert_eq!(state.session.document_id, active);
+    assert_eq!(state.session.selection, selection);
     assert_eq!(package_name(&harness), 0, "the inspected package's name is no longer shown");
     assert_eq!(harness.get(field("Node label")).value().as_deref(), Some("Albedo_out"));
 }

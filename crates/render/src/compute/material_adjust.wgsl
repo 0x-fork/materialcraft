@@ -157,7 +157,9 @@ fn gradient_intensity(i: u32, tile: bool) -> f32 {
 
 fn dynamic_gradient(i: u32) -> vec4f {
     let intensity = gradient_intensity(i, settings.operation.z != 0u);
-    let point = vec2f(intensity, bitcast<f32>(settings.parameters.x));
+    let width = f32(select(settings.source_sizes.z, settings.source_sizes.w, settings.operation.y != 0u));
+    let coordinate = (clamp(intensity, 0.0, 1.0) * (width - 1.0) + 0.5) / width;
+    let point = vec2f(coordinate, bitcast<f32>(settings.parameters.x));
     return sample_image(select(point, point.yx, settings.operation.y != 0u), settings.source_sizes.zw, false, true);
 }
 

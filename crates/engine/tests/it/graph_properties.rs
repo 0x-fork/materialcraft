@@ -214,3 +214,36 @@ fn a_graph_type_is_set_on_a_material_graph_and_refused_on_a_function_graph() {
     assert!(session.pkg.graphs[1].attributes.graph_type.is_empty());
     assert!(execute(&mut session, "graph.attributes", &json!({"graph": 1, "label": "Still editable"})).is_ok());
 }
+
+#[test]
+fn inactive_output_and_physical_size_edits_ignore_colliding_canvas_ids() {
+    use materialcraft_engine::core::Value;
+    let mut package = Package::new("Document");
+    let mut graph = Graph::new("Inspected");
+    let output = graph.add_node("output", [0.0; 2]);
+    let mut canvas = graph.clone();
+    canvas.name = "Canvas".into();
+    package.graphs = vec![canvas, graph];
+    let mut session = Session::new(package);
+    execute(&mut session, "graph.select", &json!({"ids": [output]})).unwrap();
+    execute(&mut session, "graph.node.rename", &json!({"graph": 1, "id": output, "label": "Packing"})).unwrap();
+    execute(&mut session, "graph.node.param", &json!({"graph": 1, "id": output, "param": "description", "value": "Blue mask"})).unwrap();
+    for width in [2, 3, 4] {
+        execute(&mut session, "graph.context", &json!({"graph": 1, "physicalSize": [width, 0, 0]})).unwrap();
+    }
+    session.finish_edit();
+    let target = &session.pkg.graphs[1];
+    assert_eq!(target.physical_size, [4.0, 0.0, 0.0]);
+    assert_eq!(target.node(output).unwrap().label, "Packing");
+    assert_eq!(target.node(output).unwrap().params["description"], Value::Text("Blue mask".into()));
+    assert_eq!(session.graph, 0);
+    assert_eq!(session.selection, [output]);
+    let canvas = session.graph().unwrap();
+    assert!(canvas.node(output).unwrap().label.is_empty());
+    assert!(!canvas.node(output).unwrap().params.contains_key("description"));
+    assert_eq!(canvas.physical_size, [0.0; 3]);
+
+    execute(&mut session, "edit.undo", &json!({})).unwrap();
+    assert_eq!(session.pkg.graphs[1].physical_size, [0.0; 3]);
+    assert_eq!(session.pkg.graphs[1].node(output).unwrap().label, "Packing");
+}

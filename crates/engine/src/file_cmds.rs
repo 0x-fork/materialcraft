@@ -475,7 +475,13 @@ pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
     s.refresh_saved_links(&path);
     s.modified = false;
 
-    Ok(json!({"path": path, "bytes": bytes}))
+    let mut reply = json!({"path": path, "bytes": bytes});
+    if !is_mcraft(&path) && s.pkg.graphs.iter().flat_map(|graph| &graph.nodes).any(materialcraft_nodes::atomic::uses_builtin_font) {
+        let message = "The built-in stroke font renders only in MaterialCraft. Assign a package font to share this Text node with other applications.";
+        s.log(message.to_owned());
+        reply["warnings"] = json!([message]);
+    }
+    Ok(reply)
 }
 
 #[cfg(target_arch = "wasm32")]

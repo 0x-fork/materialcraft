@@ -140,3 +140,24 @@ fn fractional_parameter_values_remain_reachable() {
     drag_to(&mut h, "X", -0.5, 1.0, FINE_STEP, |h| offset(h, id)[0]);
     assert_eq!(offset(&h, id), [-0.5, 0.25]);
 }
+
+#[test]
+fn the_dial_reports_and_sets_absolute_document_degrees() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT as _;
+
+    let (mut h, id) = harness(1.0, "directional_blur");
+    let current = |h: &mut Harness<'static, MaterialCraftApp>| {
+        reveal(h, "Angle");
+        h.get(By::new().role(Role::Slider).label("Angle direction")).accesskit_node().numeric_value()
+    };
+    let before = current(&mut h);
+    assert_eq!(before, Some(f64::from(angle(&h, id))));
+
+    h.get(By::new().role(Role::Slider).label("Angle direction")).set_value_accesskit(450.0);
+    h.run_steps(3);
+    assert_eq!(angle(&h, id), 450.0);
+    assert_eq!(current(&mut h), Some(450.0));
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(Some(f64::from(angle(&h, id))), before);
+}

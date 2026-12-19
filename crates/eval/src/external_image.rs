@@ -32,7 +32,9 @@ pub(super) fn bitmap(
     if let Some(placement) = materialcraft_nodes::atomic::BitmapPlacement::of(context)
         && let Some(image) = source.as_ref()
     {
-        let image = placement.image(image, [context.w, context.h], context.b("color_mode"), context.format, cancel)?;
+        let source_format =
+            package.resource(name).and_then(|resource| materialcraft_core::png_sample_format(resource.bytes.as_slice())).unwrap_or(OutputFormat::F32);
+        let image = placement.image(image, [context.w, context.h], context.b("color_mode"), source_format, context.format, cancel)?;
         return Ok((NodeOutput::Image(image), None));
     }
 

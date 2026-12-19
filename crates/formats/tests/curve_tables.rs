@@ -77,7 +77,7 @@ fn curve_tables_sample_each_segment_even_when_anchors_share_a_texel() {
 }
 
 #[test]
-fn sbs_repeat_addressing_samples_the_midpoint_again_after_save() {
+fn sbs_repeat_addressing_wraps_the_texel_index_before_and_after_save() {
     for filter in ["curve", "gradient", "dyngradient"] {
         let xml = format!(
             r#"<package><content><graph><identifier v="Ramp"/><compNodes><compNode><uid v="1"/>
@@ -93,10 +93,15 @@ fn sbs_repeat_addressing_samples_the_midpoint_again_after_save() {
             let node = &package.graphs[0].nodes[0];
             let definition = find(&node.def).unwrap();
             let params = resolve_params(definition, &node.params);
-            let samples = Image::gray(3, 1, |x, _| [0.5, 1.5, 1.0][x as usize]);
-            let ramp = (filter == "dyngradient").then(|| Image::gray(3, 1, |x, _| x as f32 * 0.5));
+            // A unit change in the driver spans the distance between the two endpoint centers.
+            // One full texture repeat is one additional texel beyond that distance.
+            let width = if filter == "dyngradient" { 4 } else { 1024 };
+            let period = f64::from(width) / f64::from(width - 1);
+            let drivers = [0.5, 1.5, 1.0, (1.5 - period) as f32, -0.5, (-0.5 + period) as f32];
+            let samples = Image::gray(drivers.len() as u32, 1, |x, _| drivers[x as usize]);
+            let ramp = (filter == "dyngradient").then(|| Image::gray(width, 1, |x, _| x as f32 / (width - 1) as f32));
             let context = CookContext {
-                w: 3,
+                w: drivers.len() as u32,
                 h: 1,
                 seed: 0,
                 format: OutputFormat::F32,
@@ -114,7 +119,9 @@ fn sbs_repeat_addressing_samples_the_midpoint_again_after_save() {
             let end = image.get(2, 0, false)[0];
 
             assert!(midpoint < end, "{filter} {stage} must distinguish midpoint from end");
-            assert_eq!(repeated, midpoint, "{filter} {stage} should wrap 1.5 to 0.5");
+            assert!(repeated < midpoint && midpoint < image.get(4, 0, false)[0], "{filter} {stage} straddles the midpoint");
+            assert_eq!(repeated, image.get(3, 0, false)[0], "{filter} {stage} positive repeat");
+            assert_eq!(image.get(4, 0, false)[0], image.get(5, 0, false)[0], "{filter} {stage} negative repeat");
         }
     }
 }

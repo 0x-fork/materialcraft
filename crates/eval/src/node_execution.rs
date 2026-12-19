@@ -984,6 +984,7 @@ pub(crate) async fn cook_node<'a>(
                 materialcraft_nodes::atomic::directional_warp_sliced(&context, proceed).await
             } else if node.def == "text"
                 && !context.text("fontdata").is_empty()
+                && context.text("fontdata") != materialcraft_nodes::atomic::BUILTIN_STROKE_FONT
                 && let Some(font) = package.resource(context.text("fontdata"))
             {
                 materialcraft_nodes::atomic::text_with_font(&context, font.bytes.as_slice())

@@ -68,6 +68,13 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
     canvas(app, &mut editor, ui);
     editor.inspected_node = crate::graph::node_selection::inspected(&editor.selection, editor.inspected_node);
+    crate::graph::canvas::mark_inspected(
+        app,
+        ui,
+        app.graph.view,
+        editor.selection.len(),
+        editor.inspected_node.map(|id| materialcraft_engine::core::NodeId(u64::from(id))),
+    );
     app.pattern_editor = Some(editor);
 }
 

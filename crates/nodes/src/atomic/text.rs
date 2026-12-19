@@ -111,9 +111,16 @@ pub(super) const WHITE: [f32; 4] = [1.0; 4];
 /// Longest text drawn (an allocation cap)
 pub(super) const MAX_CHARS: usize = 10_000;
 
+/// Explicit authoring choice for the built-in strokes, separate from an empty package font reference.
+pub const BUILTIN_STROKE_FONT: &str = "materialcraft://font/stroke";
+
+pub fn uses_builtin_font(node: &materialcraft_core::Node) -> bool {
+    node.def == "text" && matches!(node.params.get("fontdata"), Some(materialcraft_core::Value::Text(name)) if name == BUILTIN_STROKE_FONT)
+}
+
 pub(super) fn definition() -> NodeDefinition {
     node("text", "Text", ATOMIC)
-        .desc("Draws text with the selected package font or the built-in single-stroke font. \\n starts a new line.")
+        .desc("Draws text with the selected package font or the MaterialCraft-only built-in stroke font. \\n starts a new line.")
         .atomic()
         .generator()
         .any_in("background", "Background")
@@ -207,7 +214,7 @@ fn layout(context: &CookContext, text: &str) -> Result<Vec<CapsuleSegment>, Stri
 }
 
 fn raster(context: &CookContext, max_bin: usize) -> Result<CapsuleRaster, String> {
-    if !context.text("fontdata").is_empty() {
+    if context.text("fontdata") != BUILTIN_STROKE_FONT {
         return Err(format!("font resource `{}` is unavailable", context.text("fontdata")));
     }
 
@@ -233,6 +240,10 @@ pub(super) fn gpu_geometry(context: &CookContext) -> Option<Vec<u32>> {
 }
 
 fn text(context: &CookContext) -> CookResult {
+    // SBS text with no resolved font contributes no coverage
+    if context.text("fontdata").is_empty() {
+        return Ok(vec![crate::raster::text_background(context)]);
+    }
     let raster = raster(context, usize::MAX)?;
     Ok(vec![composite_text(context, |x, y| raster.coverage(x as f32 + 0.5, y as f32 + 0.5))])
 }
@@ -288,6 +299,7 @@ mod tests {
         use materialcraft_core::Value;
 
         let controls = BTreeMap::from([
+            ("fontdata".into(), Value::Text(BUILTIN_STROKE_FONT.into())),
             ("text".into(), Value::Text(content.into())),
             ("matrix".into(), Value::Float4([scale, 0.0, 0.0, scale])),
             ("fontsize".into(), Value::Float(0.01)),
@@ -363,15 +375,21 @@ mod tests {
                 vars: &vars,
             })
         };
-        assert!(geometry("A", "").is_some());
+        assert!(geometry("A", BUILTIN_STROKE_FONT).is_some());
         assert!(geometry("A", "font").is_none());
-        assert!(geometry(&"W".repeat(MAX_CHARS), "").is_none());
+        assert!(geometry(&"W".repeat(MAX_CHARS), BUILTIN_STROKE_FONT).is_none());
     }
 
     #[test]
     fn renders_material_craft() {
         let def = find("text").unwrap();
-        let p = resolve_params(def, &BTreeMap::from([("text".into(), materialcraft_core::Value::Text("MaterialCraft".into()))]));
+        let p = resolve_params(
+            def,
+            &BTreeMap::from([
+                ("text".into(), materialcraft_core::Value::Text("MaterialCraft".into())),
+                ("fontdata".into(), materialcraft_core::Value::Text(BUILTIN_STROKE_FONT.into())),
+            ]),
+        );
         let no_res = |_: &str| None;
         let vars = BTreeMap::new();
         let context = CookContext {
@@ -397,12 +415,37 @@ mod tests {
     }
 
     #[test]
+    fn unassigned_text_preserves_the_connected_background_including_hidden_rgb() {
+        use craft_texture::{Image, Kind};
+        use materialcraft_core::Value;
+
+        let params = resolve_params(&definition(), &BTreeMap::from([("color_mode".into(), Value::Bool(true)), ("text".into(), Value::Text("Ab".into()))]));
+        let background = Image::generate(32, 16, Kind::Color, |x, y| [x as f32 / 31.0, 0.25, y as f32 / 15.0, 0.0]);
+        let inputs = [Some(background.clone())];
+        let context = CookContext {
+            input_formats: &[],
+            format: materialcraft_core::OutputFormat::F32,
+            w: 32,
+            h: 16,
+            seed: 0,
+            tile: false,
+            inputs: &inputs,
+            params: &params,
+            resource: &|_| None,
+            vars: &BTreeMap::new(),
+        };
+        let output = text(&context).unwrap().remove(0);
+        assert_eq!(output.data(), background.data());
+    }
+
+    #[test]
     fn text_takes_the_font_color_over_the_background() {
         use materialcraft_core::Value;
         let definition = find("text").unwrap();
         let vars = BTreeMap::new();
         let cook = |color_mode: bool, font: Option<[f32; 4]>| {
             let mut controls = BTreeMap::from([
+                ("fontdata".into(), Value::Text(BUILTIN_STROKE_FONT.into())),
                 ("text".into(), Value::Text("H".into())),
                 ("fontsize".into(), Value::Float(1.0)),
                 ("color_mode".into(), Value::Bool(color_mode)),

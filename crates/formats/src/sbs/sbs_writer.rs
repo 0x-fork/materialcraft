@@ -72,7 +72,7 @@ impl SbsWriter {
 
         // A graph without a declared type writes no type line
         if !graph.attributes.graph_type.is_empty() {
-            let _ = write!(out, "<graphtype v=\"{}\"/>", xml_escape(&format!("string(\"{}\")", graph.attributes.graph_type)));
+            let _ = write!(out, "<graphtype v=\"{}\"/>", xml_escape(&graph.attributes.graph_type));
         }
         super::graph_attributes::write(out, graph);
 
@@ -279,7 +279,7 @@ impl SbsWriter {
                     let _ = write!(out, "<materialcraftDefault>{authored}</materialcraftDefault>");
                 }
             }
-            super::parameter_widget::write(out, exposed);
+            super::parameter_widget::write(out, exposed, graph.inputs.get(&exposed.id).unwrap_or(&exposed.default));
             if !exposed.visible_if.is_empty() {
                 let _ = write!(out, "<visibleIf v=\"{}\"/>", xml_escape(&exposed.visible_if));
             }
@@ -431,6 +431,8 @@ impl SbsWriter {
                         {
                             // SBS integers are signed; keep every selector bit through a save/load
                             out.push_str(&param_xml(sbs_name, &Value::Int(*selector as i32)).unwrap_or_default());
+                        } else if *sbs_name == "fontdata" && materialcraft_nodes::atomic::uses_builtin_font(node) {
+                            continue;
                         } else if filter.sbs == "text"
                             && *sbs_name == "fontdata"
                             && let Value::Text(name) = value
@@ -451,6 +453,9 @@ impl SbsWriter {
                     }
                     if let Some(Value::PatternGraph(graph)) = value_of("pattern") {
                         out.push_str(&super::pattern_graph::write(graph, self).map_err(FormatError::Io)?);
+                    }
+                    if materialcraft_nodes::atomic::uses_builtin_font(node) {
+                        out.push_str("<materialcraftBuiltinFont v=\"1\"/>");
                     }
                     out.push_str("</compFilter>");
                 }

@@ -533,7 +533,9 @@ impl<'text> SbsReader<'text, '_> {
                             node.params.insert(name.into(), Value::Enum(position));
                         }
                     }
-                    for (name, text) in ["description", "group", "user_data"].into_iter().zip(texts) {
+                    let [label, description, group, user_data, space] = texts;
+                    node.label = label;
+                    for (name, text) in [("description", description), ("group", group), ("user_data", user_data), ("usage_color_space", space)] {
                         if !text.is_empty() {
                             node.params.insert(name.into(), Value::Text(text));
                         }
@@ -555,6 +557,9 @@ impl<'text> SbsReader<'text, '_> {
                         let (id, index, node) = push_node(graph, filter.def, pos);
                         if let Some(node) = node {
                             self.read_filter_params(node, filter, params, &graph_name);
+                            if filter.def == "text" && child_value(implementation, "materialcraftBuiltinFont") == Some("1") {
+                                node.params.insert("fontdata".into(), Value::Text(materialcraft_nodes::atomic::BUILTIN_STROKE_FONT.into()));
+                            }
 
                             // Preserve a declared color output even when the color switch is omitted
                             if let [(_, gray)] = output_uids.as_slice()
@@ -842,7 +847,7 @@ pub(super) fn push_node<'g>(graph: &'g mut Graph, def: &str, pos: [f32; 2]) -> (
 }
 
 /// The descriptive texts of a graph output: description, group and user data.
-pub(super) type OutputTexts = [String; 3];
+pub(super) type OutputTexts = [String; 5];
 
 /// An output's export format and mipmap levels as menu positions.
 pub(super) type OutputExport = (u32, u32);
@@ -869,14 +874,17 @@ pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u
         let format_code = number("format");
         let format = materialcraft_nodes::atomic::EXPORT_FORMAT_CODES.iter().position(|code| *code == format_code).unwrap_or(0) as u32;
         let mipmaps = number("mipmaps").min(15);
-        let texts = [description.to_string(), group.to_string(), user_data.to_string()];
+        let label = child_element(output, "attributes").and_then(|attributes| child_value(attributes, "label")).unwrap_or("");
+        let space =
+            child_element(output, "usages").and_then(|usages| child_element(usages, "usage")).and_then(|usage| child_value(usage, "colorspace")).unwrap_or("");
+        let texts = [label, description, group, user_data, space].map(str::to_owned);
         outputs.insert(uid.to_string(), (identifier, usage, channels, texts, (format, mipmaps)));
     }
 
     outputs
 }
 
-/// A graph type id. Newer files wrap it as `string("id")`, older ones write the bare id.
+/// Read both bare identifiers and the expression spelling emitted by older MaterialCraft saves.
 fn graph_type(value: &str) -> &str {
     value.strip_prefix("string(\"").and_then(|inner| inner.strip_suffix("\")")).unwrap_or(value)
 }

@@ -22,7 +22,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             add
         ),
         cmd!("graph.node.move", "Move nodes", [], None, "{ids?, by? [dx, dy], to? [x, y], snapToGrid? bool}", has_selection, move_nodes),
-        cmd!("graph.node.rename", "Rename node", [], None, "{id?, label}", has_selection, rename),
+        cmd!("graph.node.rename", "Rename node", [], None, "{id?, label, document?, graph?}", has_graph, rename),
         cmd!("graph.node.disable", "Disable selection", [], Some("Shift+D"), "{ids?, disabled? (default: toggle)}", has_selection, disable),
         cmd!(
             "graph.node.levels.invert",
@@ -47,7 +47,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Set parameter",
             [],
             None,
-            "{id?, param, value} (numbers, [x, y], \"#rrggbb\", enum index, typed {t, v})",
+            "{id?, param, value, document?, graph?} (numbers, [x, y], \"#rrggbb\", enum index, typed {t, v})",
             has_graph,
             set_param
         ),
@@ -152,11 +152,22 @@ fn move_nodes(s: &mut Session, p: &J) -> Result<J> {
     })
 }
 
+fn targeted_node(session: &Session, command: &str, parameters: &J) -> Result<(crate::GraphTarget, NodeId)> {
+    let target = crate::GraphTarget::resolve(session, parameters)?;
+    let id = match parameters.get("id") {
+        Some(value) if !value.is_null() => NodeId(value.as_u64().ok_or_else(|| bad(command, "invalid node id"))?),
+        _ if target == crate::GraphTarget::active(session) => node_param(session, command, parameters, "id")?,
+        _ => return Err(bad(command, "an explicit node id is required outside the active graph")),
+    };
+    target.get(session)?.node(id)?;
+    Ok((target, id))
+}
+
 fn rename(s: &mut Session, p: &J) -> Result<J> {
-    let id = node_param(s, "graph.node.rename", p, "id")?;
+    let (target, id) = targeted_node(s, "graph.node.rename", p)?;
     let label = strp(p, "label").unwrap_or("").trim().to_string();
-    s.edit_merged(&format!("rename:{}", id.0), "Rename node", |s| {
-        s.graph_mut()?.node_mut(id)?.label = label;
+    target.edit_merged(s, &format!("rename:{}:{}", target.graph, id.0), "Rename node", |pkg| {
+        pkg.graph_mut(target.graph)?.node_mut(id)?.label = label;
         Ok(J::Null)
     })
 }
@@ -248,6 +259,8 @@ fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     let (darkest, brightest) = luminance_range(image).ok_or_else(|| bad(NAME, "the input image has no finite pixel"))?;
 
     // Red, green and blue take the luminance range while alpha keeps its own ends
+    let bin = |level: f32| (level.clamp(0.0, 1.0) * 255.0).floor() / 255.0;
+    let (darkest, brightest) = (bin(darkest), bin(brightest));
     let low = Value::Float4([darkest, darkest, darkest, low[3]]);
     let high = Value::Float4([brightest, brightest, brightest, high[3]]);
     s.edit("Auto level", |s| {
@@ -271,10 +284,10 @@ fn disable(s: &mut Session, p: &J) -> Result<J> {
 }
 
 fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
-    let id = node_param(session, "graph.node.param", parameters, "id")?;
+    let (target, id) = targeted_node(session, "graph.node.param", parameters)?;
     let parameter = strp(parameters, "param").ok_or_else(|| bad("graph.node.param", "`param` is required"))?.to_string();
     let supplied = parameters.get("value").ok_or_else(|| bad("graph.node.param", "`value` is required"))?;
-    let node = session.graph()?.node(id)?.clone();
+    let node = target.get(session)?.node(id)?;
     let value = if node.def == "input_value" && parameter == "default" {
         let current = node.params.get("default").cloned().unwrap_or(Value::Float(0.0));
         serde_json::from_value::<Value>(supplied.clone())
@@ -287,7 +300,7 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
         if parameter == "graph" {
             Value::Text(supplied.as_str().ok_or_else(|| bad("graph.node.param", "`graph` is a graph name"))?.into())
         } else {
-            let source = materialcraft_eval::instance_graph(&session.pkg, &node)
+            let source = materialcraft_eval::instance_graph(target.package(session)?, node)
                 .map(|(_, g)| g)
                 .ok_or_else(|| bad("graph.node.param", "the instanced graph is missing"))?;
             let input = source
@@ -315,8 +328,8 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
 
     crate::graph_validation::value(&value).map_err(|error| bad("graph.node.param", error))?;
 
-    session.edit_merged(&format!("param:{}:{parameter}", id.0), "Set parameter", |session| {
-        let node = session.graph_mut()?.node_mut(id)?;
+    target.edit_merged(session, &format!("param:{}:{}:{parameter}", target.graph, id.0), "Set parameter", |pkg| {
+        let node = pkg.graph_mut(target.graph)?.node_mut(id)?;
         node.functions.remove(&parameter);
         node.bindings.remove(&parameter);
         node.params.insert(parameter.clone(), value);

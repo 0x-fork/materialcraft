@@ -25,6 +25,10 @@ impl Curve {
         };
 
         let Some([start, control_left, control_right, end]) = self.segment(index) else { return x };
+        // An identity segment has y = x at every point, including between representable parameters
+        if [start, control_left, control_right, end].iter().all(|point| point[0] == point[1]) {
+            return x;
+        }
         let bezier = |axis: usize, t: f32| {
             let inverse = 1.0 - t;
             inverse.powi(3) * start[axis] + 3.0 * inverse.powi(2) * t * control_left[axis] + 3.0 * inverse * t * t * control_right[axis] + t.powi(3) * end[axis]

@@ -27,7 +27,7 @@ pub enum FunctionGraphTarget {
 }
 
 impl FunctionGraphTarget {
-    pub(crate) fn owner(&self) -> Option<NodeId> {
+    pub fn owner(&self) -> Option<NodeId> {
         match self {
             Self::Parameter { node, .. } | Self::Dynamic { node, .. } | Self::Base { node, .. } => Some(*node),
             Self::Pattern { owner, .. } => Some(*owner),

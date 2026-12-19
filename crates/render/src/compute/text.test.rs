@@ -29,6 +29,7 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
                 definition,
                 &BTreeMap::from([
                     ("text".into(), Value::Text(text.into())),
+                    ("fontdata".into(), Value::Text(materialcraft_nodes::atomic::BUILTIN_STROKE_FONT.into())),
                     ("color_mode".into(), Value::Bool(color)),
                     ("background".into(), Value::Color([0.25, 0.5, 0.75, 0.375])),
                     ("position".into(), Value::Float2(if tile { [0.49, -0.46] } else { [0.0; 2] })),
