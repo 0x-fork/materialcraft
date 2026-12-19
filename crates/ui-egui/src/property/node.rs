@@ -206,10 +206,16 @@ fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_en
 
     let absolute = node.base.size_mode == materialcraft_engine::core::SizeMode::Absolute;
     for (axis, label) in [(0, "Width"), (1, "Height")] {
-        let caption = if absolute {
-            format!("{}: {} px", tr(label), 1u32 << node.base.size[axis].clamp(4, 13))
-        } else {
-            format!("{}: ×{}", tr(label), 2f32.powi(node.base.size[axis].clamp(-12, 12)))
+        let factor = 2f32.powi(node.base.size[axis].clamp(-12, 12));
+        // A relative size names what it scales, so "×2" reads as twice the input or twice the graph size
+        let caption = match node.base.size_mode {
+            materialcraft_engine::core::SizeMode::Absolute => format!("{}: {} px", tr(label), 1u32 << node.base.size[axis].clamp(4, 13)),
+            materialcraft_engine::core::SizeMode::RelativeToParent => {
+                crate::i18n::trf("{label}: parent ×{factor}", &[("label", &tr(label)), ("factor", &factor)])
+            }
+            materialcraft_engine::core::SizeMode::RelativeToInput => {
+                crate::i18n::trf("{label}: input ×{factor}", &[("label", &tr(label)), ("factor", &factor)])
+            }
         };
         let range = if absolute { 4.0..=13.0 } else { -12.0..=12.0 };
         let events = super::parameter::slider_row(ui, &caption, f64::from(node.base.size[axis]), range, 0);
