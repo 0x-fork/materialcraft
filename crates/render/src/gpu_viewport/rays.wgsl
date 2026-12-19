@@ -2,6 +2,8 @@ struct BoxNode { lo: vec4<f32>, hi: vec4<f32>, span: vec4<u32> }
 struct Vertex { position: vec4<f32>, normal: vec4<f32>, tangent: vec4<f32>, uv: vec4<f32> }
 struct Ray { origin: vec3<f32>, direction: vec3<f32> }
 struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
+struct Layers { color: vec3<f32>, through: vec3<f32> }
+struct GroundSurface { color: vec3<f32>, shown: f32 }
 
 @group(0) @binding(0) var<uniform> p: array<vec4<f32>, 41>;
 @group(0) @binding(1) var<storage, read> boxes: array<BoxNode>;
@@ -296,13 +298,13 @@ fn ease(low: f32, high: f32, value: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
-/// The ground plane at `point` over `miss`: matte, lit by the environment and the ambient light,
-/// darkened where the mesh blocks the sky above it, fading into `miss` away from the mesh
-fn ground(point: vec3<f32>, miss: vec3<f32>, seed: vec2<f32>, incoming: vec3<f32>) -> vec3<f32> {
+/// The ground plane at `point`: matte, lit by the environment and the ambient light,
+/// darkened where the mesh blocks the sky above it, with coverage fading away from the mesh
+fn ground(point: vec3<f32>, seed: vec2<f32>) -> GroundSurface {
     let radius = p[5].w;
     let distance = length(vec2(point.x - p[39].w, point.z - p[40].x)) / radius;
     let shown = 1.0 - ease(GROUND_FADE.x, GROUND_FADE.y, distance);
-    if (shown <= 0.0) { return miss; }
+    if (shown <= 0.0) { return GroundSurface(vec3(0.0), 0.0); }
 
     let start = point + vec3(0.0, radius * 1e-4, 0.0);
     var open = 0.0;
@@ -328,39 +330,30 @@ fn ground(point: vec3<f32>, miss: vec3<f32>, seed: vec2<f32>, incoming: vec3<f32
     var lit = light * p[40].y * p[4].w;
     if (mixed_output()) { lit = tone(lit); }
 
-    // The path tracer's ground mirrors the scene, blurred by the roughness, as much as the opacity says
-    let reflections = p[21].w;
-    if (path_mode() && reflections > 0.0) {
-        let roughness = p[22].w;
-        var mirror = reflect(incoming, vec3(0.0, 1.0, 0.0));
-        if (roughness > 0.0) {
-            let u = fract(seed + vec2(0.7548777, 0.5698403));
-            let r = sqrt(u.x) * roughness;
-            let phi = u.y * 2.0 * PI;
-            mirror = norm(mirror + vec3(r * cos(phi), (u.x - 0.5) * roughness, r * sin(phi)));
-            mirror.y = max(mirror.y, 1e-3);
-        }
-        var through = vec3(1.0);
-        var seen = trace_layers(Ray(start, mirror), 3.4e38, &through);
-        if (max_channel(through) >= MIN_THROUGHPUT) {
-            var behind = lit;
-            if (flag(6u)) {
-                behind = environment(mirror, roughness) * p[4].w;
-                if (mixed_output()) { behind = tone(behind); }
-            }
-            seen += behind * through;
-        }
-        lit = mix(lit, seen, reflections);
+    return GroundSurface(lit, shown);
+}
+
+/// Construct a ground reflection ray with the path tracer's roughness sample.
+fn mirror_ray(point: vec3<f32>, seed: vec2<f32>, incoming: vec3<f32>) -> Ray {
+    let roughness = p[22].w;
+    var direction = reflect(incoming, vec3(0.0, 1.0, 0.0));
+    if (roughness > 0.0) {
+        let u = fract(seed + vec2(0.7548777, 0.5698403));
+        let r = sqrt(u.x) * roughness;
+        let phi = u.y * 2.0 * PI;
+        direction = norm(direction + vec3(r * cos(phi), (u.x - 0.5) * roughness, r * sin(phi)));
+        direction.y = max(direction.y, 1e-3);
     }
-    return mix(miss, lit, shown);
+    return Ray(point + vec3(0.0, p[5].w * 1e-4, 0.0), direction);
 }
 
 /// Camera and mirror rays share the same surface visibility and transmission rules.
-fn trace_layers(start: Ray, limit: f32, through: ptr<function, vec3<f32>>) -> vec3<f32> {
+fn trace_layers(start: Ray, limit: f32) -> Layers {
     var ray = start;
     var reach = limit;
     let step = p[5].w * 1e-4;
     var accumulated = vec3(0.0);
+    var through = vec3(1.0);
     var layers = 0u;
     for (var visit = 0u; visit < MAX_PASSES; visit++) {
         let hit = closest(ray, reach);
@@ -372,9 +365,9 @@ fn trace_layers(start: Ray, limit: f32, through: ptr<function, vec3<f32>>) -> ve
             if (mixed_output()) { color = tone(color); }
         }
 
-        accumulated += color * shaded.opacity * (*through);
-        *through *= shaded.through;
-        if (max_channel(*through) < MIN_THROUGHPUT) { return accumulated; }
+        accumulated += color * shaded.opacity * through;
+        through *= shaded.through;
+        if (max_channel(through) < MIN_THROUGHPUT) { break; }
         if (shaded.opacity > 0.0) {
             layers += 1u;
             if (layers >= MAX_LAYERS) { break; }
@@ -382,7 +375,7 @@ fn trace_layers(start: Ray, limit: f32, through: ptr<function, vec3<f32>>) -> ve
         ray.origin += ray.direction * (hit.distance + step);
         reach -= hit.distance + step;
     }
-    return accumulated;
+    return Layers(accumulated, through);
 }
 
 fn trace(ndc: vec2<f32>) -> vec3<f32> {
@@ -410,13 +403,44 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
 
     // A mesh surface that lies on the floor (a plane at the floor's height) stays in front of it
     if (floor_t > 0.0) { reach = floor_t + p[5].w * 1e-4; }
-    var through = vec3(1.0);
-    let accumulated = trace_layers(ray, reach, &through);
-    if (max_channel(through) < MIN_THROUGHPUT) { return accumulated; }
+    var primary: Layers;
+    var floor: GroundSurface;
+    var reflected = false;
+    var reflected_color = miss;
 
-    var behind = miss;
-    if (floor_t > 0.0) { behind = ground(floor_point, miss, fract(ndc * vec2(12.9898, 78.233) * 43.758), ray.direction); }
-    return accumulated + behind * through;
+    // Keep one layered shading call site so software DX12 need not compile two copies of the nested ray loops
+    loop {
+        let layers = trace_layers(ray, reach);
+        if (reflected) {
+            var seen = layers.color;
+            if (max_channel(layers.through) >= MIN_THROUGHPUT) {
+                var behind = floor.color;
+                if (flag(6u)) {
+                    behind = environment(ray.direction, p[22].w) * p[4].w;
+                    if (mixed_output()) { behind = tone(behind); }
+                }
+                seen += behind * layers.through;
+            }
+            let lit = mix(floor.color, seen, p[21].w);
+            reflected_color = mix(miss, lit, floor.shown);
+            break;
+        }
+
+        if (max_channel(layers.through) < MIN_THROUGHPUT) { return layers.color; }
+        if (floor_t <= 0.0) { return layers.color + miss * layers.through; }
+
+        floor = ground(floor_point, shadow_seed);
+        if (floor.shown <= 0.0 || !path_mode() || p[21].w <= 0.0) {
+            return layers.color + mix(miss, floor.color, floor.shown) * layers.through;
+        }
+
+        primary = layers;
+        ray = mirror_ray(floor_point, shadow_seed, ray.direction);
+        reach = 3.4e38;
+        reflected = true;
+    }
+
+    return primary.color + reflected_color * primary.through;
 }
 
 @compute @workgroup_size(8, 8)
