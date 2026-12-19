@@ -331,20 +331,23 @@ fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn display(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let view = app.session.view3d.clone();
-    toggle(app, ui, "Wireframe", "wireframe", view.wireframe);
+    let materialcraft_engine::View3d {
+        wireframe, show_axis, backface_culling, bounding_box, show_grid, light_helpers, show_resolution, scene_stats, fps, ..
+    } = app.session.view3d;
+
+    toggle(app, ui, "Wireframe", "wireframe", wireframe);
 
     Divider::horizontal().show(ui);
-    toggle(app, ui, "Axis", "axis", view.show_axis);
-    toggle(app, ui, "Backface culling", "backfaceCulling", view.backface_culling);
-    toggle(app, ui, "Bounding box", "boundingBox", view.bounding_box);
-    toggle(app, ui, "Grid", "grid", view.show_grid);
-    if MenuItem::new(tr("Light")).check(view.light_helpers).keep_open(true).tooltip(tr("Show the positions of created point lights")).show(ui).ran {
-        app.run("view.3d", json!({"lightHelpers": !view.light_helpers}));
+    toggle(app, ui, "Axis", "axis", show_axis);
+    toggle(app, ui, "Backface culling", "backfaceCulling", backface_culling);
+    toggle(app, ui, "Bounding box", "boundingBox", bounding_box);
+    toggle(app, ui, "Grid", "grid", show_grid);
+    if MenuItem::new(tr("Light")).check(light_helpers).keep_open(true).tooltip(tr("Show the positions of created point lights")).show(ui).ran {
+        app.run("view.3d", json!({"lightHelpers": !light_helpers}));
     }
 
     Divider::horizontal().show(ui);
-    toggle(app, ui, "Resolution", "resolution", view.show_resolution);
-    toggle(app, ui, "Scene stats", "sceneStats", view.scene_stats);
-    toggle(app, ui, "FPS", "fps", view.fps);
+    toggle(app, ui, "Resolution", "resolution", show_resolution);
+    toggle(app, ui, "Scene stats", "sceneStats", scene_stats);
+    toggle(app, ui, "FPS", "fps", fps);
 }

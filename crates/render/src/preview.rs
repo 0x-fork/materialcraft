@@ -216,9 +216,12 @@ pub struct Lighting {
 
 impl Lighting {
     pub fn new(id: &str) -> Lighting {
+        const LIGHTING_WIDTH: u32 = 256;
+
         let panorama = ibl::panorama(id);
-        // The bundled panoramas are 1K. Integrate lighting at 256 wide while retaining the original sky.
-        let env = panorama.as_ref().map_or_else(|| ibl::environment(ibl::by_id(id), 256), |photo| photo.half().half());
+
+        // Retain the full sky while integrating lighting at a lower resolution
+        let env = panorama.as_ref().map_or_else(|| ibl::environment(ibl::by_id(id), LIGHTING_WIDTH), |photo| photo.half().half());
         Lighting { name: id.into(), panorama, specular: ibl::prefilter(&env, 6), sh: ibl::sh9(&env) }
     }
 

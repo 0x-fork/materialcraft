@@ -28,9 +28,11 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "{aspect? (viewport width / height, default 1)} centers the mesh and moves the camera to where all of it is in view",
             always,
             |session, parameters| {
-                session.view3d.target = [0.0; 3];
-                session.view3d.distance = session.view3d.framing_distance_for_aspect(f32p(parameters, "aspect").unwrap_or(1.0));
-                Ok(view(session))
+                let mut framed = session.view3d.clone();
+                framed.target = [0.0; 3];
+                framed.distance = framed.framing_distance_for_aspect(f32p(parameters, "aspect").unwrap_or(1.0));
+
+                apply_edit(session, "view.3d.frame", framed)
             }
         ),
         cmd!(
@@ -42,13 +44,13 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             always,
             |session, parameters| {
                 let properties = boolp(parameters, "properties").unwrap_or(false);
-                session.view3d = if properties { session.view3d.with_default_camera() } else { session.view3d.with_default_position() };
-                Ok(view(session))
+                let reset = if properties { session.view3d.with_default_camera() } else { session.view3d.with_default_position() };
+
+                apply_edit(session, "view.3d.resetCamera", reset)
             }
         ),
         cmd!("view.3d.resetLights", "Reset Lights", [], None, "{} the ambient light on and black, the point lights off", always, |session, _| {
-            session.view3d = session.view3d.with_default_lights();
-            Ok(view(session))
+            apply_edit(session, "view.3d.resetLights", session.view3d.with_default_lights())
         }),
         cmd!(
             "view.3d.resetEnvironment",
@@ -57,10 +59,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             None,
             "{} restore studio lighting at its default angle and zero exposure",
             always,
-            |session, _| {
-                session.view3d = session.view3d.with_default_environment();
-                Ok(view(session))
-            }
+            |session, _| { apply_edit(session, "view.3d.resetEnvironment", session.view3d.with_default_environment()) }
         ),
         cmd!(
             "view.3d.resetMaterial",
@@ -114,6 +113,16 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+// Even a new camera angle can overflow a state filled by material names
+fn apply_edit(session: &mut Session, command: &str, edited: View3d) -> Result<J> {
+    if !edited.materials.is_empty() {
+        View3dStateFile::write(&edited, session.custom_mesh_sha256(), std::io::sink()).map_err(|reason| bad(command, reason))?;
+    }
+
+    session.view3d = edited;
+    Ok(view(session))
+}
+
 fn view(session: &Session) -> J {
     serde_json::to_value(&session.view3d).unwrap_or(J::Null)
 }
@@ -143,8 +152,8 @@ fn reset_material(session: &mut Session, parameters: &J) -> Result<J> {
         View3d { shader: fresh.shader, material: fresh.material, disabled: fresh.disabled, ..current }
     };
     edited.swap_material(index);
-    session.view3d = edited;
-    Ok(view(session))
+
+    apply_edit(session, "view.3d.resetMaterial", edited)
 }
 
 fn add_material(session: &mut Session, parameters: &J) -> Result<J> {
@@ -180,10 +189,9 @@ fn viewpoint(session: &mut Session, parameters: &J) -> Result<J> {
     let name = strp(parameters, "name").ok_or_else(|| bad(COMMAND, "`name` is required"))?;
     let viewpoint = Viewpoint::of(name).ok_or_else(|| bad(COMMAND, format!("unknown viewpoint `{name}`")))?;
 
-    session.view3d.yaw = viewpoint.yaw;
-    session.view3d.pitch = viewpoint.pitch;
-    session.view3d.target = [0.0; 3];
-    Ok(view(session))
+    let edited = View3d { yaw: viewpoint.yaw, pitch: viewpoint.pitch, target: [0.0; 3], ..session.view3d.clone() };
+
+    apply_edit(session, COMMAND, edited)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

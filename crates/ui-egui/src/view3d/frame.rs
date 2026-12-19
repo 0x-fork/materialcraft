@@ -96,8 +96,7 @@ pub(super) fn frame_area(view: &View3d, rect: Rect) -> Rect {
         return rect;
     }
 
-    let [width, height] = view.effective_resolution().size;
-    fitted_frame_area(rect, (width, height))
+    fitted_frame_area(rect, frame_pixels(view, rect, 1.0))
 }
 
 fn fitted_frame_area(rect: Rect, (width, height): (u32, u32)) -> Rect {
@@ -123,11 +122,15 @@ pub(super) fn frame_pixels(view: &View3d, rect: Rect, pixels_per_point: f32) -> 
     let resolution = view.effective_resolution();
     let scale = resolution.scale as f32 / 100.0;
     let [width, height] = if resolution.viewport { on_screen } else { resolution.size.map(|pixels| pixels as f32) };
-    (side(width * scale), side(height * scale))
+    let (width, height) = (width * scale, height * scale);
+
+    // Reduce both sides by the same factor when the longer side reaches the limit
+    let limit_scale = (View3d::MAX_RENDER_SIDE as f32 / width.max(height)).min(1.0);
+    (side(width * limit_scale), side(height * limit_scale))
 }
 
 /// The view without what only the overlays read, so switching a helper on does not render the frame again
-fn rendered_part(view: &View3d) -> View3d {
+fn rendered_part(view: View3d) -> View3d {
     let fresh = View3d::default();
     View3d {
         show_axis: fresh.show_axis,
@@ -140,7 +143,7 @@ fn rendered_part(view: &View3d) -> View3d {
         fps: fresh.fps,
         render_time: fresh.render_time,
         show_samples: fresh.show_samples,
-        ..view.clone()
+        ..view
     }
 }
 
@@ -149,7 +152,7 @@ fn content_key(app: &MaterialCraftApp, size: (u32, u32), pixels: (u32, u32), rel
 
     let mut hasher = DefaultHasher::new();
     (size, pixels, app.session.custom_mesh.as_ref().map(|(name, _)| (name, app.session.custom_mesh_generation)), relief_shown).hash(&mut hasher);
-    let mut view = rendered_part(&super::pinned_material::rendered_view(app));
+    let mut view = rendered_part(super::pinned_material::rendered_view(app));
     let pose = [view.yaw, view.pitch, view.distance, view.target[0], view.target[1], view.target[2]];
     view.yaw = 0.0;
     view.pitch = 0.0;
@@ -1041,6 +1044,87 @@ mod tests {
 mod resolution_tests {
     use super::*;
     use egui::pos2;
+
+    fn check_framing_uses_capped_dimensions(viewport: bool) {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let context = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 3000.0));
+        app.view3d.viewport = Some(rect);
+        app.view3d.size = Some(view_size(rect));
+        app.session.view3d.renderer_resolution.scale = 200;
+        app.session.view3d.renderer_resolution.viewport = viewport;
+        app.session.view3d.renderer_resolution.size = [1200, 3000];
+
+        let (width, height) = frame_pixels(&app.session.view3d, rect, context.pixels_per_point());
+        assert!(height < 6000 && width < height);
+        let expected = app.session.view3d.framing_distance_for_aspect(width as f32 / height as f32);
+
+        assert!(super::super::fired(&mut app, &context, "view3d.frame"));
+
+        assert_eq!(app.session.view3d.distance, expected, "viewport resolution: {viewport}");
+    }
+
+    #[test]
+    fn framing_uses_the_capped_fixed_render_dimensions() {
+        check_framing_uses_capped_dimensions(false);
+    }
+
+    #[test]
+    fn fixed_frame_area_matches_capped_render_proportions() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 500.0));
+        let mut view = View3d::default();
+        view.renderer_resolution.size = [1200, 3000];
+        view.renderer_resolution.scale = 200;
+        let pixels = frame_pixels(&view, rect, 1.0);
+
+        let area = frame_area(&view, rect);
+
+        assert_eq!(area, fitted_frame_area(rect, pixels));
+    }
+
+    #[test]
+    fn framing_uses_the_capped_viewport_render_dimensions() {
+        check_framing_uses_capped_dimensions(true);
+    }
+
+    #[test]
+    fn a_scaled_renderer_resolution_keeps_its_wide_aspect_at_the_limit() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 500.0));
+        let mut view = View3d::default();
+        view.renderer_resolution.size = [4096, 2160];
+        view.renderer_resolution.scale = 200;
+
+        let (width, height) = frame_pixels(&view, rect, 1.0);
+
+        assert_eq!(width, View3d::MAX_RENDER_SIDE);
+        assert_eq!(height, view.renderer_resolution.size[1]);
+        assert!(width > height);
+    }
+
+    #[test]
+    fn a_scaled_camera_override_keeps_its_portrait_aspect_at_the_limit() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 500.0));
+        let view = View3d { override_resolution: true, viewport_resolution: false, render_resolution: [1200, 3000], render_scale: 200, ..View3d::default() };
+
+        let (width, height) = frame_pixels(&view, rect, 1.0);
+
+        assert_eq!(height, View3d::MAX_RENDER_SIDE);
+        let expected_aspect = view.render_resolution[0] as f32 / view.render_resolution[1] as f32;
+        assert!((width as f32 / height as f32 - expected_aspect).abs() <= 1.0 / height as f32);
+    }
+
+    #[test]
+    fn a_large_high_dpi_viewport_keeps_its_aspect_at_the_limit() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 3000.0));
+        let mut view = View3d::default();
+        view.renderer_resolution.viewport = true;
+        view.renderer_resolution.scale = 200;
+
+        let (width, height) = frame_pixels(&view, rect, 2.0);
+
+        assert_eq!(height, View3d::MAX_RENDER_SIDE);
+        assert!((width as f32 / height as f32 - rect.width() / rect.height()).abs() <= 1.0 / height as f32);
+    }
 
     #[test]
     fn a_view_with_its_own_resolution_is_fitted_and_rendered_at_that_size() {

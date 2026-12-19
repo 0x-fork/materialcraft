@@ -21,8 +21,15 @@ const LIGHT_1: &str = "projects.light1";
 const LIGHT_2: &str = "projects.light2";
 const BUILT_IN: &str = "projects.builtIn";
 
+fn default_view(prefs: &Prefs) -> std::borrow::Cow<'_, materialcraft_engine::View3d> {
+    match &prefs.default_view3d {
+        Some(view) => std::borrow::Cow::Borrowed(view),
+        None => std::borrow::Cow::Owned(prefs.initial_view3d()),
+    }
+}
+
 pub(super) fn page(prefs: &Prefs) -> PageSpec<'_> {
-    let view = prefs.initial_view3d();
+    let view = default_view(prefs);
 
     let mut page = PageSpec::new(PROJECTS, tr(PROJECTS_TITLE), Vec::new());
     page.groups = vec![
@@ -55,16 +62,17 @@ pub(super) fn set(prefs: &mut Prefs, key: &str, value: PrefValue) {
 pub(super) fn custom_row(prefs: &mut Prefs, ui: &mut Ui, key: &str) -> bool {
     match key {
         ENVIRONMENT => {
-            let original = prefs.initial_view3d().environment;
+            let original = &default_view(prefs).environment;
             let mut selected = original.clone();
             RadioGroup::new(tr("Default environment"), Bind::bound(&mut selected)).show(ui, |ui, _| {
                 for &(id, file) in ENVIRONMENTS {
                     Radio::new(id.to_owned()).label(file).show(ui);
                 }
             });
-            if selected == original {
+            if &selected == original {
                 return false;
             }
+
             edit_view(prefs, |view| view.environment = selected);
             true
         }

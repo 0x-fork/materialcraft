@@ -264,7 +264,7 @@ the read).
 | `view.3d.reset` | `{}` back to the saved default view, or the built-in one |
 | `view.3d.loadMesh` | `{path}` shows an OBJ, glTF or GLB mesh (scene `custom`) |
 | `view.3d.useResource` | `{resource}` shows a 3D resource of the package (OBJ, glTF, GLB) like `view.3d.loadMesh`; double-clicking it in the Explorer does the same |
-| `view.3d.exportLayers` | `{path, replaceMaterials?}` writes the displayed mesh including displacement to OBJ. Each part uses its displayed material name or its original group name when unassigned. The MTL uses matte definitions without baking shaders or graph textures. The command returns the library path in `materials`. The picker selects a numbered companion if needed. A command requires `replaceMaterials: true` to replace the same-stem library. Both files are staged. If OBJ publication fails, the command rolls back the library and reports any rollback error. The two renames cannot be atomic across a process interruption. |
+| `view.3d.exportLayers` | `{path, replaceMaterials?}` writes the displayed mesh including displacement to OBJ. Each part uses its displayed material name or its original group name when unassigned. The MTL uses matte definitions without baking shaders or graph textures. The command returns the library path in `materials` and the source part count in `parts`. Overlapping ranges use the first matching part at each triangle start. Gaps use the default material. The picker selects a numbered companion if needed. A command requires `replaceMaterials: true` to replace the same-stem library. Both files are staged. If OBJ publication fails, the command rolls back the library and reports any rollback error. The two renames cannot be atomic across a process interruption. |
 | `view.3d.createResource` | `{name?}` stores the mesh the 3D view shows, displacement included, as an OBJ resource in `Resources` (one undo step). The app supplies the displayed mesh; the menu entry is Scene > Create 3D Resource From Current Scene... |
 | `library.list` | `{filter?, category?}`: every node with ports and parameters |
 | `library.tree` | `{filter?, category? (Top or Top/Sub), canvas? (material\|function\|pattern\|view3d)}`: the Library panel's category tree and its entries. The category "FxMap nodes" is now "FX-Map nodes"; the old spelling is still accepted. Each entry has `id`, `label`, `category`, `type` (`node`, `comment`, `frame`, `pin`, `instance`, `operation`, `functionInstance`, `pattern`, `bitmap`, `environment`), the `canvas` that takes it (`any` for shared graph items), `missing` when MaterialCraft lacks the library package it needs, and `warning` when it can be added but is incomplete |
@@ -443,6 +443,10 @@ and changes nothing. One mesh unit is 50 scene units; a built-in mesh is 100 acr
 | Path tracer | `pathTracer` (the GPU path tracer: while the camera rests the frame keeps adding rays, with one diffuse bounce between surfaces, until it has `pathSamples` per pixel, 1 to 4096, default 256; a moving camera shows the ray tracer, and a view without a GPU shows the CPU ray tracer), `groundReflections`, `reflectionsOpacity` (0 to 1, default 1), `reflectionsRoughness` (0 to 1, default 0): the ground plane mirrors the scene in the path tracer |
 | Renderer | `samples` (rays per pixel of a resting frame, 1 to 16), `diagnosticMode` (shown in place of the lit material: `none`, `emission`, `vertexColors`, `uvs`, `geometricNormals`, `interpolatedNormals`, `shadingNormals`, `shadingTangents`, `shadingBitangents`, `primitives`; normals and tangents as 0.5 + 0.5 × direction, a color per triangle for `primitives`), `ambientOcclusion` (rays, 0 to 32), `ambientOcclusionOpacity` (how strongly occlusion darkens, 0 to 1), `sss` (the scattering and scattering color outputs drive the subsurface scattering), `groundPlane`, `groundHeight` (scene units above the mesh's lowest point), `groundShadowIntensity` (0 to 1), `transparency` (see through where the alpha is below one), `alphaView` (show the alpha channel), `viewChannels` (`rgb`, `r`, `g`, `b`), `colorSpace` (`aces`, `srgb`) |
 
+The camera and light color editors save alpha with the swatch. It has no effect on illumination
+or the rendered image, including PNG exports. The sRGB switch changes how RGB numbers are
+displayed and entered. Hex colors and screen samples always use sRGB.
+
 The material parameters follow the public OpenPBR Surface model: `baseWeight`, `baseColor`,
 `baseMetalness`, `baseDiffuseRoughness`, `specularWeight`, `specularColor`, `specularRoughness`,
 `specularAnisotropy`, `specularIor`, `transmissionWeight`, `transmissionColor`, `subsurfaceWeight`,
@@ -458,8 +462,8 @@ In the app the view's menus (Scene, Materials, Lights, Camera, Environment, Disp
 its tool strip run these commands, and Edit properties shows the material, the lights, the camera,
 the environment or the renderer in the Properties panel. Drag in the view to orbit. Middle drag or
 Ctrl+right drag (Command+right drag on Mac) pans. The wheel and Alt+right drag zoom.
-Physical Control+Shift+right drag turns the environment. Hold Shift to move the first point
-light with the left or right button, or Shift+click a mesh to select it. V toggles mesh selection
+Physical Control+Shift+right drag turns the environment. Hold Shift to move the point light selected in the scene browser
+(Point Light 1 by default) with the left or right button, or Shift+click a mesh to select it. V toggles mesh selection
 on click. The active camera or light still handles drags. F frames the mesh,
 R resets position, and Shift+R resets the selected camera or light. Alt+S saves the render
 and Alt+C copies it. See the [platform shortcut guide](keyboard-shortcuts.md).

@@ -480,7 +480,7 @@ fn dropping_a_library_environment_changes_the_3d_view_and_its_image_properties()
     assert!(enabled.bottom() <= exposure.top() && exposure.bottom() <= turns.top() && degrees.bottom() <= preview.top());
     assert!(harness.query_by_role_and_label(Role::ComboBox, "Environment image").is_none());
 
-    // Keep the selected tile visible in the Library. Its smaller requests must never replace the inspector image.
+    // The smaller Library request must never replace the inspector image
     let preview_texture = |h: &Harness<'_, MaterialCraftApp>| {
         let output = h.output();
         let textures = h.ctx.tex_manager();
@@ -489,16 +489,23 @@ fn dropping_a_library_environment_changes_the_3d_view_and_its_image_properties()
             if !item.clip_rect.contains(preview.center()) || !mesh.calc_bounds().contains(preview.center()) {
                 return None;
             }
+
             let [width, height] = textures.read().meta(mesh.texture_id)?.size;
             (width == 2 * height && width as f32 >= preview.width() * output.pixels_per_point).then_some(mesh.texture_id)
         })
     };
-    let texture = (0..40)
-        .find_map(|_| {
-            harness.step();
-            preview_texture(&harness)
-        })
-        .expect("the panorama is rendered at the size of the Properties picture");
+
+    // HDR decoding runs on a worker, so wait for its result rather than a fixed number of paints
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let texture = loop {
+        harness.step();
+        if let Some(texture) = preview_texture(&harness) {
+            break texture;
+        }
+
+        assert!(std::time::Instant::now() < deadline, "the panorama is rendered at the size of the Properties picture");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
     for _ in 0..4 {
         harness.step();
         assert_eq!(preview_texture(&harness), Some(texture));
@@ -570,6 +577,7 @@ fn light_colors_are_inline_and_point_lights_only_add_intensity() {
     let enabled = h.get_by_role_and_label(Role::CheckBox, "Enabled").rect();
     let exposure = h.get_by_role_and_label(Role::Label, "Exposure").rect();
     choose(&mut h, &["Lights", "Edit properties"]);
+
     for group in ["Ambient Light", "Point Light 1", "Point Light 2"] {
         let light = h.get_by_role_and_label(Role::Group, group);
         let created = light.get_by_role_and_label(Role::CheckBox, "Created").rect();
@@ -579,38 +587,60 @@ fn light_colors_are_inline_and_point_lights_only_add_intensity() {
         let widths = ["sRGB", "Float", "HSV"].map(|name| light.get_by_role_and_label(Role::Button, name).rect().width());
         assert_eq!(widths, [widths[0]; 3]);
     }
+
     for name in ["Angle around the scene", "Angle above the horizon", "Distance"] {
         assert!(h.query_by_role_and_label(Role::Slider, name).is_none(), "{name}");
     }
+
     let values = |h: &Harness<'static, MaterialCraftApp>, name| {
         h.query_all_by_role_and_label(Role::Slider, name).map(|n| n.accesskit_node().numeric_value().unwrap()).collect::<Vec<_>>()
     };
+
     assert_eq!(values(&h, "Red"), vec![0.0, 255.0, 51.0]);
     assert_eq!(values(&h, "Intensity"), vec![1.0, 1.0]);
+
     h.query_all_by_role_and_label(Role::CheckBox, "Created").nth(1).unwrap().click();
     h.run_steps(3);
     assert!(view(&h).lights[0].enabled);
-    let input = h.query_all_by_role_and_label(Role::SpinButton, "Red").nth(1).unwrap();
-    input.click();
-    h.run_steps(2);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    h.run_steps(2);
-    h.event(Event::Text("128".into()));
-    h.run_steps(2);
-    h.key_press(Key::Enter);
-    h.run_steps(3);
+
+    let set_red = |h: &mut Harness<'static, MaterialCraftApp>, value: &str| {
+        let input = h.query_all_by_role_and_label(Role::SpinButton, "Red").nth(1).unwrap();
+        input.click();
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run_steps(2);
+        h.event(Event::Text(value.into()));
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(3);
+    };
+    set_red(&mut h, "128");
+
     assert_eq!(values(&h, "Red"), vec![0.0, 128.0, 51.0]);
     assert!((view(&h).lights[0].color[0] - materialcraft_engine::image::srgb_to_linear(128.0 / 255.0)).abs() < 0.0001);
+
     let unchanged = view(&h).clone();
     h.query_all_by_label("Float").nth(1).unwrap().click();
     h.run_steps(3);
     assert!((values(&h, "Red")[1] - 128.0 / 255.0).abs() < 0.001);
+    h.query_all_by_label("sRGB").nth(1).unwrap().click();
+    h.run_steps(3);
+
+    assert!((values(&h, "Red")[1] - f64::from(unchanged.lights[0].color[0])).abs() < 0.001);
+    assert_eq!(*view(&h), unchanged);
+
+    set_red(&mut h, "0.5");
+
+    assert!((view(&h).lights[0].color[0] - 0.5).abs() < 0.001);
+    let unchanged = view(&h).clone();
+
     h.query_all_by_label("HSV").nth(1).unwrap().click();
     h.run_steps(3);
     assert_eq!(values(&h, "Hue").len(), 1);
     h.query_all_by_label("sRGB").nth(1).unwrap().click();
     h.run_steps(3);
     assert_eq!(*view(&h), unchanged);
+
     h.query_all_by_role_and_label(Role::CheckBox, "Created").nth(1).unwrap().click();
     h.run_steps(3);
     assert!(h.get_by_role_and_label(Role::Slider, "Hue").accesskit_node().is_disabled());
@@ -882,7 +912,7 @@ fn clicks_select_the_mesh_and_keys_act_on_the_focused_picture() {
     let moved = view(&harness).distance / distance;
     assert!(moved > 1.0 && (moved - 0.025f32.exp()).abs() < 0.002, "scrolling down moves away by 2.5%: {moved}");
 
-    // The same wheel motion now zooms towards the mesh, without changing a pan's direction.
+    // Only zoom direction should reverse
     harness.state_mut().ui.prefs.invert_zoom = true;
     harness.run_steps(2);
     let before = view(&harness).distance;
@@ -916,4 +946,52 @@ fn temporary_light_controls_leave_control_shift_drag_for_the_environment() {
     drag(&mut harness, PointerButton::Secondary, Modifiers::SHIFT | Modifiers::CTRL, from, to);
     assert_ne!(view(&harness).env_rotation, start.env_rotation);
     assert_eq!(view(&harness).lights[0], moved);
+}
+
+#[test]
+fn the_light_tool_moves_the_second_light_selected_in_the_scene_browser() {
+    let mut harness = app_harness(vec2(1800.0, 1500.0));
+    harness.state_mut().run("view.3d", json!({"light1":{"enabled":true},"light2":{"enabled":true}})).unwrap();
+    harness.state_mut().view3d.tool = Tool::Light;
+    harness.state_mut().view3d.scene_browser = true;
+    harness.run_steps(4);
+    click(&mut harness, Role::TreeItem, "Point Light 2");
+    let start = view(&harness).lights;
+    let from = picture(&harness).center();
+    let to = from + vec2(60.0, 30.0);
+
+    drag(&mut harness, PointerButton::Primary, Modifiers::NONE, from, to);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::NONE, from, to);
+
+    let moved = view(&harness).lights;
+    assert_eq!(moved[0], start[0]);
+    assert_ne!(moved[1].yaw, start[1].yaw);
+    assert_ne!(moved[1].pitch, start[1].pitch);
+    assert!(moved[1].distance > start[1].distance);
+
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::R);
+    harness.run_steps(3);
+
+    assert_eq!(view(&harness).lights, start);
+}
+
+#[test]
+fn a_floating_toolbar_stays_above_the_raised_3d_window() {
+    let mut harness = app_harness(vec2(1800.0, 1500.0));
+    click_view_title(&mut harness, "Undock");
+    let grip = harness.get_by_role_and_label(Role::Button, "Move 3D view tools").rect().center();
+    let center = picture(&harness).center();
+    drag(&mut harness, PointerButton::Primary, Modifiers::NONE, grip, center);
+    let floated = harness.get_by_role_and_label(Role::Button, "Move 3D view tools").rect().center();
+    assert!(picture(&harness).contains(floated));
+
+    let point = picture(&harness).center_bottom() - vec2(0.0, 20.0);
+    harness.hover_at(point);
+    press(&mut harness, PointerButton::Primary, point, true);
+    press(&mut harness, PointerButton::Primary, point, false);
+    harness.run_steps(3);
+    harness.get_by_label("Scene browser").click();
+    harness.run_steps(4);
+
+    assert!(harness.state().view3d.scene_browser);
 }

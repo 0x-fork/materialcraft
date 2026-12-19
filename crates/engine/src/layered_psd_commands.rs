@@ -41,6 +41,12 @@ pub fn encode_session_layers(session: &Session, parameters: &J) -> Result<(Vec<u
     let mut options = session.evaluation_options(&decoder);
     options.only = Some(nodes(layers));
     let cooked = materialcraft_eval::cook(&session.pkg, session.graph, &options, &session.cache);
+
+    // A consumer can succeed with a failed dependency's placeholder image
+    if let Some((id, error)) = cooked.nodes.iter().find_map(|(id, result)| result.error.as_deref().map(|error| (id, error))) {
+        return Err(bad(CMD, format!("node {} failed: {error}", id.0)));
+    }
+
     let items = items(graph, &cooked, layers)?;
 
     Ok((materialcraft_formats::encode_layered_psd(&items)?, layer_count(&items)))
@@ -72,10 +78,6 @@ fn items<'a>(graph: &materialcraft_core::Graph, cooked: &'a materialcraft_eval::
             };
 
             let node = graph.node(NodeId(id)).map_err(|_| bad(CMD, format!("no node {id}")))?;
-            if let Some(error) = cooked.nodes.get(&NodeId(id)).and_then(|result| result.error.as_ref()) {
-                return Err(bad(CMD, format!("node {id} failed: {error}")));
-            }
-
             let image = cooked.image(NodeId(id), port).ok_or_else(|| bad(CMD, format!("node {id} has no image at output {port}")))?;
             let name = crate::commands::strp(layer, "name").map_or_else(|| crate::graph_search_commands::node_name(node), str::to_string);
             Ok(PsdItem::Layer { name, image })
@@ -143,5 +145,28 @@ mod tests {
 
         assert!(error.to_string().contains(&format!("node {} failed", broken.0)), "{error}");
         assert_eq!(std::fs::read(path).unwrap(), b"previous");
+    }
+
+    #[test]
+    fn a_failed_dependency_cannot_replace_an_existing_psd() {
+        let mut session = new_session();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("layers.psd");
+        execute(&mut session, "graph.size", &json!({"width": 16})).unwrap();
+        let graph = session.graph_mut().unwrap();
+        let good = graph.add_node("uniform", [0.0; 2]);
+        let broken = graph.add_node("bitmap", [0.0; 2]);
+        graph.node_mut(broken).unwrap().params.insert("resource".into(), materialcraft_core::Value::Text("missing".into()));
+        let blur = graph.add_node("blur", [0.0; 2]);
+        graph.connect(broken, "output", blur, "input").unwrap();
+
+        execute(&mut session, "file.exportPsd", &json!({"path": path, "layers": [{"node": good}]})).unwrap();
+        let previous = std::fs::read(&path).unwrap();
+        assert!(previous.starts_with(b"8BPS"));
+
+        let error = execute(&mut session, "file.exportPsd", &json!({"path": path, "layers": [{"node": blur}]})).unwrap_err();
+
+        assert!(error.to_string().contains(&format!("node {} failed", broken.0)), "{error}");
+        assert_eq!(std::fs::read(path).unwrap(), previous);
     }
 }

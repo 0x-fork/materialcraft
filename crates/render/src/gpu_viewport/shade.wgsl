@@ -218,6 +218,7 @@ fn bounce(point: vec3<f32>, face: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         if (flag(6u)) { sky += irradiance(vec3(0.0, 1.0, 0.0)); }
         return accumulated + through * sky * p[40].y;
     }
+
     if (flag(6u)) { accumulated += through * environment(direction, 0.0); }
     return accumulated;
 }

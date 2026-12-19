@@ -31,13 +31,12 @@ const UNITS_PER_METER: f32 = 100.0;
 const SCALE_LENGTHS: [f32; 13] = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0];
 
 /// What `paint` needs of the overlays: owned, because the picture's painter callback cannot hold the app. The
-/// `Sight` is rebuilt from the scene, the view and the aspect, since it borrows the scene.
+/// `Sight` is rebuilt from the scene, the camera and the aspect, since it borrows the scene.
 pub(super) struct Prepared {
     overlay: Option<Arc<Overlay>>,
     scene: Arc<materialcraft_render::Scene>,
-    view: View3d,
+    axis_camera: Option<materialcraft_engine::geom::OrbitCamera>,
     aspect: f32,
-    show_axis: bool,
     pub(super) statistics: Vec<String>,
     resolution: Option<String>,
     rate: Vec<String>,
@@ -47,7 +46,7 @@ pub(super) struct Prepared {
 
 /// Resolves the overlays for the frame shown in `area` and keeps the overlay cache; `None` when no helper is on.
 pub(super) fn prepare(app: &mut MaterialCraftApp, area: Rect, view_rect: Rect, pixels_per_point: f32) -> Option<Prepared> {
-    let view = app.session.view3d.clone();
+    let view = &app.session.view3d;
     let helpers = view.show_grid || view.show_axis || view.bounding_box || view.light_helpers || view.vertex_tangent_space || app.view3d.selected;
     if !(helpers || view.scene_stats || view.show_resolution || view.fps || view.render_time || view.show_samples) {
         app.view3d.overlay = None;
@@ -55,34 +54,25 @@ pub(super) fn prepare(app: &mut MaterialCraftApp, area: Rect, view_rect: Rect, p
     }
 
     let scene = super::frame::shown_scene(app);
-    let shown_view = super::frame::shown_view(app).clone();
+    let view = &app.session.view3d;
+    let shown_view = super::frame::shown_view(app);
     let aspect = area.width() / area.height().max(1.0);
 
-    let overlay = if helpers {
-        let sight = Sight::of(&scene, &shown_view, aspect);
+    let sight = std::cell::LazyCell::new(|| Sight::of(&scene, shown_view, aspect));
+    let cached = helpers.then(|| {
         let key = overlay_key(app, &scene, aspect);
         let overlay = match &app.view3d.overlay {
             Some((cached, overlay)) if *cached == key => overlay.clone(),
-            _ => {
-                let mut overlay_view = shown_view.clone();
-                overlay_view.show_grid = view.show_grid;
-                overlay_view.show_axis = view.show_axis;
-                overlay_view.bounding_box = view.bounding_box;
-                overlay_view.light_helpers = view.light_helpers;
-                overlay_view.vertex_tangent_space = view.vertex_tangent_space;
-                Arc::new(Overlay::of(&sight, &overlay_view, app.view3d.selected))
-            }
+            _ => Arc::new(Overlay::of(&sight, view, &shown_view.lights, app.view3d.selected)),
         };
-        app.view3d.overlay = Some((key, overlay.clone()));
-        Some(overlay)
-    } else {
-        app.view3d.overlay = None;
-        None
-    };
 
-    let statistics = if view.scene_stats { statistics(&shown_view, &scene) } else { Vec::new() };
+        (key, overlay)
+    });
+    let axis_camera = view.show_axis.then(|| sight.camera);
+
+    let statistics = if view.scene_stats { statistics(shown_view, &scene, app.view3d.active_light()) } else { Vec::new() };
     let resolution = view.show_resolution.then(|| {
-        let (width, height) = app.view3d.shown_size().unwrap_or_else(|| super::frame::frame_pixels(&view, view_rect, pixels_per_point));
+        let (width, height) = app.view3d.shown_size().unwrap_or_else(|| super::frame::frame_pixels(view, view_rect, pixels_per_point));
         trf("{width} × {height} px", &[("width", &width), ("height", &height)])
     });
     let milliseconds = app.view3d.render_ms.max(0.0);
@@ -103,7 +93,10 @@ pub(super) fn prepare(app: &mut MaterialCraftApp, area: Rect, view_rect: Rect, p
         render.push(trf("{label}: {seconds} s", &[("label", &tr("Render Time")), ("seconds", &seconds)]));
     }
 
-    Some(Prepared { overlay, scene, view: shown_view, aspect, show_axis: view.show_axis, statistics, resolution, rate, render })
+    app.view3d.overlay = cached;
+    let overlay = app.view3d.overlay.as_ref().map(|(_, overlay)| Arc::clone(overlay));
+
+    Some(Prepared { overlay, scene, axis_camera, aspect, statistics, resolution, rate, render })
 }
 
 /// Draws the helpers over the frame through the picture's painter, clipped to `view_rect` and `area`.
@@ -130,11 +123,12 @@ pub(super) fn paint(painter: &ContentPainterCx<'_>, ink: &ViewportInk, typograph
     }
 
     painter.clipped(view_rect, |painter| {
-        if prepared.show_axis {
-            let sight = Sight::of(&prepared.scene, &prepared.view, prepared.aspect);
+        if let Some(camera) = prepared.axis_camera {
+            let sight = Sight { scene: &prepared.scene, camera, aspect: prepared.aspect };
             axes(painter, ink, style, &sight, view_rect, area.height());
         }
-        // The Scene and Materials titles in the viewport menu bar use the Label role.
+
+        // Match the Scene and Materials menu titles
         let menu_label = typography.get(TypeRole::Label);
         for (row, line) in prepared.statistics.iter().enumerate() {
             let at = view_rect.left_top() + vec2(MARGIN, MARGIN + row as f32 * menu_label.line_height);
@@ -223,14 +217,15 @@ fn length_label(meters: f32) -> String {
 }
 
 /// The lines of the scene statistics: what the scene holds and how large it is
-fn statistics(view: &View3d, scene: &materialcraft_render::Scene) -> Vec<String> {
+fn statistics(view: &View3d, scene: &materialcraft_render::Scene, active_light: usize) -> Vec<String> {
     let mesh = &scene.mesh;
     let (low, high) = scene.bounds;
     let size = ((high - low) * UNITS_PER_MESH_UNIT).to_array().map(|side| {
         let text = format!("{side:.2}");
         text.trim_end_matches('0').trim_end_matches('.').to_owned()
     });
-    // The implicit material range covering an entire mesh is not a mesh subset.
+
+    // The implicit whole-mesh material range is not a subset
     let subsets = mesh.submeshes.iter().filter(|part| part.count > 0 && (part.count as usize) < mesh.indices.len()).count();
     let lights = view.lights.iter().filter(|light| light.enabled).count();
     let environment =
@@ -249,8 +244,7 @@ fn statistics(view: &View3d, scene: &materialcraft_render::Scene) -> Vec<String>
         format!("{}: [ {} ]", tr("Bounding box size"), size.join(", ")),
         format!("{}:", tr("Current setup")),
         format!("\u{2003}{}: {}", tr("Camera"), tr("Camera")),
-        // The viewport light tool manipulates the first point light, including when it is off.
-        format!("\u{2003}{}: {}", tr("Light"), tr("Point Light 1")),
+        format!("\u{2003}{}: {}", tr("Light"), tr(if active_light == 1 { "Point Light 2" } else { "Point Light 1" })),
         format!("\u{2003}{}: {}", tr("Environment"), environment),
     ]
 }
@@ -263,7 +257,7 @@ mod tests {
 
     fn overlay(view: &View3d, selected: bool) -> Overlay {
         let scene = Scene::builtin("cube");
-        Overlay::of(&Sight::of(&scene, view, 1.5), view, selected)
+        Overlay::of(&Sight::of(&scene, view, 1.5), view, &view.lights, selected)
     }
 
     #[test]
@@ -311,7 +305,7 @@ mod tests {
 
         let cube = Scene::builtin("cube");
         let mut view = View3d::default();
-        let initial = statistics(&view, &cube);
+        let initial = statistics(&view, &cube, 0);
         assert!(initial.contains(&"Mesh subset: 0".into()) && initial.contains(&"Bounding box size: [ 100, 100, 100 ]".into()));
 
         let mut mesh = (*cube.mesh).clone();
@@ -324,8 +318,8 @@ mod tests {
         view.materials.push(SceneMaterial::default());
         view.environment = "sunset".into();
 
-        let updated = statistics(&view, &Scene::new(mesh));
-        for line in ["Mesh subset: 2", "Materials: 2", "Other light: 1", "\u{2003}Environment: spiaggia_di_mondello_1k.exr"] {
+        let updated = statistics(&view, &Scene::new(mesh), 1);
+        for line in ["\u{2003}Light: Point Light 2", "Mesh subset: 2", "Materials: 2", "Other light: 1", "\u{2003}Environment: spiaggia_di_mondello_1k.exr"] {
             assert!(updated.iter().any(|row| row == line), "{line} missing from {updated:?}");
         }
         let setup = updated.iter().position(|line| line == "Current setup:").unwrap();

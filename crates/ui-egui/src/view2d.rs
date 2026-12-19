@@ -186,9 +186,9 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     Stack::new().fill().show(ui, |ui, _| {
         top_toolbar::show(app, ui, shown.as_ref());
 
-        let bar = crate::viewport_toolbars::Toolbar::Image;
+        let bar = crate::viewport_toolbar::Toolbar::Image;
         let side = craft_ui::runtime::env::Env::of(ui).tokens.size.control.md;
-        crate::viewport_toolbars::show(
+        crate::viewport_toolbar::show(
             app,
             ui,
             &[(bar, 18.0 * side)],
@@ -213,7 +213,8 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                                 if information {
                                     tool_strip(ui);
                                 }
-                                // The view's keys (F, Space, C/R/G/B/A) reach the scope while the canvas inside it has the focus.
+
+                                // The canvas needs focus for the view shortcuts to reach this scope
                                 Stack::new().fill().command_scope(VIEW2D_SCOPE).show(ui, |ui, _| viewport::show(app, ui, shown.as_ref()));
                             });
                         },

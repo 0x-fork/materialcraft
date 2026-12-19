@@ -119,27 +119,7 @@ pub fn obj_with_assignments(mesh: &Mesh, mtllib: &str, added: &[materialcraft_ge
         groups.push(slot);
     }
 
-    if names.is_empty() {
-        names.push("material".to_string());
-    }
-
-    let whole = [materialcraft_geom::SubMesh { name: String::new(), material: 0, start: 0, count: mesh.indices.len() as u32 }];
-    let submeshes = if mesh.submeshes.is_empty() { &whole[..] } else { &mesh.submeshes[..] };
-    let parts = submeshes
-        .iter()
-        .enumerate()
-        .map(|(index, submesh)| {
-            let start = (submesh.start as usize).min(mesh.indices.len());
-            let end = (start + submesh.count as usize).min(mesh.indices.len());
-            let name = if submesh.name.is_empty() { format!("part_{}", index + 1) } else { submesh.name.clone() };
-            craft_mesh::Part {
-                name,
-                material: Some(groups.get(submesh.material).copied().unwrap_or(0)),
-                corners: corners(mesh, &mesh.indices[start..end]),
-                ..craft_mesh::Part::default()
-            }
-        })
-        .collect();
+    let parts = layered_parts(mesh, &groups, &mut names);
 
     // The graph supplies the textures for these matte materials
     let materials = names
@@ -148,6 +128,66 @@ pub fn obj_with_assignments(mesh: &Mesh, mtllib: &str, added: &[materialcraft_ge
         .collect();
     let scene = craft_mesh::Scene::from_meshes(vec![shared_mesh(mesh, parts)], materials);
     craft_mesh::obj::write_with_mtl(&scene, mtllib, &limits()).map_err(|e| read_error("OBJ", e))
+}
+
+fn layered_parts(mesh: &Mesh, groups: &[usize], names: &mut Vec<String>) -> Vec<craft_mesh::Part> {
+    let mut default = None;
+    let mut make_part = |index: usize, source: Option<&SubMesh>, indices: &[u32]| {
+        let name = source.map(|part| &part.name).filter(|name| !name.is_empty()).cloned().unwrap_or_else(|| format!("part_{}", index + 1));
+        let material = source.and_then(|part| groups.get(part.material).copied()).unwrap_or_else(|| {
+            *default.get_or_insert_with(|| {
+                names.push("material".into());
+                names.len() - 1
+            })
+        });
+
+        craft_mesh::Part { name, material: Some(material), corners: corners(mesh, indices), ..craft_mesh::Part::default() }
+    };
+
+    if mesh.submeshes.is_empty() {
+        return vec![make_part(0, None, &mesh.indices)];
+    }
+
+    // Imported and built-in meshes normally partition the entire index buffer
+    let mut end = 0;
+    let ordered = mesh.submeshes.iter().all(|part| {
+        let contiguous = part.start == end && part.count.is_multiple_of(3);
+        end = part.start.saturating_add(part.count);
+        contiguous
+    });
+    if ordered && end as usize == mesh.indices.len() {
+        return mesh
+            .submeshes
+            .iter()
+            .enumerate()
+            .map(|(index, part)| {
+                let start = part.start as usize;
+                make_part(index, Some(part), &mesh.indices[start..start + part.count as usize])
+            })
+            .collect();
+    }
+
+    // Match Mesh::material_of even when valid ranges overlap or start between triangles
+    let mut owners = vec![usize::MAX; mesh.triangle_count()];
+    for (index, part) in mesh.submeshes.iter().enumerate().rev() {
+        let first = part.start.div_ceil(3) as usize;
+        let end = part.start.saturating_add(part.count).div_ceil(3) as usize;
+        if let Some(range) = owners.get_mut(first..end.min(mesh.triangle_count())) {
+            range.fill(index);
+        }
+    }
+
+    let mut start = 0;
+    owners
+        .chunk_by(|left, right| left == right)
+        .enumerate()
+        .map(|(index, run)| {
+            let end = start + run.len() * 3;
+            let part = make_part(index, mesh.submeshes.get(run[0]), &mesh.indices[start..end]);
+            start = end;
+            part
+        })
+        .collect()
 }
 
 /// The corners of the whole triangles in `indices`, each naming its vertex's UV and normal when the mesh has them
@@ -293,6 +333,7 @@ fn scene_mesh(scene: &Scene, limits: &Limits) -> Result<Mesh> {
                     || part.material.map_or_else(|| "material".to_owned(), |index| format!("Material {}", index + 1)),
                     |material| material.name.clone(),
                 );
+
                 // Reserve authored names so a generated label cannot take one from a later part
                 let name = if (authored.is_some() || !authored_names.contains(base.as_str())) && used_material_names.insert(base.clone()) {
                     base
@@ -805,6 +846,29 @@ mod tests {
     fn vertex_bound_allows_three_vertices_per_triangle() {
         assert!(check_vertex_bound(0, 3 * MAX_TRIANGLES).is_ok());
         assert!(check_vertex_bound(0, 3 * MAX_TRIANGLES + 1).is_err());
+    }
+
+    #[test]
+    fn layered_export_keeps_every_triangle_once_across_gaps_and_overlaps() {
+        let mut mesh = materialcraft_geom::primitives::cube(1.0);
+        mesh.materials = vec!["Metal".into(), "Paint".into()];
+        mesh.submeshes =
+            vec![SubMesh { name: "Offset".into(), material: 0, start: 1, count: 6 }, SubMesh { name: "Overlap".into(), material: 1, start: 6, count: 6 }];
+        mesh.validate().unwrap();
+        let added = materialcraft_geom::view::SceneMaterial { name: "Clay".into(), parts: vec!["Metal".into()], ..Default::default() };
+
+        let (obj, _) = obj_with_assignments(&mesh, "studio.mtl", &[added]).unwrap();
+        let loaded = load_mesh("studio.obj", obj.as_bytes()).unwrap();
+
+        assert_eq!(loaded.triangle_count(), mesh.triangle_count());
+        for triangle in 0..mesh.triangle_count() {
+            let name = &loaded.materials[loaded.material_of(triangle).unwrap()];
+            match mesh.material_of(triangle) {
+                Some(0) => assert_eq!(name, "Clay"),
+                Some(1) => assert_eq!(name, "Paint"),
+                _ => assert!(name != "Clay" && name != "Paint"),
+            }
+        }
     }
 
     #[test]

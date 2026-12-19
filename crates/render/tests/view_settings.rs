@@ -81,6 +81,26 @@ fn zero_exposure_renders_a_metered_gray_card_at_reference_brightness() {
 }
 
 #[test]
+fn environment_rotation_changes_the_light_on_a_surface() {
+    // A constant term and a directional term along Z form a fixed asymmetric environment
+    let mut sh = [[0.0; 3]; 9];
+    sh[0] = [1.0; 3];
+    sh[2] = [0.5; 3];
+    let light = Lighting { name: "directional test light".into(), panorama: None, specular: Vec::new(), sh };
+    let scene = Scene::builtin("sphere");
+    let maps = Maps { base_color: Some(Image::filled(2, 2, Kind::Color, [0.5, 0.5, 0.5, 1.0])), ..Maps::default() };
+    let view = View3d { shader: Shader::Lambert, yaw: 0.0, pitch: 0.0, env_rotation: 0.0, ..plain() };
+    let turned = View3d { env_rotation: 180.0, ..view.clone() };
+    let at_center = |view: &View3d| brightness(center(&render(&scene, &maps, &light, &Settings::for_view(view), WIDTH, HEIGHT)));
+
+    let front_lit = at_center(&view);
+    let back_lit = at_center(&turned);
+
+    assert!(front_lit > back_lit, "rotating the environment must move the light off the facing surface");
+    assert_eq!(at_center(&View3d { env_enabled: false, ..view }), at_center(&View3d { env_enabled: false, ..turned }));
+}
+
+#[test]
 fn the_uniform_background_shows_as_chosen_in_either_color_space() {
     for color_space in [ColorSpace::Aces, ColorSpace::Srgb] {
         let view = View3d { background_color: [0.5, 0.1, 0.02], color_space, ..plain() };

@@ -65,7 +65,7 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
-    pub fn of(sight: &Sight, view: &View3d, selected: bool) -> Overlay {
+    pub fn of(sight: &Sight, view: &View3d, lights: &[PointLight], selected: bool) -> Overlay {
         let mut overlay = Overlay::default();
         let (low, high) = sight.scene.bounds;
 
@@ -86,7 +86,7 @@ impl Overlay {
             overlay.cuboid(sight, center - half, center + half, OverlayInk::Selection, false);
         }
         if view.light_helpers {
-            for light in &view.lights {
+            for light in lights {
                 overlay.light(sight, light);
             }
         }
@@ -123,9 +123,11 @@ impl Overlay {
         let step = GRID_REACH / GRID_LINES as f32;
 
         for index in -GRID_LINES..=GRID_LINES {
+            // The axes already occupy the two center lines
             if index == 0 && show_axis {
-                continue; // The X and Z axes occupy the two center lines.
+                continue;
             }
+
             let offset = index as f32 * step;
             let fade = 1.0 - (1.0 - GRID_EDGE_SHARE) * (index.abs() as f32 / GRID_LINES as f32);
             let strength = if index % GRID_MAJOR == 0 { 1.0 } else { 0.5 };

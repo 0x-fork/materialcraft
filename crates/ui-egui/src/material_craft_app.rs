@@ -592,7 +592,8 @@ impl MaterialCraftApp {
             return;
         }
 
-        self.view3d.reconcile_material(id, params, self.session.view3d.materials.len());
+        let current_document = self.session.has_package().then_some(self.session.document_id);
+        self.view3d.reconcile_material(id, params, self.session.view3d.materials.len(), previous_document != current_document);
 
         let prefs = &mut self.ui.prefs;
         match id {
@@ -613,6 +614,7 @@ impl MaterialCraftApp {
         before: Option<graph::graph_view_before_edit::GraphViewBeforeEdit>,
     ) {
         self.sync_after_command(command, params, previous_document);
+        graph::psd_exporter::after_history(self, command, params);
         self.close_subgraph_after(command);
         graph::view_tabs::after_edit(self, command, before);
 

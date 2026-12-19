@@ -84,6 +84,10 @@ pub(crate) struct GraphRef {
 }
 
 impl GraphRef {
+    pub(crate) fn document(&self) -> u64 {
+        self.document
+    }
+
     pub(crate) fn active(app: &MaterialCraftApp) -> GraphRef {
         GraphRef {
             document: app.session.document_id,

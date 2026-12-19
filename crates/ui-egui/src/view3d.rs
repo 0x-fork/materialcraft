@@ -7,7 +7,10 @@
 //! Dragging orbits the camera, the middle button pans, the wheel and the right button zoom; see
 //! [`navigation`] for the rest. The picture is kept up to date by [`frame`].
 
+mod color_modes;
+mod color_target;
 mod display_bar;
+mod environment_drag;
 mod frame;
 mod frame_job;
 mod frame_scene;
@@ -33,11 +36,13 @@ mod overlays;
 pub(crate) mod properties;
 mod relief_job;
 mod scene_browser;
+mod scene_item;
+mod scene_row;
+mod scene_rows;
 mod sight;
 mod subject;
 mod tool;
 mod tool_strip;
-use crate::viewport_toolbars::{self, Toolbar};
 mod view3d_state;
 #[cfg(not(target_arch = "wasm32"))]
 mod viewport_job;
@@ -55,12 +60,10 @@ use egui::{Align2, Rect, Ui, UiBuilder, pos2, vec2};
 use materialcraft_engine::view_cmds::SCENES;
 use serde_json::json;
 
+pub(crate) use environment_drag::EnvironmentDrag;
 pub use subject::Subject;
 pub use tool::Tool;
 pub use view3d_state::View3dState;
-
-#[derive(Clone)]
-pub(crate) struct EnvironmentDrag(pub &'static str);
 
 use crate::MaterialCraftApp;
 use crate::commands::VIEW3D_SCOPE;
@@ -68,6 +71,7 @@ use crate::data_colors::ViewportInk;
 use crate::graph_drag_payload::GraphDragPayload;
 use crate::i18n::tr;
 use crate::view_lettering;
+use crate::viewport_toolbar::{self, Toolbar};
 
 /// The name of the shown mesh: a loaded mesh's file name, else the built-in scene's label
 pub fn scene_label(app: &MaterialCraftApp) -> String {
@@ -145,11 +149,11 @@ pub(crate) fn clear_stale_inspection(app: &mut MaterialCraftApp) {
     }
 }
 
-pub(super) fn frame_view(app: &mut MaterialCraftApp) {
-    let view = &app.session.view3d;
-    let resolution = view.effective_resolution();
-    let [width, height] = if resolution.viewport { app.view3d.size.map_or([1, 1], |(width, height)| [width, height]) } else { resolution.size };
-    let aspect = width as f32 / height.max(1) as f32;
+pub(super) fn frame_view(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+    let rect = app.view3d.viewport.unwrap_or_else(|| Rect::from_min_size(pos2(0.0, 0.0), vec2(1.0, 1.0)));
+    let (width, height) = frame::frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point());
+    let aspect = width as f32 / height as f32;
+
     app.run("view.3d.frame", json!({"aspect": aspect}));
 }
 
@@ -168,7 +172,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
         let side = Env::of(ui).tokens.size.control.md;
         let bars = [(Toolbar::Display, display_bar::floating_width(side)), (Toolbar::Tools, tool_strip::floating_width(side))];
-        viewport_toolbars::show(
+        viewport_toolbar::show(
             app,
             ui,
             &bars,
@@ -213,7 +217,7 @@ fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_en
         let slot = DropAction::new(|_: &GraphDragPayload| true).sizing(Sizing::Fill).show(ui, |ui, _| {
             let accepting = DropAction::<GraphDragPayload>::accepting(ui);
             let canvas = Canvas::new(tr("3D view")).pasteboard(PasteboardColor::DarkGray).navigation(navigation).show(ui, |ui, body| {
-                // The body runs once more to measure: only the pass with a canvas has a tool host to run.
+                // Only the drawing pass has a tool host
                 let Some(pass) = tool_pass(&body.env) else { return };
                 let ctx = ui.ctx().clone();
                 let rect = body.rect;

@@ -2,9 +2,9 @@
 //! alignment tools. A row too narrow for all of them folds a group behind its "more" arrows, the alignment tools first,
 //! then the parent size, then the last tiles.
 
-use super::quick_groups::{Group, GroupTarget};
 use super::toolbar::{ATOMIC_QUICK, alignment_panel, alignment_tools, import_menu, parent_size, stack_checkbox};
 use super::{NodeBadge, NodePalette, NodeType};
+use super::{quick_group::QuickGroup, quick_group_target::QuickGroupTarget};
 use super::{quick_node_tile::QuickNodeTile, quick_strip_plan::QuickStripPlan};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
@@ -45,7 +45,7 @@ fn add_button_look(tokens: &Tokens) -> VariantLook {
 
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'static str, CommandRef, &'static str)>) {
     let env = Env::of(ui);
-    let grip = StyleCx::of_env(ui.ctx(), &env).control().icon;
+    let grip = StyleCx::of_env(ui.ctx(), &env).control_of(ControlSize::Md).icon;
     let prefs = &app.ui.prefs;
     let (nodes, parent, align, thumbs) = (prefs.show_node_toolbar, prefs.show_parent_toolbar, prefs.show_align_tools, prefs.show_thumbs_toolbar);
 
@@ -69,20 +69,21 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
     if !room.is_positive() {
         return;
     }
+
     let visible = |group| match group {
-        Group::Nodes => nodes,
-        Group::Parent => parent,
-        Group::Align => align,
+        QuickGroup::Nodes => nodes,
+        QuickGroup::Parent => parent,
+        QuickGroup::Align => align,
     };
     let docked = |group| visible(group) && layout.floating(group).is_none();
     let pad = 2.0 * env.tokens.space.pad.control;
     let plan = QuickStripPlan::fit(
         room.width() - pad,
-        if docked(Group::Nodes) { tiles.len() } else { 0 },
+        if docked(QuickGroup::Nodes) { tiles.len() } else { 0 },
         pitch,
         grip,
-        docked(Group::Parent).then_some(widths.parent),
-        docked(Group::Align).then_some(widths.align),
+        docked(QuickGroup::Parent).then_some(widths.parent),
+        docked(QuickGroup::Align).then_some(widths.align),
     );
     let mut moving = None;
     let mut docked_rects = Vec::new();
@@ -107,25 +108,25 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
     let size = |group| {
         vec2(
             pad + match group {
-                Group::Nodes => grip + pitch * tiles.len() as f32,
-                Group::Parent => widths.parent.0,
-                Group::Align => widths.align.0,
+                QuickGroup::Nodes => grip + pitch * tiles.len() as f32,
+                QuickGroup::Parent => widths.parent.0,
+                QuickGroup::Align => widths.align.0,
             },
             row.height(),
         )
     };
     for group in layout.order.into_iter().filter(|&group| visible(group)) {
         let Some(at) = layout.floating(group) else { continue };
-        let rect = crate::viewport_toolbars::floating_rect(room, at, size(group));
+        let rect = crate::viewport_toolbar::floating_rect(room, at, size(group));
         let plan = QuickStripPlan::fit(
             rect.width() - pad,
-            if group == Group::Nodes { tiles.len() } else { 0 },
+            if group == QuickGroup::Nodes { tiles.len() } else { 0 },
             pitch,
             grip,
-            (group == Group::Parent).then_some(widths.parent),
-            (group == Group::Align).then_some(widths.align),
+            (group == QuickGroup::Parent).then_some(widths.parent),
+            (group == QuickGroup::Align).then_some(widths.align),
         );
-        crate::viewport_toolbars::floating(ui, group, room, rect, |ui| {
+        crate::viewport_toolbar::floating(ui, group, room, rect, |ui| {
             let _ = bar(group.label()).show(ui, |ui, _| {
                 if group_row(app, ui, group, &tiles, plan).1 {
                     moving = Some(group);
@@ -134,8 +135,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, annotations: Vec<(&'
         });
     }
     if let Some(group) = moving {
-        let target = GroupTarget { group, room, row, docked: &docked_rects, size: size(group) };
-        if let Some((landing, _)) = crate::viewport_toolbars::drop_in(ui, room, &target) {
+        let target = QuickGroupTarget { group, room, row, docked: &docked_rects, size: size(group) };
+        if let Some((landing, _)) = crate::viewport_toolbar::drop_in(ui, room, &target) {
             app.ui.graph_toolbars.land(group, landing);
             ui.ctx().request_repaint();
         }
@@ -146,16 +147,16 @@ fn bar(label: &'static str) -> Bar<'static> {
     Bar::new(tr(label), BarKind::Tool).control_size(ControlSize::Md).gap(Gap::None).pad_edges(PadEdges::Inline)
 }
 
-fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: Group, tiles: &[QuickNodeTile], plan: QuickStripPlan) -> (egui::Rect, bool) {
-    let gap = if group == Group::Nodes { Gap::None } else { Gap::Tight };
+fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: QuickGroup, tiles: &[QuickNodeTile], plan: QuickStripPlan) -> (egui::Rect, bool) {
+    let gap = if group == QuickGroup::Nodes { Gap::None } else { Gap::Tight };
     let mut moving = false;
     let row = Row::new()
         .id_salt(group)
         .gap(gap)
         .show(ui, |ui, _| {
-            moving = crate::viewport_toolbars::grip(ui, group.label(), false, |ui| app.ui.graph_toolbars.positions(ui, group));
+            moving = crate::viewport_toolbar::grip(ui, group.label(), false, |ui| app.ui.graph_toolbars.positions(ui, group));
             match group {
-                Group::Nodes => {
+                QuickGroup::Nodes => {
                     let (shown, folded) = tiles.split_at(plan.tiles);
                     for tile in shown {
                         show_tile(ui, tile);
@@ -164,14 +165,14 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: Group, tiles: &[Qui
                         more_tiles(ui, folded);
                     }
                 }
-                Group::Parent => {
+                QuickGroup::Parent => {
                     if plan.parent_whole {
                         parent_size(app, ui)
                     } else {
                         folded_parent_size(app, ui)
                     }
                 }
-                Group::Align => {
+                QuickGroup::Align => {
                     stack_checkbox(app, ui);
                     if plan.align_whole { alignment_tools(ui) } else { folded_alignment_tools(app, ui) }
                 }
@@ -180,12 +181,12 @@ fn group_row(app: &mut MaterialCraftApp, ui: &mut Ui, group: Group, tiles: &[Qui
         .output;
     let width = row.rect.width();
     match group {
-        Group::Nodes => import_menu(app, ui, &row),
-        Group::Parent => {
+        QuickGroup::Nodes => import_menu(app, ui, &row),
+        QuickGroup::Parent => {
             let widths = &mut app.graph.strip.parent;
             *(if plan.parent_whole { &mut widths.0 } else { &mut widths.1 }) = width;
         }
-        Group::Align => {
+        QuickGroup::Align => {
             let widths = &mut app.graph.strip.align;
             *(if plan.align_whole { &mut widths.0 } else { &mut widths.1 }) = width;
         }

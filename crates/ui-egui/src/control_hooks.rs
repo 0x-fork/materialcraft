@@ -146,7 +146,8 @@ impl SetKeys {
         }
         if let Some(mut view) = patch.remove("view3d") {
             let view = view.as_object_mut().ok_or("`view3d` must be an object")?;
-            // Older clients set a single tool. The independent fields below can override either part.
+
+            // Independent fields override either part of the legacy tool selection
             if let Some(value) = view.remove("tool") {
                 let select = value.as_str() == Some("select");
                 keys.selection_tool = Some(select);
@@ -758,7 +759,8 @@ mod tests {
         assert!(app.view3d.selection_tool);
         assert_eq!(tool_name(app.view3d.tool), "light");
         assert_eq!(crate::view3d::inspected(&app), None);
-        // A patch that is not an object has no hook keys.
+
+        // Non-object patches have no hook keys
         assert!(SetKeys::take(&mut json!(5)).is_ok());
     }
 

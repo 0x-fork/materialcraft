@@ -415,6 +415,7 @@ impl Default for View3d {
             focal_length: 35.0,
             projection: Projection::Perspective,
             background: Background::Studio,
+
             // sRGB 4, as dark as a view can be without reading as off
             background_color: [0.0012; 3],
             background_alpha: 1.0,

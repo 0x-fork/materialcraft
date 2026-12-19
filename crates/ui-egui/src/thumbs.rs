@@ -151,13 +151,23 @@ fn library_render(library: &Arc<NodeLibrary>, key: &LibraryThumb, side: u32, can
             let mut photo = materialcraft_render::ibl::panorama(file)?;
             let height = (side / 2).max(1);
             while photo.width / 2 >= side.max(1) {
+                if cancel.is_cancelled() {
+                    return None;
+                }
+
                 photo = photo.half();
             }
+
+            if cancel.is_cancelled() {
+                return None;
+            }
+
             let mut pixels = Vec::with_capacity((side * height * 4) as usize);
             for y in 0..height {
                 if cancel.flag().load(std::sync::atomic::Ordering::Relaxed) {
                     return None;
                 }
+
                 for x in 0..side {
                     let direction = materialcraft_render::ibl::dir_of((x as f32 + 0.5) / side as f32, (y as f32 + 0.5) / height as f32);
                     let rgb = photo
@@ -226,7 +236,9 @@ impl Thumbs {
 
     /// Properties can show the same HDR as a Library tile at a different size in the same frame.
     pub(crate) fn environment_previews(&self, ctx: &egui::Context) -> Thumbnails<LibraryThumb> {
-        self.library_store(ctx, "materialcraft-environment-previews", 1024)
+        const PANORAMA_WIDTH_PX: u32 = 1024;
+
+        self.library_store(ctx, "materialcraft-environment-previews", PANORAMA_WIDTH_PX)
     }
 
     fn library_store(&self, ctx: &egui::Context, name: &'static str, max_side: u32) -> Thumbnails<LibraryThumb> {
@@ -448,6 +460,35 @@ mod tests {
         }
         assert!(weak.upgrade().is_none());
         assert!(store.waited(&ctx, &key).is_none());
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn environment_jobs_release_the_library_on_drop_cancellation_and_completion() {
+        let request = ThumbRequest::for_cell(80.0, 1.0);
+        for &(id, _) in materialcraft_engine::geom::view::ENVIRONMENTS {
+            let file = materialcraft_engine::geom::view::environment_asset(id).unwrap().1;
+            let key = LibraryThumb::Environment(file.into());
+            let source = LibrarySource { library: Arc::new(NodeLibrary::default()), render_count: None, persistence: None };
+            let weak = Arc::downgrade(&source.library);
+            let queued = || {
+                let ThumbRender::Later(job) = source.render(&key, &request) else { panic!("expected a queued environment") };
+
+                job
+            };
+
+            let (abandoned, cancelled, completed) = (queued(), queued(), queued());
+            drop(source);
+            drop(abandoned);
+            let cancel = Cancel::new();
+            cancel.cancel();
+
+            assert!(matches!(cancelled(&cancel).unwrap(), LoadedPicture::Blank));
+            let LoadedPicture::Image(picture) = completed(&Cancel::new()).unwrap() else { panic!("missing panorama") };
+
+            assert_eq!(picture.size[0], picture.size[1] * 2);
+            assert!(weak.upgrade().is_none());
+        }
     }
 
     #[test]

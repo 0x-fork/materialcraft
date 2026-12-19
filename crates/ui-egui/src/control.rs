@@ -1090,28 +1090,29 @@ mod tests {
     /// order, `index` counts on from it, `target` wraps the same fields, and an index past the widgets is refused.
     #[test]
     fn production_click_targets_pick_one_widget_in_reading_order() {
-        let mut harness = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).build_eframe(|cc| {
+        let mut harness = egui_kittest::Harness::builder().with_size(vec2(1800.0, 1700.0)).build_eframe(|cc| {
             MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
             let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
-            app.ui.library_category = "Graph items".into();
+            crate::view3d::inspect(&mut app, crate::view3d::Subject::Lights);
             app
         });
         WindowHost::of(&harness.ctx).keep_access_tree();
         harness.run_steps(4);
         let host = WindowHost::of(&harness.ctx);
         let tree = host.access_tree_view(ViewportId::ROOT).expect("a kept tree");
-        let inputs = labelled(&tree, "Brightness", Declared::Click, false);
-        let counted = labelled(&tree, "Brightness", Declared::Click, true);
-        assert!(inputs.len() > 1, "the Explorer's row and the graph's node of an input share its name");
+        let label = "Created";
+        let lights = labelled(&tree, label, Declared::Click, false);
+        let counted = labelled(&tree, label, Declared::Click, true);
+        assert!(lights.len() > 1, "the lights have identically named creation controls");
         let pressed = |params: Value| {
             let read = production_target("ui.click", &params, &host).expect("a target");
             assert!(read.get("label").is_none() && read.get("index").is_none() && read.get("target").is_none(), "{read}");
             pos2(read["x"].as_f64().expect("x") as f32, read["y"].as_f64().expect("y") as f32)
         };
         let bounds = |key: NodeKey| tree.bounds_of(key).expect("bounds");
-        assert!(bounds(inputs[0]).contains(pressed(json!({"label": "Brightness"}))));
-        assert!(bounds(counted[1]).contains(pressed(json!({"target": {"label": "Brightness", "index": 1}}))));
-        assert!(production_target("ui.click", &json!({"label": "Brightness", "index": counted.len()}), &host).is_err());
+        assert!(bounds(lights[0]).contains(pressed(json!({"label": label}))));
+        assert!(bounds(counted[1]).contains(pressed(json!({"target": {"label": label, "index": 1}}))));
+        assert!(production_target("ui.click", &json!({"label": label, "index": counted.len()}), &host).is_err());
     }
 
     #[test]

@@ -387,8 +387,8 @@ fn main() {
                 && let Some(window) = cc.winit_window().filter(|window| !window.is_decorated())
             {
                 use winit::platform::windows::WindowExtWindows as _;
-                // The undecorated shadow offsets the client area by one pixel. DXGI stretches the surface over that
-                // edge, softening text and small icons progressively down the window.
+
+                // DXGI stretches the surface over the extra pixel from the undecorated shadow
                 window.set_undecorated_shadow(false);
             }
             let mut app = MaterialCraftApp::new(cc, session, start);

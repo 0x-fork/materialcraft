@@ -80,6 +80,7 @@ impl GpuViewport {
         let adapter = device.adapter_info();
         let software_adapter = adapter.device_type == wgpu::DeviceType::Cpu;
         let software_d3d12 = adapter.backend == wgpu::Backend::Dx12 && software_adapter && adapter.vendor == MICROSOFT_PCI_VENDOR_ID;
+
         // Software Vulkan can recompile when a later scene or shader variant is first dispatched
         let frame_wait = if adapter.backend == wgpu::Backend::Vulkan && software_adapter { SOFTWARE_FRAME_WAIT } else { FRAME_WAIT };
         let traversal: &[(&str, f64)] = if software_d3d12 { &[("FORCE_STORED_ORDER", 1.0)] } else { &[] };
@@ -596,19 +597,48 @@ mod tests {
         let Some(device) = compute_device() else { return };
         let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
         let scene = Arc::new(Scene::builtin("sphere"));
+        let source_allocations = || {
+            device.device.generate_allocator_report().map(|report| {
+                report
+                    .allocations
+                    .into_iter()
+                    .filter(|allocation| allocation.name == "Viewport source texture")
+                    .map(|allocation| allocation.size)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let initial_count = source_allocations().map(|allocations| allocations.len());
+
         for &(id, file) in materialcraft_geom::view::ENVIRONMENTS {
             let light = Arc::new(Lighting::new(id));
+            let owner = Arc::downgrade(&light);
             let photo = light.panorama.as_ref().expect(file);
             assert!(photo.width > light.specular[0].width && photo.height > light.specular[0].height);
             for rotation in [0.0, 90.0] {
                 let settings = Settings { env_light: false, background: Background::Environment, env_rotation: rotation, ..Settings::default() };
                 let cpu = crate::render(&scene, &crate::Maps::default(), &light, &settings, 48, 32);
                 let frame = gpu.render(&scene, [None; CHANNELS], &light, &settings, [48, 32]).unwrap().read_rgba8().unwrap();
-                // The top row sees only the backdrop. GPU texture filtering and half-float texels can round differently.
+
+                // Allow half-float filtering error on the sky-only top row
                 let error: u32 = frame[..48 * 4].iter().zip(&cpu).map(|(gpu, cpu)| u32::from(gpu.abs_diff(*cpu))).sum();
                 assert!(error < 48 * 3 * 2, "{file} background error {error} at {rotation} degrees");
             }
+
+            let allocations = source_allocations();
+            if let (Some(allocations), Some(initial_count)) = (&allocations, initial_count) {
+                assert_eq!(allocations.len(), initial_count + 2, "only the current lighting mip chain and panorama should remain");
+            }
+
+            eprintln!("{id}: panorama {} bytes, source texture allocations {allocations:?}", photo.data.len() * size_of::<[f32; 3]>());
+            drop(light);
+            assert!(owner.upgrade().is_none(), "the GPU cache retained the CPU lighting");
         }
+
+        drop(gpu);
+        device.device.poll(wgpu::PollType::Poll).unwrap();
+        let remaining = source_allocations();
+        assert!(remaining.as_ref().is_none_or(Vec::is_empty), "source textures outlived the GPU viewport: {remaining:?}");
+        eprintln!("after viewport drop: source texture allocations {remaining:?}");
     }
 
     #[test]

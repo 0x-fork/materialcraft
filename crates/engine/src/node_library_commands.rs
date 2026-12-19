@@ -1,7 +1,7 @@
 //! Library commands: list the categorized library, add an entry to the open graph, and read the
 //! library folder again
 
-use crate::commands::{CommandSpec, always, bad, boolp, has_graph, point, strp};
+use crate::commands::{CommandSpec, always, bad, boolp, point, strp};
 use crate::node_library::{CATEGORIES, LibraryCanvas, LibraryEntry, LibraryItem, NodeLibrary};
 use crate::{FunctionGraphTarget, Result, Session, cmd};
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             [],
             None,
             "{entry (id from library.tree), at? [x, y], snapToGrid?, function?: FunctionGraphTarget, pattern?: owner node id} adds a graph item to its canvas or assigns an HDR environment to the 3D view",
-            has_graph,
+            always,
             add
         ),
         cmd!("library.reload", "Reload library", [], None, "{} reads the SBS library folder again", always, reload),
@@ -81,13 +81,14 @@ fn tree(session: &mut Session, parameters: &Value) -> Result<Value> {
     Ok(json!({"categories": categories, "layouts": session.library.layouts, "entries": entries}))
 }
 
-/// Validate an entry and dispatch its insertion through the destination graph command.
+/// Apply environments directly or dispatch an insertion to the destination graph.
 fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     let id = strp(parameters, "entry").ok_or_else(|| bad(ADD, "`entry` is required (an id from library.tree)"))?;
     let entry = session.library_entries().iter().find(|entry| entry.id == id).cloned().ok_or_else(|| bad(ADD, format!("no library entry `{id}`")))?;
     if let Some(missing) = &entry.missing {
         return Err(bad(ADD, format!("{}: {missing}", entry.label)));
     }
+
     if let LibraryItem::Environment { file } = &entry.item {
         let result = crate::execute(session, "view.3d", &json!({"environment": file}))?;
         return Ok(json!({"entry": entry.id, "result": result}));
@@ -130,6 +131,7 @@ fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
         }
         return Ok(json!({"entry": entry.id, "result": result}));
     }
+
     if entry.canvas == LibraryCanvas::Function {
         let target = match target {
             Some(target) => serde_json::from_value::<FunctionGraphTarget>(target).map_err(|error| bad(ADD, error.to_string()))?,

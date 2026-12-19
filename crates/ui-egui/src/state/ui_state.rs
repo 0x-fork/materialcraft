@@ -8,7 +8,7 @@ use crate::docking::Dock;
 pub struct UiState {
     pub dock: Dock,
     pub(crate) graph_toolbars: crate::graph::QuickLayout,
-    pub(crate) view_toolbars: crate::viewport_toolbars::ToolbarLayout,
+    pub(crate) view_toolbars: crate::viewport_toolbar::ToolbarLayout,
     pub prefs: Prefs,
     pub windows: Windows,
     #[serde(skip)]

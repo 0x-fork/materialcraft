@@ -1,6 +1,6 @@
 //! The pointer and the keys over the 3D view: dragging orbits the camera, the middle button (or
 //! Command/Ctrl with the right button) pans, the wheel and Alt+right zoom, Ctrl+Shift+right turns the
-//! environment and Shift (or the Light tool) moves the first point light. A Shift+click, or
+//! environment and Shift (or the Light tool) moves the selected point light. A Shift+click, or
 //! a click with the Select tool, selects the mesh. The gestures are a [`CanvasTool`]; the keys are
 //! command rows run through [`fired`], but Escape, which the canvas hands its tool, clears the selection there.
 
@@ -91,8 +91,8 @@ impl CanvasTool for ViewTool<'_> {
         let (primary, secondary) = (pointer.button == PointerButton::Primary, pointer.button == PointerButton::Secondary);
 
         if active(Gesture::Environment) {
-            let view = &mut self.app.session.view3d;
-            view.env_rotation = materialcraft_engine::View3d::environment_angle(view.env_rotation + delta.x * ENVIRONMENT_SPEED);
+            let rotation = self.app.session.view3d.env_rotation + delta.x * ENVIRONMENT_SPEED;
+            self.app.run("view.3d", json!({"envRotation": rotation}));
         } else if on_light && primary || active(Gesture::LightOrbit) {
             turn_light(self.app, delta);
         } else if on_light && secondary || active(Gesture::LightDistance) {
@@ -100,11 +100,12 @@ impl CanvasTool for ViewTool<'_> {
         } else if active(Gesture::Pan) {
             pan(self.app, delta, self.area);
         } else if active(Gesture::Orbit) {
-            let view = &mut self.app.session.view3d;
-            view.yaw = (view.yaw - delta.x * ORBIT_SPEED).rem_euclid(360.0);
-            view.pitch = (view.pitch + delta.y * ORBIT_SPEED).clamp(-89.0, 89.0);
+            let view = &self.app.session.view3d;
+            let pose = json!({"yaw": view.yaw - delta.x * ORBIT_SPEED, "pitch": view.pitch + delta.y * ORBIT_SPEED});
+
+            self.app.run("view.3d", pose);
         } else if active(Gesture::Zoom) {
-            zoom(&mut self.app.session.view3d, delta.y * DRAG_ZOOM);
+            zoom(self.app, delta.y * DRAG_ZOOM);
         }
     }
 
@@ -113,6 +114,7 @@ impl CanvasTool for ViewTool<'_> {
         if press.dragged {
             return;
         }
+
         let input = press.chord(pointer);
         if self.app.view3d.selection_tool && pointer.button == PointerButton::Primary
             || Gesture::SelectMesh.matches(&self.app.ui.prefs, craft_ui::runtime::windows::os_of(&self.ctx), input)
@@ -146,15 +148,17 @@ impl CanvasTool for ViewTool<'_> {
         let notches =
             if wheel.lines.y != 0.0 { wheel.lines.y } else { wheel.scroll.y / self.ctx.options(|options| options.input_options.line_scroll_speed).max(1.0) };
         let notches = if cx.invert_wheel_zoom { -notches } else { notches };
-        zoom(&mut self.app.session.view3d, -notches * WHEEL_ZOOM);
+        zoom(self.app, -notches * WHEEL_ZOOM);
         self.wheeled = true;
         true
     }
 }
 
 /// Move the camera nearer (negative) or farther by a share of its distance
-fn zoom(view: &mut View3d, amount: f32) {
-    view.distance = (view.distance * amount.exp()).clamp(*View3d::DISTANCE.start(), *View3d::DISTANCE.end());
+fn zoom(app: &mut MaterialCraftApp, amount: f32) {
+    let distance = (app.session.view3d.distance * amount.exp()).clamp(*View3d::DISTANCE.start(), *View3d::DISTANCE.end());
+
+    app.run("view.3d", json!({"distance": distance}));
 }
 
 /// Slide the point the camera orbits so the mesh follows the pointer
@@ -164,22 +168,27 @@ fn pan(app: &mut MaterialCraftApp, delta: Vec2, area: Rect) {
     let preferences = app.session.camera;
     let speed = preferences.pan_speed / area.height().max(1.0);
     let target = materialcraft_render::pan(scene, &Settings::for_view(&app.session.view3d), delta.x * speed, delta.y * speed);
-    app.session.view3d.target = preferences.clamp_target(target);
+
+    app.run("view.3d", json!({"target": target}));
 }
 
-/// Turn the first point light around the scene
+/// Turn the active point light around the scene
 fn turn_light(app: &mut MaterialCraftApp, delta: Vec2) {
-    let light = &mut app.session.view3d.lights[0];
+    let index = app.view3d.active_light();
+    let light = app.session.view3d.lights[index];
     if light.enabled {
-        *light = PointLight { yaw: light.yaw + delta.x * ORBIT_SPEED, pitch: light.pitch - delta.y * ORBIT_SPEED, ..*light }.sanitized();
+        let key = if index == 1 { "light2" } else { "light1" };
+        app.run("view.3d", json!({key: {"yaw": light.yaw + delta.x * ORBIT_SPEED, "pitch": light.pitch - delta.y * ORBIT_SPEED}}));
     }
 }
 
-/// Move the first point light nearer to the scene or farther from it
+/// Move the active point light nearer to the scene or farther from it
 fn move_light(app: &mut MaterialCraftApp, delta: Vec2) {
-    let light = &mut app.session.view3d.lights[0];
+    let index = app.view3d.active_light();
+    let light = app.session.view3d.lights[index];
     if light.enabled {
-        *light = PointLight { distance: light.distance + delta.y * LIGHT_DISTANCE_SPEED, ..*light }.sanitized();
+        let key = if index == 1 { "light2" } else { "light1" };
+        app.run("view.3d", json!({key: {"distance": light.distance + delta.y * LIGHT_DISTANCE_SPEED}}));
     }
 }
 
@@ -199,7 +208,7 @@ fn hits_mesh(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) -> bool {
 /// id was its own.
 pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) -> bool {
     match id {
-        "view3d.frame" => super::frame_view(app),
+        "view3d.frame" => super::frame_view(app, ctx),
         "view3d.resetCamera" => {
             app.run("view.3d.resetCamera", json!({}));
         }
@@ -214,12 +223,13 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str) -
     true
 }
 
-/// Put back what the active tool moves: where the first light is with the Light tool, else the
+/// Put back what the active tool moves: where the active light is with the Light tool, else the
 /// camera with its lens and the rest of its properties
 pub(super) fn reset_selected(app: &mut MaterialCraftApp) {
     if app.view3d.tool == Tool::Light {
-        let home = PointLight::first();
-        app.run("view.3d", json!({"light1": {"yaw": home.yaw, "pitch": home.pitch, "distance": home.distance}}));
+        let (key, home) = if app.view3d.active_light() == 1 { ("light2", PointLight::second()) } else { ("light1", PointLight::first()) };
+
+        app.run("view.3d", json!({key: {"yaw": home.yaw, "pitch": home.pitch, "distance": home.distance}}));
     } else {
         app.run("view.3d.resetCamera", json!({"properties": true}));
     }

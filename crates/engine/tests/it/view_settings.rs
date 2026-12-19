@@ -69,6 +69,11 @@ fn ordinary_view_edits_respect_the_saved_state_budget() {
     let before = std::fs::read(&path).unwrap();
     assert_eq!(before.len(), STATE_LIMIT_BYTES);
 
+    // Framing needs a longer distance field even without changing any material
+    let framed = execute(&mut session, "view.3d.frame", &json!({"aspect": 0.7}));
+
+    assert!(framed.is_err_and(|error| error.to_string().contains("too large")), "the oversized frame edit was accepted");
+
     // The false spelling would add one byte at the limit
     let result = execute(&mut session, "view.3d", &json!({"backfaceCulling": false}));
 
@@ -623,4 +628,19 @@ fn view_file_commands_reject_a_named_pipe_without_waiting_for_a_writer() {
     }
 
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn supported_render_scales_accept_whole_json_floats_without_rounding() {
+    let mut session = new_session();
+    let settings = json!({"renderScale": 50.0, "rendererResolution": {"scale": 66.0}});
+
+    execute(&mut session, "view.3d", &settings).unwrap();
+    let before = session.view3d.clone();
+    let rejected = execute(&mut session, "view.3d", &json!({"renderScale": 25, "rendererResolution": {"scale": 66.1}}));
+
+    assert_eq!(before.render_scale, 50);
+    assert_eq!(before.renderer_resolution.scale, 66);
+    assert!(rejected.is_err());
+    assert_eq!(session.view3d, before);
 }

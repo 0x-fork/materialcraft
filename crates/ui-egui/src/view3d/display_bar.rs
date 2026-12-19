@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
-use crate::viewport_toolbars::Toolbar;
+use crate::viewport_toolbar::Toolbar;
 
 /// The size of the render progress, in points
 const PROGRESS: egui::Vec2 = vec2(88.0, 18.0);

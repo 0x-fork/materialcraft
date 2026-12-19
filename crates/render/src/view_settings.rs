@@ -33,9 +33,9 @@ impl Settings {
             ambient: if view.ambient.enabled { view.ambient.color } else { [0.0; 3] },
             lights: [Light::of(&view.lights[0]), Light::of(&view.lights[1])],
             diagnostic: view.diagnostic_mode,
-            // The caller sets a path tracer pass: it knows how many rays the frame has
+            // The caller sets the pass from the frame’s ray count
             path: None,
-            // The mesh's parts are known where the frame's scene is: the caller fills these in
+            // The scene supplies the mesh parts
             materials: crate::MeshMaterials::default(),
             shadows: view.shadows,
             shadow_samples: view.shadow_samples.clamp(1, View3d::MAX_SHADOW_SAMPLES),

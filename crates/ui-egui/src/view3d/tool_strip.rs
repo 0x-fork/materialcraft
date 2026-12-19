@@ -24,7 +24,7 @@ use serde_json::json;
 use super::{Subject, Tool};
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
-use crate::viewport_toolbars::Toolbar;
+use crate::viewport_toolbar::Toolbar;
 
 const BUTTON_GAP_POINTS: f32 = 1.0;
 const DIVIDER_SPAN_POINTS: f32 = 3.0;
@@ -55,7 +55,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, vertical: bool) -> b
     let env = Env::of(ui);
     let pitch = env.tokens.size.control.md + BUTTON_GAP_POINTS;
     let length = if vertical { ui.available_height() } else { ui.available_width() - 2.0 * env.tokens.space.pad.control };
-    let gap = group_gap(length, pitch, craft_ui::style::StyleCx::of_env(ui.ctx(), &env).control().icon);
+    let gap = group_gap(length, pitch, craft_ui::style::StyleCx::of_env(ui.ctx(), &env).control_of(craft_theme::ControlSize::Md).icon);
     if !vertical {
         let _ = bar.show(ui, |ui, body| {
             moving = Toolbar::Tools.grip(ui, &mut app.ui.view_toolbars);
@@ -109,7 +109,8 @@ fn tools(app: &mut MaterialCraftApp, ui: &mut Ui, body: &mut BodyCx<'_>) {
         app.run("view.3d", json!({"background": background.id()}));
     }
 
-    tool(app, ui, "lightbulb-fill", "Light: drag to move Point Light 1 once created", Tool::Light);
+    let light_tool = if app.view3d.active_light() == 1 { "Light: drag to move Point Light 2" } else { "Light: drag to move Point Light 1 once created" };
+    tool(app, ui, "lightbulb-fill", light_tool, Tool::Light);
 
     rule(ui);
     if action(ui, "gear-bold", "Edit the Renderer properties", None).clicked() {

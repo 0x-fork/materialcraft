@@ -37,7 +37,7 @@ fn color(parameters: &J, key: &str) -> Result<Option<[f32; 3]>> {
 fn render_scale(value: &J) -> Result<u32> {
     View3d::RENDER_SCALES
         .into_iter()
-        .find(|scale| Some(u64::from(*scale)) == value.as_u64())
+        .find(|scale| Some(f64::from(*scale)) == value.as_f64())
         .ok_or_else(|| rejected("render scale must be 25, 50, 66, 100 or 200"))
 }
 

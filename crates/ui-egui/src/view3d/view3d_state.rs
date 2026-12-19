@@ -62,7 +62,7 @@ pub struct View3dState {
     pub(super) naming_material: Option<super::material_name_dialog::MaterialNameDialog>,
     /// The scene browser is open beside the view
     pub scene_browser: bool,
-    pub(super) browser: super::scene_browser::Browser,
+    pub(super) browser: super::scene_browser::SceneBrowser,
     pub(super) property_colors: super::property_colors::PropertyColors,
     /// The display helpers of the tool strip are explicitly hidden
     pub display_tools_hidden: bool,
@@ -76,26 +76,36 @@ pub struct View3dState {
 
 impl View3dState {
     /// Discard a selection before its slot can be reused by a different material.
-    pub(crate) fn reconcile_material(&mut self, command: &str, params: &serde_json::Value, remaining: usize) {
+    pub(crate) fn reconcile_material(&mut self, command: &str, params: &serde_json::Value, remaining: usize, document_changed: bool) {
         let removed_or_shifted = command == "view.3d.material.remove"
             && params.get("materialIndex").and_then(serde_json::Value::as_u64).is_some_and(|index| index <= self.material_index as u64);
-        let replaced = matches!(
-            command,
-            "view.3d.reset"
-                | "view.3d.loadState"
-                | "view.3d.loadMesh"
-                | "view.3d.useResource"
-                | "package.activate"
-                | "package.close"
-                | "file.open"
-                | "file.reload"
-        ) || command.starts_with("file.new");
+        let replaced = document_changed
+            || matches!(
+                command,
+                "view.3d.reset"
+                    | "view.3d.loadState"
+                    | "view.3d.loadMesh"
+                    | "view.3d.useResource"
+                    | "package.activate"
+                    | "package.close"
+                    | "file.open"
+                    | "file.reload"
+            )
+            || command.starts_with("file.new");
 
         if removed_or_shifted || replaced || self.material_index > remaining {
             self.material_index = 0;
         }
         if command == "view.3d.material.remove" || replaced {
-            self.browser = super::scene_browser::Browser::default();
+            self.browser = super::scene_browser::SceneBrowser::default();
+        }
+    }
+
+    /// The scene browser selects the light the viewport tool and its reset act on.
+    pub(super) fn active_light(&self) -> usize {
+        match self.browser.selected {
+            Some(super::scene_item::SceneItem::Light(1)) => 1,
+            _ => 0,
         }
     }
 

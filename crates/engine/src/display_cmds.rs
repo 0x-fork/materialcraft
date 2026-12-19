@@ -214,6 +214,7 @@ fn export_layers(session: &mut Session, parameters: &J) -> Result<J> {
     drop(mtl);
     publish_layers(geometry, materials, &library, replace_materials)?;
 
+    // Count source parts even when an overlap splits one into several OBJ groups
     let parts = mesh.submeshes.len().max(1);
     Ok(json!({"path": path.display().to_string(), "materials": library.display().to_string(), "parts": parts, "triangles": mesh.triangle_count()}))
 }
