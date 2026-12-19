@@ -123,9 +123,14 @@ fn grayscale_mode_preserves_rgba_until_its_luminance_is_edited() {
     assert_eq!(h.get_by_role_and_label(Role::Slider, "Value").accesskit_node().numeric_value(), Some(f64::from(start[2])));
     choose_mode(&mut h, "Grayscale");
     assert_eq!(color(&h, id), start);
+    for name in ["sRGB", "Float"] {
+        let caption = h.get_by_role_and_label(Role::Label, name).rect();
+        let checkbox = h.get_by_role_and_label(Role::CheckBox, name).rect();
+        assert!(caption.width() > 0.0 && caption.height() <= checkbox.height(), "{name} caption must fit on one line");
+    }
     let luminance = |h: &Harness<'static, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, "Grayscale").accesskit_node().numeric_value();
     assert_eq!(luminance(&h), Some(0.5));
-    h.get_by_label("sRGB").click();
+    h.get_by_role_and_label(Role::CheckBox, "sRGB").click();
     h.run_steps(3);
     assert_eq!(luminance(&h), Some(0.5));
     assert!(h.query_by_role_and_label(Role::Slider, "Alpha").is_none());

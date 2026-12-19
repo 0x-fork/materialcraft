@@ -620,10 +620,10 @@ fn light_colors_are_inline_and_point_lights_only_add_intensity() {
     assert!((view(&h).lights[0].color[0] - materialcraft_engine::image::srgb_to_linear(128.0 / 255.0)).abs() < 0.0001);
 
     let unchanged = view(&h).clone();
-    h.query_all_by_label("Float").nth(1).unwrap().click();
+    h.query_all_by_role_and_label(Role::CheckBox, "Float").nth(1).unwrap().click();
     h.run_steps(3);
     assert!((values(&h, "Red")[1] - 128.0 / 255.0).abs() < 0.001);
-    h.query_all_by_label("sRGB").nth(1).unwrap().click();
+    h.query_all_by_role_and_label(Role::CheckBox, "sRGB").nth(1).unwrap().click();
     h.run_steps(3);
 
     assert!((values(&h, "Red")[1] - f64::from(unchanged.lights[0].color[0])).abs() < 0.001);
@@ -634,10 +634,10 @@ fn light_colors_are_inline_and_point_lights_only_add_intensity() {
     assert!((view(&h).lights[0].color[0] - 0.5).abs() < 0.001);
     let unchanged = view(&h).clone();
 
-    h.query_all_by_label("HSV").nth(1).unwrap().click();
+    h.query_all_by_role_and_label(Role::CheckBox, "HSV").nth(1).unwrap().click();
     h.run_steps(3);
     assert_eq!(values(&h, "Hue").len(), 1);
-    h.query_all_by_label("sRGB").nth(1).unwrap().click();
+    h.query_all_by_role_and_label(Role::CheckBox, "sRGB").nth(1).unwrap().click();
     h.run_steps(3);
     assert_eq!(*view(&h), unchanged);
 

@@ -205,14 +205,14 @@ fn mode_checkbox<'a>(name: &'static str, value: Bind<'a, bool>) -> Checkbox<'a> 
 }
 
 fn mode_checkboxes(ui: &mut Ui, modes: &mut ColorModes, stacked: bool) {
-    // A checkbox measures its indicator. The caption is a separate label after it.
+    // Checkbox::measure_in measures the indicator. Its trailing caption uses body type.
     let indicator = Checkbox::new(Bind::given(false)).measure_in(ui, Proposal::Ideal).x;
     let gap = Env::of(ui).tokens.space.gap.inline;
     let caption = ["sRGB", "Float", "HSV"]
         .into_iter()
-        .map(|name| craft_ui::display::Text::new(tr(name)).role(craft_ui::style::TypeRole::Label).measure_in(ui, Proposal::Ideal).x)
+        .map(|name| craft_ui::display::Text::new(tr(name)).role(craft_ui::style::TypeRole::Body).measure_in(ui, Proposal::Ideal).x)
         .fold(0.0, f32::max);
-    let width = indicator + gap + caption;
+    let width = indicator.ceil() + gap + caption.ceil() + gap;
     let columns = vec![ColumnWidth::Fixed(width.ceil()); if stacked { 1 } else { 2 }];
     Grid::of_columns(columns).gap(if stacked { Gap::None } else { Gap::Row }).show(ui, |ui, _| {
         toggle(ui, "sRGB", &mut modes.srgb);
