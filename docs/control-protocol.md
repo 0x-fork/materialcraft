@@ -387,13 +387,17 @@ outside those folders. `file.saveAll` lists modified bundled packages in `withou
 Explorer graph drags use that document id and graph name with `graph.instance.add`.
 
 A single click on an Explorer graph inspects its properties without changing the open canvas.
-Regular graphs currently show Identifier and Label in Attributes; function graphs show the full
+Regular graphs currently show Type, Identifier and Label in Attributes; function graphs show the full
 attribute form.
 `graph.properties`, `graph.attributes`, and `graph.rename` accept optional `document` and `graph`
 targets, including graphs in inactive packages. Attribute edits use `label`, `description`,
-`category`, `author`, `authorUrl`, `tags`, `group`, and `userData`; the identifier uses
+`category`, `author`, `authorUrl`, `tags`, `group`, `userData`, and `type`; the identifier uses
 `graph.rename` with `name`. Labels are display text, while identifiers remain the SBS reference
 names. Graph metadata is saved in native SBS attributes for both material and function graphs.
+`type` is one of the ids in `GRAPH_TYPES` (`""` none, `material`, `decal_material`,
+`atlas_material`, `light`, `light_texture`, `filter`, `mesh_based_generator`, `texture_generator`). It labels
+the graph and changes no inputs, outputs or nodes; SBS stores it as `<graphtype>`, and a graph without a type
+writes no line. Other ids read from a file are kept and shown as they are. A function graph has no graph type: `type` on one is refused.
 Edits belong to the target package's undo history. Size, format, and seed commands accept the same
 optional targets.
 

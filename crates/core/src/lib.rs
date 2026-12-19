@@ -45,7 +45,7 @@ mod size_mode;
 mod value;
 mod value_type;
 
-pub use attributes::Attributes;
+pub use attributes::{Attributes, GRAPH_TYPES};
 pub use base_parameter::BaseParameter;
 pub use base_parameters::BaseParameters;
 pub use color::{linear_to_srgb, parse_color, srgb_to_linear};
