@@ -1,5 +1,5 @@
 use super::xml::{child_element, child_value, children_named, format_float, xml_escape};
-use materialcraft_core::{ExposedParameter, ParameterEditor, Value};
+use materialcraft_core::{ExposedParameter, GraphInputWidget, ParameterEditor, Value, ValueType};
 use roxmltree::Node;
 use std::fmt::Write;
 
@@ -102,5 +102,28 @@ pub(super) fn write(out: &mut String, input: &ExposedParameter, stored: &Value) 
 }
 
 fn option(out: &mut String, name: &str, value: &str) {
-    let _ = write!(out, "<option><name v=\"{name}\"/><value v=\"{}\"/></option>", xml_escape(value));
+    let _ = write!(out, "<option><name v=\"{}\"/><value v=\"{}\"/></option>", xml_escape(name), xml_escape(value));
+}
+
+pub(super) fn read_connectable(input: Node, value_type: ValueType) -> Option<GraphInputWidget> {
+    let widget = child_element(input, "defaultWidget")?;
+    let name = child_value(widget, "name").filter(|name| !name.is_empty())?.to_owned();
+    let options = child_element(widget, "options")
+        .into_iter()
+        .flat_map(|options| children_named(options, "option"))
+        .filter_map(|entry| Some((child_value(entry, "name")?.to_owned(), child_value(entry, "value")?.to_owned())))
+        .collect();
+    Some(GraphInputWidget { value_type, name, options })
+}
+
+pub(super) fn write_connectable(out: &mut String, widget: Option<&GraphInputWidget>, value: &Value) {
+    if let Some(widget) = widget.filter(|widget| Some(widget.value_type) == ValueType::of(value)) {
+        let _ = write!(out, "<defaultWidget><name v=\"{}\"/><options>", xml_escape(&widget.name));
+        for (name, value) in &widget.options {
+            option(out, name, value);
+        }
+        out.push_str("</options></defaultWidget>");
+    } else {
+        out.push_str("<defaultWidget><name v=\"\"/><options/></defaultWidget>");
+    }
 }

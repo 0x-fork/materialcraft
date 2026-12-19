@@ -1,12 +1,12 @@
 use super::base_parameters::base_params_xml;
 use super::canvas::write_canvas_items;
-use super::component_usage;
 use super::constant::NODE_HALF_SIZE;
 use super::filter_map::filter_by_def;
 use super::function_graph;
 use super::node_identifiers::NodeIdentifiers;
 use super::node_parameter::{param_xml, resource_parameter_xml, special_filter_params_xml, text_param};
 use super::output::output_type;
+use super::port_metadata;
 use super::sbs_value::{constant_xml, exposed_type_code, input_default_xml};
 use super::type_code;
 use super::xml::{format_float, is_parameters_element, xml_escape};
@@ -85,6 +85,9 @@ impl SbsWriter {
         }
 
         let input_entries = self.write_graph_inputs(out, graph);
+        if let Some(uid) = graph.primary_input.and_then(|id| input_entries.get(&id)) {
+            let _ = write!(out, "<primaryInput v=\"{uid}\"/>");
+        }
         let output_uids = self.write_graph_outputs(out, graph);
 
         let mut wires_into: HashMap<NodeId, Vec<&Connection>> = HashMap::new();
@@ -227,25 +230,23 @@ impl SbsWriter {
                 _ => type_code::COLOR_IMAGE,
             };
 
-            // An image input's label, description and user data go in its attributes, its group after its usage
             let mut attributes = String::new();
-            if node.def != "input_value" {
-                for (tag, value) in
-                    [("label", node.label.clone()), ("description", text_param(node, "description", "")), ("usertags", text_param(node, "user_data", ""))]
-                {
-                    if !value.is_empty() {
-                        let _ = write!(attributes, "<{tag} v=\"{}\"/>", xml_escape(&value));
-                    }
+            for (tag, value) in
+                [("label", node.label.clone()), ("description", text_param(node, "description", "")), ("usertags", text_param(node, "user_data", ""))]
+            {
+                if !value.is_empty() {
+                    let _ = write!(attributes, "<{tag} v=\"{}\"/>", xml_escape(&value));
                 }
             }
             let attributes = if attributes.is_empty() { attributes } else { format!("<attributes>{attributes}</attributes>") };
             let _ = write!(
                 out,
-                "<paraminput><identifier v=\"{}\"/><uid v=\"{uid}\"/>{attributes}<isConnectable v=\"1\"/><type v=\"{code}\"/><defaultValue>{default}</defaultValue><defaultWidget><name v=\"\"/><options/></defaultWidget>",
+                "<paraminput><identifier v=\"{}\"/><uid v=\"{uid}\"/>{attributes}<isConnectable v=\"1\"/><type v=\"{code}\"/><defaultValue>{default}</defaultValue>",
                 xml_escape(&text_param(node, "identifier", "input"))
             );
-            component_usage::write(out, node, ComponentUsage::ANY_INDEX);
-            let group = if node.def == "input_value" { String::new() } else { text_param(node, "group", "") };
+            super::parameter_widget::write_connectable(out, node.port_metadata.as_ref().and_then(|data| data.widget.as_ref()), value);
+            port_metadata::write(out, node, ComponentUsage::ANY_INDEX);
+            let group = text_param(node, "group", "");
             if !group.is_empty() {
                 let _ = write!(out, "<group v=\"{}\"/>", xml_escape(&group));
             }
@@ -311,7 +312,7 @@ impl SbsWriter {
                 xml_escape(&identifier),
                 xml_escape(&label)
             );
-            component_usage::write(out, node, 0);
+            port_metadata::write(out, node, 0);
             let group = text_param(node, "group", "");
             let group = if group.is_empty() { String::new() } else { format!("<group v=\"{}\"/>", xml_escape(&group)) };
             let _ = write!(out, "{group}{channels}</graphoutput>");

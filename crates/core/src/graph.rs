@@ -42,6 +42,9 @@ pub struct GraphData {
     #[serde(default)]
     pub function_type: u32,
     pub nodes: Vec<Node>,
+    /// The image input designated as primary by this graph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_input: Option<NodeId>,
     pub connections: Vec<Connection>,
     #[serde(default)]
     pub frames: Vec<Frame>,
@@ -132,6 +135,7 @@ impl Graph {
             function: None,
             function_type: 0,
             nodes: Vec::new(),
+            primary_input: None,
             connections: Vec::new(),
             frames: Vec::new(),
             comments: Vec::new(),
@@ -246,6 +250,7 @@ impl Graph {
 
     /// Keep matching nodes and links whose two endpoints survive.
     pub fn retain_nodes(&mut self, keep: impl Fn(NodeId) -> bool) {
+        self.primary_input = self.primary_input.filter(|id| keep(*id));
         self.nodes.retain(|node| keep(node.id));
         self.connections.retain(|link| keep(link.from) && keep(link.to));
     }

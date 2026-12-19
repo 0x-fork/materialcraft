@@ -118,6 +118,9 @@ fn add(session: &mut Session, parameters: &J) -> Result<J> {
 
         if definition == "value_processor" {
             node.input_values.insert("value1".into(), ValueType::Float);
+        } else if definition == "input_value" {
+            // Seed newly added inputs explicitly so existing implicit zeroes still evaluate as authored.
+            node.params.insert("default".into(), Value::Float(1.0));
         }
         node.params.extend(parameter_values);
 
@@ -333,6 +336,12 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
         let node = pkg.graph_mut(target.graph)?.node_mut(id)?;
         node.functions.remove(&parameter);
         node.bindings.remove(&parameter);
+        if parameter == "usage"
+            && let Value::Enum(index) = &value
+            && let Some(metadata) = &mut node.port_metadata
+        {
+            std::sync::Arc::make_mut(metadata).set_first_usage(*index);
+        }
         node.params.insert(parameter.clone(), value);
         Ok(J::Null)
     })

@@ -1,5 +1,4 @@
 use super::base_parameters::read_base_params;
-use super::component_usage;
 use super::connection::connect_all;
 use super::constant::{NODE_HALF_SIZE, SELF_DEPENDENCY};
 use super::embedded::{decode_embedded, decode_embedded_bounded};
@@ -7,7 +6,9 @@ use super::embedded_error::EmbeddedError;
 use super::filter_map::{BASE_PARAMS, FilterMap, HANDLED_PARAMS, filter_by_sbs_name};
 use super::function_graph;
 use super::input_bridge::InputBridge;
+use super::output_bridge::OutputBridge;
 use super::placeholder::{add_placeholder_inputs, fill_placeholder, placeholder_outputs};
+use super::port_metadata;
 use super::read_node::ReadNode;
 use super::sbs_value::{SbsValue, exposed_default, sbs_constant, to_natural_value, to_param_value};
 use super::type_code;
@@ -313,33 +314,38 @@ impl<'text> SbsReader<'text, '_> {
 
     pub(super) fn read_graph_inputs(&mut self, element: XmlNode, graph: &mut Graph) -> HashMap<String, InputBridge> {
         let mut image_inputs = HashMap::new();
+        let primary = child_value(element, "primaryInput");
         for input in child_element(element, "paraminputs").into_iter().flat_map(|p| children_named(p, "paraminput")) {
             let id = child_value(input, "identifier").unwrap_or("input").to_string();
+            let uid = child_value(input, "uid").unwrap_or("");
             let code = child_value(input, "type").and_then(|t| t.trim().parse::<i64>().ok()).unwrap_or(type_code::FLOAT1);
-            if code == type_code::COLOR_IMAGE || code == type_code::GRAY_IMAGE {
+            let image = matches!(code, type_code::COLOR_IMAGE | type_code::GRAY_IMAGE);
+            if !image && graph.exposed.iter().any(|e| e.id == id) {
+                continue;
+            }
+            let default = if image {
                 let fallback = Value::Color([0.0, 0.0, 0.0, if code == type_code::GRAY_IMAGE { 1.0 } else { 0.0 }]);
-                let default =
-                    child_element(input, "defaultValue").and_then(sbs_constant).and_then(|value| to_param_value(&fallback, &value, 0)).unwrap_or(fallback);
-                image_inputs.insert(
-                    child_value(input, "uid").unwrap_or("").to_string(),
-                    InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default, texts: input_texts(input) },
-                );
-                continue;
-            }
-
-            if graph.exposed.iter().any(|e| e.id == id) {
-                continue;
-            }
-
-            let default = exposed_default(
-                code,
-                child_element(input, "materialcraftDefault").or_else(|| child_element(input, "defaultValue")).and_then(sbs_constant).as_ref(),
-            );
+                child_element(input, "defaultValue").and_then(sbs_constant).and_then(|value| to_param_value(&fallback, &value, 0)).unwrap_or(fallback)
+            } else {
+                exposed_default(
+                    code,
+                    child_element(input, "materialcraftDefault").or_else(|| child_element(input, "defaultValue")).and_then(sbs_constant).as_ref(),
+                )
+            };
             let connectable = child_value(input, "isConnectable") == Some("1");
-            if connectable && !element.has_tag_name("function") {
+            if image || (connectable && !element.has_tag_name("function")) {
+                let mut metadata = port_metadata::read(input);
+                metadata.widget = materialcraft_core::ValueType::from_code(code as u32).and_then(|kind| super::parameter_widget::read_connectable(input, kind));
                 image_inputs.insert(
-                    child_value(input, "uid").unwrap_or("").to_string(),
-                    InputBridge { identifier: id, type_code: code as u32, usage: component_usage::read(input), default, texts: input_texts(input) },
+                    uid.to_owned(),
+                    InputBridge {
+                        identifier: id,
+                        type_code: code as u32,
+                        metadata: metadata.into(),
+                        primary: image && !uid.is_empty() && primary == Some(uid),
+                        default,
+                        texts: input_texts(input),
+                    },
                 );
                 continue;
             }
@@ -458,7 +464,7 @@ impl<'text> SbsReader<'text, '_> {
         graph: &mut Graph,
         comp_node: XmlNode<'_, 'text>,
         image_inputs: &HashMap<String, InputBridge>,
-        outputs: &HashMap<String, (String, u32, u32, OutputTexts, OutputExport)>,
+        outputs: &HashMap<String, OutputBridge>,
     ) -> ReadNode {
         let gpos = child_element(comp_node, "GUILayout").and_then(|l| child_value(l, "gpos")).map(parse_floats).unwrap_or_default();
         let pos = [gpos.first().copied().unwrap_or(0.0) - NODE_HALF_SIZE[0], gpos.get(1).copied().unwrap_or(0.0) - NODE_HALF_SIZE[1]];
@@ -501,47 +507,49 @@ impl<'text> SbsReader<'text, '_> {
                 let (id, index, node) = push_node(graph, definition, pos);
                 if let Some(node) = node {
                     node.params.insert("identifier".into(), Value::Text(identifier.to_string()));
-                    node.params.insert("usage".into(), Value::Enum(input.map_or(ComponentUsage::ANY_INDEX, |input| input.usage)));
                     if let Some(input) = input {
+                        port_metadata::apply(node, input.metadata.clone());
                         node.params.insert("default".into(), input.default.clone());
                         let [label, description, group, user_data] = input.texts.clone();
-                        if matches!(code, 1 | 2) {
-                            node.label = label;
-                            for (name, text) in [("description", description), ("group", group), ("user_data", user_data)] {
-                                if !text.is_empty() {
-                                    node.params.insert(name.into(), Value::Text(text));
-                                }
+                        node.label = label;
+                        for (name, text) in [("description", description), ("group", group), ("user_data", user_data)] {
+                            if !text.is_empty() {
+                                node.params.insert(name.into(), Value::Text(text));
                             }
                         }
+                    } else {
+                        node.params.insert("usage".into(), Value::Enum(ComponentUsage::ANY_INDEX));
                     }
 
                     node.base = read_base_params(params, self.warnings);
+                }
+                if input.is_some_and(|input| input.primary) {
+                    graph.primary_input = Some(id);
                 }
 
                 ReadNode { id, index, inputs: HashMap::new(), outputs: all_outputs_to("output"), open_inputs: false }
             }
             "compOutputBridge" => {
                 let output = child_value(implementation, "output").unwrap_or("");
-                let (identifier, usage, channels, texts, (format, mipmaps)) =
-                    outputs.get(output).cloned().unwrap_or_else(|| ("output".into(), ComponentUsage::ANY_INDEX, 1, Default::default(), (0, 0)));
+                let output = outputs.get(output).cloned().unwrap_or_default();
                 let (id, index, node) = push_node(graph, "output", pos);
                 if let Some(node) = node {
-                    node.params.insert("identifier".into(), Value::Text(identifier));
-                    for (name, position) in [("export_format", format), ("mipmaps", mipmaps)] {
+                    node.params.insert("identifier".into(), Value::Text(output.identifier));
+                    port_metadata::apply(node, output.metadata);
+                    for (name, position) in [("export_format", output.format), ("mipmaps", output.mipmaps)] {
                         if position != 0 {
                             node.params.insert(name.into(), Value::Enum(position));
                         }
                     }
-                    let [label, description, group, user_data, space] = texts;
+                    let [label, description, group, user_data] = output.texts;
                     node.label = label;
-                    for (name, text) in [("description", description), ("group", group), ("user_data", user_data), ("usage_color_space", space)] {
+                    for (name, text) in [("description", description), ("group", group), ("user_data", user_data)] {
                         if !text.is_empty() {
                             node.params.insert(name.into(), Value::Text(text));
                         }
                     }
-                    node.params.insert("usage".into(), Value::Enum(usage));
-                    if matches!(channels, 1 | 2) {
-                        node.params.insert("color_mode".into(), Value::Bool(channels == 1));
+                    if matches!(output.channels, 1 | 2) {
+                        node.params.insert("color_mode".into(), Value::Bool(output.channels == 1));
                     }
                 }
 
@@ -845,13 +853,8 @@ pub(super) fn push_node<'g>(graph: &'g mut Graph, def: &str, pos: [f32; 2]) -> (
     (id, index, graph.nodes.last_mut())
 }
 
-/// The descriptive texts of a graph output: description, group and user data.
-pub(super) type OutputTexts = [String; 5];
-
-/// An output's export format and mipmap levels as menu positions.
-pub(super) type OutputExport = (u32, u32);
-
-pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u32, u32, OutputTexts, OutputExport)> {
+/// Join the graph output declaration to its export settings by UID.
+pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, OutputBridge> {
     // User data, export format and mipmaps live with the output's root entry, matched by the output's uid
     let entries: HashMap<&str, XmlNode> = child_element(element, "root")
         .and_then(|root| child_element(root, "rootOutputs"))
@@ -862,7 +865,7 @@ pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u
     let mut outputs = HashMap::new();
     for output in child_element(element, "graphOutputs").into_iter().flat_map(|o| children_named(o, "graphoutput")) {
         let identifier = child_value(output, "identifier").unwrap_or("output").to_string();
-        let usage = component_usage::read(output);
+        let metadata = port_metadata::read(output);
         let channels = child_value(output, "channels").and_then(|value| value.parse().ok()).unwrap_or(1);
         let uid = child_value(output, "uid").unwrap_or("");
         let description = child_element(output, "attributes").and_then(|attributes| child_value(attributes, "description")).unwrap_or("");
@@ -874,10 +877,8 @@ pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u
         let format = materialcraft_nodes::atomic::EXPORT_FORMAT_CODES.iter().position(|code| *code == format_code).unwrap_or(0) as u32;
         let mipmaps = number("mipmaps").min(15);
         let label = child_element(output, "attributes").and_then(|attributes| child_value(attributes, "label")).unwrap_or("");
-        let space =
-            child_element(output, "usages").and_then(|usages| child_element(usages, "usage")).and_then(|usage| child_value(usage, "colorspace")).unwrap_or("");
-        let texts = [label, description, group, user_data, space].map(str::to_owned);
-        outputs.insert(uid.to_string(), (identifier, usage, channels, texts, (format, mipmaps)));
+        let texts = [label, description, group, user_data].map(str::to_owned);
+        outputs.insert(uid.to_string(), OutputBridge { identifier, metadata: metadata.into(), channels, texts, format, mipmaps });
     }
 
     outputs

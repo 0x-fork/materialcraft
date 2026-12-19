@@ -76,6 +76,7 @@ pub fn write_graph_cook_content(graph: &Graph, bytes: &mut impl std::io::Write) 
         input_images_linear,
         input_images_from_file,
         attributes,
+        primary_input: _,
         frames: _,
         comments: _,
         pins: _,
@@ -91,7 +92,7 @@ pub fn write_graph_cook_content(graph: &Graph, bytes: &mut impl std::io::Write) 
         ),
     )?;
     for node in nodes {
-        let Node { id, def, instance, label, pos: _, params, bindings, functions, input_values, base, disabled } = node;
+        let Node { id, def, instance, label, pos: _, params, bindings, functions, input_values, port_metadata: _, base, disabled } = node;
         let defaults = instance.as_ref().map(|instance| &instance.defaults);
         serde_json::to_writer(&mut *bytes, &(id, def, instance, defaults, label, params, bindings, functions, input_values, base, disabled))?;
     }

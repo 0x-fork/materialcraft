@@ -28,6 +28,9 @@ pub struct Node {
     pub functions: BTreeMap<String, crate::FunctionGraph>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub input_values: BTreeMap<String, crate::ValueType>,
+    /// Absent on legacy nodes, which derive their usage from the catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_metadata: Option<std::sync::Arc<crate::GraphPortMetadata>>,
     #[serde(default)]
     pub base: BaseParameters,
     /// A disabled node passes its first input through
@@ -47,6 +50,7 @@ impl Node {
             bindings: BTreeMap::new(),
             functions: BTreeMap::new(),
             input_values: BTreeMap::new(),
+            port_metadata: None,
             base: BaseParameters::default(),
             disabled: false,
         }
