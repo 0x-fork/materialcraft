@@ -1730,7 +1730,7 @@ fn explorer_inputs_and_graph_drop_share_labels_and_material_assignment() {
 
         let before = harness.state().session.graph().unwrap().node(id).unwrap().clone();
         if before.def == "input_value" {
-            // A value input has no image usage: its settings sit in the Value group.
+            // A value input has no image usage: its settings sit in the Value group
             assert!(harness.query_all(By::new().label("Default value")).next().is_some());
             assert!(harness.query_all(By::new().role(egui::accesskit::Role::ComboBox).label("Component Usage")).next().is_none());
 

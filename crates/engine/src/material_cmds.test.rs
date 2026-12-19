@@ -482,6 +482,7 @@ fn material_resize_uses_overridden_size_expression_without_editing_the_document(
     let cooked = options.cook(&session, session.graph, None, None).unwrap();
     let output = session.graph().unwrap().nodes.iter().find(|node| node.def == "output").unwrap();
     let image = cooked.image(output.id, 0).unwrap();
+
     assert_eq!((image.width(), image.height()), (64, 16), "resize must preserve the overridden aspect ratio");
     assert_eq!(session.pkg, before);
 }

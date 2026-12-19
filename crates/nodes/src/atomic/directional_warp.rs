@@ -52,12 +52,13 @@ fn directional_warp(context: &CookContext) -> CookResult {
 pub fn directional_warp_with(context: &CookContext, dispatch: &mut WarpDispatch<'_>) -> CookResult {
     let target = [context.w, context.h].map(|side| side.clamp(1, craft_texture::MAX_SIDE));
     let tiling = context.tiling_axes();
-    let (image, format) = sampled_input(context, 0);
+    let (nearest, offset) = (context.b("nearest"), context.f("map_offset"));
+    let (image, format) = if nearest { (nearest_source(context), context.format) } else { sampled_input(context, 0) };
     let (map, map_format) = sampled_input(context, 1);
     let map = map.to_gray();
     let same_size = [map.width(), map.height()] == target;
     let sampling = WarpSampling::new(target[0], target[1], context.f("intensity"), context.f("angle"), tiling, context.format);
-    let (nearest, offset) = (context.b("nearest"), context.f("map_offset"));
+
     // The device warps and the gray sampler filter bilinearly without an offset
     let plain = !nearest && offset == 0.0;
     if plain
@@ -66,19 +67,25 @@ pub fn directional_warp_with(context: &CookContext, dispatch: &mut WarpDispatch<
     {
         return Ok(vec![output]);
     }
+
     let source_uv = |x, y| warped_uv(x, y, target, &map, map_format, sampling, offset);
     if nearest {
-        // Nearest lookups read the source as connected: a resized copy would already hold blended values
-        let source = context.input(0).unwrap_or(&image);
-        return Ok(vec![Image::generate(context.w, context.h, source.kind(), |x, y| {
+        return Ok(vec![Image::generate(context.w, context.h, image.kind(), |x, y| {
             let uv = source_uv(x, y);
-            source.sample_nearest_axes(uv[0], uv[1], tiling)
+            image.sample_nearest_axes(uv[0], uv[1], tiling)
         })]);
     }
+
     if plain && let Some(source) = crate::texture_sampler::NormalizedGray::new(&image, [context.w, context.h]) {
         return Ok(vec![Image::gray(context.w, context.h, |x, y| source.sample(source_uv(x, y), tiling))]);
     }
+
     Ok(vec![Image::generate(context.w, context.h, image.kind(), |x, y| crate::texture_sampler::sample(&image, source_uv(x, y), tiling, format, None))])
+}
+
+// Nearest lookups use the connected source to avoid filtering before the warp
+fn nearest_source(context: &CookContext<'_>) -> Image {
+    context.input(0).cloned().unwrap_or_else(|| Image::filled(1, 1, Kind::Gray, [0.0; 4]))
 }
 
 /// The source position of output pixel `(x, y)`: shifted along the warp direction by the map value less `offset`.
@@ -150,7 +157,8 @@ async fn sliced_input<F: Future<Output = bool>>(
 /// Cook a directional warp at authored size, including input mips and output precision, on a cooperative host.
 pub async fn directional_warp_sliced<F: Future<Output = bool>>(context: &CookContext<'_>, mut proceed: impl FnMut() -> F) -> CookResult {
     let target = craft_texture::clamp_size(context.w, context.h);
-    let (image, format) = sliced_input(context, 0, target, &mut proceed).await?;
+    let (nearest, offset) = (context.b("nearest"), context.f("map_offset"));
+    let (image, format) = if nearest { (nearest_source(context), context.format) } else { sliced_input(context, 0, target, &mut proceed).await? };
     let (map, map_format) = sliced_input(context, 1, target, &mut proceed).await?;
     let map = if map.is_gray() {
         map
@@ -159,18 +167,18 @@ pub async fn directional_warp_sliced<F: Future<Output = bool>>(context: &CookCon
     };
     let tiling = context.tiling_axes();
     let sampling = WarpSampling::new(target.0, target.1, context.f("intensity"), context.f("angle"), tiling, context.format);
-    let (nearest, offset) = (context.b("nearest"), context.f("map_offset"));
     let packed =
         if nearest || offset != 0.0 { None } else { crate::texture_sampler::NormalizedGray::new_sliced(&image, [target.0, target.1], &mut proceed).await? };
     let output = sliced_image(target, image.kind(), Some(context.format), &mut proceed, |x, y| {
         let uv = warped_uv(x, y, [target.0, target.1], &map, map_format, sampling, offset);
         match &packed {
             Some(gray) => [gray.sample(uv, tiling); 4],
-            None if nearest => context.input(0).unwrap_or(&image).sample_nearest_axes(uv[0], uv[1], tiling),
+            None if nearest => image.sample_nearest_axes(uv[0], uv[1], tiling),
             None => crate::texture_sampler::sample(&image, uv, tiling, format, None),
         }
     })
     .await?;
+
     Ok(vec![output])
 }
 

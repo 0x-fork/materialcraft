@@ -101,6 +101,7 @@ mod tests {
                 },
                 app,
             );
+
         harness.run();
         let listed = |session: &Session| {
             let packages = BTreeMap::from([("sbs://tools.sbs".to_string(), Arc::new(session.pkg.clone()))]);

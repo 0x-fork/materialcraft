@@ -103,9 +103,11 @@ fn explorer_inspects_unopened_graphs_and_edits_the_selected_package() {
     select(&mut harness, "Material");
 
     let source = materialcraft_engine::GraphTarget { document: 0, graph: 0 }.package(&harness.state().session).unwrap();
+
     assert_eq!(source.graphs[1].attributes.description, "First edited line\nSecond edited line");
     assert_eq!(harness.get(field("Identifier")).value().as_deref(), Some("Material"));
     assert!(harness.query(field("Label")).is_some());
+
     // Material graphs show the same descriptive attributes as function graphs (#457)
     for label in ["Description", "Category", "Author", "Author URL", "Tags", "Group", "User Data"] {
         assert!(harness.query(field(label)).is_some(), "missing material graph attribute {label}");
@@ -115,6 +117,7 @@ fn explorer_inspects_unopened_graphs_and_edits_the_selected_package() {
     type_field(&mut harness, "Label", "Surface label");
     harness.key_press(Key::Enter);
     harness.run_steps(4);
+
     assert_eq!(materialcraft_engine::GraphTarget { document: 0, graph: 0 }.get(&harness.state().session).unwrap().attributes.label, "Surface label");
     assert_eq!(materialcraft_engine::GraphTarget { document: 0, graph: 0 }.get(&harness.state().session).unwrap().name, "Material");
     assert_eq!((harness.state().session.document_id, harness.state().session.graph), active);
@@ -347,11 +350,15 @@ fn bundled_package_import_menu_explains_why_both_actions_are_disabled() {
 #[test]
 fn explorer_package_and_output_rows_show_their_own_properties() {
     let mut harness = harness(false);
+
     assert_ne!(harness.state().session.document_id, 0, "the Canvas package is open, not Source");
 
     select(&mut harness, "Source");
 
-    assert_eq!(harness.get(field("Name")).value().as_deref(), Some("Source"));
+    let package_name =
+        |harness: &Harness<'_, MaterialCraftApp>| harness.query_all(field("Name")).filter(|field| field.value().as_deref() == Some("Source")).count();
+
+    assert_eq!(package_name(&harness), 1, "the inspected package's name is shown");
     for label in ["Identifier", "Label", "Author"] {
         assert!(harness.query(field(label)).is_none(), "the package panel shows the graph attribute {label}");
     }
@@ -359,9 +366,11 @@ fn explorer_package_and_output_rows_show_their_own_properties() {
     select(&mut harness, "Albedo_out");
 
     let state = harness.state();
+
     assert_eq!(state.session.document_id, 0, "the output's package became the open one");
     assert_eq!(state.session.selection.len(), 1);
-    assert!(harness.query(field("Name")).is_none(), "the package panel stays after the output was picked");
+    assert_eq!(package_name(&harness), 0, "the inspected package's name is no longer shown");
+    assert_eq!(harness.get(field("Node label")).value().as_deref(), Some("Albedo_out"));
 }
 
 #[test]

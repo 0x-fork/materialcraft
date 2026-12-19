@@ -234,7 +234,10 @@ fn run(app: &mut MaterialCraftApp, node: &Node, descriptor: &ParameterDescriptor
             }
         }
         Action::EditFunction => edit(app, node, descriptor, base),
-        Action::EditInput => app.inspected_graph = Some(materialcraft_engine::GraphTarget::active(&app.session)),
+        Action::EditInput => {
+            app.begin_inspection();
+            app.inspected_graph = Some(materialcraft_engine::GraphTarget::active(&app.session));
+        }
         Action::Expose => super::ExposeParameterDialog::open(app, node.id, &descriptor.id, &descriptor.label, evaluated),
         Action::Bind(input) => {
             app.run("graph.node.bind", json!({"id": node.id, "param": descriptor.id, "base": base.is_some(), "input": input}));

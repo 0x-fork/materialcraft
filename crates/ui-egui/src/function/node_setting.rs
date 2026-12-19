@@ -20,17 +20,17 @@ static AXES: [&str; 4] = ["X", "Y", "Z", "W"];
 const LOOP_LIMIT_TRACK: std::ops::RangeInclusive<f64> = 0.0..=256.0;
 
 /// What a function node's setting is, by the node's operation id.
-enum Setting {
+enum NodeSetting {
     Swizzle,
     Sampler,
     LoopLimit,
 }
 
-fn setting(op: &str) -> Option<Setting> {
+fn setting(op: &str) -> Option<NodeSetting> {
     match op {
-        "swizzle1" | "swizzle2" | "swizzle3" | "swizzle4" | "iswizzle1" | "iswizzle2" | "iswizzle3" | "iswizzle4" => Some(Setting::Swizzle),
-        "samplecol" | "samplelum" => Some(Setting::Sampler),
-        "while" => Some(Setting::LoopLimit),
+        "swizzle1" | "swizzle2" | "swizzle3" | "swizzle4" | "iswizzle1" | "iswizzle2" | "iswizzle3" | "iswizzle4" => Some(NodeSetting::Swizzle),
+        "samplecol" | "samplelum" => Some(NodeSetting::Sampler),
+        "while" => Some(NodeSetting::LoopLimit),
         _ => None,
     }
 }
@@ -60,9 +60,9 @@ pub(crate) fn with_sample_mode(value: &Value, mode: i32) -> Value {
 /// no labelled controls.
 pub(crate) fn show(ui: &mut Ui, op: &str, value: &Value, scope: FunctionScope) -> Option<EditEvents<Value>> {
     Some(match (setting(op)?, value) {
-        (Setting::Swizzle, _) => swizzle(ui, &swizzle_selectors(value, swizzle_width(op))?),
-        (Setting::Sampler, Value::Int2([image, mode])) => sampler(ui, value, *image, *mode, scope),
-        (Setting::LoopLimit, Value::Int(limit)) => loop_limit(ui, *limit),
+        (NodeSetting::Swizzle, _) => swizzle(ui, &swizzle_selectors(value, swizzle_width(op))?),
+        (NodeSetting::Sampler, Value::Int2([image, mode])) => sampler(ui, value, *image, *mode, scope),
+        (NodeSetting::LoopLimit, Value::Int(limit)) => loop_limit(ui, *limit),
         _ => return None,
     })
 }
@@ -83,6 +83,7 @@ fn swizzle_selectors(value: &Value, width: usize) -> Option<Vec<i32>> {
         Value::Int4(lanes) => *lanes,
         _ => return None,
     };
+
     Some(lanes.into_iter().take(width).collect())
 }
 
@@ -196,6 +197,7 @@ mod tests {
         let mut distinct = modes.clone();
         distinct.sort_unstable();
         distinct.dedup();
+
         assert_eq!(distinct.len(), pairs.len(), "modes {modes:?}");
         assert_eq!(sample_mode_parts(0), (false, false), "an untouched sampler stays nearest with repeat");
         assert_eq!(sample_mode_parts(4), (true, false), "other stored modes read as the evaluator reads them: bilinear with repeat");
@@ -207,10 +209,12 @@ mod tests {
         let sampler = Value::Int2([3, 0]);
         let changed = with_sample_mode(&sampler, sample_mode(true, true));
         let Value::Int2([image, mode]) = changed else { panic!("still an Int2: {changed:?}") };
+
         assert_eq!(image, 3);
         assert_ne!(mode, 0);
 
         let swizzle = Value::Int4([0, 1, 2, 3]);
+
         assert_eq!(with_component(&swizzle, 2, 0.0), Value::Int4([0, 1, 0, 3]));
     }
 

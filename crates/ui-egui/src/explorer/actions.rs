@@ -8,14 +8,7 @@ pub(super) fn activate(app: &mut MaterialCraftApp, document: u64) -> bool {
         return true;
     }
 
-    if app.run("package.activate", json!({"document": document})).is_none() {
-        return false;
-    }
-
-    // The package brings its own selection back: that is no selection change, so it must not end an inspection the
-    // action requests after the activation
-    app.seen_selection.clone_from(&app.session.selection);
-    true
+    app.run("package.activate", json!({"document": document})).is_some()
 }
 
 /// Dispatch an Explorer action using the selected item and its owning package.
@@ -50,8 +43,7 @@ pub(super) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command
                 .run(command, json!({"parent": folder, "name": "Untitled_Folder_1"}))
                 .and_then(|result| result.get("folder").and_then(|path| path.as_str()).map(str::to_string))
             {
-                app.inspected_folder = Some((target.document(), path.clone()));
-                app.inspected_graph = None;
+                super::inspect_folder(app, (target.document(), path.clone()));
                 app.ui.explorer.selected = Some(ExplorerTarget::Folder { document: target.document(), path });
             }
         }

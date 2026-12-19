@@ -36,7 +36,7 @@ impl ParameterDescriptor {
 
     pub fn for_node(package: &Package, node: &Node, parameter: &str) -> Option<Self> {
         if node.def == "grayscale_conversion" && parameter == "weights" {
-            // A single function can drive the four channel controls together.
+            // A single function can drive the four channel controls together
             return Some(Self {
                 id: parameter.into(),
                 label: "RGBA weights".into(),

@@ -461,6 +461,7 @@ fn cached_instances_distinguish_fixed_and_bound_integer_arguments() {
             node.bindings.remove("index");
         }
         let result = cook(&package, 0, &options, &cache);
+
         assert_eq!(result.nodes[&instance].error, None);
         assert_eq!(result.nodes[&instance].outputs[0].as_value(), Some(&Value::Float(if bound { -5.0 } else { 4_294_967_296.0 })));
     }
@@ -2474,6 +2475,7 @@ fn graph_seed_functions_use_the_child_argument_before_cooking_its_nodes() {
         reference.graphs[1].seed = expected;
         let direct = cook(&reference, 1, &options, &cache);
         let nested = cook(&package, 0, &options, &cache);
+
         assert_eq!(nested.nodes[&instance].error, None);
         assert_eq!(nested.image(instance, 0).unwrap().data(), direct.image(output, 0).unwrap().data(), "{mode:?} {input:?}");
     }
@@ -2482,6 +2484,7 @@ fn graph_seed_functions_use_the_child_argument_before_cooking_its_nodes() {
     wrong_type.output = Some(wrong_type.add_constant(Value::Text("invalid".into())));
     package.graphs[1].seed_function = Some(wrong_type);
     let invalid = cook(&package, 0, &options, &cache);
+
     assert!(invalid.nodes[&instance].error.as_deref().unwrap().contains("graph random seed"));
 }
 
@@ -2613,8 +2616,10 @@ fn computed_graph_output_sizes_read_instance_arguments_and_parent_axes() {
         package.graphs[1].relative_output_size = mode;
         package.graphs[0].node_mut(instance).unwrap().params.insert("axes".into(), Value::Int2(axes));
         let result = cook(&package, 0, &options, &cache);
+
         assert_eq!(result.nodes[&instance].error, None);
         let image = result.image(instance, 0).unwrap();
+
         assert_eq!([image.width(), image.height()], expected);
     }
 }

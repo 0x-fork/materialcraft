@@ -17,7 +17,7 @@ mod parameter_control;
 mod pending_edit_tests;
 mod pinned_properties;
 mod section;
-mod transform_actions;
+mod transform_action;
 
 pub(crate) use breadcrumb_properties::pattern_graph;
 pub(crate) use breadcrumb_properties::{BreadcrumbProperties, clear_breadcrumb, clear_stale_breadcrumb, inspect_graph, inspect_owner};
@@ -218,7 +218,7 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
             modified: app.session.modified,
             ready: crate::cook::preview_ready(app),
             cooked: result.map(|result| (result.key, result.error.clone())),
-            linked_size: app.size_links.get(&(app.session.graph, id)).copied(),
+            linked_size: app.size_links.get(&(materialcraft_engine::GraphTarget::active(&app.session), id)).copied(),
             language: app.ui.prefs.language.clone(),
             live_edit: (app.hooks.parameter_menu.is_some() || app.pending_text.is_some()).then(|| ui.ctx().cumulative_pass_nr()),
             app,

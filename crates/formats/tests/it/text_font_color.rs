@@ -12,6 +12,7 @@ fn a_text_font_color_survives_a_round_trip_without_warnings() {
 
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
     let color = read.pkg.graphs[0].nodes[0].params.get("font_color").and_then(Value::as_vec4);
+
     assert_eq!(color, Some([1.0, 0.0, 0.0, 1.0]));
 
     let saved = write_sbs(&read.pkg).unwrap();

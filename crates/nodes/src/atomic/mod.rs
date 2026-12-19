@@ -1,4 +1,5 @@
 mod bitmap;
+mod bitmap_placement;
 mod blend;
 mod blur;
 mod blur_axis;
@@ -47,7 +48,8 @@ use direction::direction;
 pub const ATOMIC: &str = "Atomic nodes";
 pub const GRAPH_ITEMS: &str = "Graph items";
 
-pub use bitmap::{Placement, bitmap_image};
+pub use bitmap::bitmap_image;
+pub use bitmap_placement::BitmapPlacement;
 pub use blend::{blend_crop, blend_selected_input, blend_with_opacity};
 pub use blur::blur_with;
 pub use blur_axis::{BlurAxis, BlurDispatch, BlurExecutor};

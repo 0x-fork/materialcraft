@@ -1,7 +1,10 @@
+mod embedded_editor_key;
+
 use crate::UiState;
 use crate::{
     appearance, commands, control, control_hooks, cook, docking, function, graph, i18n, now_ms, pattern, thumbs, toolbar, view2d, view3d, web_files, windows,
 };
+use embedded_editor_key::EmbeddedEditorKey;
 use materialcraft_engine::Session;
 use serde_json::Value;
 use std::sync::Arc;
@@ -135,9 +138,9 @@ pub struct MaterialCraftApp {
     /// The document of the package row picked in the Explorer
     pub(crate) inspected_package: Option<u64>,
     /// The selection the last frame saw, so a change to it can end an Explorer inspection
-    pub(crate) seen_selection: Vec<materialcraft_engine::core::NodeId>,
+    seen_selection: Vec<materialcraft_engine::core::NodeId>,
     /// The embedded editor's selection the last frame saw: the FX-Map and function editors keep their own
-    seen_editor: Option<(EditorKey, Vec<u32>)>,
+    seen_editor: Option<(EmbeddedEditorKey, Vec<u32>)>,
     pub(crate) expose_parameter_dialog: Option<crate::properties::ExposeParameterDialog>,
     pub(crate) graph_parents: Vec<graph::graph_parent::GraphParent>,
     pub(crate) view_tabs: graph::view_tabs::ViewTabs,
@@ -156,7 +159,7 @@ pub struct MaterialCraftApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) material_export: crate::export::PublishJobs,
     /// Whether a node's width and height are linked, per graph and node
-    pub(crate) size_links: std::collections::HashMap<(usize, materialcraft_engine::core::NodeId), bool>,
+    pub(crate) size_links: std::collections::HashMap<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId), bool>,
     /// The name typed for a new preset
     pub(crate) preset_name: String,
     /// The unapplied Function JSON text, by the graph, node and parameter it was typed for
@@ -175,13 +178,6 @@ pub struct MaterialCraftApp {
     /// every quit ends the process inside AppKit's terminate, after `on_exit`, so code after
     /// `eframe::run_native` never runs there.
     pub at_exit: Option<Box<dyn FnOnce()>>,
-}
-
-/// Which embedded editor a selection in `MaterialCraftApp::seen_editor` belongs to.
-#[derive(Clone, PartialEq)]
-enum EditorKey {
-    Pattern(materialcraft_engine::core::NodeId, usize),
-    Function(Option<materialcraft_engine::core::NodeId>, usize, function::FunctionTarget),
 }
 
 impl MaterialCraftApp {
@@ -647,7 +643,47 @@ impl MaterialCraftApp {
         }
     }
 
+    fn refresh_size_links(&mut self, command: &str) {
+        if self.size_links.is_empty() {
+            return;
+        }
+
+        let active = materialcraft_engine::GraphTarget::active(&self.session);
+        match command {
+            "file.reload" | "graph.delete" | "folder.remove" => {
+                // Graph indices can be reused or shifted in the affected package
+                self.size_links.retain(|(target, _), _| target.document != active.document);
+            }
+            "package.close" | "package.closeAll" | "file.open" => {
+                self.size_links.retain(|(target, _), _| target.get(&self.session).is_ok());
+            }
+            "edit.delete" | "edit.deleteRelink" | "edit.cut" | "edit.undo" | "edit.redo" => {
+                let Ok(graph) = self.session.graph() else { return };
+
+                // Track only linked nodes, even when the graph is large
+                let mut removed: std::collections::HashSet<_> = self.size_links.keys().filter(|(target, _)| *target == active).copied().collect();
+                for node in &graph.nodes {
+                    if removed.is_empty() {
+                        break;
+                    }
+
+                    removed.remove(&(active, node.id));
+                }
+
+                for key in removed {
+                    self.size_links.remove(&key);
+                }
+            }
+            _ => {}
+        }
+
+        if self.size_links.is_empty() {
+            self.size_links = Default::default();
+        }
+    }
+
     pub(crate) fn close_subgraph_after(&mut self, command: &str) {
+        self.refresh_size_links(command);
         crate::properties::refresh_pin(self, command);
         crate::view2d::refresh_pin(self, command);
         crate::view3d::refresh_pin(self, command);
@@ -691,11 +727,12 @@ impl MaterialCraftApp {
         if !matches!(command, "graph.select" | "edit.selectAll" | "edit.selectNone" | "graph.selectUpstream" | "graph.selectDownstream") {
             return;
         }
+
         let Some(owner) = params.get("pattern").and_then(Value::as_u64) else { return };
         let graph = params.get("graph").and_then(Value::as_u64).map_or(self.session.graph, |graph| graph as usize);
         let Some(editor) = self.pattern_editor.as_mut().filter(|editor| editor.node.0 == owner && editor.graph == graph) else { return };
         if let Some(ids) = result.get("ids").and_then(|ids| serde_json::from_value::<Vec<u32>>(ids.clone()).ok()) {
-            // Selected nodes and a selected annotation exclude each other, or Properties would keep showing the annotation.
+            // Clear the annotation so Properties follows the node selection
             if !ids.is_empty() {
                 self.session.annotation_selection = None;
             }
@@ -708,6 +745,8 @@ impl MaterialCraftApp {
         self.inspected_graph = None;
         self.inspected_folder = None;
         self.inspected_package = None;
+        self.seen_selection = Vec::new();
+        self.seen_editor = None;
     }
 
     /// Ends any inspection before a new one starts, and takes the current selections as seen, so a selection made
@@ -716,21 +755,21 @@ impl MaterialCraftApp {
         crate::properties::clear_breadcrumb(self);
         self.clear_inspection();
         self.seen_selection.clone_from(&self.session.selection);
-        self.seen_editor = self.embedded_selection();
+        self.seen_editor = self.embedded_selection().map(|(key, selection)| (key, selection.to_vec()));
     }
 
     /// The selection of the embedded editor in use, with which editor it is, as an FX-Map or a function parameter editor
     /// keeps it apart from the material's.
-    fn embedded_selection(&self) -> Option<(EditorKey, Vec<u32>)> {
+    fn embedded_selection(&self) -> Option<(EmbeddedEditorKey, &[u32])> {
         match graph::editor_target::EditorTarget::resolve(self) {
             graph::editor_target::EditorTarget::Pattern => {
-                self.pattern_editor.as_ref().map(|editor| (EditorKey::Pattern(editor.node, editor.graph), editor.selection.clone()))
+                self.pattern_editor.as_ref().map(|editor| (EmbeddedEditorKey::Pattern(editor.node, editor.graph), editor.selection.as_slice()))
             }
             graph::editor_target::EditorTarget::Function => self
                 .function_editor
                 .as_ref()
                 .filter(|editor| editor.target != function::FunctionTarget::Graph)
-                .map(|editor| (EditorKey::Function(editor.node, editor.graph, editor.target.clone()), editor.selection.clone())),
+                .map(|editor| (EmbeddedEditorKey::Function(editor.node, editor.graph, editor.target.clone()), editor.selection.as_slice())),
             graph::editor_target::EditorTarget::Material => None,
         }
     }
@@ -738,14 +777,30 @@ impl MaterialCraftApp {
     /// Selecting nodes, in the material or in an embedded editor, by the canvas or a command, shows them in Properties
     /// instead of an inspected graph, folder or package
     fn end_inspection_on_selection(&mut self) {
-        let editor = self.embedded_selection();
-        let picked = self.session.selection != self.seen_selection && !self.session.selection.is_empty();
-        let picked_in_editor = editor != self.seen_editor && editor.as_ref().is_some_and(|(_, selection)| !selection.is_empty());
-        if picked || picked_in_editor {
+        if self.inspected_graph.is_none() && self.inspected_folder.is_none() && self.inspected_package.is_none() {
             self.clear_inspection();
+            return;
         }
-        self.seen_selection.clone_from(&self.session.selection);
-        self.seen_editor = editor;
+
+        if !self.session.selection.is_empty() && self.session.selection != self.seen_selection {
+            self.clear_inspection();
+            return;
+        }
+
+        // Clearing a selection lets a later pick of the same nodes end the inspection
+        if self.session.selection.is_empty() {
+            self.seen_selection = Vec::new();
+        }
+
+        let previous = self.seen_editor.as_ref().map(|(key, selection)| (key, selection.as_slice()));
+        match self.embedded_selection() {
+            Some((key, selection)) if !selection.is_empty() => {
+                if previous != Some((&key, selection)) {
+                    self.clear_inspection();
+                }
+            }
+            _ => self.seen_editor = None,
+        }
     }
 
     pub(crate) fn reconcile_editors(&mut self) {

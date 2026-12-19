@@ -158,15 +158,18 @@ fn exposing_an_imported_integer_list_preserves_labels_and_stored_values() {
 
     for editor in ["slider", "input"] {
         let draft = execute(&mut session, "graph.exposed.prepare", &json!({"bind": bind, "editor": editor})).unwrap();
+
         assert!(draft.get("options").is_none());
         assert!(draft.get("optionValues").is_none());
     }
     let draft = execute(&mut session, "graph.exposed.prepare", &json!({"bind": bind, "editor": "dropdown"})).unwrap();
+
     assert_eq!(draft["optionValues"], json!([0, 10, 1000]));
 
     execute(&mut session, "graph.exposed.add", &json!({"bind": bind})).unwrap();
     let reopened = read_sbs(&write_sbs(&session.pkg).unwrap(), "saved.sbs", &|_| None).unwrap().pkg;
     let input = &reopened.graph_by_name("Target").unwrap().1.exposed[0];
+
     assert_eq!(input.editor(), ParameterEditor::Dropdown);
     assert_eq!(input.options, ["First", "Tenth", "Custom"]);
     assert_eq!(input.option_values, [0, 10, 1000]);

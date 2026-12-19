@@ -45,6 +45,7 @@ fn graph_types_load_in_both_spellings_and_survive_a_save() {
         let saved = read_sbs(&bytes, "saved.sbs", &|_| None).unwrap().pkg;
 
         assert_eq!(saved.graphs[0].attributes.graph_type, id, "{stored} save");
+
         // A graph without a type writes no type line
         assert_eq!(String::from_utf8(bytes).unwrap().contains("<graphtype"), !id.is_empty(), "{stored} line");
     }

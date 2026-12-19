@@ -51,7 +51,7 @@ pub(super) fn show(
         "blendingmode" => &[(0, "Add"), (1, "Max"), (2, "Alpha blend")],
         "imagefiltering" => &[(0, "Bilinear with mipmaps"), (1, "Bilinear"), (2, "Nearest")],
         _ => {
-            // The rows the material panel draws, the edits sent as pattern edits of the value's own type.
+            // The rows the material panel draws, the edits sent as pattern edits of the value's own type
             let current = value.clone();
             let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<serde_json::Value>| {
                 send(app, &events.clone().map(|shown| current.coerce_json(&shown).unwrap_or_else(|| current.clone())));

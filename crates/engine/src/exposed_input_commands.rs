@@ -183,6 +183,7 @@ fn prepare_input(session: &Session, parameters: &J) -> Result<(ExposedParameter,
     if input.min > input.max {
         return Err(bad(command, "minimum must not exceed maximum"));
     }
+
     if input.step.is_some_and(|step| step <= 0.0) {
         return Err(bad(command, "step must be greater than zero"));
     }

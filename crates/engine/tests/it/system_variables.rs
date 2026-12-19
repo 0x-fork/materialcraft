@@ -345,11 +345,13 @@ fn separate_graph_context_requests_have_separate_undo_steps() {
 
     for size in [first, second] {
         execute_request(&mut session, "graph.context", &json!({"physicalSize": size})).unwrap();
+
         assert_eq!(session.graph().unwrap().physical_size, size);
     }
 
     for expected in [first, initial] {
         execute_request(&mut session, "edit.undo", &json!({})).unwrap();
+
         assert_eq!(session.graph().unwrap().physical_size, expected);
     }
 }

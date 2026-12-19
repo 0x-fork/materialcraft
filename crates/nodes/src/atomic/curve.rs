@@ -24,6 +24,7 @@ fn curve(context: &CookContext) -> CookResult {
         let u = (super::address(value, repeat) * (TABLE_WIDTH - 1) as f32 + 0.5) / TABLE_WIDTH as f32;
         texture_sampler::sample(&table, [u, 0.5], [false; 2], OutputFormat::F32, None)[0]
     };
+
     Ok(vec![image.map(image.kind(), |p| if image.is_gray() { [lookup(p[0]); 4] } else { [lookup(p[0]), lookup(p[1]), lookup(p[2]), p[3]] })])
 }
 

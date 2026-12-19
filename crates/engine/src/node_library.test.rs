@@ -316,6 +316,7 @@ fn hiding_graphs_from_scans_preserves_explicit_library_placements() {
     }
     let mut session = crate::Session::with_library(package, Arc::default());
     let scan = |session: &crate::Session| library.entries(&BTreeMap::from([("sbs://3d_perlin_noise.sbs".to_string(), Arc::new(session.pkg.clone()))]));
+
     assert!(scan(&session).iter().any(|entry| entry.id == "sbs://3d_perlin_noise.sbs#Loose"));
 
     for graph in 0..2 {
@@ -323,8 +324,10 @@ fn hiding_graphs_from_scans_preserves_explicit_library_placements() {
     }
 
     let entries = scan(&session);
+
     assert!(!entries.iter().any(|entry| entry.id == "sbs://3d_perlin_noise.sbs#Loose"));
     let placed = entries.iter().find(|entry| entry.id == "sbs://3d_perlin_noise.sbs#3D_perlin_noise").unwrap();
+
     assert!(placed.missing.is_none());
     assert_eq!(placed.category, "Texture generators/Noises");
 }

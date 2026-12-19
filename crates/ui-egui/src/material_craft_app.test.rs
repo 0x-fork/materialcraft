@@ -122,15 +122,18 @@ mod lib_tests {
         MaterialCraftApp::install_headless_runtime(&context, None).unwrap();
         app.session.selection.clear();
         app.function_editor = Some(FunctionEditor::new(app.session.graph, owner, FunctionTarget::Parameter("function".into())));
+
+        let document = app.session.document_id;
+        crate::explorer::select(&mut app, crate::explorer::ExplorerTarget::Package { document });
         app.end_inspection_on_selection();
 
-        app.inspected_package = Some(app.session.document_id);
-        app.end_inspection_on_selection();
         assert!(app.inspected_package.is_some(), "an unchanged selection keeps the inspection");
 
         crate::menus::invoke(&mut app, &context, "edit.selectAll");
+
         assert!(app.session.selection.is_empty(), "the editor's selection is its own");
         app.end_inspection_on_selection();
+
         assert!(app.inspected_package.is_none(), "the editor's selection ends the inspection");
     }
 

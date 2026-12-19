@@ -28,18 +28,33 @@ const MID_RANGE: (f32, f32) = (0.01, 0.99);
 
 /// Histograms of an image's values in 0..1, clamped: one for a gray image, else R, G and B
 pub fn histogram(image: &Image) -> Vec<[u32; BINS]> {
-    let channels = if image.kind() == Kind::Gray { 1 } else { 3 };
-    let stride = image.channels();
-    let mut histograms = vec![[0u32; BINS]; channels];
-    for pixel in image.data().chunks(stride) {
-        for (channel, bins) in histograms.iter_mut().enumerate() {
-            let value = pixel.get(channel).copied().unwrap_or(0.0);
-            let value = if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 };
-            if let Some(bin) = bins.get_mut(((value * (BINS - 1) as f32).round() as usize).min(BINS - 1)) {
+    use materialcraft_engine::image::StoredSamples;
+
+    fn count<T: Copy>(samples: &[T], stride: usize, histograms: &mut [[u32; BINS]], index: impl Fn(T) -> usize) {
+        for pixel in samples.chunks_exact(stride) {
+            for (bins, sample) in histograms.iter_mut().zip(pixel) {
+                let bin = &mut bins[index(*sample)];
                 *bin = bin.saturating_add(1);
             }
         }
     }
+
+    let channels = if image.kind() == Kind::Gray { 1 } else { 3 };
+    let stride = image.channels();
+    let mut histograms = vec![[0u32; BINS]; channels];
+    let float_bin = |value: f32| {
+        let value = if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 };
+        (value * (BINS - 1) as f32).round() as usize
+    };
+
+    // Plot packed previews without retaining a second image of floats
+    match image.stored_samples() {
+        StoredSamples::U8(samples) => count(samples, stride, &mut histograms, usize::from),
+        StoredSamples::U16(samples) => count(samples, stride, &mut histograms, |sample| float_bin(f32::from(sample) / f32::from(u16::MAX))),
+        StoredSamples::Float(samples) => count(samples, stride, &mut histograms, float_bin),
+        _ => count(image.data(), stride, &mut histograms, float_bin),
+    }
+
     histograms
 }
 
@@ -136,11 +151,12 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
     let mut editor = LevelsEditor::new(tr("Levels"), Bind::given(levels))
         .range(0.0..=1.0)
         .step(0.001)
-        // Four steps of 0.001 keep the input ends 0.004 apart.
+        // Four steps of 0.001 keep the input ends 0.004 apart
         .min_gap(4.0)
         .gamma_range(gamma_of(MID_RANGE.1)..=gamma_of(MID_RANGE.0))
         .fields(false)
         .transfer();
+
     // Handles of parameters driven by an input or a function are left alone
     for (part, id) in PARTS.into_iter().zip(IDS) {
         if n.bindings.contains_key(id) || n.functions.contains_key(id) {
@@ -151,12 +167,14 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
         editor = editor.histogram(data);
     }
     let events = editor.show(ui).edit.events;
+
     // Swaps the output ends in one undo step; disabled while either end is driven
     let driven = ["out_low", "out_high"].iter().any(|id| n.bindings.contains_key(*id) || n.functions.contains_key(*id));
     let invert = ui.add_enabled_ui(!driven, |ui| craft_ui::buttons::Button::new(tr("Invert output")).show(ui).clicked()).inner;
     if invert {
         app.run("graph.node.levels.invert", json!({"id": n.id.0}));
     }
+
     // Fits the input range to the input image's luminance; needs an input and free input ends
     let input_driven = ["in_low", "in_high"].iter().any(|id| n.bindings.contains_key(*id) || n.functions.contains_key(*id));
     let connected = app.session.graph().ok().and_then(|graph| graph.input_of(n.id, "input")).is_some();
@@ -164,10 +182,11 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
     if auto {
         app.run("graph.node.levels.auto", json!({"id": n.id.0}));
     }
-    if data.is_none() && app.session.graph().ok().and_then(|graph| graph.input_of(n.id, "input")).is_none() {
+    if data.is_none() && !connected {
         let _ = Text::new(tr("Connect an input to see its histogram")).shade(Shade::Muted).show(ui);
     }
-    // A gesture's start closes the previous undo step whichever part it moves.
+
+    // A gesture's start closes the previous undo step whichever part it moves
     if events.iter().any(|event| matches!(event, EditEvent::Begin { .. })) {
         app.session.finish_edit();
     }

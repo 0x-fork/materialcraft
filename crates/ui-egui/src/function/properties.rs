@@ -71,6 +71,7 @@ pub(crate) fn show_at(
         }
 
         let getter = (op.starts_with("get_") || op == "isdefined") && matches!(value, Value::Text(_));
+
         // A standalone function can run inside a processor, so its samplers keep their addressing choice
         let scope = match (&target, target.scope(&app.session)) {
             (materialcraft_engine::FunctionGraphTarget::Graph, materialcraft_engine::nodes::function::FunctionScope::Node) => {

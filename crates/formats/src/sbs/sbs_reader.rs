@@ -205,7 +205,8 @@ impl<'text> SbsReader<'text, '_> {
 
     pub(super) fn read_graph(&mut self, element: XmlNode<'_, 'text>, name: String) -> Graph {
         let mut graph = Graph::new(&name);
-        // Older SBS files without a defaultParentSize option were opened at 1024 pixels.
+
+        // Older SBS files without a defaultParentSize option were opened at 1024 pixels
         graph.size = [10; 2];
         let mut base = read_base_params(child_element(element, "baseParameters"), self.warnings);
         use materialcraft_core::{GraphSizeOffset, SizeMode};
@@ -865,7 +866,8 @@ pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, (String, u
         let entry = entries.get(uid);
         let user_data = entry.and_then(|entry| child_value(*entry, "usertag")).unwrap_or("");
         let number = |name| entry.and_then(|entry| child_value(*entry, name)).and_then(|value| value.parse::<u32>().ok()).unwrap_or(0);
-        let format = materialcraft_nodes::atomic::EXPORT_FORMAT_CODES.iter().position(|code| *code == number("format")).unwrap_or(0) as u32;
+        let format_code = number("format");
+        let format = materialcraft_nodes::atomic::EXPORT_FORMAT_CODES.iter().position(|code| *code == format_code).unwrap_or(0) as u32;
         let mipmaps = number("mipmaps").min(15);
         let texts = [description.to_string(), group.to_string(), user_data.to_string()];
         outputs.insert(uid.to_string(), (identifier, usage, channels, texts, (format, mipmaps)));

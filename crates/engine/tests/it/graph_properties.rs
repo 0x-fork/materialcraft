@@ -207,6 +207,7 @@ fn a_graph_type_is_set_on_a_material_graph_and_refused_on_a_function_graph() {
     let mut session = Session::new(package);
 
     execute(&mut session, "graph.attributes", &json!({"graph": 0, "type": "filter"})).unwrap();
+
     assert_eq!(session.pkg.graphs[0].attributes.graph_type, "filter");
 
     assert!(execute(&mut session, "graph.attributes", &json!({"graph": 1, "type": "filter"})).is_err());

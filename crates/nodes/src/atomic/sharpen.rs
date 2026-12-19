@@ -39,6 +39,7 @@ fn sharpen(context: &CookContext) -> CookResult {
             if keep_alpha && channel == 3 {
                 return center[3];
             }
+
             let [center, left, right, top, bottom] = [center[channel], left[channel], right[channel], top[channel], bottom[channel]];
             let sum = center.mul_add(center_weight, -horizontal * left);
             let sum = right.mul_add(-horizontal, sum);
@@ -47,7 +48,8 @@ fn sharpen(context: &CookContext) -> CookResult {
             if result.is_finite() || ![center, left, right, top, bottom].iter().all(|v| v.is_finite()) {
                 return result;
             }
-            // A finite HDR plateau can overflow the weighted center before its neighbors cancel.
+
+            // A finite HDR plateau can overflow the weighted center before its neighbors cancel
             let center = f64::from(center);
             let across = 2.0 * center - (f64::from(left) + f64::from(right));
             let down = 2.0 * center - (f64::from(top) + f64::from(bottom));

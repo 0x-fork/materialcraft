@@ -99,20 +99,24 @@ fn select_node(app: &mut MaterialCraftApp, document: u64, index: usize, node: ma
     if index != app.session.graph && app.run("graph.open", json!({"graph": index})).is_none() {
         return false;
     }
-    // Picking a port row keeps the camera, also when another package opened on the port's graph: no fit of the newly
-    // shown graph. Activating the row centres the port.
+
+    // Picking a port preserves the camera even across packages
+    // Only activation centres the port
     if (app.session.document_id, app.session.graph) != shown {
         app.graph.keep_camera(index);
     }
 
     app.pattern_editor = None;
     app.clear_inspection();
-    // Picking the same port again also ends a 3D inspection (renderer settings), which no selection change would end
+
+    // Picking the same port again must also end a 3D inspection
     crate::view3d::uninspect(app);
     app.function_editor = None;
+
     // With the editors closed, annotation commands address the material graph, not a closed editor's FX-Map
     crate::annotation::activate(app, materialcraft_engine::AnnotationTarget::Graph);
     app.run("graph.annotation.select", json!({}));
+
     // The pick replaces the whole selection, wires included, so a later Delete removes only the picked node
     app.graph.selected_wires = Default::default();
     app.run("graph.select", json!({"ids": [node.0]}));
@@ -387,6 +391,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     {
         return;
     }
+
     if let Some((document, index, node)) = output.opened_node {
         if !select_node(app, document, index, node) {
             return;
@@ -502,8 +507,8 @@ mod tests {
     /// Enter, F2 and Delete act on the selected graph once the Explorer's list has focus, through the whole app's key routing.
     #[test]
     fn explorer_keys_act_on_its_selection_while_the_list_has_focus() {
-        // Deliver queued input first: it can start a cook. Drive a bounded number of layout
-        // passes without requiring all background repaint requests to stop in four frames.
+        // Deliver input before the bounded layout passes because it may start a cook
+        // Background repaints may outlast those passes
         fn settle(harness: &mut egui_kittest::Harness<'_, MaterialCraftApp>) {
             harness.run_steps(8);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -514,11 +519,13 @@ mod tests {
             }
             harness.run_steps(8);
         }
-        // Graph selection and shortcuts do not depend on the expensive sample material.
+
+        // Graph selection and shortcuts do not depend on the expensive sample material
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
         app.run("file.new", json!({"folder": "", "kind": "material", "name": "Second", "template": "empty"})).unwrap();
         let first = app.session.pkg.graphs[0].name.clone();
         let count = app.session.pkg.graphs.len();
+
         assert_ne!(app.session.graph, 0, "the new graph is the open one");
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
             MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
@@ -531,26 +538,31 @@ mod tests {
         settle(&mut harness);
         harness.key_press(egui::Key::Enter);
         settle(&mut harness);
+
         assert_eq!(harness.state().session.graph, 0, "Enter opens the selected graph");
 
         let before = fields(&harness);
         harness.key_press(egui::Key::F2);
         settle(&mut harness);
+
         assert!(fields(&harness) > before, "F2 opens the in-place rename editor");
         harness.key_press(egui::Key::Escape);
         settle(&mut harness);
+
         assert_eq!(fields(&harness), before, "Escape cancels it");
         assert_eq!(harness.state().session.pkg.graphs[0].name, first);
 
         harness.key_press(egui::Key::Delete);
         settle(&mut harness);
+
         assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete removes the selected graph");
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
         settle(&mut harness);
+
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "Ctrl+Z restores it");
 
-        // A press away from the Explorer takes the list's focus; the keys then belong to the rest of the app.
-        // An empty spot of the graph canvas: the Properties panel's rows (a graph's attributes) reach far down.
+        // A click outside the Explorer returns keyboard focus to the app
+        // Use empty canvas space because the graph attributes extend far down
         let pos = egui::pos2(600.0, 300.0);
         for pressed in [true, false] {
             harness.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
@@ -559,24 +571,29 @@ mod tests {
         let before = fields(&harness);
         harness.key_press(egui::Key::F2);
         settle(&mut harness);
+
         assert_eq!(fields(&harness), before, "F2 away from the Explorer does not rename its row");
         harness.key_press(egui::Key::Delete);
         settle(&mut harness);
+
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "Delete away from the Explorer keeps its graph");
 
         harness.get(row(&first)).hover();
         settle(&mut harness);
         harness.key_press(egui::Key::Delete);
         settle(&mut harness);
+
         assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete over the Explorer removes the selection without focus");
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
         settle(&mut harness);
+
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "Ctrl+Z restores it again");
 
         harness.state_mut().ui.dock.close(crate::docking::Panel::Explorer);
         settle(&mut harness);
         harness.key_press(egui::Key::Delete);
         settle(&mut harness);
+
         assert_eq!(harness.state().session.pkg.graphs.len(), count, "a closed Explorer deletes nothing");
     }
 
@@ -606,6 +623,18 @@ mod tests {
     }
 
     #[test]
+    fn creating_a_folder_replaces_the_package_inspection() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let document = app.session.document_id;
+        super::inspect_package(&mut app, document);
+
+        super::actions::invoke(&mut app, super::ExplorerTarget::Package { document }, "folder.create");
+
+        assert!(app.inspected_folder.is_some());
+        assert!(app.inspected_package.is_none(), "ui.inspect must report only the current Explorer target");
+    }
+
+    #[test]
     fn explorer_row_override_leaves_enter_on_a_port() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
         let id = app.run("graph.node.add", json!({"def": "output", "at": [0, 0]})).unwrap()["id"].as_u64().unwrap();
@@ -618,12 +647,20 @@ mod tests {
             app
         });
         h.run_steps(4);
+        let previous_preview = h.state().session.view2d.node;
+        let node = materialcraft_engine::core::NodeId(id);
+
         h.get(row("Port to preview")).click();
         h.run_steps(4);
-        assert!(h.state().session.selection.is_empty());
+
+        assert_eq!(h.state().session.selection, [node], "picking the port selects its node");
+        assert_eq!(h.state().session.view2d.node, previous_preview, "picking does not pin the 2D view");
+
         h.key_press(egui::Key::Enter);
         h.run_steps(4);
-        assert_eq!(h.state().session.selection, [materialcraft_engine::core::NodeId(id)]);
+
+        assert_eq!(h.state().session.selection, [node]);
+        assert_eq!(h.state().session.view2d.node, Some(node), "Enter activates the port even with the row shortcut overridden");
     }
 
     #[test]

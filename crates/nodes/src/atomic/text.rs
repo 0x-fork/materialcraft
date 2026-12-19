@@ -100,11 +100,9 @@ fn glyph(c: char) -> &'static str {
     find(c).or_else(|| find('?')).unwrap_or("")
 }
 
-/// The strokes of `s` as polylines in grid units
-fn strokes(s: &str) -> impl Iterator<Item = Vec<[f32; 2]>> + '_ {
-    s.split(' ')
-        .filter(|t| !t.is_empty())
-        .map(|t| t.as_bytes().as_chunks::<2>().0.iter().map(|p| [p[0].saturating_sub(b'0') as f32, p[1].saturating_sub(b'0') as f32]).collect())
+/// Each pair of digits is one point on the glyph grid.
+fn strokes(glyph: &str) -> impl Iterator<Item = &[[u8; 2]]> {
+    glyph.split_whitespace().map(|stroke| stroke.as_bytes().as_chunks::<2>().0)
 }
 
 /// Default font colour; the device text pass draws only this colour.
@@ -148,9 +146,11 @@ fn drawing_matrix(matrix: [f32; 4]) -> Result<[f32; 4], String> {
     if determinant == 0.0 || !inverse.iter().all(|value| value.is_finite()) {
         return Ok([1.0, 0.0, 0.0, 1.0]);
     }
+
     if inverse.iter().any(|value| value.abs() > MAX_DRAW_SCALE) {
         return Err("the transform matrix is nearly singular: the text would be drawn more than 10000 times its size".into());
     }
+
     Ok(inverse.map(|value| value as f32))
 }
 
@@ -162,14 +162,14 @@ fn layout(context: &CookContext, text: &str) -> Result<Vec<CapsuleSegment>, Stri
     let matrix = drawing_matrix(context.v4("matrix"))?;
     let (width_px, height_px) = (context.w.max(1) as f32, context.h.max(1) as f32);
     let anchor = [(0.5 + position[0]) * width_px, (0.5 + position[1]) * height_px];
-    let lines: Vec<&str> = text.split('\n').collect();
+    let lines = text.split('\n');
 
     // The block is centered vertically on the anchor (cap height of the first line to baseline of the last)
-    let top = -((lines.len().max(1) - 1) as f32 * line_height + 6.0) * 0.5;
+    let top = -((lines.clone().count() - 1) as f32 * line_height + 6.0) * 0.5;
     let mut segments = Vec::new();
-    for (line_index, line) in lines.iter().enumerate() {
-        let n = line.chars().count() as f32;
-        let width = if n > 0.0 { (n - 1.0) * advance + 4.0 } else { 0.0 };
+    for (line_index, line) in lines.enumerate() {
+        let characters = line.chars().count() as f32;
+        let width = if characters > 0.0 { (characters - 1.0) * advance + 4.0 } else { 0.0 };
         let x0 = match alignment {
             0 => 0.0,
             1 => -width * 0.5,
@@ -180,19 +180,24 @@ fn layout(context: &CookContext, text: &str) -> Result<Vec<CapsuleSegment>, Stri
         for (character_index, character) in line.chars().enumerate() {
             let glyph_x = x0 + character_index as f32 * advance;
             for stroke in strokes(glyph(character)) {
-                let points: Vec<[f32; 2]> = stroke
-                    .iter()
-                    .map(|p| {
-                        let (x, y) = ((glyph_x + p[0]) * unit, (y0 + p[1]) * unit);
-                        // In the canvas's unit square, as the package font applies it, then back to pixels; column-wise,
-                        // as Transformation 2D reads the stored order: x' = a·x + c·y, y' = b·x + d·y
-                        let (u, v) = (x / width_px, y / height_px);
-                        [anchor[0] + width_px * (u * matrix[0] + v * matrix[2]), anchor[1] + height_px * (u * matrix[1] + v * matrix[3])]
-                    })
-                    .collect();
-                match points.as_slice() {
-                    [a] => segments.push(CapsuleSegment { start: *a, end: *a, weight: 1.0 }),
-                    _ => segments.extend(points.windows(2).map(|w| CapsuleSegment { start: w[0], end: w[1], weight: 1.0 })),
+                // Apply the column-major matrix in the canvas unit square
+                let mut points = stroke.iter().map(|point| {
+                    let [x, y] = point.map(|digit| f32::from(digit.saturating_sub(b'0')));
+                    let u = (glyph_x + x) * unit / width_px;
+                    let v = (y0 + y) * unit / height_px;
+
+                    [anchor[0] + width_px * (u * matrix[0] + v * matrix[2]), anchor[1] + height_px * (u * matrix[1] + v * matrix[3])]
+                });
+                let Some(mut start) = points.next() else { continue };
+
+                // A one-point stroke is a dot
+                if points.len() == 0 {
+                    segments.push(CapsuleSegment { start, end: start, weight: 1.0 });
+                }
+
+                for end in points {
+                    segments.push(CapsuleSegment { start, end, weight: 1.0 });
+                    start = end;
                 }
             }
         }
@@ -206,15 +211,25 @@ fn raster(context: &CookContext, max_bin: usize) -> Result<CapsuleRaster, String
         return Err(format!("font resource `{}` is unavailable", context.text("fontdata")));
     }
 
-    let text: String = context.text("text").replace("\\n", "\n").chars().take(MAX_CHARS).collect();
-    let radius = 0.7 * context.f("fontsize").max(0.0) * context.h as f32 / 16.0;
+    // Count escaped newlines as one character without copying the rest of a long input
+    let mut chars = context.text("text").chars().peekable();
+    let text: String = std::iter::from_fn(|| {
+        let next = chars.next()?;
+        Some(if next == '\\' && chars.next_if_eq(&'n').is_some() { '\n' } else { next })
+    })
+    .take(MAX_CHARS)
+    .collect();
+
+    // The built-in glyph grid is eight units high with a 0.7-unit pen
+    const STROKE_WIDTH: f32 = 0.7;
+    let radius = STROKE_WIDTH * context.f("fontsize").max(0.0) * context.h as f32 / 16.0;
     CapsuleRaster::try_new(layout(context, &text)?, radius, context.w, context.h, context.tile, max_bin)
         .ok_or_else(|| "too many overlapping text strokes".into())
 }
 
 pub(super) fn gpu_geometry(context: &CookContext) -> Option<Vec<u32>> {
-    // Limit both the per-pixel shader loop and storage across the 128² bins
-    raster(context, 512).ok()?.text_geometry()
+    // Bound the per-pixel shader loop
+    raster(context, CapsuleRaster::MAX_GPU_BIN).ok()?.text_geometry()
 }
 
 fn text(context: &CookContext) -> CookResult {
@@ -253,7 +268,9 @@ mod tests {
             let xs: Vec<f32> = layout(&context, "AB").unwrap().iter().flat_map(|segment| [segment.start[0], segment.end[0]]).collect();
             xs.iter().copied().fold(f32::MIN, f32::max) - xs.iter().copied().fold(f32::MAX, f32::min)
         };
+
         assert!(extent([0.5, 0.0, 0.0, 0.5]) > extent([1.0, 0.0, 0.0, 1.0]), "half the stored scale is twice the drawn size");
+
         // The stored order: b couples y to x in Transformation 2D, so it leaves the drawn width alone
         assert!((extent([1.0, 0.5, 0.0, 1.0]) - extent([1.0, 0.0, 0.0, 1.0])).abs() < 0.5, "b shears y by x, leaving the x extent");
     }
@@ -265,6 +282,47 @@ mod tests {
         assert!(drawing_matrix([1.0, 1.0, 1.0, 1.000_001]).is_err());
         assert!(drawing_matrix([1e-39, 0.0, 0.0, 1.0]).is_err());
         assert_eq!(drawing_matrix([0.0; 4]), Ok([1.0, 0.0, 0.0, 1.0]));
+    }
+
+    fn scaled_strokes(content: &str, scale: f32, tile: bool) -> Result<CapsuleRaster, String> {
+        use materialcraft_core::Value;
+
+        let controls = BTreeMap::from([
+            ("text".into(), Value::Text(content.into())),
+            ("matrix".into(), Value::Float4([scale, 0.0, 0.0, scale])),
+            ("fontsize".into(), Value::Float(0.01)),
+        ]);
+        let params = resolve_params(&definition(), &controls);
+        let context = CookContext {
+            w: 1024,
+            h: 1024,
+            seed: 0,
+            format: materialcraft_core::OutputFormat::F32,
+            tile,
+            inputs: &[],
+            input_formats: &[],
+            params: &params,
+            resource: &|_| None,
+            vars: &BTreeMap::new(),
+        };
+
+        raster(&context, usize::MAX)
+    }
+
+    #[test]
+    fn enlarged_untiled_strokes_span_the_visible_canvas() {
+        let line = scaled_strokes("-", 0.001, false).unwrap();
+
+        assert!(line.coverage(32.0, 512.0) > 0.0);
+        assert!(line.coverage(992.0, 512.0) > 0.0);
+    }
+
+    #[test]
+    fn enlarged_tiled_strokes_cannot_fill_every_bin_without_limit() {
+        let text = "X".repeat(300);
+
+        assert!(scaled_strokes(&text, 1.0, true).is_ok());
+        assert!(scaled_strokes(&text, 0.001, true).is_err());
     }
 
     #[test]
@@ -374,21 +432,23 @@ mod tests {
 
         // The default font colour draws white ink
         let white = cook(true, None);
+
         assert!(brightest(&white, 0) > 0.9 && brightest(&white, 2) > 0.9);
 
         // Red ink keeps blue at the black background's level
         let red = cook(true, Some([1.0, 0.0, 0.0, 1.0]));
+
         assert!(brightest(&red, 0) > 0.9);
         assert_eq!(brightest(&red, 2), 0.0);
 
-        // Coverage interpolates all four channels. On opaque black, the white
-        // rendering gives us coverage even for partially covered edge pixels.
+        // White ink on opaque black measures fractional coverage at edges
         for alpha in [0.0, 0.25] {
             let rgba = cook(true, Some([1.0, 0.0, 0.0, alpha]));
             for y in 0..32 {
                 for x in 0..32 {
                     let coverage = white.get(x, y, false)[0];
                     let pixel = rgba.get(x, y, false);
+
                     assert_eq!(pixel[0], coverage);
                     assert!((pixel[3] - (1.0 - coverage + coverage * alpha)).abs() < 1e-6);
                 }
@@ -397,6 +457,7 @@ mod tests {
 
         // Grayscale output uses the colour's mean: darker than white ink
         let gray = cook(false, Some([1.0, 0.0, 0.0, 1.0]));
+
         assert!(brightest(&gray, 0) < brightest(&cook(false, None), 0));
     }
 }

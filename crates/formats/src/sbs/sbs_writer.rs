@@ -69,6 +69,7 @@ impl SbsWriter {
 
     pub(super) fn write_graph(&mut self, out: &mut String, pkg: &Package, graph: &Graph, self_uid: u64) -> Result<()> {
         let _ = write!(out, "<graph><identifier v=\"{}\"/><uid v=\"{}\"/>", xml_escape(&graph.name), self.next_uid());
+
         // A graph without a declared type writes no type line
         if !graph.attributes.graph_type.is_empty() {
             let _ = write!(out, "<graphtype v=\"{}\"/>", xml_escape(&format!("string(\"{}\")", graph.attributes.graph_type)));
@@ -186,6 +187,7 @@ impl SbsWriter {
             let tag = xml_escape(&text_param(node, "user_data", ""));
             let position = |name| node.params.get(name).and_then(Value::as_i32).and_then(|value| usize::try_from(value).ok()).unwrap_or(0);
             let format = materialcraft_nodes::atomic::EXPORT_FORMAT_CODES.get(position("export_format")).copied().unwrap_or(0);
+
             // The full mip chain is the default and writes no element
             let mipmaps = match position("mipmaps") {
                 0 => String::new(),
@@ -194,6 +196,7 @@ impl SbsWriter {
             let _ = write!(out, "<rootOutput><output v=\"{uid}\"/><format v=\"{format}\"/>{mipmaps}<usertag v=\"{tag}\"/></rootOutput>");
         }
         out.push_str("</rootOutputs></root></graph>");
+
         Ok(())
     }
 
@@ -269,8 +272,9 @@ impl SbsWriter {
             );
             if let Some(current) = graph.inputs.get(&exposed.id).and_then(constant_xml) {
                 let _ = write!(out, "<materialcraftValue>{current}</materialcraftValue>");
-                // SBS consumers use the current value as the declared default. Retain the
-                // authored reset value separately for our project and portable-material round trip.
+
+                // SBS exposes the current value as its default
+                // Keep the authored reset value for project and portable material round trips
                 if let Some(authored) = input_default_xml(&exposed.default) {
                     let _ = write!(out, "<materialcraftDefault>{authored}</materialcraftDefault>");
                 }

@@ -1,5 +1,10 @@
 use super::capsule_segment::CapsuleSegment;
 
+const MAX_GRID_SIDE: usize = 128;
+
+// Bound CPU index storage by the largest grid the device path accepts
+const MAX_BIN_ENTRIES: usize = MAX_GRID_SIDE * MAX_GRID_SIDE * CapsuleRaster::MAX_GPU_BIN;
+
 pub(crate) struct CapsuleRaster {
     segments: Vec<CapsuleSegment>,
     radius: f32,
@@ -11,37 +16,57 @@ pub(crate) struct CapsuleRaster {
 }
 
 impl CapsuleRaster {
+    pub(crate) const MAX_GPU_BIN: usize = 512;
+
     pub fn try_new(segments: Vec<CapsuleSegment>, radius: f32, w: u32, h: u32, tile: bool, max_bin: usize) -> Option<Self> {
+        // Keep bins at least eight pixels wide on the long axis and large enough for thick strokes
+        const MIN_CELL_PX: f32 = 8.0;
+        const CELL_REACHES: f32 = 4.0;
+
         let radius = if radius.is_finite() { radius.max(0.0) } else { 0.0 };
         let reach = radius + 1.0;
-        let grid_side = ((w.max(h) as f32 / (reach * 4.0).max(8.0)) as usize).clamp(1, 128);
+        let grid_side = ((w.max(h) as f32 / (reach * CELL_REACHES).max(MIN_CELL_PX)) as usize).clamp(1, MAX_GRID_SIDE);
         let cell_size = [w as f32 / grid_side as f32, h as f32 / grid_side as f32];
         let mut bins: Vec<Vec<u32>> = vec![Vec::new(); grid_side * grid_side];
+        let mut remaining = MAX_BIN_ENTRIES;
+
+        let span = |start: f32, end: f32, cell: f32| {
+            let first = ((start.min(end) - reach) / cell).floor() as i64;
+            let last = ((start.max(end) + reach) / cell).floor() as i64;
+            let limit = grid_side as i64 - 1;
+
+            // Only wrapping spans may start outside the grid and visit each bin once
+            if tile { (first, last.min(first.saturating_add(limit))) } else { (first.max(0), last.min(limit)) }
+        };
+
         for (index, segment) in segments.iter().enumerate() {
             if !segment.start.iter().chain(&segment.end).all(|v| v.is_finite()) {
                 continue;
             }
-            let span = |start: f32, end: f32, cell: f32| {
-                let first = ((start.min(end) - reach) / cell).floor() as i64;
-                (first, (((start.max(end) + reach) / cell).floor() as i64).min(first.saturating_add(grid_side as i64 - 1)))
-            };
 
-            let ((x0, x1), (y0, y1)) = (span(segment.start[0], segment.end[0], cell_size[0]), span(segment.start[1], segment.end[1], cell_size[1]));
+            let (x0, x1) = span(segment.start[0], segment.end[0], cell_size[0]);
+            let (y0, y1) = span(segment.start[1], segment.end[1], cell_size[1]);
+            if x0 > x1 || y0 > y1 {
+                continue;
+            }
+
+            // Each nonempty axis spans at most one grid side
+            let entries = ((x1 - x0 + 1) * (y1 - y0 + 1)) as usize;
+            remaining = remaining.checked_sub(entries)?;
+
             for gy in y0..=y1 {
+                let row = gy.rem_euclid(grid_side as i64) as usize * grid_side;
                 for gx in x0..=x1 {
-                    if !tile && (gx < 0 || gy < 0 || gx >= grid_side as i64 || gy >= grid_side as i64) {
-                        continue;
+                    let bin = bins.get_mut(row + gx.rem_euclid(grid_side as i64) as usize)?;
+                    if bin.len() >= max_bin {
+                        return None;
                     }
-                    if let Some(b) = bins.get_mut(gy.rem_euclid(grid_side as i64) as usize * grid_side + gx.rem_euclid(grid_side as i64) as usize) {
-                        if b.len() >= max_bin {
-                            return None;
-                        }
 
-                        b.push(index as u32);
-                    }
+                    bin.push(index as u32);
                 }
             }
         }
+
         Some(CapsuleRaster { segments, radius, grid_side, cell_size, bins, image_size: [w as f32, h as f32], tile })
     }
 

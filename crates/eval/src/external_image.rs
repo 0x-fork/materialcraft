@@ -27,13 +27,15 @@ pub(super) fn bitmap(
 ) -> Result<(NodeOutput, Option<BlurExecution>), String> {
     let name = context.text("resource");
     let source = context.bitmap_resource(name);
+
     // Placed, padded or nearest-sampled bitmaps draw on the host
-    if let Some(placement) = materialcraft_nodes::atomic::Placement::of(context)
+    if let Some(placement) = materialcraft_nodes::atomic::BitmapPlacement::of(context)
         && let Some(image) = source.as_ref()
     {
         let image = placement.image(image, [context.w, context.h], context.b("color_mode"), context.format, cancel)?;
         return Ok((NodeOutput::Image(image), None));
     }
+
     if let Some(output) = source.as_ref().and_then(|image| resize_bitmap(context, package, image)) {
         return Ok((output, None));
     }
@@ -43,6 +45,7 @@ pub(super) fn bitmap(
     if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
         return Err("cook cancelled".into());
     }
+
     let name = name.to_owned();
     let size = [context.w, context.h];
     let (color, tile, format) = (context.b("color_mode"), context.tile, context.format);
@@ -302,6 +305,7 @@ mod tests {
             vars: &BTreeMap::new(),
         };
         let result = bitmap(&context, &Package::new("Bitmap"), None, Some(&cancel));
+
         assert!(matches!(result, Err(message) if message == "cook cancelled"));
     }
 

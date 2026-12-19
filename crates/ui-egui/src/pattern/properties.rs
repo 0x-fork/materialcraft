@@ -51,6 +51,14 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialc
         }
 
         let Some(definition) = materialcraft_engine::nodes::pattern::definition(node.kind) else { return };
+
+        // Image settings apply only to a pattern that draws an image input
+        let pattern = node
+            .parameters
+            .get("patterntype")
+            .or_else(|| definition.params.iter().find(|other| other.id == "patterntype").map(|other| &other.default))
+            .and_then(Value::as_i32);
+
         for parameter in &definition.params {
             let value = node.parameters.get(parameter.id).unwrap_or(&parameter.default);
             if !active {
@@ -71,12 +79,6 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialc
                     to_function |= IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Function")).show(ui).clicked();
                 }
             };
-            // Image settings apply only to a pattern that draws an image input
-            let pattern = node
-                .parameters
-                .get("patterntype")
-                .or_else(|| definition.params.iter().find(|other| other.id == "patterntype").map(|other| &other.default))
-                .and_then(Value::as_i32);
             let applies = !matches!(parameter.id, "imageindex" | "imagefiltering" | "imagepremul")
                 || pattern.is_none_or(materialcraft_engine::nodes::pattern::image_pattern);
             ui.push_id(parameter.id, |ui| {
@@ -140,15 +142,19 @@ mod tests {
         let root = graph.nodes[0].id;
         app.run("graph.pattern.set", json!({"id": owner.0, "pattern": graph})).unwrap();
         app.pattern_editor = Some(crate::pattern::PatternEditor::new(app.session.graph, owner));
+
         assert!(app.pattern_editor.as_ref().is_some_and(|editor| editor.selection.is_empty()));
 
         app.run("graph.comment.add", json!({"pattern": owner.0})).unwrap();
+
         assert!(app.session.annotation_selection.is_some());
         app.run("graph.select", json!({"ids": [root], "pattern": owner.0})).unwrap();
+
         assert_eq!(app.pattern_editor.as_ref().map(|editor| editor.selection.clone()), Some(vec![root]));
         assert!(app.session.annotation_selection.is_none(), "a selected node replaces the selected annotation");
 
         app.run("edit.selectNone", json!({"pattern": owner.0})).unwrap();
+
         assert!(app.pattern_editor.as_ref().is_some_and(|editor| editor.selection.is_empty()));
     }
 
@@ -190,15 +196,18 @@ mod tests {
 
         for action in ["Edit function", "Reset"] {
             let button = harness.get(By::new().role(Role::Button).label(action));
+
             assert!(!button.accesskit_node().is_disabled(), "{action} remains available");
         }
 
         harness.get(By::new().role(Role::Button).label("Reset")).click();
         harness.run();
         let image_input = By::new().role(Role::SpinButton).label("Image input");
+
         assert!(harness.get(image_input).accesskit_node().is_disabled(), "the literal image input is inactive for Square");
 
         set(&mut harness, "patterntype", Value::Int(1));
+
         assert!(!harness.get(By::new().role(Role::SpinButton).label("Image input")).accesskit_node().is_disabled());
     }
 }

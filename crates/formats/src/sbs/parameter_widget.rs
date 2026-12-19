@@ -27,9 +27,11 @@ pub(super) fn read(element: Node<'_, '_>, input: &mut ExposedParameter) {
                         values.clear();
                         break;
                     };
+
                     values.push(value);
                     input.options.push(label.into());
                 }
+
                 // Values 0, 1, 2, … are the model's enum; other lists keep their stored values
                 if values.iter().enumerate().any(|(index, value)| usize::try_from(*value).ok() != Some(index)) {
                     input.option_values = values;

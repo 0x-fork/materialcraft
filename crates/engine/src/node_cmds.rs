@@ -166,6 +166,7 @@ fn levels_node(s: &Session, command: &str, p: &J) -> Result<NodeId> {
     if p.get("id").is_some_and(|id| !id.is_null() && id.as_u64().is_none()) {
         return Err(bad(command, "`id` must be a node id"));
     }
+
     node_param(s, command, p, "id")
 }
 
@@ -175,9 +176,11 @@ fn invert_levels(s: &mut Session, p: &J) -> Result<J> {
     if node.def != "levels" {
         return Err(bad("graph.node.levels.invert", "the node is not a Levels node"));
     }
+
     if ["out_low", "out_high"].iter().any(|name| node.bindings.contains_key(*name) || node.functions.contains_key(*name)) {
         return Err(bad("graph.node.levels.invert", "an output level is driven by an input or a function"));
     }
+
     let definition = materialcraft_nodes::find("levels").ok_or_else(|| bad("graph.node.levels.invert", "no Levels definition"))?;
     let value = |name: &str| node.params.get(name).cloned().or_else(|| definition.param(name).map(|parameter| parameter.default.clone()));
     let (low, high) = (value("out_low"), value("out_high"));
@@ -193,17 +196,26 @@ fn invert_levels(s: &mut Session, p: &J) -> Result<J> {
 
 /// The darkest and brightest Rec. 709 luminance in `image`, or `None` when it has no finite pixel.
 fn luminance_range(image: &craft_texture::Image) -> Option<(f32, f32)> {
-    let stride = image.channels().max(1);
-    let gray = image.kind() == craft_texture::Kind::Gray;
-    let mut range: Option<(f32, f32)> = None;
-    for pixel in image.data().chunks(stride) {
-        let value = |channel: usize| pixel.get(channel).copied().unwrap_or(0.0);
-        let luminance = if gray { value(0) } else { 0.2126 * value(0) + 0.7152 * value(1) + 0.0722 * value(2) };
-        if luminance.is_finite() {
-            range = Some(range.map_or((luminance, luminance), |(low, high)| (low.min(luminance), high.max(luminance))));
+    use craft_texture::{StoredSamples, luminance};
+
+    fn scan<T: Copy>(samples: &[T], gray: bool, decode: impl Fn(T) -> f32) -> Option<(f32, f32)> {
+        let mut range: Option<(f32, f32)> = None;
+        for pixel in samples.chunks_exact(if gray { 1 } else { 4 }) {
+            let value = if gray { decode(pixel[0]) } else { luminance([decode(pixel[0]), decode(pixel[1]), decode(pixel[2]), 1.0]) };
+            if value.is_finite() {
+                range = Some(range.map_or((value, value), |(low, high)| (low.min(value), high.max(value))));
+            }
         }
+        range
     }
-    range
+
+    let gray = image.is_gray();
+    match image.stored_samples() {
+        StoredSamples::Float(samples) => scan(samples, gray, |value| value),
+        StoredSamples::U8(samples) => scan(samples, gray, |value| f32::from(value) / f32::from(u8::MAX)),
+        StoredSamples::U16(samples) => scan(samples, gray, |value| f32::from(value) / f32::from(u16::MAX)),
+        _ => scan(image.data(), gray, |value| value),
+    }
 }
 
 fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
@@ -213,9 +225,11 @@ fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     if node.def != "levels" {
         return Err(bad(NAME, "the node is not a Levels node"));
     }
+
     if ["in_low", "in_high"].iter().any(|name| node.bindings.contains_key(*name) || node.functions.contains_key(*name)) {
         return Err(bad(NAME, "an input level is driven by an input or a function"));
     }
+
     let definition = materialcraft_nodes::find("levels").ok_or_else(|| bad(NAME, "no Levels definition"))?;
     let current =
         |name: &str| node.params.get(name).or_else(|| definition.param(name).map(|parameter| &parameter.default)).and_then(Value::as_vec4).unwrap_or([0.0; 4]);
@@ -223,10 +237,17 @@ fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     let connection = s.graph()?.input_of(id, "input").cloned().ok_or_else(|| bad(NAME, "connect an input image first"))?;
     let port =
         s.output_ports(connection.from).iter().position(|port| *port == connection.from_port).ok_or_else(|| bad(NAME, "the input port was not found"))?;
+
     // Cook here: a background cook may have cleared `dirty` before it published the current image
-    let image = s.cook().image(connection.from, port).ok_or_else(|| bad(NAME, "the input has no cooked image"))?;
+    let cooked = s.cook();
+    if let Some(error) = cooked.nodes.get(&connection.from).and_then(|result| result.error.as_deref()) {
+        return Err(bad(NAME, format!("the input failed to cook: {error}")));
+    }
+
+    let image = cooked.image(connection.from, port).ok_or_else(|| bad(NAME, "the input has no cooked image"))?;
     let (darkest, brightest) = luminance_range(image).ok_or_else(|| bad(NAME, "the input image has no finite pixel"))?;
-    // Red, green and blue take the luminance range; alpha keeps its own ends.
+
+    // Red, green and blue take the luminance range while alpha keeps its own ends
     let low = Value::Float4([darkest, darkest, darkest, low[3]]);
     let high = Value::Float4([brightest, brightest, brightest, high[3]]);
     s.edit("Auto level", |s| {
@@ -429,6 +450,7 @@ mod levels_invert_tests {
         assert_eq!(low.and_then(|value| value.as_vec4()).map(|v| v[0]), Some(1.0), "the low end takes the old high");
 
         crate::commands::execute(&mut session, "graph.select", &json!({"ids": [id]})).unwrap();
+
         assert!(crate::commands::execute(&mut session, "graph.node.levels.invert", &json!({"id": "invalid"})).is_err(), "a bad id is refused");
         crate::commands::execute(&mut session, "edit.undo", &json!({})).unwrap();
 
@@ -457,5 +479,38 @@ mod levels_invert_tests {
         assert!(low[0] <= high[0], "the low end stays below the high end");
         assert!(low[0] == low[1] && low[1] == low[2], "red, green and blue share the luminance range");
         assert!(low[3] == 0.0 && high[3] == 1.0, "alpha keeps its range");
+    }
+
+    #[test]
+    fn auto_level_rejects_a_failed_input_without_editing_levels() {
+        let mut session = crate::new_session();
+        let source = crate::commands::execute(&mut session, "graph.node.add", &json!({"def": "bitmap"})).unwrap()["id"].clone();
+        crate::commands::execute(&mut session, "graph.node.param", &json!({"id": source, "param": "resource", "value": {"t": "text", "v": "missing-bitmap"}}))
+            .unwrap();
+        let levels = crate::commands::execute(&mut session, "graph.node.add", &json!({"def": "levels"})).unwrap()["id"].as_u64().unwrap();
+        crate::commands::execute(&mut session, "graph.connect", &json!({"from": source, "to": levels, "toPort": "input"})).unwrap();
+        let id = materialcraft_core::NodeId(levels);
+        let previous = session.graph().unwrap().node(id).unwrap().params.clone();
+        session.reset_history();
+
+        let result = crate::commands::execute(&mut session, "graph.node.levels.auto", &json!({"id": levels}));
+
+        assert!(session.cooked.nodes[&materialcraft_core::NodeId(source.as_u64().unwrap())].error.is_some());
+        assert!(result.is_err(), "a diagnostic image is not a valid input for auto level");
+        assert_eq!(session.graph().unwrap().node(id).unwrap().params, previous);
+        assert!(!session.can_undo());
+    }
+
+    #[test]
+    fn luminance_range_reads_packed_samples_without_expanding_them() {
+        use craft_texture::{Image, Kind, Limits};
+
+        let image = Image::from_unorm8(2, 1, Kind::Color, vec![255, 0, 0, 255, 0, 255, 0, 0], &Limits::default()).unwrap();
+        let size = image.storage_bytes();
+
+        let (low, high) = super::luminance_range(&image).unwrap();
+
+        assert!(low > 0.0 && high > low && high < 1.0);
+        assert_eq!(image.storage_bytes(), size);
     }
 }

@@ -55,6 +55,7 @@ fn environment(session: &mut Session, parameters: &Json) -> Result<Json> {
 fn graph_context(session: &mut Session, parameters: &Json) -> Result<Json> {
     let command = "graph.context";
     let graph = session.graph()?;
+
     // Reusable functions receive these values from their caller and do not serialize base parameters
     if graph.function.is_some() {
         return Err(bad(command, "function graphs use their caller's evaluation context; edit the material graph"));
@@ -97,5 +98,6 @@ fn graph_context(session: &mut Session, parameters: &Json) -> Result<Json> {
             Ok(())
         })?;
     }
+
     Ok(json!({"physicalSize": physical_size, "pixelRatio": pixel_ratio, "tiling": tiling}))
 }

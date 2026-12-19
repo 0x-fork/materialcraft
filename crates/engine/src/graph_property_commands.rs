@@ -32,10 +32,12 @@ fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
             if !materialcraft_core::GRAPH_TYPES.iter().any(|(known, _)| *known == id) {
                 return Err(bad("graph.attributes", format!("unknown graph type `{id}`")));
             }
+
             // A function graph is saved without a graph type, so the edit would be lost on reopening
             if target.get(session)?.function.is_some() {
                 return Err(bad("graph.attributes", "a function graph has no graph type"));
             }
+
             Some(id.to_string())
         }
         None => None,
