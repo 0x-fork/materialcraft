@@ -70,7 +70,8 @@ where
         outln!(err, "error: {argument} is the MaterialCraft Nightly GUI's protocol; this tool has no such channel");
         return 2;
     }
-    // Help and the version (`help`, `-h`, `<subcommand> --help`, `-V`) come back as errors too.
+
+    // Clap also returns help and version requests through its error path
     let cli = match parse(&args) {
         Ok(cli) => cli,
         Err(e) => {
@@ -84,6 +85,7 @@ where
             };
         }
     };
+
     match dispatch(cli.command, out, err) {
         Ok(()) => 0,
         Err(e) => {
@@ -188,12 +190,14 @@ fn batch(a: &BatchArgs, out: &mut dyn Write) -> Result<(), CliError> {
             obj.get("save").and_then(Value::as_str),
         ),
     };
+
     let mut h = open(Path::new(input), true)?;
     let report = h.batch(&steps);
     print(out, &report)?;
     if !report["failed"].is_null() {
         return Err(CliError::BatchStopped);
     }
+
     if let Some(path) = save {
         h.save(Some(path))?;
     }
@@ -225,7 +229,8 @@ fn cook_parameters(graph: &GraphArgs, set: &[Assignment], inputs: &[Assignment],
 
 fn cook(a: &CookArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut h = open(&a.input, false)?;
-    // A material (`--full` with it is refused by the parser) cooks at its own size
+
+    // A material cooks at its own size because the parser rejects `--full`
     if published(&a.input) || a.size.is_some() || !a.inputs.is_empty() || a.preset.is_some() {
         print(out, &h.command_run("material.cook", cook_parameters(&a.graph, &a.set, &a.inputs, a.size, a.preset.as_deref()))?)?;
     } else {
@@ -238,7 +243,8 @@ fn cook(a: &CookArgs, out: &mut dyn Write) -> Result<(), CliError> {
 fn export(a: &ExportArgs, out: &mut dyn Write) -> Result<(), CliError> {
     let mut h = open(&a.input, false)?;
     let mut p = cook_parameters(&a.graph, &a.set, &a.inputs, a.size, a.preset.as_deref());
-    // clap's group makes one of DIR and --out required, and keeps them from being both.
+
+    // Clap requires exactly one of the output directory and `--out`
     let Some(dir) = a.out.as_deref().or(a.dir.as_deref()) else { return Ok(()) };
     p["dir"] = json!(unicode(dir)?);
     p["format"] = json!(a.format);
@@ -281,6 +287,7 @@ fn workspace(roots: &RootArgs) -> Result<Filesystem, CliError> {
     if roots.read_root.is_none() && roots.write_root.is_none() {
         return Ok(Filesystem::Denied);
     }
+
     Ok(Filesystem::Workspace(AuthorizedWorkspace::new(roots.read_root.as_deref(), roots.write_root.as_deref())?))
 }
 
@@ -303,9 +310,11 @@ fn mcp(a: &McpArgs, err: &mut dyn Write) -> Result<(), CliError> {
                 if when_closed.is_some() {
                     return Err(CliError::WhenClosedWithoutWindow);
                 }
+
                 if a.roots.read_root.is_none() || a.roots.write_root.is_none() {
                     return Err(CliError::HeadlessRootsMissing);
                 }
+
                 MaterialCraftMcp::headless(Headless::new(Headless::default_session(), workspace(&a.roots)?))
             }
         }
@@ -317,8 +326,9 @@ fn mcp(a: &McpArgs, err: &mut dyn Write) -> Result<(), CliError> {
 /// closed-app override, the app beside this CLI to start, and the command's roots for a session
 /// without the window.
 fn live_config(a: &McpArgs, dir: std::path::PathBuf, when_closed: Option<WhenAppClosed>) -> Result<LiveConfig, CliError> {
-    // Roots that can't be opened stop the start, before the server answers anything
+    // Validate both roots before the server can answer requests
     workspace(&a.roots)?;
+
     let mut config = LiveConfig::new(dir);
     config.when_closed = when_closed;
     config.read_root = a.roots.read_root.clone();
@@ -331,7 +341,7 @@ fn serve(a: &ServeArgs, err: &mut dyn Write) -> Result<(), CliError> {
     let h = Arc::new(Mutex::new(Headless::new(Headless::default_session(), workspace(&a.roots)?)));
     match a.port {
         Some(port) => {
-            // Bind first: a port in use must not replace its server's token file, and port 0's token file is named after the port actually picked
+            // Bind first to preserve a busy port's token file and name an ephemeral port's token correctly
             let listener = rpc::bind_tcp(port)?;
             let addr = listener.local_addr().map_err(CliError::Serve)?;
             let (token, file) = server_token(addr.port())?;

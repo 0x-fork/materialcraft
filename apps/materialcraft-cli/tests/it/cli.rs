@@ -87,7 +87,8 @@ fn a_flag_given_twice_is_refused_unless_it_is_repeatable() {
     usage_error(&["new", "pbr", "o.sbs", "--size", "8", "--size", "9"]);
     usage_error(&["render", "sample", "o.png", "--hq", "--hq"]);
     usage_error(&["mcp", "--read-root", "a", "--automation-read-root", "b"]);
-    // `--set` and `--input` repeat: clap takes both, and the graph then refuses the unknown inputs (exit 1).
+
+    // Repeated `--set` and `--input` flags reach graph validation
     let got = invoke(["cook", "sample", "--set", "a=1", "--set", "b=2"]);
     assert_eq!(got.code, 1, "{}", got.err);
     assert!(got.err.starts_with("error: --set a: "), "{}", got.err);
@@ -144,9 +145,11 @@ fn a_value_starting_with_a_dash_is_written_after_a_double_dash_and_negative_numb
     let got = invoke(["info", "--", "-odd.sbs"]);
     assert_eq!(got.code, 1);
     assert!(got.err.contains("-odd.sbs"), "{}", got.err);
-    // A value flag never takes the next flag as its value.
+
+    // A value flag must leave the next flag unconsumed
     usage_error(&["render", "sample", "o.png", "--scene", "--hq"]);
-    // Angles are negative where they mean something.
+
+    // Angle arguments accept negative values
     let dir = workdir("negative");
     let png = dir.join("n.png");
     let got = invoke(argv(&[&"render", &"sample", &png, &"--size", &"16x16", &"--yaw", &"-30", &"--pitch", &"-10"]));
@@ -196,7 +199,8 @@ fn an_output_that_would_replace_an_input_is_refused_without_in_place() {
     let before = std::fs::read(&source).unwrap();
     let again = dir.join(".").join("a.sbs");
     let again = again.to_str().unwrap();
-    // Without its extension, `-o` names the same file: the engine appends `.sbs` (`package_path`)
+
+    // The engine's default extension still makes this the input path
     let stem = dir.join("a");
     let stem = stem.to_str().unwrap();
     for args in
@@ -206,7 +210,8 @@ fn an_output_that_would_replace_an_input_is_refused_without_in_place() {
         assert!(message.contains("would replace"), "{args:?}: {message}");
     }
     assert_eq!(std::fs::read(&source).unwrap(), before, "a refused command changes nothing");
-    // `--in-place` lets only `run -o` replace; it needs an -o that is the input.
+
+    // In-place replacement requires the input path as the output
     let got = invoke(["run", a, "graph.cook", "-o", a, "--in-place"]);
     assert_eq!(got.code, 0, "{}", got.err);
     let elsewhere = dir.join("b.sbs");
@@ -286,12 +291,14 @@ fn the_launchers_nightly_protocol_is_refused_before_any_subcommand() {
 fn a_path_that_is_not_valid_unicode_reaches_the_command() {
     use std::os::unix::ffi::OsStringExt;
     let dir = workdir("non-unicode");
-    // `render` writes through `Path`: it works.
+
+    // Render uses the operating system path directly
     let png = dir.join(OsString::from_vec(b"caf\xe9.png".to_vec()));
     let got = invoke(argv(&[&"render", &"sample", &png, &"--size", &"8x8"]));
     assert_eq!(got.code, 0, "{}", got.err);
     assert!(png.exists());
-    // The engine's commands take their paths as JSON text: the command says so and names the file.
+
+    // JSON command paths require Unicode
     let input = dir.join(OsString::from_vec(b"in-\xff.sbs".to_vec()));
     let got = invoke(argv(&[&"info", &input]));
     assert_eq!(got.code, 1);
@@ -327,13 +334,15 @@ fn the_port_checks_refuse_before_any_file_is_written() {
     let out = dir.join("out.sbs");
     let out = out.to_str().unwrap();
     assert!(usage_error(&["new", "bogus", out]).contains("is not a template"));
-    // clap requires --profile for the scale; with a named profile that isn't materialx, the scale is refused
+
+    // Only the MaterialX profile accepts a displacement scale
     assert!(usage_error(&["export", a, "dir", "--profile", "maps", "--displacement-scale", "2"]).contains("MaterialX"));
     assert!(usage_error(&["mcp", "--when-closed", "later"]).contains("launch, headless or error"));
     assert!(usage_error(&["mcp", "--headless", "--when-closed", "error"]).contains("--when-closed"));
     assert!(usage_error(&["mcp", "--bridge", "9878", "--when-closed", "error"]).contains("--when-closed"));
     assert!(usage_error(&["cook", a, "--full", "--size", "16"]).contains("--full applies to a graph cook"));
-    // Refused by the parser: a material that doesn't exist is not read, so the usage error is the one reported
+
+    // The usage error takes precedence over the missing input file
     assert!(usage_error(&["cook", "missing.mcmat", "--full"]).contains("--full applies to a graph cook"));
     assert!(!dir.join("out.sbs").exists());
     std::fs::remove_dir_all(dir).unwrap();

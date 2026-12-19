@@ -3,6 +3,9 @@ Copyright (c) 2026 ArtCraft Team and the MaterialCraft contributors.
 Licensed under the MIT License or the Apache License, Version 2.0, at your option
 (LICENSE-MIT, LICENSE-APACHE).
 
+The six custom 3D viewport icons listed in ATTRIBUTION.md are original artwork by
+the MaterialCraft contributors and are covered by the license above.
+
 The ArtCraft name, wordmark and logos in docs/brand/ are trademarks of the ArtCraft Team. They are
 not open source and are not covered by the license above; their terms are in
 docs/brand/LICENSE-brand.txt.
@@ -17,7 +20,9 @@ Third-party material
 This product bundles third-party material under its own licenses, listed below. The per-file
 list (author, source, license) is in ATTRIBUTION.md.
 
-Phosphor Icons (compiled in through egui-phosphor and assets/icons/phosphor) — MIT.
+Phosphor Icons (compiled in through the egui-phosphor crate and bundled as SVGs
+from @phosphor-icons/core 2.1.1) — MIT. Copyright (c) 2023 Phosphor Icons.
+The SVG license text is in assets/icons/phosphor/LICENSE.txt.
 egui default fonts (compiled in through the epaint_default_fonts crate): Ubuntu-Light — Ubuntu
 Font Licence 1.0; Hack — MIT and Bitstream Vera License; Noto Emoji — SIL Open Font License 1.1;
 emoji-icon-font — MIT.

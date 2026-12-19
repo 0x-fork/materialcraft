@@ -5,6 +5,7 @@ use serde_json::Value as J;
 use serde_json::json;
 
 use crate::commands::{CommandSpec, always, bad, boolp, f32p, strp};
+use crate::view3d_state_file::View3dStateFile;
 use crate::{Result, Session, Viewpoint, cmd};
 use materialcraft_geom::view::{SceneMaterial, View3d};
 
@@ -27,9 +28,11 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "{aspect? (viewport width / height, default 1)} centers the mesh and moves the camera to where all of it is in view",
             always,
             |session, parameters| {
-                session.view3d.target = [0.0; 3];
-                session.view3d.distance = session.view3d.framing_distance_for_aspect(f32p(parameters, "aspect").unwrap_or(1.0));
-                Ok(view(session))
+                let mut framed = session.view3d.clone();
+                framed.target = [0.0; 3];
+                framed.distance = framed.framing_distance_for_aspect(f32p(parameters, "aspect").unwrap_or(1.0));
+
+                apply_edit(session, "view.3d.frame", framed)
             }
         ),
         cmd!(
@@ -41,13 +44,13 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             always,
             |session, parameters| {
                 let properties = boolp(parameters, "properties").unwrap_or(false);
-                session.view3d = if properties { session.view3d.with_default_camera() } else { session.view3d.with_default_position() };
-                Ok(view(session))
+                let reset = if properties { session.view3d.with_default_camera() } else { session.view3d.with_default_position() };
+
+                apply_edit(session, "view.3d.resetCamera", reset)
             }
         ),
         cmd!("view.3d.resetLights", "Reset Lights", [], None, "{} the ambient light on and black, the point lights off", always, |session, _| {
-            session.view3d = session.view3d.with_default_lights();
-            Ok(view(session))
+            apply_edit(session, "view.3d.resetLights", session.view3d.with_default_lights())
         }),
         cmd!(
             "view.3d.resetEnvironment",
@@ -56,10 +59,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             None,
             "{} restore studio lighting at its default angle and zero exposure",
             always,
-            |session, _| {
-                session.view3d = session.view3d.with_default_environment();
-                Ok(view(session))
-            }
+            |session, _| { apply_edit(session, "view.3d.resetEnvironment", session.view3d.with_default_environment()) }
         ),
         cmd!(
             "view.3d.resetMaterial",
@@ -113,6 +113,16 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+// Even a new camera angle can overflow a state filled by material names
+fn apply_edit(session: &mut Session, command: &str, edited: View3d) -> Result<J> {
+    if !edited.materials.is_empty() {
+        View3dStateFile::write(&edited, session.custom_mesh_sha256(), std::io::sink()).map_err(|reason| bad(command, reason))?;
+    }
+
+    session.view3d = edited;
+    Ok(view(session))
+}
+
 fn view(session: &Session) -> J {
     serde_json::to_value(&session.view3d).unwrap_or(J::Null)
 }
@@ -142,8 +152,8 @@ fn reset_material(session: &mut Session, parameters: &J) -> Result<J> {
         View3d { shader: fresh.shader, material: fresh.material, disabled: fresh.disabled, ..current }
     };
     edited.swap_material(index);
-    session.view3d = edited;
-    Ok(view(session))
+
+    apply_edit(session, "view.3d.resetMaterial", edited)
 }
 
 fn add_material(session: &mut Session, parameters: &J) -> Result<J> {
@@ -153,7 +163,16 @@ fn add_material(session: &mut Session, parameters: &J) -> Result<J> {
     }
 
     let name = strp(parameters, "name").map(str::trim).filter(|name| !name.is_empty()).unwrap_or("Material");
+    if name.len() as u64 > View3dStateFile::MAX_BYTES {
+        return Err(bad(COMMAND, "too large for a 3D view state"));
+    }
+
     session.view3d.materials.push(SceneMaterial { name: name.into(), ..SceneMaterial::default() });
+    if let Err(error) = View3dStateFile::write(&session.view3d, session.custom_mesh_sha256(), std::io::sink()) {
+        session.view3d.materials.pop();
+        return Err(bad(COMMAND, error));
+    }
+
     let mut result = view(session);
     result["materialIndex"] = J::from(session.view3d.materials.len());
     Ok(result)
@@ -170,26 +189,31 @@ fn viewpoint(session: &mut Session, parameters: &J) -> Result<J> {
     let name = strp(parameters, "name").ok_or_else(|| bad(COMMAND, "`name` is required"))?;
     let viewpoint = Viewpoint::of(name).ok_or_else(|| bad(COMMAND, format!("unknown viewpoint `{name}`")))?;
 
-    session.view3d.yaw = viewpoint.yaw;
-    session.view3d.pitch = viewpoint.pitch;
-    session.view3d.target = [0.0; 3];
-    Ok(view(session))
+    let edited = View3d { yaw: viewpoint.yaw, pitch: viewpoint.pitch, target: [0.0; 3], ..session.view3d.clone() };
+
+    apply_edit(session, COMMAND, edited)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn save_state(session: &mut Session, parameters: &J) -> Result<J> {
     const COMMAND: &str = "view.3d.saveState";
     let path = strp(parameters, "path").ok_or_else(|| bad(COMMAND, "`path` is required"))?;
-    let text =
-        serde_json::to_string_pretty(&crate::view3d_state_file::View3dStateFile::of(&session.view3d)).map_err(|error| bad(COMMAND, error.to_string()))?;
+    let mesh_sha256 = session.custom_mesh_sha256();
+    if session.view3d.scene == "custom" && mesh_sha256.is_none() && session.view3d.materials.iter().any(|material| !material.parts.is_empty()) {
+        return Err(bad(COMMAND, "cannot identify the custom mesh for the assigned materials"));
+    }
 
-    std::fs::write(path, text).map_err(|error| bad(COMMAND, format!("{path}: {error}")))?;
+    // A default view fits in one buffer without reserving the entire state limit
+    const INITIAL_STATE_BYTES: usize = 4 * 1024;
+    let mut text = Vec::with_capacity(INITIAL_STATE_BYTES);
+    View3dStateFile::write(&session.view3d, mesh_sha256, &mut text).map_err(|reason| bad(COMMAND, format!("{path}: {reason}")))?;
+
+    materialcraft_formats::write_atomic(std::path::Path::new(path), &text)?;
     Ok(json!({ "path": path }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn load_state(session: &mut Session, parameters: &J) -> Result<J> {
-    use crate::view3d_state_file::View3dStateFile;
     use std::io::Read;
 
     const COMMAND: &str = "view.3d.loadState";
@@ -210,11 +234,19 @@ fn load_state(session: &mut Session, parameters: &J) -> Result<J> {
     }
 
     let state = View3dStateFile::parse(&text).map_err(failed)?;
+    drop(text);
 
     // The mesh changes only when asked for, and only to one this session can show
     let with_mesh = boolp(parameters, "mesh").unwrap_or(false);
     let known = crate::view_cmds::SCENES.iter().any(|(id, _)| *id == state.view.scene) || (state.view.scene == "custom" && session.custom_mesh.is_some());
     let scene = if with_mesh && known { state.view.scene.clone() } else { session.view3d.scene.clone() };
+
+    // Unidentified legacy custom assignments cannot safely follow a replacement with matching group names
+    let same_mesh =
+        scene == state.view.scene && (scene != "custom" || state.mesh_sha256.as_deref().is_some_and(|digest| Some(digest) == session.custom_mesh_sha256()));
+    if !same_mesh && state.view.materials.iter().any(|material| !material.parts.is_empty()) {
+        return Err(failed("the material assignments require the original mesh".into()));
+    }
 
     // A file can hold anything: its numbers are put in range before they are used
     let mut loaded = state.view.sanitized();
@@ -224,6 +256,8 @@ fn load_state(session: &mut Session, parameters: &J) -> Result<J> {
     if !crate::view_cmds::ENVIRONMENTS.iter().any(|(id, _)| *id == loaded.environment) {
         loaded.environment = session.view3d.environment.clone();
     }
+
+    View3dStateFile::write(&loaded, session.custom_mesh_sha256(), std::io::sink()).map_err(failed)?;
     session.view3d = loaded;
     Ok(view(session))
 }

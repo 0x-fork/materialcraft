@@ -87,6 +87,7 @@ impl Modality {
 
 fn open_blocker(app: &MaterialCraftApp) -> Option<Blocker> {
     let windows = &app.ui.windows;
+
     // The pending prompt also holds an action waiting for its Save dialog
     if app.unsaved.is_some() {
         return Some(Blocker::UnsavedPrompt);
@@ -103,6 +104,7 @@ fn open_blocker(app: &MaterialCraftApp) -> Option<Blocker> {
     }
 
     (app.expose_parameter_dialog.is_some()
+        || crate::view3d::material_name_dialog_open(app)
         || windows.shortcuts
         || windows.new_graph
         || windows.export

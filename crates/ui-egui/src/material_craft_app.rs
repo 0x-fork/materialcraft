@@ -538,6 +538,7 @@ impl MaterialCraftApp {
         }
 
         let view_before_edit = graph::view_tabs::before_edit(self, id);
+        let previous_document = self.session.has_package().then_some(self.session.document_id);
         match cook::execute_guarded(&mut self.session, id, &params) {
             Ok(v) => {
                 // The desktop sends no Paste event while the system clipboard is empty, so Copy and Cut fill it
@@ -556,7 +557,7 @@ impl MaterialCraftApp {
                     self.ui.dock.focus(docking::Panel::Properties);
                 }
 
-                self.after_command(id, &params, view_before_edit);
+                self.after_command(id, &params, previous_document, view_before_edit);
                 if id == "graph.node.function.edit"
                     && let Ok(target) = serde_json::from_value::<materialcraft_engine::FunctionGraphTarget>(v["target"].clone())
                 {
@@ -584,8 +585,16 @@ impl MaterialCraftApp {
         }
     }
 
-    /// Commands that change a preference write it to the preferences, which the settings store saves
-    pub(crate) fn sync_preferences_after_command(&mut self, id: &str) {
+    /// Keep inspection and persisted preferences in sync after a successful command on either route.
+    /// Package activation and close preserve the selected material while the same package stays active.
+    pub(crate) fn sync_after_command(&mut self, id: &str, params: &Value, previous_document: Option<u64>) {
+        if matches!(id, "package.activate" | "package.close") && self.session.has_package() && previous_document == Some(self.session.document_id) {
+            return;
+        }
+
+        let current_document = self.session.has_package().then_some(self.session.document_id);
+        self.view3d.reconcile_material(id, params, self.session.view3d.materials.len(), previous_document != current_document);
+
         let prefs = &mut self.ui.prefs;
         match id {
             "view.3d.saveDefault" => prefs.default_view3d.clone_from(&self.session.default_view3d),
@@ -597,8 +606,15 @@ impl MaterialCraftApp {
         }
     }
 
-    pub(crate) fn after_command(&mut self, command: &str, params: &Value, before: Option<graph::graph_view_before_edit::GraphViewBeforeEdit>) {
-        self.sync_preferences_after_command(command);
+    pub(crate) fn after_command(
+        &mut self,
+        command: &str,
+        params: &Value,
+        previous_document: Option<u64>,
+        before: Option<graph::graph_view_before_edit::GraphViewBeforeEdit>,
+    ) {
+        self.sync_after_command(command, params, previous_document);
+        graph::psd_exporter::after_history(self, command, params);
         self.close_subgraph_after(command);
         graph::view_tabs::after_edit(self, command, before);
 

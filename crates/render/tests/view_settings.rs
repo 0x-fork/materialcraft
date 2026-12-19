@@ -81,18 +81,23 @@ fn zero_exposure_renders_a_metered_gray_card_at_reference_brightness() {
 }
 
 #[test]
-fn the_default_studio_separates_the_two_visible_cube_faces() {
-    let faces = |view: &View3d| {
-        let shown = frame("rounded_cube", &Maps::default(), view);
-        let left = brightness(pixel(&shown, WIDTH / 2 - HEIGHT / 8, HEIGHT / 2));
-        let right = brightness(pixel(&shown, WIDTH / 2 + HEIGHT / 5, HEIGHT / 2));
-        left.abs_diff(right)
-    };
-    let studio = View3d::default();
+fn environment_rotation_changes_the_light_on_a_surface() {
+    // A constant term and a directional term along Z form a fixed asymmetric environment
+    let mut sh = [[0.0; 3]; 9];
+    sh[0] = [1.0; 3];
+    sh[2] = [0.5; 3];
+    let light = Lighting { name: "directional test light".into(), panorama: None, specular: Vec::new(), sh };
+    let scene = Scene::builtin("sphere");
+    let maps = Maps { base_color: Some(Image::filled(2, 2, Kind::Color, [0.5, 0.5, 0.5, 1.0])), ..Maps::default() };
+    let view = View3d { shader: Shader::Lambert, yaw: 0.0, pitch: 0.0, env_rotation: 0.0, ..plain() };
+    let turned = View3d { env_rotation: 180.0, ..view.clone() };
+    let at_center = |view: &View3d| brightness(center(&render(&scene, &maps, &light, &Settings::for_view(view), WIDTH, HEIGHT)));
 
-    // Turned back by the angle that puts the key behind the starting camera
-    let front_lit = View3d { env_rotation: 315.0, ..studio.clone() };
-    assert!(faces(&studio) > 2 * faces(&front_lit));
+    let front_lit = at_center(&view);
+    let back_lit = at_center(&turned);
+
+    assert!(front_lit > back_lit, "rotating the environment must move the light off the facing surface");
+    assert_eq!(at_center(&View3d { env_enabled: false, ..view }), at_center(&View3d { env_enabled: false, ..turned }));
 }
 
 #[test]
@@ -133,9 +138,10 @@ fn the_environment_background_differs_from_the_uniform_one_and_turns_with_the_en
     let turned = frame("sphere", &Maps::default(), &View3d { env_rotation: 75.0, ..environment.clone() });
     assert_ne!(pixel(&turned, 2, 2), pixel(&shown, 2, 2));
 
-    // Without the environment nothing is behind the mesh and nothing lights it
+    // Switching off environment lighting leaves the mesh unlit
     let off = frame("sphere", &Maps::default(), &View3d { env_enabled: false, ..environment });
-    assert_eq!((pixel(&off, 0, 0), center(&off)), ([0; 3], [0; 3]));
+    assert_ne!(center(&shown), center(&off));
+    assert_eq!(center(&off), [0; 3]);
 }
 
 #[test]

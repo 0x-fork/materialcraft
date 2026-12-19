@@ -35,6 +35,10 @@ pub enum LibraryItem {
     Bitmap {
         resource: String,
     },
+    /// A bundled HDR panorama for the 3D viewport.
+    Environment {
+        file: String,
+    },
 }
 
 impl LibraryItem {
@@ -45,6 +49,7 @@ impl LibraryItem {
             Self::Node { def } if def == "dot" => LibraryCanvas::Any,
             Self::Operation { .. } | Self::FunctionInstance { .. } => LibraryCanvas::Function,
             Self::Pattern { .. } => LibraryCanvas::Pattern,
+            Self::Environment { .. } => LibraryCanvas::View3d,
             _ => LibraryCanvas::Material,
         }
     }

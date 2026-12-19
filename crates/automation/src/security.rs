@@ -243,8 +243,7 @@ mod tests {
 
     #[test]
     fn a_blank_token_counts_as_not_given() {
-        // Whatever the environment holds, a blank supplied token is never validated as a token: it
-        // is either replaced by the fallbacks (and may succeed) or reported as no token at all.
+        // A blank token uses the configured fallbacks or reports a missing token
         if let Err(e) = client_token(1, Some("  ".into())) {
             let message = e.to_string();
             assert!(!message.contains("16 to 1024"), "{message}");

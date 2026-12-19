@@ -14,7 +14,9 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     let [near, far] = s.clip.unwrap_or([0.0, f32::MAX]);
     p[6] = [s.tiling * s.uv_scale[0], s.tiling * s.uv_scale[1], near, far];
     let aces = s.color_space == ColorSpace::Aces;
-    let flags = [s.alpha_view, s.backface_culling, s.transparency, s.ortho, s.clip.is_some(), aces, s.env_light]
+    let output = crate::preview::Output::of(s);
+    let mixed = output == crate::preview::Output::Mixed;
+    let flags = [s.alpha_view, s.backface_culling, s.transparency, s.ortho, s.clip.is_some(), aces, s.env_light, mixed]
         .into_iter()
         .enumerate()
         .fold(0, |flags, (index, flag)| flags | (u32::from(flag) << index));
@@ -37,7 +39,7 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     // Numeric diagnostics bypass display encoding
     let data = s.diagnostic.shows_data();
     let model = model(look, s);
-    let lit = !s.alpha_view && !data && model != 1.0;
+    let lit = output == crate::preview::Output::Lit;
     let background_color = s.background_color.map(|x| {
         if lit && aces {
             inverse_aces(x)
@@ -87,7 +89,7 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     p[35] = look.coat_color.extend(look.coat_weight).to_array();
     p[36] = [look.coat_ior, look.coat_roughness, look.coat_darkening, look.fuzz_roughness];
     p[37] = look.transmission_color.extend(look.transmission_weight).to_array();
-    if let Some(ground) = s.ground.filter(|_| lit) {
+    if let Some(ground) = s.ground.filter(|_| lit || mixed) {
         p[39] = [1.0, scene.floor + ground.height, ground.shadow_intensity.clamp(0.0, 1.0), scene.center.x];
         p[40] = [scene.center.z, crate::preview::GROUND_ALBEDO, 0.0, 0.0];
     }

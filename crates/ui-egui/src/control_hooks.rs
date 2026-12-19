@@ -20,7 +20,7 @@
 //!   open, `node` is the pattern node.
 //! - `ui.drag.hold {graph, document?, pos}`: press on the graph's Explorer row and drag to `pos`, held.
 //! - `ui.drag.release {drop?}`: release it there (`drop`, default true) or cancel it with Escape.
-//! - `ui.set` keys: `preferencesPage`, `cookHold`, `view3d {sceneBrowser, tool, displayToolsHidden, selected,
+//! - `ui.set` keys: `preferencesPage`, `cookHold`, `view3d {sceneBrowser, tool, navigationTool, selectionTool, displayToolsHidden, selected,
 //!   inspected}`.
 //! - `ui.inspect` adds `widgets` (the library's access listing, rects `[x0, y0, x1, y1]`), `wires`, `nodeSearch`,
 //!   `view3d`, `view2dImage`, `view3dPicture`, `preferencesPage`, `cookHold`, `librarySelected`, `drag` and
@@ -98,9 +98,10 @@ pub(crate) struct Hooks {
 
 const NO_ITEM: &str = "no open package has that Explorer item";
 
-const TOOLS: [(Tool, &str); 3] = [(Tool::Camera, "camera"), (Tool::Light, "light"), (Tool::Select, "select")];
+const TOOLS: [(Tool, &str); 2] = [(Tool::Camera, "camera"), (Tool::Light, "light")];
 
-const SUBJECTS: [(Subject, &str); 5] = [
+const SUBJECTS: [(Subject, &str); 6] = [
+    (Subject::Mesh, "mesh"),
     (Subject::Material, "material"),
     (Subject::Lights, "lights"),
     (Subject::Camera, "camera"),
@@ -112,6 +113,11 @@ fn tool_name(tool: Tool) -> &'static str {
     TOOLS.iter().find(|(t, _)| *t == tool).map_or("camera", |(_, name)| *name)
 }
 
+fn parse_navigation_tool(value: &Value) -> Option<Tool> {
+    let name = value.as_str()?;
+    TOOLS.iter().find(|(_, id)| *id == name).map(|(tool, _)| *tool)
+}
+
 /// The `ui.set` keys of state that is not saved with the UI, read off the patch before it merges.
 #[derive(Default)]
 pub(crate) struct SetKeys {
@@ -119,6 +125,7 @@ pub(crate) struct SetKeys {
     cook_hold: Option<bool>,
     scene_browser: Option<bool>,
     tool: Option<Tool>,
+    selection_tool: Option<bool>,
     display_tools_hidden: Option<bool>,
     selected: Option<bool>,
     inspected: Option<Option<Subject>>,
@@ -137,24 +144,31 @@ impl SetKeys {
         if let Some(hold) = patch.remove("cookHold") {
             keys.cook_hold = Some(flag(&hold, "cookHold")?);
         }
-        if let Some(view) = patch.remove("view3d") {
-            let view = view.as_object().ok_or("`view3d` must be an object")?;
+        if let Some(mut view) = patch.remove("view3d") {
+            let view = view.as_object_mut().ok_or("`view3d` must be an object")?;
+
+            // Independent fields override either part of the legacy tool selection
+            if let Some(value) = view.remove("tool") {
+                let select = value.as_str() == Some("select");
+                keys.selection_tool = Some(select);
+                if !select {
+                    keys.tool = Some(parse_navigation_tool(&value).ok_or(format!("unknown view3d tool `{value}` (camera, light, select)"))?);
+                }
+            }
             for (key, value) in view {
                 match key.as_str() {
                     "sceneBrowser" => keys.scene_browser = Some(flag(value, key)?),
                     "displayToolsHidden" => keys.display_tools_hidden = Some(flag(value, key)?),
                     "selected" => keys.selected = Some(flag(value, key)?),
-                    "tool" => {
-                        let name = value.as_str().unwrap_or_default();
-                        let tool = TOOLS.iter().find(|(_, tool)| *tool == name).map(|(tool, _)| *tool);
-                        keys.tool = Some(tool.ok_or(format!("unknown view3d tool `{value}` (camera, light, select)"))?);
-                    }
+                    "selectionTool" => keys.selection_tool = Some(flag(value, key)?),
+                    "navigationTool" => keys.tool = Some(parse_navigation_tool(value).ok_or(format!("unknown navigation tool `{value}` (camera, light)"))?),
                     "inspected" if value.is_null() => keys.inspected = Some(None),
                     "inspected" => {
                         let name = value.as_str().unwrap_or_default();
                         let subject = SUBJECTS.iter().find(|(_, subject)| *subject == name).map(|(subject, _)| *subject);
-                        keys.inspected =
-                            Some(Some(subject.ok_or(format!("unknown view3d inspected `{value}` (material, lights, camera, environment, renderer, null)"))?));
+                        keys.inspected = Some(Some(
+                            subject.ok_or(format!("unknown view3d inspected `{value}` (mesh, material, lights, camera, environment, renderer, null)"))?,
+                        ));
                     }
                     other => return Err(format!("unknown view3d key `{other}`")),
                 }
@@ -177,6 +191,9 @@ impl SetKeys {
         }
         if let Some(tool) = self.tool {
             view.tool = tool;
+        }
+        if let Some(on) = self.selection_tool {
+            view.selection_tool = on;
         }
         if let Some(hidden) = self.display_tools_hidden {
             view.display_tools_hidden = hidden;
@@ -271,7 +288,9 @@ pub(crate) fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, into: &mu
         "view3d".into(),
         json!({
             "sceneBrowser": view.scene_browser,
-            "tool": tool_name(view.tool),
+            "tool": if view.selection_tool { "select" } else { tool_name(view.tool) },
+            "navigationTool": tool_name(view.tool),
+            "selectionTool": view.selection_tool,
             "displayToolsHidden": view.display_tools_hidden,
             "selected": view.selected,
             "inspected": inspected,
@@ -737,9 +756,11 @@ mod tests {
         assert_eq!(crate::view3d::inspected(&app), Some(Subject::Lights));
         assert_eq!(set(&mut app, json!({"cookHold": false, "view3d": {"inspected": null, "tool": "select"}}))["ok"], json!(true));
         assert!(!app.cooker.hold);
-        assert_eq!(tool_name(app.view3d.tool), "select");
+        assert!(app.view3d.selection_tool);
+        assert_eq!(tool_name(app.view3d.tool), "light");
         assert_eq!(crate::view3d::inspected(&app), None);
-        // A patch that is not an object has no hook keys.
+
+        // Non-object patches have no hook keys
         assert!(SetKeys::take(&mut json!(5)).is_ok());
     }
 

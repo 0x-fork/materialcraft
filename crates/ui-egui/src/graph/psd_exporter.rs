@@ -1,9 +1,9 @@
 //! Tools > Export layered PSD...: a panel that lists node images of the open graph as the layers of a PSD file, in
 //! folders, and writes the file with `file.exportPsd`.
 
-use craft_behavior::{IconId, SelectionChange, keyed};
+use craft_behavior::{IconId, Selection, keyed};
 use craft_ui::buttons::{Button, IconButton};
-use craft_ui::contract::{Bind, CollectionEvent, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Trigger, clicked};
+use craft_ui::contract::{Bind, PopupKind, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Trigger, clicked};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Shade, Spinner, Text};
 use craft_ui::layout_components::Row;
@@ -20,23 +20,47 @@ use crate::MaterialCraftApp;
 use crate::i18n::tr;
 use crate::native_dialogs::GraphRef;
 
-/// A row of the list: an entry, and the layer inside it when the entry is a folder.
-type RowKey = (usize, Option<usize>);
+/// A layer or folder's identity for the lifetime of the panel
+type RowKey = u64;
 
 /// The panel: the file to write, the list's entries, the selected row, and the package, graph and graph path whose
 /// nodes the layers are (node ids are per graph, and a removed graph's index passes to the next one).
 pub(crate) struct PsdExporter {
     file: String,
     entries: Vec<PsdEntry>,
-    selected: Option<RowKey>,
+    selected: Selection<RowKey>,
+    next_row_key: RowKey,
     graph: GraphRef,
+}
+
+impl PsdExporter {
+    fn next_row_key(&mut self) -> RowKey {
+        let key = self.next_row_key;
+        self.next_row_key = key.wrapping_add(1);
+        key
+    }
 }
 
 /// Opens the panel for the open graph; it keeps its layers while it stays on that graph.
 pub(crate) fn open(app: &mut MaterialCraftApp) {
     let graph = GraphRef::active(app);
     if app.graph.psd_export.as_ref().is_none_or(|panel| panel.graph != graph) {
-        app.graph.psd_export = Some(PsdExporter { file: String::new(), entries: Vec::new(), selected: None, graph });
+        app.graph.psd_export = Some(PsdExporter { file: String::new(), entries: Vec::new(), selected: Selection::default(), next_row_key: 0, graph });
+    }
+}
+
+/// History can restore the node allocator, so the old layer IDs no longer establish identity.
+pub(crate) fn after_history(app: &mut MaterialCraftApp, command: &str, parameters: &Value) {
+    if !matches!(command, "edit.undo" | "edit.redo") {
+        return;
+    }
+
+    let document = parameters.get("document").and_then(Value::as_u64).unwrap_or(app.session.document_id);
+    if let Some(panel) = &mut app.graph.psd_export
+        && panel.graph.document() == document
+    {
+        panel.entries.clear();
+        panel.selected = Selection::default();
     }
 }
 
@@ -69,14 +93,15 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     match action {
         Some(PsdExportAction::AddGroup) => {
             let name = format!("{} {}", tr("Group"), panel.entries.iter().filter(|entry| matches!(entry, PsdEntry::Group { .. })).count() + 1);
-            panel.entries.insert(0, PsdEntry::Group { name, layers: Vec::new() });
-            panel.selected = Some((0, None));
+            let row_key = panel.next_row_key();
+            panel.entries.insert(0, PsdEntry::Group { row_key, name, layers: Vec::new() });
+            panel.selected = Selection::single(row_key);
         }
         Some(PsdExportAction::AddSelection) => add_selection(app, &mut panel),
         Some(PsdExportAction::RemoveSelection) => remove_selected(&mut panel),
         Some(PsdExportAction::RemoveAll) => {
             panel.entries.clear();
-            panel.selected = None;
+            panel.selected = Selection::default();
         }
         Some(PsdExportAction::Browse) => {
             #[cfg(not(target_arch = "wasm32"))]
@@ -126,7 +151,7 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<PsdExportAct
         let remove = tr("Remove");
         let button = IconButton::new(IconSpec::svg(IconId::new("trash"))).label(remove).tooltip(remove).popup(PopupKind::Menu).show(ui);
         Menu::new(remove).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
-            if MenuItem::new(tr("Remove selection")).enabled(panel.selected.is_some()).show(ui).ran {
+            if MenuItem::new(tr("Remove selection")).enabled(!panel.selected.items.is_empty()).show(ui).ran {
                 action = Some(PsdExportAction::RemoveSelection);
             }
 
@@ -137,17 +162,17 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<PsdExportAct
     });
 
     let rows = rows(&panel.entries);
-    let source = keyed(&rows, |row: &(RowKey, &str, bool)| row.0);
-    let response = List::new(tr("Layers")).select(SelectMode::Single).natural_height(true).show_items(ui, &source, &mut |key, item| {
-        let (_, name, group) = rows[item.at];
-        let row = ListRow::new(name.to_owned()).depth(usize::from(key.1.is_some()));
-        if group { row.icon(IconSpec::svg(IconId::new("folder"))) } else { row }
-    });
-    for event in response.events {
-        if let CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } = event {
-            panel.selected = keys.last().copied();
-        }
-    }
+    let source = keyed(&rows, |row: &(RowKey, &str, usize, bool)| row.0);
+    let _ = List::new(tr("Layers"))
+        .select(SelectMode::Single)
+        .keyboard_lead(Bind::given(panel.selected.lead))
+        .selection(Bind::bound(&mut panel.selected))
+        .natural_height(true)
+        .show_items(ui, &source, &mut |_, item| {
+            let (_, name, depth, group) = rows[item.at];
+            let row = ListRow::new(name.to_owned()).depth(depth);
+            if group { row.icon(IconSpec::svg(IconId::new("folder"))) } else { row }
+        });
 
     let ready = !busy && !cfg!(target_arch = "wasm32") && !panel.file.trim().is_empty() && layer_count(&panel.entries) > 0;
     Row::new().show(ui, |ui, _| {
@@ -163,16 +188,15 @@ fn body(ui: &mut Ui, panel: &mut PsdExporter, busy: bool) -> Option<PsdExportAct
     action
 }
 
-/// The list's rows, top first: each entry, and under a folder its layers. Each row: its key, its name, and whether it
-/// is a folder.
-fn rows(entries: &[PsdEntry]) -> Vec<(RowKey, &str, bool)> {
+/// The list's rows, top first, with their stable key, name, depth and folder flag
+fn rows(entries: &[PsdEntry]) -> Vec<(RowKey, &str, usize, bool)> {
     let mut rows = Vec::new();
-    for (at, entry) in entries.iter().enumerate() {
+    for entry in entries {
         match entry {
-            PsdEntry::Layer(layer) => rows.push(((at, None), layer.name.as_str(), false)),
-            PsdEntry::Group { name, layers } => {
-                rows.push(((at, None), name.as_str(), true));
-                rows.extend(layers.iter().enumerate().map(|(inner, layer)| ((at, Some(inner)), layer.name.as_str(), false)));
+            PsdEntry::Layer(layer) => rows.push((layer.row_key, layer.name.as_str(), 0, false)),
+            PsdEntry::Group { row_key, name, layers } => {
+                rows.push((*row_key, name.as_str(), 0, true));
+                rows.extend(layers.iter().map(|layer| (layer.row_key, layer.name.as_str(), 1, false)));
             }
         }
     }
@@ -193,20 +217,27 @@ fn layer_count(entries: &[PsdEntry]) -> usize {
 /// at the top of the list.
 fn add_selection(app: &MaterialCraftApp, panel: &mut PsdExporter) {
     let Ok(graph) = app.session.graph() else { return };
-    let layers: Vec<PsdLayer> =
-        app.session.selection.iter().filter_map(|id| graph.node(*id).ok()).map(|node| PsdLayer { node: node.id, name: layer_name(node) }).collect();
-    match panel.selected.map(|(at, _)| at) {
-        Some(at) if matches!(panel.entries.get(at), Some(PsdEntry::Group { .. })) => {
-            if let Some(PsdEntry::Group { layers: inside, .. }) = panel.entries.get_mut(at) {
-                let below = std::mem::replace(inside, layers);
-                inside.extend(below);
-            }
-        }
-        _ => {
-            let below = std::mem::take(&mut panel.entries);
-            panel.entries = layers.into_iter().map(PsdEntry::Layer).chain(below).collect();
-            panel.selected = None;
-        }
+    let layers: Vec<PsdLayer> = app
+        .session
+        .selection
+        .iter()
+        .filter_map(|id| graph.node(*id).ok())
+        .map(|node| PsdLayer { row_key: panel.next_row_key(), node: node.id, name: layer_name(node) })
+        .collect();
+
+    let selected_folder = panel.selected.items.first().and_then(|selected| {
+        panel.entries.iter_mut().find_map(|entry| match entry {
+            PsdEntry::Group { row_key, layers, .. } if row_key == selected || layers.iter().any(|layer| layer.row_key == *selected) => Some(layers),
+            _ => None,
+        })
+    });
+    if let Some(inside) = selected_folder {
+        let below = std::mem::replace(inside, layers);
+        inside.extend(below);
+    } else {
+        let below = std::mem::take(&mut panel.entries);
+        panel.entries = layers.into_iter().map(PsdEntry::Layer).chain(below).collect();
+        panel.selected = Selection::default();
     }
 }
 
@@ -224,19 +255,14 @@ fn layer_name(node: &Node) -> String {
 }
 
 fn remove_selected(panel: &mut PsdExporter) {
-    match panel.selected.take() {
-        Some((at, Some(inner))) => {
-            if let Some(PsdEntry::Group { layers, .. }) = panel.entries.get_mut(at)
-                && inner < layers.len()
-            {
-                layers.remove(inner);
-            }
+    let selected = std::mem::take(&mut panel.selected);
+    panel.entries.retain_mut(|entry| match entry {
+        PsdEntry::Layer(layer) => !selected.contains(&layer.row_key),
+        PsdEntry::Group { row_key, layers, .. } => {
+            layers.retain(|layer| !selected.contains(&layer.row_key));
+            !selected.contains(row_key)
         }
-        Some((at, None)) if at < panel.entries.len() => {
-            panel.entries.remove(at);
-        }
-        _ => {}
-    }
+    });
 }
 
 /// Writes the file with `file.exportPsd` off the UI thread: the layers' nodes are computed at full size on a copy of
@@ -254,7 +280,7 @@ fn export(app: &mut MaterialCraftApp, panel: &PsdExporter) {
         .iter()
         .map(|entry| match entry {
             PsdEntry::Layer(item) => layer(item),
-            PsdEntry::Group { name, layers } => json!({"group": name, "layers": layers.iter().map(layer).collect::<Vec<_>>()}),
+            PsdEntry::Group { name, layers, .. } => json!({"group": name, "layers": layers.iter().map(layer).collect::<Vec<_>>()}),
         })
         .collect();
     #[cfg(not(target_arch = "wasm32"))]
@@ -268,6 +294,99 @@ fn export(app: &mut MaterialCraftApp, panel: &PsdExporter) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn check_undo_invalidates_layers(control: bool) {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let original = app.run("graph.node.add", json!({"def": "uniform", "label": "Original"})).unwrap()["id"].clone();
+        open(&mut app);
+        let mut panel = app.graph.psd_export.take().unwrap();
+        add_selection(&app, &mut panel);
+        assert_eq!(layer_count(&panel.entries), 1);
+        app.graph.psd_export = Some(panel);
+
+        if control {
+            let reply = crate::control::handle(&mut app, &egui::Context::default(), "command.run", &json!({"id":"edit.undo"}));
+            assert!(reply.get("result").is_some(), "{reply}");
+        } else {
+            app.run("edit.undo", json!({})).unwrap();
+        }
+        let replacement = app.run("graph.node.add", json!({"def": "blur", "label": "Replacement"})).unwrap()["id"].clone();
+        assert_eq!(original, replacement);
+
+        open(&mut app);
+        assert_eq!(layer_count(&app.graph.psd_export.as_ref().unwrap().entries), 0);
+    }
+
+    #[test]
+    fn undo_through_the_editor_cannot_reuse_a_layer_reference() {
+        check_undo_invalidates_layers(false);
+    }
+
+    #[test]
+    fn undo_through_automation_cannot_reuse_a_layer_reference() {
+        check_undo_invalidates_layers(true);
+    }
+
+    #[test]
+    fn history_in_another_document_keeps_the_layer_list() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let background = app.session.document_id;
+        app.run("graph.node.add", json!({"def": "uniform"})).unwrap();
+        app.run("file.newPackage", json!({"name": "Layers"})).unwrap();
+        app.run("graph.node.add", json!({"def": "uniform"})).unwrap();
+        open(&mut app);
+        let mut panel = app.graph.psd_export.take().unwrap();
+        add_selection(&app, &mut panel);
+        panel.file = "layers.psd".into();
+        app.graph.psd_export = Some(panel);
+
+        app.run("edit.undo", json!({"document": background})).unwrap();
+        app.run("edit.redo", json!({"document": background})).unwrap();
+
+        let panel = app.graph.psd_export.as_ref().unwrap();
+        assert_eq!(layer_count(&panel.entries), 1);
+        assert_eq!(panel.file, "layers.psd");
+    }
+
+    #[test]
+    fn adding_a_group_selects_the_same_row_seen_by_layer_actions() {
+        use egui::accesskit::Role;
+        use egui_kittest::{
+            Harness,
+            kittest::{By, NodeT, Queryable},
+        };
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.run("graph.node.add", json!({"def": "uniform", "label": "First layer"})).unwrap();
+        open(&mut app);
+        let mut panel = app.graph.psd_export.take().unwrap();
+        add_selection(&app, &mut panel);
+        app.run("graph.node.add", json!({"def": "uniform", "label": "Second layer"})).unwrap();
+        add_selection(&app, &mut panel);
+        app.graph.psd_export = Some(panel);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 700.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            })
+            .build_ui_state(|ui, app| show(app, ui), app);
+        harness.run_steps(3);
+        harness.get(By::new().role(Role::TreeItem).label("First layer")).click();
+        harness.run_steps(3);
+        assert_eq!(harness.get(By::new().role(Role::TreeItem).label("First layer")).accesskit_node().is_selected(), Some(true));
+
+        harness.get(By::new().role(Role::Button).label("Add group")).click();
+        harness.run_steps(3);
+
+        assert_eq!(harness.get(By::new().role(Role::TreeItem).label("Group 1")).accesskit_node().is_selected(), Some(true));
+        harness.get(By::new().role(Role::Button).label("Remove")).click();
+        harness.run_steps(3);
+        harness.get_by_label("Remove selection").click();
+        harness.run_steps(3);
+        assert!(harness.query(By::new().role(Role::TreeItem).label("Group 1")).is_none());
+        assert_eq!(layer_count(&harness.state().graph.psd_export.as_ref().unwrap().entries), 2);
+    }
 
     #[test]
     fn a_replaced_package_cannot_inherit_layers_or_the_destination() {

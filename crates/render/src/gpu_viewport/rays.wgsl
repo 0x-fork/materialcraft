@@ -2,6 +2,8 @@ struct BoxNode { lo: vec4<f32>, hi: vec4<f32>, span: vec4<u32> }
 struct Vertex { position: vec4<f32>, normal: vec4<f32>, tangent: vec4<f32>, uv: vec4<f32> }
 struct Ray { origin: vec3<f32>, direction: vec3<f32> }
 struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
+struct Layers { color: vec3<f32>, through: vec3<f32> }
+struct GroundSurface { color: vec3<f32>, shown: f32 }
 
 @group(0) @binding(0) var<uniform> p: array<vec4<f32>, 41>;
 @group(0) @binding(1) var<storage, read> boxes: array<BoxNode>;
@@ -27,6 +29,7 @@ struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
 
 // The path tracer's running sum per pixel: RGB and the rays in it (a tiny stand-in outside a path tracer pass)
 @group(0) @binding(19) var<storage, read_write> accumulation: array<vec4<f32>>;
+@group(0) @binding(20) var backdrop_map: texture_2d<f32>;
 
 const PI = 3.141592653589793;
 
@@ -35,6 +38,11 @@ const GROUND_RAYS = 8u;
 const GROUND_FADE = vec2(1.5, 4.0);
 const GROUND_REACH = 1.5;
 const MISSED = 0xffffffffu;
+
+// Bound both visible layers and skipped transparent or culled hits as in preview.rs
+const MAX_LAYERS = 8u;
+const MAX_PASSES = 96u;
+const MIN_THROUGHPUT = 1e-3;
 
 // Must match LOOK_ROWS in uniform.rs and PRIMITIVE_BITS in geometry.rs
 const LOOK_ROWS = 14u;
@@ -52,8 +60,13 @@ const LIGHT_SIZE = 0.1;
 var<private> shadow_seed: vec2<f32>;
 
 fn flag(bit: u32) -> bool { return (u32(p[7].w) & (1u << bit)) != 0u; }
+
+// Mixed shader outputs composite after the lit contributions have been tone mapped
+fn mixed_output() -> bool { return flag(7u); }
+
 /// A pass of the path tracer: rays add to the frame's running sum, with one diffuse bounce and the ground's reflections
 fn path_mode() -> bool { return p[18].w > 0.5; }
+
 /// The frame shows numbers as they are, without exposure, tone curve or display encoding: the alpha view, or a
 /// diagnostic mode that shows data (its number is 100 more)
 fn raw() -> bool { return flag(0u) || p[17].w >= 100.0; }
@@ -73,12 +86,15 @@ fn load_look(triangle: u32) {
         q[row] = materials[1u + slot * LOOK_ROWS + row];
     }
 }
+
 fn norm(value: vec3<f32>) -> vec3<f32> {
     let square = dot(value, value);
     if (square > 1e-20) { return value * inverseSqrt(square); }
     return vec3(0.0);
 }
+
 fn max_channel(c: vec3<f32>) -> f32 { return max(c.r, max(c.g, c.b)); }
+
 fn gray(c: vec4<f32>) -> f32 { return dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); }
 
 fn camera_ray(ndc: vec2<f32>) -> Ray {
@@ -262,11 +278,11 @@ fn background(ndc: vec2<f32>, ray: Ray) -> vec3<f32> {
     if (p[15].w == 0.0) {
         let edge = clamp(length(ndc) * 0.75, 0.0, 1.0);
         color = vec3(mix(p[16].x, p[16].y, edge * edge * (3.0 - 2.0 * edge)));
-    } else if (flag(6u)) {
-        color = environment(ray.direction, 0.0) * p[4].w;
+    } else {
+        color = textureSampleLevel(backdrop_map, env_sampler, environment_uv(ray.direction), 0.0).rgb * p[4].w;
     }
     if (raw()) { return srgb(tone(color)); }
-    if (p[16].w == 1.0) { return tone(color); }
+    if (mixed_output() || p[16].w == 1.0) { return tone(color); }
     return color;
 }
 
@@ -282,13 +298,13 @@ fn ease(low: f32, high: f32, value: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
-/// The ground plane at `point` over `miss`: matte, lit by the environment and the ambient light,
-/// darkened where the mesh blocks the sky above it, fading into `miss` away from the mesh
-fn ground(point: vec3<f32>, miss: vec3<f32>, seed: vec2<f32>, incoming: vec3<f32>) -> vec3<f32> {
+/// The ground plane at `point`: matte, lit by the environment and the ambient light,
+/// darkened where the mesh blocks the sky above it, with coverage fading away from the mesh
+fn ground(point: vec3<f32>, seed: vec2<f32>) -> GroundSurface {
     let radius = p[5].w;
     let distance = length(vec2(point.x - p[39].w, point.z - p[40].x)) / radius;
     let shown = 1.0 - ease(GROUND_FADE.x, GROUND_FADE.y, distance);
-    if (shown <= 0.0) { return miss; }
+    if (shown <= 0.0) { return GroundSurface(vec3(0.0), 0.0); }
 
     let start = point + vec3(0.0, radius * 1e-4, 0.0);
     var open = 0.0;
@@ -312,37 +328,60 @@ fn ground(point: vec3<f32>, miss: vec3<f32>, seed: vec2<f32>, incoming: vec3<f32
         }
     }
     var lit = light * p[40].y * p[4].w;
+    if (mixed_output()) { lit = tone(lit); }
 
-    // The path tracer's ground mirrors the scene, blurred by the roughness, as much as the opacity says
-    let reflections = p[21].w;
-    if (path_mode() && reflections > 0.0) {
-        let roughness = p[22].w;
-        var mirror = reflect(incoming, vec3(0.0, 1.0, 0.0));
-        if (roughness > 0.0) {
-            let u = fract(seed + vec2(0.7548777, 0.5698403));
-            let r = sqrt(u.x) * roughness;
-            let phi = u.y * 2.0 * PI;
-            mirror = norm(mirror + vec3(r * cos(phi), (u.x - 0.5) * roughness, r * sin(phi)));
-            mirror.y = max(mirror.y, 1e-3);
-        }
-        let ray = Ray(start, mirror);
-        let hit = closest(ray, 3.4e38);
-        var seen = lit;
-        if (hit.triangle != MISSED) {
-            seen = shade(hit, ray).color * p[4].w;
-        } else if (flag(6u)) {
-            seen = environment(mirror, roughness) * p[4].w;
-        }
-        lit = mix(lit, seen, reflections);
+    return GroundSurface(lit, shown);
+}
+
+/// Construct a ground reflection ray with the path tracer's roughness sample.
+fn mirror_ray(point: vec3<f32>, seed: vec2<f32>, incoming: vec3<f32>) -> Ray {
+    let roughness = p[22].w;
+    var direction = reflect(incoming, vec3(0.0, 1.0, 0.0));
+    if (roughness > 0.0) {
+        let u = fract(seed + vec2(0.7548777, 0.5698403));
+        let r = sqrt(u.x) * roughness;
+        let phi = u.y * 2.0 * PI;
+        direction = norm(direction + vec3(r * cos(phi), (u.x - 0.5) * roughness, r * sin(phi)));
+        direction.y = max(direction.y, 1e-3);
     }
-    return mix(miss, lit, shown);
+    return Ray(point + vec3(0.0, p[5].w * 1e-4, 0.0), direction);
+}
+
+/// Camera and mirror rays share the same surface visibility and transmission rules.
+fn trace_layers(start: Ray, limit: f32) -> Layers {
+    var ray = start;
+    var reach = limit;
+    let step = p[5].w * 1e-4;
+    var accumulated = vec3(0.0);
+    var through = vec3(1.0);
+    var layers = 0u;
+    for (var visit = 0u; visit < MAX_PASSES; visit++) {
+        let hit = closest(ray, reach);
+        if (hit.triangle == MISSED) { break; }
+        let shaded = shade(hit, ray);
+        var color = shaded.color;
+        if (!raw() && q[5].w != 1.0) {
+            color *= p[4].w;
+            if (mixed_output()) { color = tone(color); }
+        }
+
+        accumulated += color * shaded.opacity * through;
+        through *= shaded.through;
+        if (max_channel(through) < MIN_THROUGHPUT) { break; }
+        if (shaded.opacity > 0.0) {
+            layers += 1u;
+            if (layers >= MAX_LAYERS) { break; }
+        }
+        ray.origin += ray.direction * (hit.distance + step);
+        reach -= hit.distance + step;
+    }
+    return Layers(accumulated, through);
 }
 
 fn trace(ndc: vec2<f32>) -> vec3<f32> {
     shadow_seed = fract(ndc * vec2(12.9898, 78.233) * 43.758);
     var ray = camera_ray(ndc);
     let miss = background(ndc, ray);
-    let exposure = select(p[4].w, 1.0, raw() || p[16].w == 1.0);
     var reach = 3.4e38;
     if (flag(4u)) {
         let near = max(0.0, p[6].z);
@@ -364,27 +403,44 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
 
     // A mesh surface that lies on the floor (a plane at the floor's height) stays in front of it
     if (floor_t > 0.0) { reach = floor_t + p[5].w * 1e-4; }
-    let step = p[5].w * 1e-4;
-    var accumulated = vec3(0.0);
-    var through = vec3(1.0);
-    var layers = 0u;
-    for (var visit = 0u; visit < 96u; visit++) {
-        let hit = closest(ray, reach);
-        if (hit.triangle == MISSED) { break; }
-        let shaded = shade(hit, ray);
-        accumulated += shaded.color * exposure * shaded.opacity * through;
-        through *= shaded.through;
-        if (max_channel(through) < 1e-3) { return accumulated; }
-        if (shaded.opacity > 0.0) {
-            layers += 1u;
-            if (layers >= 8u) { break; }
+    var primary: Layers;
+    var floor: GroundSurface;
+    var reflected = false;
+    var reflected_color = miss;
+
+    // Keep one layered shading call site so software DX12 need not compile two copies of the nested ray loops
+    loop {
+        let layers = trace_layers(ray, reach);
+        if (reflected) {
+            var seen = layers.color;
+            if (max_channel(layers.through) >= MIN_THROUGHPUT) {
+                var behind = floor.color;
+                if (flag(6u)) {
+                    behind = environment(ray.direction, p[22].w) * p[4].w;
+                    if (mixed_output()) { behind = tone(behind); }
+                }
+                seen += behind * layers.through;
+            }
+            let lit = mix(floor.color, seen, p[21].w);
+            reflected_color = mix(miss, lit, floor.shown);
+            break;
         }
-        ray.origin += ray.direction * (hit.distance + step);
-        reach -= hit.distance + step;
+
+        if (max_channel(layers.through) < MIN_THROUGHPUT) { return layers.color; }
+        if (floor_t <= 0.0) { return layers.color + miss * layers.through; }
+
+        floor = ground(floor_point, shadow_seed);
+        if (floor.shown <= 0.0 || !path_mode() || p[21].w <= 0.0) {
+            return layers.color + mix(miss, floor.color, floor.shown) * layers.through;
+        }
+
+        primary = layers;
+        ray = mirror_ray(floor_point, shadow_seed, ray.direction);
+        reach = 3.4e38;
+        reflected = true;
     }
-    var behind = miss;
-    if (floor_t > 0.0) { behind = ground(floor_point, miss, fract(ndc * vec2(12.9898, 78.233) * 43.758), ray.direction); }
-    return accumulated + behind * through;
+
+    return primary.color + reflected_color * primary.through;
 }
 
 @compute @workgroup_size(8, 8)
@@ -422,7 +478,7 @@ fn render_viewport(@builtin(global_invocation_id) id: vec3<u32>) {
         color = sum.rgb / max(sum.w, 1.0);
     }
     if (!raw()) {
-        if (p[16].w != 1.0) { color = tone(color); }
+        if (!mixed_output() && p[16].w != 1.0) { color = tone(color); }
         color = srgb(color);
     }
     let channel = u32(p[16].z);

@@ -7,6 +7,8 @@ use crate::docking::Dock;
 #[serde(default, rename_all = "camelCase")]
 pub struct UiState {
     pub dock: Dock,
+    pub(crate) graph_toolbars: crate::graph::QuickLayout,
+    pub(crate) view_toolbars: crate::viewport_toolbar::ToolbarLayout,
     pub prefs: Prefs,
     pub windows: Windows,
     #[serde(skip)]
@@ -88,6 +90,8 @@ impl Default for UiState {
     fn default() -> Self {
         UiState {
             dock: Dock::default(),
+            graph_toolbars: Default::default(),
+            view_toolbars: Default::default(),
             prefs: Prefs::default(),
             windows: Windows::default(),
             explorer: Default::default(),

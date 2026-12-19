@@ -63,6 +63,7 @@ pub mod unsaved;
 mod value_input_editor;
 pub mod view2d;
 pub mod view3d;
+mod viewport_toolbar;
 pub mod web_files;
 // owed by the panels and views sets: shell-w12 deletes this module; its readers move off it in their own sets.
 pub mod widgets;

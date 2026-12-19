@@ -4,7 +4,7 @@
 use clap::ValueEnum;
 use clap_complete::Shell;
 
-// The example itself, so the test writes the files exactly as the packages get them.
+// Run the packaging example to verify the files as shipped
 #[allow(dead_code)]
 #[path = "../../examples/man-and-completions.rs"]
 mod example;

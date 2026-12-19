@@ -2,9 +2,12 @@
 
 use std::cell::RefCell;
 
-use craft_ui::contract::{Props as _, Show as _};
+use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::Divider;
-use craft_ui::menu::{Menu, MenuBar, MenuItem, MenuTitle};
+use craft_ui::list::ListRow;
+use craft_ui::menu::{Menu, MenuBar, MenuItem, MenuShortcutType, MenuTitle};
+use craft_ui::runtime::env::with_env;
+use craft_ui::style::TypeRole;
 use egui::Ui;
 use materialcraft_engine::Viewpoint;
 use materialcraft_engine::geom::view::{HeightTechnique, MeshInfo, Shader};
@@ -15,45 +18,77 @@ use super::{Subject, for_material};
 use crate::MaterialCraftApp;
 use crate::i18n::tr;
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    // Only one menu body runs per pass, so the mutable borrows never overlap
-    let app = RefCell::new(app);
-    let titles = vec![
-        MenuTitle::new(tr("Scene"), |ui| scene(&mut app.borrow_mut(), ui)),
-        MenuTitle::new(tr("Materials"), |ui| materials(&mut app.borrow_mut(), ui)),
-        MenuTitle::new(tr("Lights"), |ui| {
-            let app = &mut app.borrow_mut();
-            edit_properties(app, ui, Subject::Lights);
-            command(app, ui, "Reset Lights", "view.3d.resetLights");
-        }),
-        MenuTitle::new(tr("Camera"), |ui| camera(&mut app.borrow_mut(), ui)),
-        MenuTitle::new(tr("Environment"), |ui| {
-            let app = &mut app.borrow_mut();
-            edit_properties(app, ui, Subject::Environment);
-            command(app, ui, "Reset Environment", "view.3d.resetEnvironment");
-        }),
-        MenuTitle::new(tr("Display"), |ui| display(&mut app.borrow_mut(), ui)),
-        MenuTitle::new(tr("Renderer"), |ui| {
-            if MenuItem::new(tr("Edit settings")).show(ui).ran {
-                super::inspect(&mut app.borrow_mut(), Subject::Renderer);
-            }
-            Divider::horizontal().show(ui);
+type MenuBody = fn(&mut MaterialCraftApp, &mut Ui);
+const MENUS: &[(&str, MenuBody)] = &[
+    ("Scene", scene),
+    ("Materials", materials),
+    ("Lights", lights),
+    ("Camera", camera),
+    ("Environment", environment),
+    ("Display", display),
+    ("Renderer", renderer),
+];
 
-            // Mark the renderer that produced the displayed frame
-            let app = &mut app.borrow_mut();
-            let tracing = app.session.view3d.path_tracer;
-            let displayed = super::renderer_label(app);
-            for (label, path) in [("GPU ray tracer", false), ("GPU path tracer", true)] {
-                let active = displayed.map_or(tracing == path, |renderer| renderer == label);
-                if MenuItem::new(tr(label)).radio_mark(active).show(ui).ran {
-                    app.run("view.3d", json!({"pathTracer": path}));
-                }
-            }
-            let cpu = displayed == Some("CPU ray tracer");
-            MenuItem::new(tr("CPU ray tracer")).radio_mark(cpu).enabled(false).tooltip(tr("Draws the view where it cannot render on the GPU")).show(ui);
-        }),
-    ];
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    let app = &RefCell::new(app);
+    let titles = MENUS.iter().map(|&(label, body)| MenuTitle::new(tr(label), move |ui| menu_body(&mut app.borrow_mut(), ui, body))).collect();
     MenuBar::new(tr("3D view menu"), titles).in_view(true).keyboard(false).show(ui);
+}
+
+pub(super) fn context(app: &mut MaterialCraftApp, ui: &mut Ui, opener: &egui::Response) {
+    Menu::context(tr("3D view menu"), opener).show(ui, |ui, _| {
+        for &(label, body) in MENUS {
+            Menu::submenu_row(ui, tr(label), |ui, _| menu_body(app, ui, body));
+        }
+    });
+}
+
+fn menu_body(app: &mut MaterialCraftApp, ui: &mut Ui, body: MenuBody) {
+    with_env(
+        ui,
+        |scope| {
+            scope.values.set(MenuShortcutType::Label);
+        },
+        |ui| body(app, ui),
+    );
+}
+
+/// A noninteractive heading in the same type as the menu choices
+fn heading(ui: &mut Ui, label: &'static str) {
+    ListRow::new(tr(label)).caption_head().role(TypeRole::Body).show(ui);
+}
+
+fn lights(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    edit_properties(app, ui, Subject::Lights);
+    Divider::horizontal().show(ui);
+    command(app, ui, "Reset Lights", "view.3d.resetLights");
+}
+
+fn environment(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    edit_properties(app, ui, Subject::Environment);
+    Divider::horizontal().show(ui);
+    command(app, ui, "Reset Environment", "view.3d.resetEnvironment");
+}
+
+fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    if MenuItem::new(tr("Edit settings")).show(ui).ran {
+        super::inspect(app, Subject::Renderer);
+    }
+    Divider::horizontal().show(ui);
+    let gpu = app.viewport_gpu_available();
+    if gpu {
+        for (label, path) in [("GPU ray tracer", false), ("GPU path tracer", true)] {
+            if MenuItem::new(tr(label)).check(app.session.view3d.path_tracer == path).show(ui).ran {
+                app.run("view.3d", json!({"pathTracer": path}));
+            }
+        }
+    }
+    if !gpu || super::renderer_label(app) == Some("CPU ray tracer") {
+        if gpu {
+            Divider::horizontal().show(ui);
+        }
+        heading(ui, "CPU ray tracer (automatic)");
+    }
 }
 
 /// A menu item that runs a command without parameters
@@ -77,12 +112,9 @@ fn toggle(app: &mut MaterialCraftApp, ui: &mut Ui, label: &'static str, paramete
     }
 }
 
-/// The built-in meshes in the Scene menu, group by group; the meshes of our own come last
-const SCENE_GROUPS: [&[&str]; 3] = [
-    &["cube", "cylinder", "plane", "plane_hi_res", "sphere"],
-    &["cloth", "material_ball", "rounded_cube", "rounded_cylinder", "sphere_2_tiles", "torus"],
-    &["hollow_box", "inner_box"],
-];
+/// The regular primitives and the material preview meshes.
+const SCENE_GROUPS: [&[&str]; 2] =
+    [&["cube", "cylinder", "plane", "plane_hi_res", "sphere"], &["cloth", "material_ball", "rounded_cube", "rounded_cylinder", "sphere_2_tiles", "torus"]];
 
 /// A menu row for a feature the view does not have yet: shown switched off, with a tooltip that says so
 fn unavailable(ui: &mut Ui, label: &'static str) {
@@ -94,21 +126,20 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
         if index > 0 {
             Divider::horizontal().show(ui);
         }
-        for (id, label) in group.iter().filter_map(|id| SCENES.iter().find(|(scene, _)| scene == id)) {
-            if MenuItem::new(tr(label)).radio_mark(app.session.view3d.scene == *id).show(ui).ran {
-                app.run("view.3d", json!({"scene": id}));
-            }
-        }
+        scene_meshes(app, ui, group);
     }
     let custom = app.session.custom_mesh.as_ref().map(|(name, _)| name.clone());
     if let Some(name) = custom
-        && MenuItem::new(name).radio_mark(app.session.view3d.scene == "custom").show(ui).ran
+        && MenuItem::new(name).check(app.session.view3d.scene == "custom").show(ui).ran
     {
         app.run("view.3d", json!({"scene": "custom"}));
     }
-    if MenuItem::new(tr("Load mesh...")).show(ui).ran {
-        crate::web_files::load_mesh(app);
-    }
+    Menu::submenu_row(ui, tr("More meshes"), |ui, _| {
+        scene_meshes(app, ui, &["hollow_box", "inner_box"]);
+        if MenuItem::new(tr("Load mesh...")).show(ui).ran {
+            crate::web_files::load_mesh(app);
+        }
+    });
 
     Divider::horizontal().show(ui);
     let uv = app.session.view2d.uv;
@@ -141,7 +172,7 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         Divider::horizontal().show(ui);
-        if MenuItem::new(tr("Export scene...")).show(ui).ran {
+        if MenuItem::new(tr("Export tessellated mesh...")).show(ui).ran {
             super::output::export_geometry(app);
         }
 
@@ -152,6 +183,14 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     Divider::horizontal().show(ui);
     command(app, ui, "Reset Scene", "view.3d.reset");
+}
+
+fn scene_meshes(app: &mut MaterialCraftApp, ui: &mut Ui, meshes: &[&str]) {
+    for (id, label) in meshes.iter().filter_map(|id| SCENES.iter().find(|(scene, _)| scene == id)) {
+        if MenuItem::new(tr(label)).check(app.session.view3d.scene == *id).show(ui).ran {
+            app.run("view.3d", json!({"scene": id}));
+        }
+    }
 }
 
 fn materials(app: &mut MaterialCraftApp, ui: &mut Ui) {
@@ -173,6 +212,7 @@ fn materials(app: &mut MaterialCraftApp, ui: &mut Ui) {
         Menu::submenu_row(ui, label, |ui, _| material_menu(app, ui, index, parts));
     }
 
+    Divider::horizontal().show(ui);
     if MenuItem::new(tr("Add")).show(ui).ran {
         super::material_name_dialog::open(app);
     }
@@ -191,9 +231,12 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
     }
 
     Divider::horizontal().show(ui);
+    unavailable(ui, "Load shader definition...");
+    Divider::horizontal().show(ui);
     if MenuItem::new(tr("Reset Common Parameters")).show(ui).ran {
         app.run("view.3d.resetMaterial", for_material(index, json!({"common": true})));
     }
+    Divider::horizontal().show(ui);
     if MenuItem::new(tr("Reset Material")).show(ui).ran {
         app.run("view.3d.resetMaterial", for_material(index, json!({})));
 
@@ -202,6 +245,7 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
             app.run("view.3d.clear", json!({}));
         }
     }
+    Divider::horizontal().show(ui);
     unavailable(ui, "Create graph from texture inputs");
     if index == 0 {
         command(app, ui, "Clear material assignments", "view.3d.clear");
@@ -209,7 +253,7 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
     }
 
     Divider::horizontal().show(ui);
-    MenuItem::heading(tr("Mesh parts")).show(ui);
+    heading(ui, "Mesh parts");
     if parts.is_empty() {
         MenuItem::new(tr("The mesh has no parts")).enabled(false).show(ui);
     } else if parts.len() > materialcraft_render::MATERIAL_GROUPS {
@@ -229,11 +273,8 @@ fn material_menu(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, parts: &
     }
 
     Divider::horizontal().show(ui);
-    if MenuItem::new(tr("Remove material")).show(ui).ran && app.run("view.3d.material.remove", json!({"materialIndex": index})).is_some() {
-        // The Material page goes back to the default once the material it shows is gone or has moved
-        if app.view3d.material_index >= index {
-            app.view3d.material_index = 0;
-        }
+    if MenuItem::new(tr("Remove material")).show(ui).ran {
+        app.run("view.3d.material.remove", json!({"materialIndex": index}));
     }
 }
 
@@ -248,7 +289,7 @@ fn shader_item(app: &mut MaterialCraftApp, ui: &mut Ui, shader: Shader, index: u
     if shader == Shader::MeshInfo {
         Menu::submenu_row(ui, label, |ui, _| {
             for &shown in MeshInfo::ALL {
-                if MenuItem::new(tr(shown.label())).radio_mark(current && mesh_info == shown).show(ui).ran {
+                if MenuItem::new(tr(shown.label())).check(current && mesh_info == shown).show(ui).ran {
                     app.run("view.3d", for_material(index, json!({"shader": shader.id(), "meshInfo": shown.id()})));
                 }
             }
@@ -256,12 +297,12 @@ fn shader_item(app: &mut MaterialCraftApp, ui: &mut Ui, shader: Shader, index: u
     } else if shader.shows_height() {
         Menu::submenu_row(ui, label, |ui, _| {
             for &choice in HeightTechnique::ALL {
-                if MenuItem::new(tr(choice.label())).radio_mark(current && technique == choice).show(ui).ran {
+                if MenuItem::new(tr(choice.label())).check(current && technique == choice).show(ui).ran {
                     app.run("view.3d", for_material(index, json!({"shader": shader.id(), "technique": choice.id()})));
                 }
             }
         });
-    } else if MenuItem::new(label).radio_mark(current).show(ui).ran {
+    } else if MenuItem::new(label).check(current).show(ui).ran {
         app.run("view.3d", for_material(index, json!({"shader": shader.id()})));
     }
 }
@@ -272,7 +313,8 @@ fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     // Route catalog shortcuts through the runtime to view3d::fired
     MenuItem::command("view3d.frame").show(ui);
-    MenuItem::heading(tr("Viewpoint")).show(ui);
+    Divider::horizontal().show(ui);
+    heading(ui, "Viewpoint");
     for viewpoint in Viewpoint::ALL {
         if MenuItem::new(tr(viewpoint.label)).show(ui).ran {
             app.run("view.3d.viewpoint", json!({"name": viewpoint.id}));
@@ -289,24 +331,23 @@ fn camera(app: &mut MaterialCraftApp, ui: &mut Ui) {
 }
 
 fn display(app: &mut MaterialCraftApp, ui: &mut Ui) {
-    let view = app.session.view3d.clone();
-    toggle(app, ui, "Axis", "axis", view.show_axis);
-    toggle(app, ui, "Grid", "grid", view.show_grid);
+    let materialcraft_engine::View3d {
+        wireframe, show_axis, backface_culling, bounding_box, show_grid, light_helpers, show_resolution, scene_stats, fps, ..
+    } = app.session.view3d;
+
+    toggle(app, ui, "Wireframe", "wireframe", wireframe);
 
     Divider::horizontal().show(ui);
-    toggle(app, ui, "Render time", "renderTime", view.render_time);
-    toggle(app, ui, "Samples", "showSamples", view.show_samples);
+    toggle(app, ui, "Axis", "axis", show_axis);
+    toggle(app, ui, "Backface culling", "backfaceCulling", backface_culling);
+    toggle(app, ui, "Bounding box", "boundingBox", bounding_box);
+    toggle(app, ui, "Grid", "grid", show_grid);
+    if MenuItem::new(tr("Light")).check(light_helpers).keep_open(true).tooltip(tr("Show the positions of created point lights")).show(ui).ran {
+        app.run("view.3d", json!({"lightHelpers": !light_helpers}));
+    }
 
     Divider::horizontal().show(ui);
-    toggle(app, ui, "Resolution", "resolution", view.show_resolution);
-    toggle(app, ui, "Scene stats", "sceneStats", view.scene_stats);
-    toggle(app, ui, "FPS", "fps", view.fps);
-
-    // Helpers of our own
-    Divider::horizontal().show(ui);
-    toggle(app, ui, "Wireframe", "wireframe", view.wireframe);
-    toggle(app, ui, "Backface culling", "backfaceCulling", view.backface_culling);
-    toggle(app, ui, "Bounding box", "boundingBox", view.bounding_box);
-    toggle(app, ui, "Light", "lightHelpers", view.light_helpers);
-    toggle(app, ui, "Vertex tangent space", "vertexTangentSpace", view.vertex_tangent_space);
+    toggle(app, ui, "Resolution", "resolution", show_resolution);
+    toggle(app, ui, "Scene stats", "sceneStats", scene_stats);
+    toggle(app, ui, "FPS", "fps", fps);
 }

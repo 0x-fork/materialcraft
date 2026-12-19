@@ -186,35 +186,47 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     Stack::new().fill().show(ui, |ui, _| {
         top_toolbar::show(app, ui, shown.as_ref());
 
-        with_env(
+        let bar = crate::viewport_toolbar::Toolbar::Image;
+        let side = craft_ui::runtime::env::Env::of(ui).tokens.size.control.md;
+        crate::viewport_toolbar::show(
+            app,
             ui,
-            |scope| {
-                scope.values.set(scheme);
+            &[(bar, 18.0 * side)],
+            |_, app, ui, _| {
+                with_env(
+                    ui,
+                    |scope| {
+                        scope.values.set(scheme);
+                    },
+                    |ui| bottom_toolbar::show(app, ui, shown.as_ref()),
+                )
             },
-            |ui| {
-                Row::new().fill().show(ui, |ui, _| {
-                    if information {
-                        tool_strip(ui);
-                    }
+            |app, ui| {
+                Stack::new().fill().show(ui, |ui, _| {
+                    with_env(
+                        ui,
+                        |scope| {
+                            scope.values.set(scheme);
+                        },
+                        |ui| {
+                            Row::new().fill().show(ui, |ui, _| {
+                                if information {
+                                    tool_strip(ui);
+                                }
 
-                    // Keep view shortcuts active while the inner canvas has focus
-                    Stack::new().fill().command_scope(VIEW2D_SCOPE).show(ui, |ui, _| viewport::show(app, ui, shown.as_ref()));
+                                // The canvas needs focus for the view shortcuts to reach this scope
+                                Stack::new().fill().command_scope(VIEW2D_SCOPE).show(ui, |ui, _| viewport::show(app, ui, shown.as_ref()));
+                            });
+                        },
+                    );
+
+                    if let Some(shown) = &shown
+                        && (information || histogram)
+                    {
+                        panels(app, ui, shown, information, histogram);
+                    }
                 });
             },
-        );
-
-        if let Some(shown) = &shown
-            && (information || histogram)
-        {
-            panels(app, ui, shown, information, histogram);
-        }
-
-        with_env(
-            ui,
-            |scope| {
-                scope.values.set(scheme);
-            },
-            |ui| bottom_toolbar::show(app, ui, shown.as_ref()),
         );
     });
 }

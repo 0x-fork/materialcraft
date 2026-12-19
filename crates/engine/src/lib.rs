@@ -103,6 +103,7 @@ pub use materialcraft_geom::view::View3d;
 pub use session::{CameraPrefs, Session, WARNING_PREFIX};
 mod view3d_commands;
 mod view3d_state_file;
+mod view3d_state_writer;
 pub use view3d_state_file::VIEW_STATE_EXTENSION;
 mod view3d_update;
 mod viewpoint;

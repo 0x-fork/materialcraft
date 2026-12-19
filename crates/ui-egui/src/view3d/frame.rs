@@ -86,7 +86,7 @@ fn frame_rect(rect: Rect, rendered: Option<(u32, u32)>) -> Rect {
 
 /// The view renders at a resolution of its own instead of the size it has on screen
 fn fixed_resolution(view: &View3d) -> bool {
-    view.override_resolution && !view.viewport_resolution
+    !view.effective_resolution().viewport
 }
 
 /// Where a frame of the view's own resolution goes in `rect`: as large as fits, centred, with bars
@@ -96,7 +96,7 @@ pub(super) fn frame_area(view: &View3d, rect: Rect) -> Rect {
         return rect;
     }
 
-    fitted_frame_area(rect, (view.render_resolution[0], view.render_resolution[1]))
+    fitted_frame_area(rect, frame_pixels(view, rect, 1.0))
 }
 
 fn fitted_frame_area(rect: Rect, (width, height): (u32, u32)) -> Rect {
@@ -119,17 +119,18 @@ pub(super) fn shown_rect(app: &MaterialCraftApp, rect: Rect) -> Rect {
 pub(super) fn frame_pixels(view: &View3d, rect: Rect, pixels_per_point: f32) -> (u32, u32) {
     let side = |pixels: f32| (pixels as u32).clamp(View3d::MIN_RENDER_SIDE, View3d::MAX_RENDER_SIDE);
     let on_screen = [rect.width() * pixels_per_point, rect.height() * pixels_per_point];
-    if !view.override_resolution {
-        return (side(on_screen[0]), side(on_screen[1]));
-    }
+    let resolution = view.effective_resolution();
+    let scale = resolution.scale as f32 / 100.0;
+    let [width, height] = if resolution.viewport { on_screen } else { resolution.size.map(|pixels| pixels as f32) };
+    let (width, height) = (width * scale, height * scale);
 
-    let scale = view.render_scale as f32 / 100.0;
-    let [width, height] = if view.viewport_resolution { on_screen } else { view.render_resolution.map(|pixels| pixels as f32) };
-    (side(width * scale), side(height * scale))
+    // Reduce both sides by the same factor when the longer side reaches the limit
+    let limit_scale = (View3d::MAX_RENDER_SIDE as f32 / width.max(height)).min(1.0);
+    (side(width * limit_scale), side(height * limit_scale))
 }
 
 /// The view without what only the overlays read, so switching a helper on does not render the frame again
-fn rendered_part(view: &View3d) -> View3d {
+fn rendered_part(view: View3d) -> View3d {
     let fresh = View3d::default();
     View3d {
         show_axis: fresh.show_axis,
@@ -142,7 +143,7 @@ fn rendered_part(view: &View3d) -> View3d {
         fps: fresh.fps,
         render_time: fresh.render_time,
         show_samples: fresh.show_samples,
-        ..view.clone()
+        ..view
     }
 }
 
@@ -151,7 +152,7 @@ fn content_key(app: &MaterialCraftApp, size: (u32, u32), pixels: (u32, u32), rel
 
     let mut hasher = DefaultHasher::new();
     (size, pixels, app.session.custom_mesh.as_ref().map(|(name, _)| (name, app.session.custom_mesh_generation)), relief_shown).hash(&mut hasher);
-    let mut view = rendered_part(&super::pinned_material::rendered_view(app));
+    let mut view = rendered_part(super::pinned_material::rendered_view(app));
     let pose = [view.yaw, view.pitch, view.distance, view.target[0], view.target[1], view.target[2]];
     view.yaw = 0.0;
     view.pitch = 0.0;
@@ -610,7 +611,9 @@ fn start_gpu(
 fn continue_path(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, (key, content): (u64, u64), size: (u32, u32)) {
     let view = &app.session.view3d;
     let shown_path = app.view3d.shown_scene.as_ref().is_some_and(|scene| scene.view.path_tracer);
-    if !view.path_tracer || !shown_path || app.view3d.gpu.as_ref().is_none_or(|gpu| gpu.busy()) {
+
+    // A CPU fallback is complete even though the displayed view still requests path tracing
+    if !view.path_tracer || !shown_path || app.view3d.shown.is_some() || app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.busy()) {
         return;
     }
 
@@ -621,7 +624,9 @@ fn continue_path(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, (k
 
     let pixels = frame_pixels(view, rect, ctx.pixels_per_point());
     let samples = resting_samples(view);
-    start_gpu(app, ctx, pixels, samples, (key, content), size, true);
+    if !start_gpu(app, ctx, pixels, samples, (key, content), size, true) && app.view3d.job.as_ref().is_none_or(|job| job.key != key) {
+        start_full(app, ctx, rect, key, size);
+    }
 }
 
 /// The pixels of a frame drawn while the camera moves: `scale` of the view's pixels on screen, in
@@ -717,6 +722,50 @@ fn show_frame(app: &mut MaterialCraftApp, ctx: &egui::Context, frame: Frame, key
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn completed_cpu_path_fallback_is_reused_until_the_view_changes() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.view3d.path_tracer = true;
+        app.session.view3d.displacement = false;
+        app.session.view3d.samples = 1;
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
+        render(&mut app, &ctx, rect, false);
+        let job = app.view3d.job.take().unwrap();
+        let frame = job.rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        show_frame(&mut app, &ctx, frame, job.key, true, job.size);
+
+        render(&mut app, &ctx, rect, false);
+
+        assert_eq!(app.view3d.backend(), "cpu");
+        assert!(app.view3d.job.is_none(), "an unchanged view scheduled another CPU render");
+
+        app.session.view3d.yaw += 10.0;
+        render(&mut app, &ctx, rect, false);
+        assert!(app.view3d.job.is_some());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_partial_path_frame_can_fall_back_after_losing_gpu_progress() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.view3d.path_tracer = true;
+        app.session.view3d.displacement = false;
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
+        let size = view_size(rect);
+        let key = content_key(&app, size, frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point()), None).0;
+        let (scene, _, _) = scene_inputs(&mut app, 1, true).unwrap();
+
+        // A failed GPU pass can leave its prior path frame visible after clearing the sample count
+        app.view3d.shown_scene = Some(scene);
+        app.view3d.key = Some((key, true));
+        render(&mut app, &ctx, rect, false);
+
+        assert!(app.view3d.job.is_some(), "the partial frame must still qualify for CPU fallback");
+    }
 
     #[test]
     fn an_unreadable_assigned_map_prevents_an_incomplete_cpu_frame() {
@@ -996,10 +1045,92 @@ mod resolution_tests {
     use super::*;
     use egui::pos2;
 
+    fn check_framing_uses_capped_dimensions(viewport: bool) {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let context = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 3000.0));
+        app.view3d.viewport = Some(rect);
+        app.view3d.size = Some(view_size(rect));
+        app.session.view3d.renderer_resolution.scale = 200;
+        app.session.view3d.renderer_resolution.viewport = viewport;
+        app.session.view3d.renderer_resolution.size = [1200, 3000];
+
+        let (width, height) = frame_pixels(&app.session.view3d, rect, context.pixels_per_point());
+        assert!(height < 6000 && width < height);
+        let expected = app.session.view3d.framing_distance_for_aspect(width as f32 / height as f32);
+
+        assert!(super::super::fired(&mut app, &context, "view3d.frame"));
+
+        assert_eq!(app.session.view3d.distance, expected, "viewport resolution: {viewport}");
+    }
+
+    #[test]
+    fn framing_uses_the_capped_fixed_render_dimensions() {
+        check_framing_uses_capped_dimensions(false);
+    }
+
+    #[test]
+    fn fixed_frame_area_matches_capped_render_proportions() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 500.0));
+        let mut view = View3d::default();
+        view.renderer_resolution.size = [1200, 3000];
+        view.renderer_resolution.scale = 200;
+        let pixels = frame_pixels(&view, rect, 1.0);
+
+        let area = frame_area(&view, rect);
+
+        assert_eq!(area, fitted_frame_area(rect, pixels));
+    }
+
+    #[test]
+    fn framing_uses_the_capped_viewport_render_dimensions() {
+        check_framing_uses_capped_dimensions(true);
+    }
+
+    #[test]
+    fn a_scaled_renderer_resolution_keeps_its_wide_aspect_at_the_limit() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 500.0));
+        let mut view = View3d::default();
+        view.renderer_resolution.size = [4096, 2160];
+        view.renderer_resolution.scale = 200;
+
+        let (width, height) = frame_pixels(&view, rect, 1.0);
+
+        assert_eq!(width, View3d::MAX_RENDER_SIDE);
+        assert_eq!(height, view.renderer_resolution.size[1]);
+        assert!(width > height);
+    }
+
+    #[test]
+    fn a_scaled_camera_override_keeps_its_portrait_aspect_at_the_limit() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 500.0));
+        let view = View3d { override_resolution: true, viewport_resolution: false, render_resolution: [1200, 3000], render_scale: 200, ..View3d::default() };
+
+        let (width, height) = frame_pixels(&view, rect, 1.0);
+
+        assert_eq!(height, View3d::MAX_RENDER_SIDE);
+        let expected_aspect = view.render_resolution[0] as f32 / view.render_resolution[1] as f32;
+        assert!((width as f32 / height as f32 - expected_aspect).abs() <= 1.0 / height as f32);
+    }
+
+    #[test]
+    fn a_large_high_dpi_viewport_keeps_its_aspect_at_the_limit() {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 3000.0));
+        let mut view = View3d::default();
+        view.renderer_resolution.viewport = true;
+        view.renderer_resolution.scale = 200;
+
+        let (width, height) = frame_pixels(&view, rect, 2.0);
+
+        assert_eq!(height, View3d::MAX_RENDER_SIDE);
+        assert!((width as f32 / height as f32 - rect.width() / rect.height()).abs() <= 1.0 / height as f32);
+    }
+
     #[test]
     fn a_view_with_its_own_resolution_is_fitted_and_rendered_at_that_size() {
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
-        let view = View3d::default();
+        let mut view = View3d::default();
+        view.renderer_resolution.viewport = true;
         assert_eq!(frame_area(&view, rect), rect);
         assert_eq!(frame_pixels(&view, rect, 2.0), (800, 800));
 
@@ -1009,14 +1140,14 @@ mod resolution_tests {
         assert_eq!(frame_pixels(&scaled, rect, 2.0), (400, 400));
 
         // A resolution of its own: bars above and below a wide frame
-        let fixed = View3d { override_resolution: true, viewport_resolution: false, render_resolution: [1920, 1080], render_scale: 50, ..view };
+        let fixed = View3d { override_resolution: true, viewport_resolution: false, render_resolution: [1920, 1080], render_scale: 50, ..view.clone() };
         let area = frame_area(&fixed, rect);
         assert_eq!((area.width(), area.height(), area.center()), (400.0, 225.0, rect.center()));
         assert_eq!(frame_pixels(&fixed, rect, 2.0), (960, 540));
 
         // A frame drawn while the camera moves is no larger than the view shows it
         assert_eq!(moving_pixels(&fixed, rect, 1.0, 0.5), (200, 112));
-        assert_eq!(moving_pixels(&View3d::default(), rect, 1.0, 0.5), (200, 200));
+        assert_eq!(moving_pixels(&view, rect, 1.0, 0.5), (200, 200));
     }
 
     #[test]

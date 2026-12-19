@@ -47,6 +47,10 @@ pub struct View3dState {
     /// Index of the quality level of the last moving frame
     pub(super) move_level: usize,
     pub tool: Tool,
+    /// A primary click picks the mesh while dragging still operates the camera or light
+    pub selection_tool: bool,
+    /// The backdrop to restore when the environment button is switched off
+    pub(super) previous_background: materialcraft_engine::geom::view::Background,
     /// What the Properties panel shows of the 3D view, with what else was inspected when it was
     /// chosen: picking a node or a graph afterwards takes the panel back
     pub(super) inspected: Option<(Subject, u64)>,
@@ -58,7 +62,9 @@ pub struct View3dState {
     pub(super) naming_material: Option<super::material_name_dialog::MaterialNameDialog>,
     /// The scene browser is open beside the view
     pub scene_browser: bool,
-    /// The display buttons of the tool strip are folded away
+    pub(super) browser: super::scene_browser::SceneBrowser,
+    pub(super) property_colors: super::property_colors::PropertyColors,
+    /// The display helpers of the tool strip are explicitly hidden
     pub display_tools_hidden: bool,
     /// The mesh is selected
     pub selected: bool,
@@ -69,9 +75,51 @@ pub struct View3dState {
 }
 
 impl View3dState {
+    /// Discard a selection before its slot can be reused by a different material.
+    pub(crate) fn reconcile_material(&mut self, command: &str, params: &serde_json::Value, remaining: usize, document_changed: bool) {
+        let removed_or_shifted = command == "view.3d.material.remove"
+            && params.get("materialIndex").and_then(serde_json::Value::as_u64).is_some_and(|index| index <= self.material_index as u64);
+        let replaced = document_changed
+            || matches!(
+                command,
+                "view.3d.reset"
+                    | "view.3d.loadState"
+                    | "view.3d.loadMesh"
+                    | "view.3d.useResource"
+                    | "package.activate"
+                    | "package.close"
+                    | "file.open"
+                    | "file.reload"
+            )
+            || command.starts_with("file.new");
+
+        if removed_or_shifted || replaced || self.material_index > remaining {
+            self.material_index = 0;
+        }
+        if command == "view.3d.material.remove" || replaced {
+            self.browser = super::scene_browser::SceneBrowser::default();
+        }
+    }
+
+    /// The scene browser selects the light the viewport tool and its reset act on.
+    pub(super) fn active_light(&self) -> usize {
+        match self.browser.selected {
+            Some(super::scene_item::SceneItem::Light(1)) => 1,
+            _ => 0,
+        }
+    }
+
     /// A frame or its displaced geometry is still being built in the background
     pub fn busy(&self) -> bool {
         self.job.is_some() || self.relief_job.is_some() || self.gpu_busy()
+    }
+
+    /// The fraction of the shown frame's sample budget, while the path tracer is still gathering rays
+    pub(super) fn render_progress(&self) -> Option<f32> {
+        let (_, gathered_samples, _) = self.path_progress?;
+        let displayed_view = &self.shown_scene.as_ref()?.view;
+        let target_samples = displayed_view.path_samples.max(1);
+        (displayed_view.path_tracer && gathered_samples < target_samples).then(|| gathered_samples as f32 / target_samples as f32)
     }
 
     fn gpu_busy(&self) -> bool {
@@ -141,5 +189,23 @@ impl View3dState {
         }
 
         Ok(self.shown.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use materialcraft_engine::View3d;
+
+    #[test]
+    fn render_progress_uses_the_displayed_frames_sample_budget() {
+        let displayed_view = View3d { path_tracer: true, path_samples: 64, ..View3d::default() };
+        let shown_scene = FrameScene { scene: Arc::new(Scene::builtin("cube")), view: displayed_view, label: "Cube".into() };
+        let mut state = View3dState { shown_scene: Some(shown_scene), path_progress: Some((1, 32, 0.0)), ..View3dState::default() };
+
+        assert_eq!(state.render_progress(), Some(0.5));
+
+        state.path_progress = Some((1, 64, 0.0));
+        assert_eq!(state.render_progress(), None);
     }
 }

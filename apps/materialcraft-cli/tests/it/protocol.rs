@@ -44,8 +44,8 @@ fn serve_writes_nothing_but_json_lines_to_stdout() {
 fn serve_ends_quietly_and_mcp_reports_it_when_stdin_is_closed() {
     let output = binary().arg("serve").stdin(Stdio::null()).output().unwrap();
     assert_eq!((output.status.code(), output.stdout.is_empty(), output.stderr.is_empty()), (Some(0), true, true));
-    // An MCP client must open with `initialize`; end of input before it is a failed start. A headless
-    // server needs both roots to start (AGENTS.md rule 18), so the test passes them.
+
+    // Supply both required roots so the server reaches the handshake
     let root = std::env::temp_dir();
     let output =
         binary().args(["mcp", "--automation-read-root"]).arg(&root).args(["--automation-write-root"]).arg(&root).stdin(Stdio::null()).output().unwrap();
@@ -69,26 +69,31 @@ fn bridge(token_flag: Option<&str>, env: Option<&str>) -> Output {
 #[test]
 fn the_control_token_variable_is_a_fallback_the_flag_wins_and_an_empty_one_is_unset() {
     let secret = "env-token-0123456789-secret";
-    // Empty or blank counts as unset: the error says to set one, as when there is none.
+
+    // Treat empty and whitespace-only values as unset
     for blank in ["", "   "] {
         let output = bridge(None, Some(blank));
         let err = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{err}");
         assert!(err.contains("no control token: set MATERIALCRAFT_CONTROL_TOKEN"), "{err}");
     }
-    // The variable is used when there is no flag: a good token gets as far as connecting.
+
+    // With no flag the environment token reaches the connection attempt
     let err = String::from_utf8_lossy(&bridge(None, Some(secret)).stderr).into_owned();
     assert!(!err.contains("16 to 1024") && !err.contains(secret), "{err}");
-    // The flag wins over a good variable: its bad value is what is reported, without echoing either.
+
+    // An invalid flag takes precedence over a valid environment token
     let err = String::from_utf8_lossy(&bridge(Some("short"), Some(secret)).stderr).into_owned();
     assert!(err.contains("control token must be 16 to 1024"), "{err}");
     assert!(!err.contains(secret) && !err.contains("short\n"), "{err}");
-    // A bad value in the variable is a usage error (exit 2) that names the variable, and its value stays out of the message.
+
+    // An invalid environment token reports its variable name without exposing the value
     let output = bridge(None, Some("bad token"));
     let err = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(output.status.code(), Some(2), "{err}");
     assert!(err.contains("MATERIALCRAFT_CONTROL_TOKEN is not a control token") && !err.contains("bad token"), "{err}");
-    // A valid flag token overrides an invalid variable, so the variable is not the one refused.
+
+    // A valid flag overrides an invalid environment token
     let err = String::from_utf8_lossy(&bridge(Some(secret), Some("bad token")).stderr).into_owned();
     assert!(!err.contains("MATERIALCRAFT_CONTROL_TOKEN is not a control token") && !err.contains("bad token"), "{err}");
 }
@@ -102,7 +107,7 @@ fn help_lists_the_variable_but_never_its_value() {
 
 #[test]
 fn a_variable_alone_grants_no_file_access() {
-    // The token variable is for authentication only: a headless server with no roots still refuses files.
+    // Authentication leaves both headless roots required
     let mut child =
         binary().arg("serve").env("MATERIALCRAFT_CONTROL_TOKEN", "env-token-0123456789-secret").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
@@ -110,7 +115,8 @@ fn a_variable_alone_grants_no_file_access() {
     drop(stdin);
     let output = child.wait_with_output().unwrap();
     let reply: serde_json::Value = serde_json::from_str(String::from_utf8(output.stdout).unwrap().lines().next().unwrap()).unwrap();
-    // Refused for file access itself, not for an unknown method or a missing file
+
+    // Check that file access is the refusal reason
     assert_eq!(reply["ok"], false, "{reply}");
     assert!(reply["error"].as_str().is_some_and(|error| error.contains("file access is not granted")), "{reply}");
 }

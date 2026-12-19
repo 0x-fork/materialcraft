@@ -4233,6 +4233,7 @@ dependencies = [
  "rfd",
  "serde_json",
  "thiserror 2.0.21",
+ "winit",
  "winresource",
  "winsafe",
 ]
@@ -4392,6 +4393,7 @@ dependencies = [
  "craft-gpu-device",
  "craft-texture",
  "half",
+ "image",
  "log",
  "materialcraft-core",
  "materialcraft-geom",

@@ -24,6 +24,7 @@ use crate::i18n::tr;
 /// Shortcuts, Home, Plug-in manager, the unsaved-changes prompt, Expose parameter, then the browser's Save package
 /// dialog or the update dialogs
 pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    crate::view3d::property_colors::windows(app, ui);
     if app.ui.windows.new_graph {
         crate::new_graph_dialog::show(app, ui);
     }

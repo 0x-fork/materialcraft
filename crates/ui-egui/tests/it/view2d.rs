@@ -405,3 +405,21 @@ fn a_gray_image_only_offers_its_luminance() {
     assert!(harness.query_by_label("Red").is_none());
     assert!(harness.query_all_by_label("Luminance").count() >= 1);
 }
+
+#[test]
+fn the_checkerboard_toolbar_floats_and_redocks_above_the_image() {
+    use egui::accesskit::Role;
+    let mut harness = harness(app(false));
+    let grip = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Button, "Move 2D view display bar").rect().center();
+    let image = |h: &Harness<'_, MaterialCraftApp>| h.get_by_role_and_label(Role::Canvas, "2D view").rect();
+    let from = grip(&harness);
+    let before = image(&harness);
+    super::view3d::drag(&mut harness, PointerButton::Primary, Modifiers::NONE, from, before.center());
+    let floated = grip(&harness);
+    let canvas = image(&harness);
+    assert!(canvas.contains(floated) && canvas.bottom() > before.bottom(), "grip {from:?} -> {floated:?}, canvas {before:?} -> {canvas:?}");
+    let checker = harness.get_by_label("Show a checkerboard behind transparent pixels").rect();
+    assert!(checker.y_range().contains(floated.y), "the checkerboard moved with the grip");
+    super::view3d::drag(&mut harness, PointerButton::Primary, Modifiers::NONE, floated, canvas.center_top() + vec2(0.0, 3.0));
+    assert!(grip(&harness).y < image(&harness).top());
+}

@@ -574,7 +574,8 @@ impl UsageError {
     /// The clap error, printed with the usage and exited with 2 like clap's own.
     pub(crate) fn into_clap(self, subcommand: &str) -> clap::Error {
         let mut command = crate::command();
-        // Built, so a subcommand's usage names the program: `materialcraft-cli run`.
+
+        // Build the command so subcommand usage includes the program name
         command.build();
         let mut command = command.find_subcommand_mut(subcommand).map_or_else(crate::command, std::mem::take);
         command.error(ErrorKind::ArgumentConflict, self.to_string())
@@ -607,6 +608,7 @@ fn render_view(a: &RenderArgs) -> Result<(), UsageError> {
     if a.view != Some(View::TwoD) {
         return if a.node.is_some() { Err(UsageError::NodeNeedsTwoD) } else { Ok(()) };
     }
+
     let three_d = [
         ("--scene", a.scene.is_some()),
         ("--yaw", a.yaw.is_some()),
@@ -615,6 +617,7 @@ fn render_view(a: &RenderArgs) -> Result<(), UsageError> {
         ("--hq", a.hq),
         ("--displacement", a.displacement.is_some()),
     ];
+
     match three_d.iter().find(|(_, given)| *given) {
         Some(&(flag, _)) => Err(UsageError::ThreeDFlag { flag }),
         None => Ok(()),
@@ -627,6 +630,7 @@ fn environment_token(token: Option<&str>) -> Result<(), UsageError> {
     if token.is_some_and(|t| !t.trim().is_empty()) {
         return Ok(());
     }
+
     match std::env::var(TOKEN_ENV) {
         Ok(value) if !value.trim().is_empty() && validate_token(value.trim()).is_err() => Err(UsageError::EnvironmentToken),
         _ => Ok(()),
@@ -642,7 +646,7 @@ impl Command {
     /// The checks clap can't express: what would replace what, and flags the mode doesn't use.
     fn check(&self) -> Result<(), (&'static str, UsageError)> {
         match self {
-            // A material cooks at its own size, so `--full` would be ignored: it is refused before the package opens
+            // Reject `--full` before opening a material that can cook only at its own size
             Command::Cook(a) if a.full && (published(&a.input) || a.size.is_some() || !a.inputs.is_empty() || a.preset.is_some()) => {
                 Err(("cook", UsageError::FullNeedsGraph))
             }
@@ -655,7 +659,8 @@ impl Command {
                 }
                 _ => Ok(()),
             },
-            // The file the engine writes is compared with the input: `publish a.sbs a.sbs` writes `a.sbs.mcmat`
+
+            // Compare the actual output path after the engine adds the material extension
             Command::Publish(a) => {
                 would_replace("<OUT.MCMAT>", "<PROJECT>", &destination(&a.output, published_path), &a.input, false).map_err(|e| ("publish", e))
             }
@@ -668,7 +673,8 @@ impl Command {
                 (_, Some(_)) => Err(("mcp", UsageError::RootsWithBridge { flag: "--write-root" })),
                 _ => environment_token(a.token.as_deref()).map_err(|e| ("mcp", e)),
             },
-            // A headless server refuses to start without both folders, before anything is served
+
+            // Require both roots before starting a headless server
             Command::Mcp(a) if a.headless && (a.roots.read_root.is_none() || a.roots.write_root.is_none()) => Err(("mcp", UsageError::HeadlessRootsMissing)),
             _ => Ok(()),
         }

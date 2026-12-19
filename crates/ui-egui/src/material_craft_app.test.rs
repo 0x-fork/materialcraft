@@ -136,8 +136,7 @@ mod title_bar_tests {
         ctx.enable_accesskit();
         let mut labels = Vec::new();
         for _ in 0..2 {
-            // A desktop-sized window: egui's default screen is 10000 points square, where every library tile is in
-            // view and the headless app's inline jobs cook every library graph in one pass
+            // Bound the window so inline preview jobs do not cook every library tile
             let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 960.0))), ..Default::default() };
             eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
             let mut output = ctx.run_ui(raw, |ui| app.draw(ui));
@@ -172,6 +171,10 @@ mod title_bar_tests {
             for dock_button in ["Maximize Explorer", "Close Explorer"] {
                 assert!(has_button(dock_button), "dock button {dock_button}: {shown:?}");
             }
+            assert!(
+                shown.iter().any(|(role, label)| *role == Role::Button && label.starts_with("Close ") && label.ends_with("3D View")),
+                "the 3D view has its own close button"
+            );
         }
     }
 }

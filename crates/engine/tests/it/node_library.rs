@@ -77,6 +77,40 @@ fn entries(session: &mut Session, parameters: Value) -> Vec<Value> {
     execute(session, "library.tree", &parameters).unwrap()["entries"].as_array().unwrap().clone()
 }
 
+#[test]
+fn library_environments_assign_the_named_exr_without_editing_the_graph() {
+    let mut session = fixture::session();
+    let before = session.graph().unwrap().nodes.len();
+    let environments = entries(&mut session, json!({"canvas": "view3d"}));
+    assert_eq!(environments.len(), materialcraft_engine::geom::view::ENVIRONMENTS.len());
+    for entry in environments {
+        let file = entry["label"].as_str().unwrap();
+        let (id, filename) = materialcraft_engine::geom::view::environment_asset(file).unwrap();
+        assert_eq!(file, filename);
+        execute(&mut session, "library.add", &json!({"entry": entry["id"]})).unwrap();
+        assert_eq!(session.view3d.environment, id);
+    }
+    assert_eq!(session.graph().unwrap().nodes.len(), before);
+}
+
+#[test]
+fn an_environment_can_be_assigned_after_the_last_graph_closes() {
+    let mut session = materialcraft_engine::new_session();
+    execute(&mut session, "package.close", &json!({})).unwrap();
+    let entry = entries(&mut session, json!({"canvas": "view3d"}))
+        .into_iter()
+        .find(|entry| materialcraft_engine::geom::view::environment_asset(entry["label"].as_str().unwrap()).unwrap().0 != session.view3d.environment)
+        .unwrap();
+    let (expected, _) = materialcraft_engine::geom::view::environment_asset(entry["label"].as_str().unwrap()).unwrap();
+
+    execute(&mut session, "library.add", &json!({"entry": entry["id"]})).unwrap();
+    let node = execute(&mut session, "library.add", &json!({"entry": "node:blur"}));
+
+    assert_eq!(session.view3d.environment, expected);
+    assert!(node.is_err());
+    assert!(session.graph().is_err());
+}
+
 /// Catalog filters preserve matching entries and reject unknown canvases.
 #[test]
 fn the_library_tree_lists_categories_and_filters_entries() {

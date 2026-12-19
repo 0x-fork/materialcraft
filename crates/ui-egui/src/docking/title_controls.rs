@@ -78,9 +78,16 @@ pub(crate) fn focus_ring(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rec
     painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
 }
 
+/// Keep the rail on physical pixels even when the splitter or its layer has a fractional origin.
+pub(crate) fn pixel_rect(ui: &egui::Ui, layer: egui::LayerId, rect: egui::Rect) -> egui::Rect {
+    let screen = ui.ctx().layer_transform_to_global(layer).unwrap_or_default();
+    screen.inverse() * (screen * rect).round_to_pixels(ui.ctx().pixels_per_point())
+}
+
 /// Give a lone dock tab the panel's bold caption while the dock retains its tab, menu, focus and drag target.
 /// The rail spans the whole panel, including the portion outside the dock's optional host-items slot.
 pub(crate) fn caption(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: PanelTitleTarget, title: &str, rect: egui::Rect, focused: bool) {
+    let rect = pixel_rect(ui, ui.layer_id(), rect);
     let mut bar = ui.new_child(egui::UiBuilder::new().id_salt("panel title").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     bar.set_clip_rect(rect);
     let env = Env::of(&bar);
@@ -99,6 +106,7 @@ pub(crate) fn caption(app: &mut MaterialCraftApp, ui: &mut egui::Ui, target: Pan
 }
 
 pub(super) fn grouped_heading(ui: &egui::Ui, layer: egui::LayerId, target: PanelTitleTarget, title: &str, rect: egui::Rect, active: bool, focused: bool) {
+    let rect = pixel_rect(ui, layer, rect);
     let env = Env::of(ui);
     let colors = &env.tokens.color;
     let hovered = ui.ctx().rect_contains_pointer(layer, rect);
@@ -183,6 +191,7 @@ pub(crate) fn heading(bar: &egui::Ui, painter: &egui::Painter, target: PanelTitl
 
 /// The trailing group fits in a narrow title bar before the title takes its remaining room.
 pub(crate) fn trailing(app: &MaterialCraftApp, ui: &mut egui::Ui, target: PanelTitleTarget, title: &str, rect: egui::Rect) -> (Option<PanelTitleAction>, f32) {
+    let rect = pixel_rect(ui, ui.layer_id(), rect);
     let gap = Env::of(ui).tokens.space.gap.tight;
     let count = if can_pin(target) { 4.0 } else { 3.0 };
     let side = IconButton::new(IconId::new("close")).size(ControlSize::Sm).measure_in(ui, craft_behavior::Proposal::Ideal).x;

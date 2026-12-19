@@ -4,5 +4,5 @@ use super::psd_layer::PsdLayer;
 #[derive(Clone)]
 pub(super) enum PsdEntry {
     Layer(PsdLayer),
-    Group { name: String, layers: Vec<PsdLayer> },
+    Group { row_key: u64, name: String, layers: Vec<PsdLayer> },
 }

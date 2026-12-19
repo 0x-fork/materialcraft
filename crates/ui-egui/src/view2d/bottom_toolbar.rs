@@ -47,10 +47,12 @@ fn setting(ui: &mut Ui, acts: &mut Vec<Act>, glyph: &'static str, name: &'static
     }
 }
 
-pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown>) {
+pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown>) -> bool {
+    let mut moving = false;
     let settings = app.session.view2d.clone();
     let channel = settings.channel.clone();
-    // Zoom In, Zoom Out and 1:1 keep the view's centre, so any rect with area places it; the canvas puts it in its own.
+
+    // Centered zoom preserves the anchor regardless of the canvas extent
     let unit = Rect::from_min_size(egui::Pos2::ZERO, vec2(1.0, 1.0));
     let image = shown.map(|shown| (super::viewport::image_view(app, unit, shown.size), Size::new(f64::from(shown.size[0]), f64::from(shown.size[1]))));
     let fit = app.ui.image_camera.fit;
@@ -60,6 +62,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     Bar::new(tr("2D view display"), BarKind::Options).compact().trailing(|ui, _| zoom_controls(ui, &mut trailing_acts, &settings, image, fit)).show(
         ui,
         |ui, _| {
+            moving = crate::viewport_toolbar::Toolbar::Image.grip(ui, &mut app.ui.view_toolbars);
             channel_menu(ui, &mut body_acts, &channel);
 
             // The backdrop and alpha handling only act with all channels; the bar keeps its members either way
@@ -86,6 +89,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
             }
         }
     }
+    moving
 }
 
 /// The channel button and its menu of radio rows

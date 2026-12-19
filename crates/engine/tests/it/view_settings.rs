@@ -37,6 +37,122 @@ fn rejected_3d_settings_leave_the_view_unchanged() {
 }
 
 #[test]
+fn material_edits_reject_unsavable_names_and_parts_before_mutating_the_view() {
+    let mut session = new_session();
+    execute(&mut session, "view.3d.material.add", &json!({"name": "Paint"})).unwrap();
+    let before = session.view3d.clone();
+    let escaped = "\\".repeat(1 << 19);
+
+    let add = execute(&mut session, "view.3d.material.add", &json!({"name": escaped}));
+    let rename = execute(&mut session, "view.3d", &json!({"materialIndex": 1, "materialName": escaped}));
+    let assign = execute(&mut session, "view.3d", &json!({"materialIndex": 1, "parts": [escaped]}));
+
+    assert_eq!([add.is_err(), rename.is_err(), assign.is_err()], [true; 3]);
+    assert_eq!(session.view3d, before);
+}
+
+#[test]
+fn ordinary_view_edits_respect_the_saved_state_budget() {
+    const STATE_LIMIT_BYTES: usize = 1 << 20;
+    let directory = tempfile::tempdir().unwrap();
+    let params = json!({"path": directory.path().join("view.mcview")});
+    let mut session = new_session();
+    execute(&mut session, "view.3d", &json!({"backfaceCulling": false})).unwrap();
+    execute(&mut session, "view.3d", &json!({"backfaceCulling": true})).unwrap();
+    execute(&mut session, "view.3d.material.add", &json!({"name": "x"})).unwrap();
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+    let path = directory.path().join("view.mcview");
+    let bytes = std::fs::metadata(&path).unwrap().len() as usize;
+    let name = "x".repeat(STATE_LIMIT_BYTES - bytes + 1);
+    execute(&mut session, "view.3d", &json!({"materialIndex": 1, "materialName": name})).unwrap();
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(before.len(), STATE_LIMIT_BYTES);
+
+    // Framing needs a longer distance field even without changing any material
+    let framed = execute(&mut session, "view.3d.frame", &json!({"aspect": 0.7}));
+
+    assert!(framed.is_err_and(|error| error.to_string().contains("too large")), "the oversized frame edit was accepted");
+
+    // The false spelling would add one byte at the limit
+    let result = execute(&mut session, "view.3d", &json!({"backfaceCulling": false}));
+
+    assert!(result.is_err_and(|error| error.to_string().contains("too large")), "the oversized edit was accepted");
+    assert!(session.view3d.backface_culling);
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+    assert!(std::fs::read(&path).unwrap() == before);
+
+    execute(&mut session, "view.3d", &json!({"materialIndex": 1, "materialName": "paint"})).unwrap();
+    execute(&mut session, "view.3d", &json!({"backfaceCulling": false})).unwrap();
+    assert!(!session.view3d.backface_culling);
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+}
+
+#[test]
+fn saved_material_assignments_require_the_original_mesh_even_when_group_names_match() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("custom.mcview");
+    let params = json!({"path": path, "mesh": true});
+    let original = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl paint\nf 1 2 3\n";
+    let replacement = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nv -1 0 0\nusemtl paint\nf 1 2 3\nf 1 3 4\n";
+    let mut session = new_session();
+    session.load_mesh_bytes("part.obj", original).unwrap();
+    execute(&mut session, "view.3d.material.add", &json!({"name": "Orange"})).unwrap();
+    execute(&mut session, "view.3d", &json!({"materialIndex": 1, "parts": ["paint"]})).unwrap();
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+
+    session.load_mesh_bytes("part.obj", replacement).unwrap();
+    let previous = session.view3d.clone();
+    let result = execute(&mut session, "view.3d.loadState", &params);
+
+    assert!(result.is_err(), "a replacement with the same name must not inherit the paint");
+    assert_eq!(session.view3d, previous);
+
+    session.load_mesh_bytes("renamed.obj", original).unwrap();
+    execute(&mut session, "view.3d.loadState", &params).unwrap();
+
+    assert_eq!(session.view3d.materials[0].parts, ["paint"]);
+}
+
+#[test]
+fn material_state_protects_against_lossy_legacy_rewrites_and_still_reads_old_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("material.mcview");
+    let params = json!({"path": path});
+    let mut session = new_session();
+    execute(&mut session, "view.3d.material.add", &json!({"name": "Paint"})).unwrap();
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+    assert!(saved["version"].as_u64().unwrap() > 1, "version 1 readers discard materials on save");
+
+    let legacy = json!({"format": "materialcraft-3d-view", "version": 1, "view": {"yaw": 72}});
+    std::fs::write(&path, legacy.to_string()).unwrap();
+    execute(&mut session, "view.3d.loadState", &params).unwrap();
+
+    assert!(session.view3d.materials.is_empty());
+    assert_eq!(session.view3d.yaw, 72.0);
+}
+
+#[test]
+fn saving_an_oversized_view_state_preserves_the_previous_file() {
+    let mut session = new_session();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("view.mcview");
+    let params = json!({"path": path});
+    execute(&mut session, "view.3d.saveState", &params).unwrap();
+    let previous = std::fs::read(&path).unwrap();
+    execute(&mut session, "view.3d.material.add", &json!({"name": "paint"})).unwrap();
+    session.view3d.materials[0].name = "\t".repeat(1 << 20);
+
+    let result = execute(&mut session, "view.3d.saveState", &params);
+
+    assert!(result.is_err_and(|error| error.to_string().contains("too large")));
+    assert!(std::fs::read(path).unwrap() == previous, "an invalid save replaced a readable state");
+}
+
+#[test]
 fn valid_view_updates_still_apply_and_return_the_complete_settings() {
     let mut s = new_session();
     let node = execute(&mut s, "graph.node.add", &json!({"def": "uniform"})).unwrap()["id"].as_u64().unwrap();
@@ -71,6 +187,25 @@ fn assigning_an_unsupported_mesh_group_keeps_the_previous_assignment() {
 
     assert!(result.is_err(), "an unsupported group must not be reported as painted");
     assert_eq!(session.view3d, before);
+}
+
+#[test]
+fn a_duplicate_legacy_mesh_group_does_not_hide_a_supported_group() {
+    let mut session = new_session();
+    let mut obj = String::from("v 0 0 0\nv 1 0 0\nv 0 1 0\n");
+    let limit = materialcraft_engine::geom::view::View3d::MAX_MATERIAL_GROUPS;
+    for group in 0..=limit {
+        obj.push_str(&format!("usemtl part{group}\nf 1 2 3\n"));
+    }
+    session.load_mesh_bytes("groups.obj", obj.as_bytes()).unwrap();
+    let mesh = std::sync::Arc::make_mut(&mut session.custom_mesh.as_mut().unwrap().1);
+    mesh.materials[limit] = mesh.materials[0].clone();
+    let added = execute(&mut session, "view.3d.material.add", &json!({})).unwrap();
+
+    let result = execute(&mut session, "view.3d", &json!({"materialIndex": added["materialIndex"], "parts": ["part0"]}));
+
+    assert!(result.is_ok(), "the supported group should remain assignable: {result:?}");
+    assert_eq!(session.view3d.materials[0].parts, ["part0"]);
 }
 
 #[test]
@@ -403,7 +538,8 @@ fn a_state_file_brings_the_view_back_and_a_wrong_file_changes_nothing() {
     let path_text = path.to_str().unwrap();
 
     let mut session = new_session();
-    execute(&mut session, "view.3d", &json!({"scene": "torus", "focalLength": 60.0, "wireframe": true, "material": {"coatWeight": 0.7}})).unwrap();
+    let settings = json!({"scene": "torus", "focalLength": 60.0, "backgroundAlpha": 0.375, "wireframe": true, "material": {"coatWeight": 0.7}});
+    execute(&mut session, "view.3d", &settings).unwrap();
     let saved = session.view3d.clone();
     execute(&mut session, "view.3d.saveState", &json!({"path": path_text})).unwrap();
 
@@ -446,6 +582,19 @@ fn a_new_package_starts_from_the_saved_default_view() {
 }
 
 #[test]
+fn a_new_session_starts_with_the_studio_and_without_diagnostic_overlays() {
+    let mut session = new_session();
+
+    let inspected = execute(&mut session, "session.inspect", &json!({})).unwrap();
+    let view = &inspected["view3d"];
+
+    assert_eq!(view["background"], "studio");
+    assert_eq!(view["backfaceCulling"], true);
+    assert_eq!(view["renderTime"], false);
+    assert_eq!(view["showSamples"], false);
+}
+
+#[test]
 fn the_physical_size_of_the_graph_sizes_the_material_on_the_mesh() {
     let mut session = new_session();
     execute(&mut session, "view.3d", &json!({"uvScale": [2.0, 1.0]})).unwrap();
@@ -479,4 +628,19 @@ fn view_file_commands_reject_a_named_pipe_without_waiting_for_a_writer() {
     }
 
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn supported_render_scales_accept_whole_json_floats_without_rounding() {
+    let mut session = new_session();
+    let settings = json!({"renderScale": 50.0, "rendererResolution": {"scale": 66.0}});
+
+    execute(&mut session, "view.3d", &settings).unwrap();
+    let before = session.view3d.clone();
+    let rejected = execute(&mut session, "view.3d", &json!({"renderScale": 25, "rendererResolution": {"scale": 66.1}}));
+
+    assert_eq!(before.render_scale, 50);
+    assert_eq!(before.renderer_resolution.scale, 66);
+    assert!(rejected.is_err());
+    assert_eq!(session.view3d, before);
 }
