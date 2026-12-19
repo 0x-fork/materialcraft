@@ -153,10 +153,13 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     assert_eq!(nodes(&harness), before + 1, "Alt+B is not the B entry's chord");
 
     // A focused text field keeps the plain key
-    harness.get_by_label("Node label").click();
+    harness.state_mut().run("graph.node.add", json!({"def":"output","label":"Map"}));
+    harness.run_steps(2);
+    let before_typing = nodes(&harness);
+    harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Label").click();
     harness.run_steps(2);
     press(&mut harness, Modifiers::NONE, Key::B);
-    assert_eq!(nodes(&harness), before + 1, "B types into the focused field");
+    assert_eq!(nodes(&harness), before_typing, "B types into the focused field");
 
     // With the linked-graph shortcut disabled the menu still opens the source
     let mut app = sample_app();

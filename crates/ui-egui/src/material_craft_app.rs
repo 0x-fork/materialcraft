@@ -167,7 +167,8 @@ pub struct MaterialCraftApp {
     /// Attribute text typed and not committed yet
     pub(crate) pending_text: Option<crate::edit_commit::PendingText>,
     /// The Levels editor's histograms, per cook result and output port
-    pub(crate) levels_histograms: std::collections::HashMap<(u64, usize), Arc<craft_imaging::ui::histogram::HistogramData>>,
+    pub(crate) levels_histograms:
+        std::collections::HashMap<(u64, usize, materialcraft_engine::HistogramChannel), Arc<craft_imaging::ui::histogram::HistogramData>>,
     /// What Copy or Cut put on the clipboard this frame, for the system clipboard
     pub(crate) system_clipboard: Option<String>,
     /// The version this build names itself with: the Launcher's feed identity for a Nightly.

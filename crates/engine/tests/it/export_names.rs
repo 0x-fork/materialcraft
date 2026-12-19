@@ -118,7 +118,11 @@ fn export_rejects_existing_file_in_destination_before_writing() {
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn unique_export_writes_both_maps_with_their_expected_pixels() {
-    let (mut s, _) = session();
+    let (mut s, outputs) = session();
+    // These two PNGs are read back as sRGB colour maps.
+    for output in outputs {
+        execute(&mut s, "graph.node.port_settings", &json!({"id":output, "usages":[{"name":"baseColor","components":"RGB"}]})).unwrap();
+    }
     let dir = TempDir::new("unique");
     let result = execute(&mut s, "file.export", &json!({"dir": dir.0, "pattern": "$(identifier)"})).unwrap();
 

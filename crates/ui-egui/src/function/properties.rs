@@ -40,15 +40,19 @@ pub(crate) fn show_at(
     let instance = node.instance.clone();
     let source = node.source.clone();
     let missing = node.missing.is_some();
-    let output = materialcraft_engine::nodes::function::output_node(graph).is_some_and(|n| n.id == id);
+    let portal = (op == "passthrough").then(|| {
+        let peers = graph
+            .nodes
+            .iter()
+            .filter(|n| n.id != id && n.op == "passthrough")
+            .filter_map(|n| Some((u64::from(n.id), n.portal.as_deref()?.name.clone())))
+            .collect::<Vec<_>>();
+        (node.portal.clone(), node.inputs.first().copied().flatten().map(u64::from), peers)
+    });
 
     // Match the material panel inset and leave the node name to the title
     let salt = (document_graph, target, "function-node", id);
     crate::properties::inspect(app, ui, salt, |app, ui| {
-        if output {
-            let _ = craft_ui::display::Text::new(tr("Output node")).show(ui);
-        }
-
         if let Some(instance) = &instance {
             let package = if instance.package.is_empty() { tr("This package") } else { tr(&instance.package) };
             let _ = craft_ui::display::Text::new(format!("{}: {package}", tr("Source"))).show(ui);
@@ -63,6 +67,33 @@ pub(crate) fn show_at(
             return;
         }
 
+        if let Some((settings, source, peers)) = &portal {
+            crate::properties::section(ui, "function-dot", tr("Specific parameters"), |ui| {
+                let enabled = document_graph == materialcraft_engine::GraphTarget::active(&app.session);
+                let (name, link) =
+                    ui.add_enabled_ui(enabled, |ui| crate::properties::portal::fields(ui, settings.as_deref(), *source, peers.iter().cloned())).inner;
+                if !enabled {
+                    return;
+                }
+                let _ = crate::edit_commit::send(
+                    app,
+                    &name,
+                    "graph.function.edit",
+                    |v| serde_json::json!({"document":document_graph.document,"graph":document_graph.graph,"target":target,"edit":{"action":"portalName","id":id,"name":v},"merge":true}),
+                );
+                let _ = crate::edit_commit::send(
+                    app,
+                    &link,
+                    "graph.function.edit",
+                    |v| serde_json::json!({"document":document_graph.document,"graph":document_graph.graph,"target":target,"edit":{"action":"portalInput","id":id,"source":v}}),
+                );
+            });
+            return;
+        }
+        // A stored constant on a parameterless operation in an older file does not add an editor to it.
+        if materialcraft_engine::nodes::function::default_value(&op).is_none() {
+            return;
+        }
         let Some(value) = &value else { return };
         if document_graph != materialcraft_engine::GraphTarget::active(&app.session) {
             crate::properties::caption::caption(ui, tr("Value"), false);
@@ -318,5 +349,44 @@ mod tests {
 
         assert!(harness.query_all(By::new().label("Filtering")).next().is_some());
         assert!(harness.query_all(By::new().label("Addressing")).next().is_none());
+    }
+}
+
+#[cfg(test)]
+mod inspector_tests {
+    use crate::{MaterialCraftApp, UiState};
+    use egui::accesskit::Role;
+    use egui_kittest::{
+        Harness,
+        kittest::{By, Queryable as _},
+    };
+    use materialcraft_engine::{FunctionGraphTarget, GraphTarget, nodes::function};
+
+    #[test]
+    fn function_atomics_show_only_their_authored_controls() {
+        for def in function::FUNCTIONS {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+            let target = GraphTarget::active(&app.session);
+            let graph = app.session.graph_mut().unwrap().function.get_or_insert_with(Default::default);
+            let initial = function::default_value(def.id);
+            let id = graph.add(def.id, &[], initial.clone());
+            if function::can_be_output(def.id) {
+                graph.output = Some(id);
+            }
+            let mut harness = Harness::builder().with_size(egui::vec2(340.0, 600.0)).build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    super::show_at(app, ui, target, &FunctionGraphTarget::Graph, id);
+                },
+                app,
+            );
+            harness.run();
+            let has_field = [Role::ComboBox, Role::Slider, Role::SpinButton, Role::CheckBox, Role::TextInput, Role::MultilineTextInput]
+                .into_iter()
+                .any(|role| harness.query_all(By::new().role(role)).next().is_some());
+            assert_eq!(has_field, initial.is_some() || def.id == "passthrough", "{}", def.id);
+            for absent in ["Base parameters", "Value inputs", "Node label", "Output node"] {
+                assert!(harness.query_all_by_label(absent).next().is_none(), "{}: {absent}", def.id);
+            }
+        }
     }
 }

@@ -4,6 +4,7 @@ use craft_imaging::ui::histogram::{ChannelColor, HistogramData};
 use craft_ui::contract::{Bind, Show as _};
 use craft_ui::display::{Shade, Text};
 use egui::Ui;
+use materialcraft_engine::HistogramChannel;
 use materialcraft_engine::core::{Node, NodeId, Value};
 use materialcraft_engine::eval::NodeOutput;
 use materialcraft_engine::image::{Image, Kind};
@@ -17,7 +18,7 @@ use crate::i18n::tr;
 /// Histogram bins (one per 8-bit level)
 pub const BINS: usize = 256;
 
-/// The parameters of the five handles, in the order of [`values`] and [`PARTS`].
+/// The parameters of the five handles, in the order of [`settings`] and [`PARTS`].
 const IDS: [&str; 5] = ["in_low", "in_mid", "in_high", "out_low", "out_high"];
 
 /// The editor's parts, in the order of [`IDS`].
@@ -28,40 +29,47 @@ const MID_RANGE: (f32, f32) = (0.01, 0.99);
 
 /// Histograms of an image's values in 0..1, clamped: one for a gray image, else R, G and B
 pub fn histogram(image: &Image) -> Vec<[u32; BINS]> {
-    use materialcraft_engine::image::StoredSamples;
-
-    fn count<T: Copy>(samples: &[T], stride: usize, histograms: &mut [[u32; BINS]], index: impl Fn(T) -> usize) {
-        for pixel in samples.chunks_exact(stride) {
-            for (bins, sample) in histograms.iter_mut().zip(pixel) {
-                let bin = &mut bins[index(*sample)];
-                *bin = bin.saturating_add(1);
-            }
-        }
-    }
-
-    let channels = if image.kind() == Kind::Gray { 1 } else { 3 };
-    let stride = image.channels();
-    let mut histograms = vec![[0u32; BINS]; channels];
-    let float_bin = |value: f32| {
-        let value = if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 };
-        (value * (BINS - 1) as f32).round() as usize
-    };
-
-    // Plot packed previews without retaining a second image of floats
-    match image.stored_samples() {
-        StoredSamples::U8(samples) => count(samples, stride, &mut histograms, usize::from),
-        StoredSamples::U16(samples) => count(samples, stride, &mut histograms, |sample| float_bin(f32::from(sample) / f32::from(u16::MAX))),
-        StoredSamples::Float(samples) => count(samples, stride, &mut histograms, float_bin),
-        _ => count(image.data(), stride, &mut histograms, float_bin),
-    }
-
-    histograms
+    crate::view2d::channel_bins(image, HistogramChannel::Rgb)
 }
 
-/// The five levels values of `n`: in low, in mid (relative), in high, out low, out high
+fn component(channel: HistogramChannel) -> Option<usize> {
+    match channel {
+        HistogramChannel::Red => Some(0),
+        HistogramChannel::Green => Some(1),
+        HistogramChannel::Blue => Some(2),
+        HistogramChannel::Alpha => Some(3),
+        _ => None,
+    }
+}
+
+fn bands(n: &Node, id: &str) -> [f32; 4] {
+    let default = match id {
+        "in_mid" => 0.5,
+        "in_high" | "out_high" => 1.0,
+        _ => 0.0,
+    };
+    n.params.get(id).and_then(Value::as_vec4).unwrap_or([default; 4])
+}
+
+fn settings(n: &Node, channel: HistogramChannel) -> [f32; 5] {
+    IDS.map(|id| {
+        let v = bands(n, id);
+        component(channel).map_or_else(|| (v[0] + v[1] + v[2]) / 3.0, |i| v[i])
+    })
+}
+
+/// The five scalar levels, using the first band for a per-channel setting.
 pub fn values(n: &Node) -> [f32; 5] {
-    let get = |id: &str, default: f32| n.params.get(id).and_then(Value::as_f32).filter(|value| value.is_finite()).unwrap_or(default);
-    [get("in_low", 0.0), get("in_mid", 0.5), get("in_high", 1.0), get("out_low", 0.0), get("out_high", 1.0)]
+    settings(n, HistogramChannel::Red)
+}
+
+fn set_band(mut bands: [f32; 4], channel: HistogramChannel, value: f32) -> Value {
+    if let Some(i) = component(channel) {
+        bands[i] = value;
+    } else {
+        bands[..3].fill(value);
+    }
+    Value::Float4(bands)
 }
 
 /// The editor's gamma for a stored mid value: the reciprocal of the exponent the Levels node raises to
@@ -78,40 +86,51 @@ fn mid_of(gamma: f64) -> f32 {
 }
 
 /// The histogram of what feeds the node's input, computed once per cooked result.
-fn input_histogram(app: &mut MaterialCraftApp, ui: &Ui, node: NodeId) -> Option<Arc<HistogramData>> {
+fn input_histogram(app: &mut MaterialCraftApp, ui: &Ui, node: NodeId, channel: HistogramChannel) -> Option<Arc<HistogramData>> {
     let graph = app.session.graph().ok()?;
     let connection = graph.input_of(node, "input")?;
     let port = app.session.output_ports(connection.from).iter().position(|port| *port == connection.from_port)?;
     let result = app.session.cooked.nodes.get(&connection.from)?;
     let output = result.outputs.get(port)?;
-    let key = (result.key, port);
+    let key = (result.key, port, channel);
     if let Some(data) = app.levels_histograms.get(&key) {
         return Some(data.clone());
     }
-    let host_bins;
-    let bins = if let NodeOutput::Device(image) = output {
-        let (ctx, viewport) = (ui.ctx().clone(), ui.ctx().viewport_id());
-        image.request_histogram(move || ctx.request_repaint_of(viewport));
-        if image.histogram_unavailable() {
-            let ctx = ui.ctx().clone();
-            image.request_host(move || ctx.request_repaint_of(viewport));
-            host_bins = histogram(image.ready_host()?);
-            &host_bins
+    let ink = match channel {
+        HistogramChannel::Red => ChannelColor::Red,
+        HistogramChannel::Green => ChannelColor::Green,
+        HistogramChannel::Blue => ChannelColor::Blue,
+        _ => ChannelColor::Neutral,
+    };
+    let host = |image: &Image| {
+        let bins = crate::view2d::channel_bins(image, channel);
+        bins.first().map(|bins| HistogramData::tone(&bins[..], ink))
+    };
+    let data = if let NodeOutput::Device(image) = output {
+        let wake = || {
+            let (ctx, viewport) = (ui.ctx().clone(), ui.ctx().viewport_id());
+            move || ctx.request_repaint_of(viewport)
+        };
+        if image.kind == Kind::Gray || matches!(channel, HistogramChannel::Red | HistogramChannel::Green | HistogramChannel::Blue) {
+            image.request_histogram(wake());
+            if !image.histogram_unavailable() {
+                let bins = image.ready_histogram()?;
+                let at = if image.kind == Kind::Gray { 0 } else { component(channel)? };
+                Some(HistogramData::tone(&bins.get(at)?[..], ink))
+            } else {
+                image.request_host(wake());
+                host(image.ready_host()?)
+            }
         } else {
-            image.ready_histogram()?
+            image.request_host(wake());
+            host(image.ready_host()?)
         }
     } else {
-        host_bins = histogram(output.ready_image()?);
-        &host_bins
+        host(output.ready_image()?)
     };
-    let data = Arc::new(match bins {
-        [gray] => HistogramData::tone(&gray[..], ChannelColor::Neutral),
-        [red, green, blue, ..] => HistogramData::rgb([&red[..], &green[..], &blue[..]]),
-        // `histogram` gives one channel or three; anything else has nothing to plot.
-        _ => return None,
-    });
+    let data = Arc::new(data?);
     // Keep only the histograms whose cooked result still exists, so the map is bounded by the live cooks.
-    app.levels_histograms.retain(|(cooked, _), _| app.session.cooked.nodes.values().any(|live| live.key == *cooked));
+    app.levels_histograms.retain(|(cooked, _, _), _| app.session.cooked.nodes.values().any(|live| live.key == *cooked));
     app.levels_histograms.insert(key, data.clone());
     Some(data)
 }
@@ -145,9 +164,15 @@ fn moves(events: &EditEvents<Levels>, part: LevelsPart, current: f32) -> bool {
 
 /// The editor for Levels node `n`
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
-    let current = values(n);
+    let key = ui.make_persistent_id((materialcraft_engine::GraphTarget::active(&app.session), n.id, "levels channel"));
+    let mut channel = ui.data_mut(|d| d.get_temp::<HistogramChannel>(key)).unwrap_or_default();
+    let choices: Vec<_> =
+        HistogramChannel::ALL.into_iter().filter(|c| *c != HistogramChannel::Rgb).map(|c| craft_ui::contract::Entry::new(c, tr(c.label()))).collect();
+    let _ = craft_ui::pickers::Select::new(tr("Histogram channel"), Bind::bound(&mut channel), &choices).show(ui);
+    ui.data_mut(|d| d.insert_temp(key, channel));
+    let current = settings(n, channel);
     let levels = Levels::new(f64::from(current[0]), gamma_of(current[1]), f64::from(current[2]), f64::from(current[3]), f64::from(current[4]));
-    let data = input_histogram(app, ui, n.id);
+    let data = input_histogram(app, ui, n.id, channel);
     let mut editor = LevelsEditor::new(tr("Levels"), Bind::given(levels))
         .range(0.0..=1.0)
         .step(0.001)
@@ -192,7 +217,8 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
     }
     for (part, id) in writes(n, &levels, &events) {
         let part_events = events.clone().map(|levels| part_value(&levels, part));
-        let _ = edit_commit::send(app, &part_events, "graph.node.param", |value| json!({"id": n.id.0, "param": id, "value": value}));
+        let _ =
+            edit_commit::send(app, &part_events, "graph.node.param", |value| json!({"id": n.id.0, "param": id, "value": set_band(bands(n,id),channel,*value)}));
     }
 }
 
@@ -228,12 +254,23 @@ mod tests {
     }
 
     #[test]
+    fn histogram_handle_edits_touch_only_the_selected_bands() {
+        let mut node = Node::new(NodeId(1), "levels", [0.0; 2]);
+        let original = [0.1, 0.2, 0.3, 0.4];
+        node.params.insert("out_low".into(), Value::Float4(original));
+        assert!((settings(&node, HistogramChannel::Luminance)[3] - 0.2).abs() < 1e-6);
+        assert_eq!(set_band(original, HistogramChannel::Luminance, 0.7), Value::Float4([0.7, 0.7, 0.7, 0.4]));
+        assert_eq!(set_band(original, HistogramChannel::Red, 0.7), Value::Float4([0.7, 0.2, 0.3, 0.4]));
+        assert_eq!(set_band(original, HistogramChannel::Alpha, 0.7), Value::Float4([0.1, 0.2, 0.3, 0.7]));
+    }
+
+    #[test]
     fn a_drag_writes_only_the_parts_it_moves() {
         use craft_behavior::value::GestureId;
         let mut node = Node::new(NodeId(1), "levels", [0.0, 0.0]);
         // A stored mid of 0 shows as 0.01: dragging output white must not write it back
         node.params.insert("in_mid".into(), Value::Float(0.0));
-        let current = values(&node);
+        let current = settings(&node, HistogramChannel::Luminance);
         let shown = Levels::new(f64::from(current[0]), gamma_of(current[1]), f64::from(current[2]), f64::from(current[3]), f64::from(current[4]));
         let mut dragged = shown;
         dragged.out_white = 0.7;
@@ -253,7 +290,7 @@ mod tests {
             node.params.insert("in_mid".into(), Value::Float(mid));
             node.params.insert("in_low".into(), Value::Float(0.1));
             node.params.insert("in_high".into(), Value::Float(0.8));
-            let [low, mid_value, high, out_low, out_high] = values(&node);
+            let [low, mid_value, high, out_low, out_high] = settings(&node, HistogramChannel::Luminance);
             let levels = Levels::new(f64::from(low), gamma_of(mid_value), f64::from(high), f64::from(out_low), f64::from(out_high));
             for step in 0..=10 {
                 let x = step as f32 / 10.0;

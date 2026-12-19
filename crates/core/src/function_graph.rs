@@ -31,6 +31,7 @@ impl FunctionGraph {
         let id = self.next_id();
         let horizontal_position = self.nodes.len() as f32 * 140.0;
         let node = FunctionNode {
+            portal: None,
             id,
             missing: None,
             missing_data: String::new(),

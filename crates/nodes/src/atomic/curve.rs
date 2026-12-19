@@ -3,29 +3,56 @@ use crate::{CookContext, CookResult, NodeDefinition, node, texture_sampler};
 use craft_texture::{Image, Kind, Limits};
 use materialcraft_core::{Curve, OutputFormat};
 
+/// Selectable channels in the color curve editor; the combined RGB curve also edits grayscale.
+pub const CURVE_CHANNELS: [(&str, &str); 5] =
+    [("curve", "RGB"), ("curve_red", "Red"), ("curve_green", "Green"), ("curve_blue", "Blue"), ("curve_alpha", "Alpha")];
+
 const TABLE_WIDTH: usize = 1024;
 
 pub(super) fn definition() -> NodeDefinition {
-    node("curve", "Curve", ATOMIC)
+    let mut definition = node("curve", "Curve", ATOMIC)
         .desc("Remaps values through a tone curve.")
         .atomic()
         .any_in("input", "Input")
-        .curve("curve", "Curve")
-        .boolean("repeat", "Repeat outside 0 to 1", false)
-        .any_out()
-        .cook(curve)
+        .boolean("expose", "Curve mode", true)
+        .modes(["Expose", "Apply"])
+        .boolean("repeat", "Addressing", false)
+        .modes(["Repeat", "Clamp"]);
+    for (key, label) in CURVE_CHANNELS {
+        definition = definition.curve(key, if key == "curve" { "Curve" } else { label });
+    }
+    definition.any_out().cook(curve)
 }
 
 fn curve(context: &CookContext) -> CookResult {
-    let image = context.any_or(0, Kind::Gray, [0.0; 4]);
     let table = lookup_table(&context.curve("curve"))?;
     let repeat = context.b("repeat");
-    let lookup = |value: f32| {
+    let sample = |table: &Image, value: f32| {
         let u = super::lookup_coordinate(value, TABLE_WIDTH as f32, repeat);
-        texture_sampler::sample(&table, [u, 0.5], [repeat, false], OutputFormat::F32, None)[0]
+        texture_sampler::sample(table, [u, 0.5], [repeat, false], OutputFormat::F32, None)[0]
     };
-
-    Ok(vec![image.map(image.kind(), |p| if image.is_gray() { [lookup(p[0]); 4] } else { [lookup(p[0]), lookup(p[1]), lookup(p[2]), p[3]] })])
+    if context.b("expose") && context.input(0).is_none() {
+        return Ok(vec![Image::gray(context.w, context.h, |x, _| sample(&table, (x as f32 + 0.5) / context.w as f32))]);
+    }
+    let image = context.any_or(0, Kind::Gray, [0.0; 4]);
+    if image.is_gray() {
+        return Ok(vec![image.map(Kind::Gray, |pixel| [sample(&table, pixel[0]); 4])]);
+    }
+    let identity = Curve::default();
+    let mut channels: [Option<Image>; 4] = Default::default();
+    for ((key, _), out) in CURVE_CHANNELS[1..].iter().zip(&mut channels) {
+        if let Some(materialcraft_core::Value::Curve(curve)) = context.value(key)
+            && curve != &identity
+        {
+            *out = Some(lookup_table(curve)?);
+        }
+    }
+    Ok(vec![image.map(Kind::Color, |p| {
+        std::array::from_fn(|i| {
+            let value = channels[i].as_ref().map_or(p[i], |channel| sample(channel, p[i]));
+            if i < 3 { sample(&table, value) } else { value }
+        })
+    })])
 }
 
 pub(super) fn lookup_table(curve: &Curve) -> Result<Image, String> {

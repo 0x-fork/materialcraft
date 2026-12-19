@@ -100,7 +100,7 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
 
     harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Integer2")).click();
     settle(&mut harness, 3);
-    assert!(harness.query(By::new().label("Output node")).is_some());
+    assert!(harness.query(By::new().label("Output node")).is_none(), "the output designation is already shown on the graph");
     assert!(harness.query_all(By::new().role(egui::accesskit::Role::SpinButton).label("X")).next().is_some());
     save(&mut harness, &directory, "parameter-constant-properties");
 

@@ -11,9 +11,7 @@ use super::sbs_value::{constant_xml, exposed_type_code, input_default_xml};
 use super::type_code;
 use super::xml::{format_float, is_parameters_element, xml_escape};
 use crate::{FormatError, Result};
-use materialcraft_core::{
-    BaseParameter, ComponentUsage, Connection, Graph, MAX_SIZE_LOG2, MIN_SIZE_LOG2, MISSING_NODE, Node, NodeId, Package, Value, missing_ports,
-};
+use materialcraft_core::{BaseParameter, Connection, Graph, MAX_SIZE_LOG2, MIN_SIZE_LOG2, MISSING_NODE, Node, NodeId, Package, Value, missing_ports};
 use materialcraft_nodes::find;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -101,6 +99,9 @@ impl SbsWriter {
             let (x, y) = (node.pos[0] + NODE_HALF_SIZE[0], node.pos[1] + NODE_HALF_SIZE[1]);
             let _ = write!(out, "<compNode><uid v=\"{uid}\"/><GUILayout><gpos v=\"{} {} 0\"/></GUILayout>", format_float(x), format_float(y));
 
+            if let Some(portal) = node.portal.as_deref().filter(|p| !p.name.is_empty()) {
+                let _ = write!(out, "<userId v=\"{}\"/>", xml_escape(&portal.name));
+            }
             if node.disabled {
                 out.push_str("<materialcraftDisabled v=\"1\"/>");
             }
@@ -146,8 +147,9 @@ impl SbsWriter {
 
                     let _ = write!(
                         out,
-                        "<connection><identifier v=\"{}\"/><connRef v=\"{from_uid}\"/><connRefOutput v=\"{output_uid}\"/></connection>",
-                        xml_escape(&identifier)
+                        "<connection><identifier v=\"{}\"/><connRef v=\"{from_uid}\"/><connRefOutput v=\"{output_uid}\"/>{}</connection>",
+                        xml_escape(&identifier),
+                        if node.portal.as_deref().is_some_and(|p| p.linked) && wire.to_port == "input" { "<displayType v=\"1\"/>" } else { "" }
                     );
                 }
                 out.push_str("</connections>");
@@ -250,7 +252,7 @@ impl SbsWriter {
                 value,
                 node.def == "input_value",
             );
-            port_metadata::write(out, node, ComponentUsage::ANY_INDEX);
+            port_metadata::write(out, node, self);
             let group = text_param(node, "group", "");
             if !group.is_empty() {
                 let _ = write!(out, "<group v=\"{}\"/>", xml_escape(&group));
@@ -318,7 +320,7 @@ impl SbsWriter {
                 xml_escape(&identifier),
                 xml_escape(&label)
             );
-            port_metadata::write(out, node, 0);
+            port_metadata::write(out, node, self);
             let group = text_param(node, "group", "");
             let group = if group.is_empty() { String::new() } else { format!("<group v=\"{}\"/>", xml_escape(&group)) };
             let _ = write!(out, "{group}{channels}</graphoutput>");
@@ -453,11 +455,7 @@ impl SbsWriter {
                     }
                     out.push_str(&special_filter_params_xml(filter.sbs, &value_of, ids.self_uid, package));
                     out.push_str("</parameters>");
-                    for parameter in ["curve", "gradient"] {
-                        if let Some(value) = value_of(parameter) {
-                            out.push_str(&super::parameter_array::write(value, self));
-                        }
-                    }
+                    out.push_str(&super::parameter_array::write(node, value_of, self));
                     if let Some(Value::PatternGraph(graph)) = value_of("pattern") {
                         out.push_str(&super::pattern_graph::write(graph, self).map_err(FormatError::Io)?);
                     }

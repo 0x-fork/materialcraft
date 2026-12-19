@@ -26,7 +26,7 @@ pub(super) const FILTERS: &[FilterMap] = &[
         inputs: &[("input1", "input1"), ("input2", "input2")],
         params: &[("channelred", "red"), ("channelgreen", "green"), ("channelblue", "blue"), ("channelalpha", "alpha")],
     },
-    FilterMap { sbs: "curve", def: "curve", inputs: &[("input1", "input")], params: &[("addressingrepeat", "repeat")] },
+    FilterMap { sbs: "curve", def: "curve", inputs: &[("input1", "input")], params: &[("exposecurve", "expose"), ("addressingrepeat", "repeat")] },
     FilterMap { sbs: "dirmotionblur", def: "directional_blur", inputs: &[("input1", "input")], params: &[("intensity", "intensity"), ("mblurangle", "angle")] },
     FilterMap {
         sbs: "directionalwarp",
@@ -158,7 +158,7 @@ pub(super) const FILTERS: &[FilterMap] = &[
     },
 ];
 pub(super) const BASE_PARAMS: &[&str] = &["outputsize", "format", "randomseed", "tiling", "pixelsize", "pixelratio", "quality"];
-pub(super) const HANDLED_PARAMS: &[(&str, &str)] = &[("bitmap", "bitmapresourcepath"), ("transformation", "matrix22"), ("curve", "exposecurve")];
+pub(super) const HANDLED_PARAMS: &[(&str, &str)] = &[("bitmap", "bitmapresourcepath"), ("transformation", "matrix22")];
 
 pub(super) fn filter_by_sbs_name(name: &str) -> Option<&'static FilterMap> {
     FILTERS.iter().find(|f| f.sbs == name)

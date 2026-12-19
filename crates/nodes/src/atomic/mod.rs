@@ -56,6 +56,7 @@ pub use blur_axis::{BlurAxis, BlurDispatch, BlurExecutor};
 pub use blur_execution::BlurExecution;
 pub use blur_sample::BlurSample;
 pub use blur_tap::BlurTap;
+pub use curve::CURVE_CHANNELS;
 pub use directional_blur::directional_blur_with;
 pub use directional_warp::{WarpSampling, directional_warp_sliced, directional_warp_with};
 pub use font::text_with_font;

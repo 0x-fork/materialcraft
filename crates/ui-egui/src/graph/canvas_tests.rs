@@ -161,6 +161,8 @@ fn a_fast_drag_of_joined_nodes_keeps_every_card_on_its_wires() {
     for _ in 0..4 {
         frames.run(Vec::new(), Modifiers::NONE);
     }
+    // Hover hides a standard card's title. Leave the canvas before measuring every title.
+    frames.run(vec![Event::PointerGone], Modifiers::NONE);
     on_cards(&frames, "after the drag");
 }
 

@@ -10,6 +10,10 @@ mod device_display;
 mod device_picture;
 mod display;
 mod histogram;
+/// Channel counts shared by the image view and the Levels inspector.
+pub(crate) fn channel_bins(image: &materialcraft_engine::image::Image, channel: materialcraft_engine::HistogramChannel) -> Vec<[u32; histogram::BINS]> {
+    histogram::Histogram::of(image, channel).series
+}
 mod histogram_panel;
 mod histogram_selection;
 mod image_source;

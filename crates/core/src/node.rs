@@ -4,10 +4,21 @@ use crate::Value;
 use crate::{BaseParameters, NodeId};
 use std::collections::BTreeMap;
 
+/// A named reroute and the presentation of its incoming connection.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DotPortal {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linked: bool,
+}
+
 /// A node instance: a catalog definition (`def`) with parameter overrides
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Node {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portal: Option<Box<crate::DotPortal>>,
     pub id: NodeId,
     /// Catalog id, e.g. `blend`, `pixel_processor`, `output`, `input_color`, `graph_instance`
     pub def: String,
@@ -40,7 +51,8 @@ pub struct Node {
 
 impl Node {
     pub fn new(id: NodeId, def: &str, pos: [f32; 2]) -> Node {
-        Node {
+        let mut node = Node {
+            portal: None,
             id,
             def: def.into(),
             instance: None,
@@ -53,6 +65,10 @@ impl Node {
             port_metadata: None,
             base: BaseParameters::default(),
             disabled: false,
+        };
+        if node.is_graph_port() {
+            node.set_usage_bindings(Vec::new());
         }
+        node
     }
 }

@@ -8,7 +8,7 @@ pub(super) fn definition() -> NodeDefinition {
         .atomic()
         .any_in("input", "Input")
         .text("identifier", "Identifier", "output")
-        .component_usage(0)
+        .component_usage(materialcraft_core::ComponentUsage::ANY_INDEX)
         .text("description", "Description", "")
         .text("group", "Group", "")
         .text("user_data", "User data", "")

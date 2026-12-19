@@ -2,11 +2,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ComponentUsage, Node, UsageBinding, Value};
 
+/// A resource reference uses its path inside the package and the file of an external package.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetadataEntry {
+    pub key: String,
+    #[serde(rename = "type")]
+    pub kind: MetadataKind,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub package: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MetadataKind {
+    String,
+    Url,
+}
+
 /// Authored interface settings of a graph input or output node.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphPortMetadata {
     pub usages: Vec<UsageBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<MetadataEntry>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub visible_if: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -26,12 +46,22 @@ impl GraphPortMetadata {
 }
 
 impl Node {
-    /// Resolve the ordered bindings from either an SBS interface or a legacy single-usage node.
-    pub fn usage_bindings(&self, default: u32) -> Vec<UsageBinding> {
-        let index = self.params.get("usage").map_or(default, |value| match value {
+    pub fn is_graph_port(&self) -> bool {
+        matches!(self.def.as_str(), "output" | "input_color" | "input_grayscale" | "input_value")
+    }
+
+    /// Primary preview usage, including the implicit base color of older outputs.
+    pub fn primary_usage_index(&self) -> u32 {
+        let default = if self.def == "output" && self.port_metadata.is_none() { ComponentUsage::index("baseColor") } else { ComponentUsage::ANY_INDEX };
+        self.params.get("usage").map_or(default, |value| match value {
             Value::Enum(i) => *i,
             other => other.as_i32().map_or(ComponentUsage::ANY_INDEX, |i| i.max(0) as u32),
-        });
+        })
+    }
+
+    /// Resolve the ordered assignments shared by the Properties panel and the file formats.
+    pub fn usage_bindings(&self) -> Vec<UsageBinding> {
+        let index = self.primary_usage_index();
         let space = match self.params.get("usage_color_space") {
             Some(Value::Text(s)) => Some(s.clone()),
             _ => None,

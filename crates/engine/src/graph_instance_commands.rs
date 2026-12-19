@@ -131,6 +131,7 @@ pub(crate) fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
             let mut function = target.current(session)?.clone();
             let id = function.next_id();
             function.nodes.push(materialcraft_core::FunctionNode {
+                portal: None,
                 id,
                 missing: None,
                 missing_data: String::new(),

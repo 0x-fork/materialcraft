@@ -261,6 +261,15 @@ impl Graph {
         if from == to || self.reaches(to, from) {
             return Err(CoreError::Cycle);
         }
+        if to_port == "input" {
+            let node = self.node_mut(to)?;
+            if let Some(portal) = node.portal.as_deref_mut() {
+                portal.linked = false;
+            }
+            if node.def == "curve" {
+                node.params.insert("expose".into(), crate::Value::Bool(false));
+            }
+        }
         self.connections.retain(|c| !(c.to == to && c.to_port == to_port));
         self.connections.push(Connection { from, from_port: from_port.into(), to, to_port: to_port.into() });
         Ok(())
@@ -269,7 +278,15 @@ impl Graph {
     pub fn disconnect(&mut self, to: NodeId, to_port: &str) -> bool {
         let before = self.connections.len();
         self.connections.retain(|c| !(c.to == to && c.to_port == to_port));
-        before != self.connections.len()
+        let removed = before != self.connections.len();
+        if removed
+            && to_port == "input"
+            && let Ok(node) = self.node_mut(to)
+            && let Some(portal) = node.portal.as_deref_mut()
+        {
+            portal.linked = false;
+        }
+        removed
     }
 
     /// The connection feeding `to.to_port`

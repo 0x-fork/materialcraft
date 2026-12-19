@@ -442,6 +442,14 @@ impl MaterialPass {
             }
             "distance" => super::distance::gpu_pass(context, input(0).map(|v| v.kind()), input(1).map(|v| v.kind())),
             "curve" => {
+                let identity = materialcraft_core::Curve::default();
+                if (context.b("expose") && input(0).is_none())
+                    || super::CURVE_CHANNELS[1..]
+                        .iter()
+                        .any(|(key, _)| matches!(context.value(key),Some(materialcraft_core::Value::Curve(curve)) if curve != &identity))
+                {
+                    return None;
+                }
                 let table = super::curve::lookup_table(&context.curve("curve")).ok()?;
                 table
                     .data()

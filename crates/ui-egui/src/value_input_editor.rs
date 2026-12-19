@@ -177,9 +177,5 @@ pub(crate) fn visibility(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
         )
         .show(ui);
     }
-    if node.def == "output" {
-        let _ = edit_commit::send(app, &events, "graph.node.output_settings", |v| json!({"id":node.id.0,"visibleIf":v}));
-    } else {
-        let _ = edit_commit::send(app, &events, "graph.node.input_setting", |v| json!({"id":node.id.0,"setting":"visibleIf","value":v}));
-    }
+    let _ = edit_commit::send(app, &events, "graph.node.port_settings", |v| json!({"id":node.id.0,"visibleIf":v}));
 }

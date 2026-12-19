@@ -1725,7 +1725,7 @@ fn explorer_inputs_and_graph_drop_share_labels_and_material_assignment() {
         double_click(&mut harness, position);
 
         assert_eq!(harness.state().session.selection, vec![id]);
-        assert_eq!(harness.get(By::new().role(egui::accesskit::Role::TextInput).label("Node label")).value().as_deref(), Some(label));
+        assert_eq!(harness.get(By::new().role(egui::accesskit::Role::TextInput).label("Label")).value().as_deref(), Some(label));
         assert!(harness.query_all(By::new().label("Identifier")).next().is_some());
 
         let before = harness.state().session.graph().unwrap().node(id).unwrap().clone();

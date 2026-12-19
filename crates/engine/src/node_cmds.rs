@@ -43,6 +43,15 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             auto_levels
         ),
         cmd!(
+            "graph.node.fx_map.auto_level",
+            "Auto level FX-Map",
+            [],
+            None,
+            "{id?} fits the global opacity to the brightest cooked luminance",
+            has_graph,
+            auto_pattern_opacity
+        ),
+        cmd!(
             "graph.node.param",
             "Set parameter",
             [],
@@ -60,12 +69,22 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             has_graph,
             input_setting
         ),
+        cmd!("graph.node.portal", "Set Dot portal", [], None, "{id?, name?, source?: node id or null, document?, graph?}", has_graph, portal),
+        cmd!(
+            "graph.node.port_settings",
+            "Set graph port settings",
+            [],
+            None,
+            "{id?, usages?: [{name, components?, colorSpace?}], visibleIf?, metadata?: [{type: string|url, key, value, package?}], document?, graph?}",
+            has_graph,
+            port_settings
+        ),
         cmd!(
             "graph.node.output_settings",
             "Set output settings",
             [],
             None,
-            "{id?, usages?: [{name, components?, colorSpace?}], visibleIf?, document?, graph?}",
+            "{id?, usages?: [{name, components?, colorSpace?}], visibleIf?, metadata?: [{type: string|url, key, value, package?}], document?, graph?}",
             has_graph,
             output_settings
         ),
@@ -140,7 +159,9 @@ fn add(session: &mut Session, parameters: &J) -> Result<J> {
             // Seed newly added inputs explicitly so existing implicit zeroes still evaluate as authored.
             node.params.insert("default".into(), Value::Float(1.0));
         }
-        node.params.extend(parameter_values);
+        for (identifier, value) in parameter_values {
+            set_node_parameter(node, identifier, value);
+        }
 
         if let Some((source, port)) = source {
             let input = connection_input(session, source, &port, id)?;
@@ -149,6 +170,16 @@ fn add(session: &mut Session, parameters: &J) -> Result<J> {
         session.selection = vec![id];
         Ok(json!({"id": id.0}))
     })
+}
+
+fn set_node_parameter(node: &mut materialcraft_core::Node, key: String, value: Value) {
+    if key == "usage"
+        && let Value::Enum(index) = &value
+        && let Some(metadata) = &mut node.port_metadata
+    {
+        std::sync::Arc::make_mut(metadata).set_first_usage(*index);
+    }
+    node.params.insert(key, value);
 }
 
 fn move_nodes(s: &mut Session, p: &J) -> Result<J> {
@@ -193,8 +224,8 @@ fn rename(s: &mut Session, p: &J) -> Result<J> {
     })
 }
 
-/// The node a Levels command acts on: the given `id`, which must be a node id, or the last selected node.
-fn levels_node(s: &Session, command: &str, p: &J) -> Result<NodeId> {
+/// The node a parameter action acts on: the given `id`, which must be a node id, or the last selected node.
+fn action_node(s: &Session, command: &str, p: &J) -> Result<NodeId> {
     if p.get("id").is_some_and(|id| !id.is_null() && id.as_u64().is_none()) {
         return Err(bad(command, "`id` must be a node id"));
     }
@@ -203,7 +234,7 @@ fn levels_node(s: &Session, command: &str, p: &J) -> Result<NodeId> {
 }
 
 fn invert_levels(s: &mut Session, p: &J) -> Result<J> {
-    let id = levels_node(s, "graph.node.levels.invert", p)?;
+    let id = action_node(s, "graph.node.levels.invert", p)?;
     let node = s.graph()?.node(id)?;
     if node.def != "levels" {
         return Err(bad("graph.node.levels.invert", "the node is not a Levels node"));
@@ -252,7 +283,7 @@ fn luminance_range(image: &craft_texture::Image) -> Option<(f32, f32)> {
 
 fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     const NAME: &str = "graph.node.levels.auto";
-    let id = levels_node(s, NAME, p)?;
+    let id = action_node(s, NAME, p)?;
     let node = s.graph()?.node(id)?;
     if node.def != "levels" {
         return Err(bad(NAME, "the node is not a Levels node"));
@@ -293,6 +324,29 @@ fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
     })
 }
 
+fn auto_pattern_opacity(s: &mut Session, p: &J) -> Result<J> {
+    const CMD: &str = "graph.node.fx_map.auto_level";
+    let id = action_node(s, CMD, p)?;
+    let node = s.graph()?.node(id)?;
+    if node.def != "fx_map" || node.functions.contains_key("opacity") || node.bindings.contains_key("opacity") {
+        return Err(bad(CMD, "select an FX-Map with a literal opacity"));
+    }
+    let opacity = node.params.get("opacity").and_then(Value::as_f32).unwrap_or(1.0);
+    let required = materialcraft_core::GraphIndex::new(s.graph()?).required_nodes(&[id]);
+    let cooked = s.cook();
+    if let Some(error) = required.iter().find_map(|id| cooked.nodes.get(id).and_then(|n| n.error.as_ref())) {
+        return Err(bad(CMD, error.clone()));
+    }
+    let image = cooked.image(id, 0).ok_or_else(|| bad(CMD, "the FX-Map has no cooked image"))?;
+    let (_, peak) = luminance_range(image).ok_or_else(|| bad(CMD, "the FX-Map has no finite pixels"))?;
+    let bin = (peak.clamp(0.0, 1.0) * 255.0).floor();
+    let next = if bin == 0.0 { f32::MAX } else { (f64::from(opacity) * 256.0 / f64::from(bin)).clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32 };
+    s.edit("Auto level FX-Map", |s| {
+        s.graph_mut()?.node_mut(id)?.params.insert("opacity".into(), Value::Float(next));
+        Ok(json!({"opacity":next}))
+    })
+}
+
 fn disable(s: &mut Session, p: &J) -> Result<J> {
     let ids = ids_param(s, "graph.node.disable", p)?;
     let set = boolp(p, "disabled");
@@ -306,35 +360,94 @@ fn disable(s: &mut Session, p: &J) -> Result<J> {
 }
 
 fn output_settings(session: &mut Session, parameters: &J) -> Result<J> {
-    const COMMAND: &str = "graph.node.output_settings";
-    let (target, id) = targeted_node(session, COMMAND, parameters)?;
-    if target.get(session)?.node(id)?.def != "output" {
-        return Err(bad(COMMAND, "select a graph output"));
+    edit_port_settings(session, parameters, "graph.node.output_settings", true)
+}
+
+fn portal(session: &mut Session, p: &J) -> Result<J> {
+    const CMD: &str = "graph.node.portal";
+    let (target, id) = targeted_node(session, CMD, p)?;
+    let graph = target.get(session)?;
+    if graph.node(id)?.def != "dot" {
+        return Err(bad(CMD, "select a Dot"));
+    }
+    let name = p.get("name").map(|v| v.as_str().ok_or_else(|| bad(CMD, "expected a portal name"))).transpose()?;
+    let source = p
+        .get("source")
+        .map(|v| if v.is_null() { Ok(None) } else { v.as_u64().map(NodeId).map(Some).ok_or_else(|| bad(CMD, "expected a source Dot")) })
+        .transpose()?;
+    if name.is_none() && source.is_none() {
+        return Err(bad(CMD, "supply a name or a portal source"));
+    }
+    if let Some(Some(from)) = source {
+        let src = graph.node(from)?;
+        if src.def != "dot" || !src.portal.as_deref().is_some_and(|p| !p.name.is_empty()) {
+            return Err(bad(CMD, "select a named source Dot"));
+        }
+    }
+    target.edit_merged(session, &format!("portal:{}:{}", target.graph, id.0), "Edit Dot portal", |pkg| {
+        let graph = pkg.graph_mut(target.graph)?;
+        if let Some(source) = source {
+            if let Some(from) = source {
+                graph.connect(from, "output", id, "input")?;
+            } else if graph.node(id)?.portal.as_deref().is_some_and(|p| p.linked) {
+                graph.disconnect(id, "input");
+            }
+            graph.node_mut(id)?.portal.get_or_insert_with(Default::default).linked = source.is_some();
+        }
+        if let Some(name) = name {
+            graph.node_mut(id)?.portal.get_or_insert_with(Default::default).name = name.into();
+        }
+        Ok(J::Null)
+    })
+}
+
+fn port_settings(session: &mut Session, parameters: &J) -> Result<J> {
+    edit_port_settings(session, parameters, "graph.node.port_settings", false)
+}
+
+fn edit_port_settings(session: &mut Session, parameters: &J, command: &'static str, output_only: bool) -> Result<J> {
+    let (target, id) = targeted_node(session, command, parameters)?;
+    let node = target.get(session)?.node(id)?;
+    if !node.is_graph_port() || (output_only && node.def != "output") {
+        return Err(bad(command, "select a graph interface node"));
     }
 
     let usages = parameters
         .get("usages")
         .map(|rows| {
             serde_json::from_value::<Vec<materialcraft_core::UsageBinding>>(rows.clone())
-                .map_err(|_| bad(COMMAND, "expected ordered usage records with a name and optional components and colorSpace"))
+                .map_err(|_| bad(command, "expected ordered usage records with a name and optional components and colorSpace"))
         })
         .transpose()?;
-    let visible = parameters.get("visibleIf").map(|v| v.as_str().ok_or_else(|| bad(COMMAND, "expected a visibility expression"))).transpose()?;
-    if usages.is_none() && visible.is_none() {
-        return Err(bad(COMMAND, "supply usages or visibleIf"));
+    let visible = parameters.get("visibleIf").map(|v| v.as_str().ok_or_else(|| bad(command, "expected a visibility expression"))).transpose()?;
+    let entries = parameters
+        .get("metadata")
+        .map(|v| {
+            serde_json::from_value::<Vec<materialcraft_core::MetadataEntry>>(v.clone())
+                .map_err(|_| bad(command, "expected metadata entries with type, key and value"))
+        })
+        .transpose()?;
+    if usages.is_none() && visible.is_none() && entries.is_none() {
+        return Err(bad(command, "supply usages, metadata or visibleIf"));
     }
 
-    target.edit_merged(session, &format!("output-settings:{}:{}", target.graph, id.0), "Set output settings", |pkg| {
+    target.edit_merged(session, &format!("port-settings:{}:{}", target.graph, id.0), "Set graph port settings", |pkg| {
         let node = pkg.graph_mut(target.graph)?.node_mut(id)?;
         if let Some(rows) = usages {
             node.set_usage_bindings(rows);
         }
-        if let Some(condition) = visible {
+        if visible.is_some() || entries.is_some() {
             if node.port_metadata.is_none() {
-                let usages = node.usage_bindings(materialcraft_core::ComponentUsage::index("baseColor"));
+                let usages = node.usage_bindings();
                 node.port_metadata = Some(std::sync::Arc::new(materialcraft_core::GraphPortMetadata { usages, ..Default::default() }));
             }
-            std::sync::Arc::make_mut(node.port_metadata.get_or_insert_with(Default::default)).visible_if = condition.into();
+            let metadata = std::sync::Arc::make_mut(node.port_metadata.get_or_insert_with(Default::default));
+            if let Some(condition) = visible {
+                metadata.visible_if = condition.into();
+            }
+            if let Some(entries) = entries {
+                metadata.entries = entries;
+            }
         }
         Ok(J::Null)
     })
@@ -511,18 +624,15 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
     {
         input.clamp_value(&mut value);
     }
+    if node.def == "curve" && parameter == "expose" && value == Value::Bool(true) && target.get(session)?.input_of(id, "input").is_some() {
+        return Err(bad("graph.node.param", "disconnect the input to expose a curve"));
+    }
     crate::graph_validation::value(&value).map_err(|error| bad("graph.node.param", error))?;
 
     target.edit_merged(session, &format!("param:{}:{}:{parameter}", target.graph, id.0), "Set parameter", |pkg| {
         let node = pkg.graph_mut(target.graph)?.node_mut(id)?;
         node.functions.remove(&parameter);
         node.bindings.remove(&parameter);
-        if parameter == "usage"
-            && let Value::Enum(index) = &value
-            && let Some(metadata) = &mut node.port_metadata
-        {
-            std::sync::Arc::make_mut(metadata).set_first_usage(*index);
-        }
         if node.def == "input_value"
             && parameter == "default"
             && let Some(metadata) = &mut node.port_metadata
@@ -530,7 +640,7 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
         {
             std::sync::Arc::make_mut(metadata).widget = None;
         }
-        node.params.insert(parameter.clone(), value);
+        set_node_parameter(node, parameter.clone(), value);
         Ok(J::Null)
     })
 }

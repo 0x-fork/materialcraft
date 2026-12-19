@@ -1827,6 +1827,7 @@ fn input_change_recooks_only_readers() {
     let (mut p, noise, blur, out) = sample();
     let reader = p.graphs[0].add_node("pixel_processor", [0.0, 100.0]);
     let get_a = FunctionNode {
+        portal: None,
         missing: None,
         missing_data: String::new(),
         instance: None,

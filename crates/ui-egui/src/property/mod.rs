@@ -10,7 +10,7 @@ mod input;
 mod layout_tests;
 mod node;
 pub(crate) use node::condition_number;
-mod output;
+mod graph_port;
 mod owner_properties;
 mod package;
 pub(crate) mod parameter;
@@ -18,6 +18,7 @@ mod parameter_control;
 #[cfg(test)]
 mod pending_edit_tests;
 mod pinned_properties;
+pub(crate) mod portal;
 mod section;
 mod transform_action;
 
@@ -283,3 +284,6 @@ fn draw_node(view: &mut NodeInspector<'_>, ui: &mut Ui) {
         inspect(view.app, ui, (view.graph, Some(id)), |app, ui| node::show(app, ui, &node));
     }
 }
+
+/// A Properties field fills the row and its trailing action takes its measured width.
+pub(super) const FIELD_AND_ACTION: &[craft_behavior::ColumnWidth] = &[craft_behavior::ColumnWidth::fill(1.0), craft_behavior::ColumnWidth::Content];

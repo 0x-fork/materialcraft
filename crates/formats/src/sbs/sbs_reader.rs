@@ -277,7 +277,7 @@ impl<'text> SbsReader<'text, '_> {
         }
 
         let image_inputs = self.read_graph_inputs(element, &mut graph);
-        let outputs = read_graph_outputs(element);
+        let outputs = read_graph_outputs(element, &self.dependencies);
 
         let mut read_nodes: HashMap<String, ReadNode> = HashMap::new();
         let comp_nodes: Vec<XmlNode> = child_element(element, "compNodes").into_iter().flat_map(|c| children_named(c, "compNode")).collect();
@@ -291,6 +291,11 @@ impl<'text> SbsReader<'text, '_> {
 
             let mut node = self.read_node(&mut graph, *comp_node, &image_inputs, &outputs);
             if let Some(document_node) = graph.nodes.get_mut(node.index) {
+                if document_node.def == "dot"
+                    && let Some(name) = child_value(*comp_node, "userId").filter(|s| !s.is_empty())
+                {
+                    document_node.portal.get_or_insert_with(Default::default).name = name.into();
+                }
                 document_node.disabled = child_value(*comp_node, "materialcraftDisabled") == Some("1");
             }
             for input in child_element(*comp_node, "inputValues").into_iter().flat_map(|inputs| children_named(inputs, "compInputValue")) {
@@ -308,6 +313,12 @@ impl<'text> SbsReader<'text, '_> {
 
         let wires = self.read_wires(&mut graph, &comp_nodes, &read_nodes);
         connect_all(&mut graph, wires, self.warnings);
+        let wired_inputs: std::collections::HashSet<_> = graph.connections.iter().filter(|c| c.to_port == "input").map(|c| c.to).collect();
+        for node in &mut graph.nodes {
+            if node.def == "curve" && wired_inputs.contains(&node.id) {
+                node.params.insert("expose".into(), Value::Bool(false));
+            }
+        }
         super::canvas::read_canvas_items(element, &mut graph, self.warnings);
         graph
     }
@@ -334,7 +345,7 @@ impl<'text> SbsReader<'text, '_> {
             };
             let connectable = child_value(input, "isConnectable") == Some("1");
             if image || (connectable && !element.has_tag_name("function")) {
-                let mut metadata = port_metadata::read(input);
+                let mut metadata = port_metadata::read(input, &self.dependencies);
                 metadata.widget = materialcraft_core::ValueType::from_code(code as u32).and_then(|kind| super::parameter_widget::read_connectable(input, kind));
                 if let Some(widget) = &metadata.widget {
                     widget.clamp_default(&mut default);
@@ -427,6 +438,12 @@ impl<'text> SbsReader<'text, '_> {
                     }
                 };
 
+                if child_value(connection, "displayType") == Some("1")
+                    && let Some(node) = graph.nodes.get_mut(to.index)
+                    && node.def == "dot"
+                {
+                    node.portal.get_or_insert_with(Default::default).linked = true;
+                }
                 wires.push(Connection { from: from.id, from_port, to: to.id, to_port });
             }
             if !placeholder_ports.is_empty()
@@ -834,7 +851,7 @@ pub(super) fn push_node<'g>(graph: &'g mut Graph, def: &str, pos: [f32; 2]) -> (
 }
 
 /// Join the graph output declaration to its export settings by UID.
-pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, OutputBridge> {
+pub(super) fn read_graph_outputs(element: XmlNode, dependencies: &HashMap<String, String>) -> HashMap<String, OutputBridge> {
     // User data, export format and mipmaps live with the output's root entry, matched by the output's uid
     let entries: HashMap<&str, XmlNode> = child_element(element, "root")
         .and_then(|root| child_element(root, "rootOutputs"))
@@ -845,7 +862,7 @@ pub(super) fn read_graph_outputs(element: XmlNode) -> HashMap<String, OutputBrid
     let mut outputs = HashMap::new();
     for output in child_element(element, "graphOutputs").into_iter().flat_map(|o| children_named(o, "graphoutput")) {
         let identifier = child_value(output, "identifier").unwrap_or("output").to_string();
-        let metadata = port_metadata::read(output);
+        let metadata = port_metadata::read(output, dependencies);
         let channels = child_value(output, "channels").and_then(|value| value.parse().ok()).unwrap_or(1);
         let uid = child_value(output, "uid").unwrap_or("");
         let description = child_element(output, "attributes").and_then(|attributes| child_value(attributes, "description")).unwrap_or("");

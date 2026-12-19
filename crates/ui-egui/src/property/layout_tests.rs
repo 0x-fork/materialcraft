@@ -82,12 +82,12 @@ fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
 fn the_value_input_shows_its_default_in_a_group_without_an_image_usage() {
     let harness = node_of("input_value");
 
-    assert!(harness.query_all_by_label("Value").count() > 0, "the default value sits in a Value group");
+    assert!(harness.query_all_by_label("Specific parameters").count() > 0, "value controls sit in the port-specific group");
     assert!(harness.query_all_by_label("Default value").count() > 0, "the default value row is shown");
     let track = harness.get_by_role_and_label(Role::Slider, "Value");
     assert_eq!((track.accesskit_node().min_numeric_value(), track.accesskit_node().max_numeric_value()), (Some(0.0), Some(1.0)));
     assert!(harness.query_all_by_label("Component Usage").count() == 0, "an image usage does not apply to a value");
-    assert!(harness.query_all_by_label("Specific parameters").count() == 0, "the identifier sits in the Value group, not in a second one");
+    assert!(harness.query_by_role_and_label(Role::TextInput, "Identifier").is_some(), "the Attributes group exposes the port identifier");
 }
 
 #[test]
@@ -171,6 +171,7 @@ fn sharpen_offers_both_alpha_modes_before_an_image_is_connected() {
 fn output_properties_edit_ordered_channel_assignments_and_visibility() {
     let mut h = node_of("output");
     let id = h.state().session.selection[0];
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Components").is_none());
     let rows = json!([{"name":"height","components":"R","colorSpace":"raw"},{"name":"roughness","components":"G"}]);
     h.state_mut().run("graph.node.output_settings", json!({"id":id.0,"usages":rows,"visibleIf":"gate"})).unwrap();
     h.run();
@@ -181,7 +182,7 @@ fn output_properties_edit_ordered_channel_assignments_and_visibility() {
     h.run();
     h.get_by_label("B").click();
     h.run();
-    assert_eq!(h.state().session.graph().unwrap().node(id).unwrap().usage_bindings(0)[1].components.as_deref(), Some("B"));
+    assert_eq!(h.state().session.graph().unwrap().node(id).unwrap().usage_bindings()[1].components.as_deref(), Some("B"));
     assert!(h.query_by_role_and_label(Role::ComboBox, "Color space").is_some());
     h.get_by_role_and_label(Role::TextInput, "Visible if").click();
     h.step();
@@ -193,12 +194,23 @@ fn output_properties_edit_ordered_channel_assignments_and_visibility() {
     h.run();
     assert_eq!(h.state().session.graph().unwrap().node(id).unwrap().port_metadata.as_ref().unwrap().visible_if, "true");
     assert!(h.query_all_by_label(warning).next().is_none());
-    let bindings = |h: &Harness<'_, MaterialCraftApp>| h.state().session.graph().unwrap().node(id).unwrap().usage_bindings(0);
+    let bindings = |h: &Harness<'_, MaterialCraftApp>| h.state().session.graph().unwrap().node(id).unwrap().usage_bindings();
 
-    h.get_by_role_and_label(Role::Button, "Move up 2").focus();
-    h.run();
-    assert!(h.get_by_role_and_label(Role::Button, "Move up 2").is_focused());
-    h.key_press(egui::Key::Enter);
+    let start = h.get_by_role_and_label(Role::ComboBox, "Components 2").rect();
+    let end = h.get_by_role_and_label(Role::ComboBox, "Components").rect();
+    let grip_x = start.left() - (start.height() * 0.5);
+    let press = egui::pos2(grip_x, start.center().y);
+    let drop_at = egui::pos2(grip_x, end.top() + 1.0);
+    let pointer = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(press));
+    h.step();
+    h.event(pointer(press, true));
+    h.step();
+    h.event(egui::Event::PointerMoved(press + egui::vec2(0.0, -10.0)));
+    h.step();
+    h.event(egui::Event::PointerMoved(drop_at));
+    h.step();
+    h.event(pointer(drop_at, false));
     h.run();
     assert_eq!(bindings(&h)[0].name, "roughness");
     assert_eq!(bindings(&h)[1].color_space.as_deref(), Some("raw"));
@@ -209,4 +221,34 @@ fn output_properties_edit_ordered_channel_assignments_and_visibility() {
     h.run();
     assert_eq!(bindings(&h)[1].name, "any");
     assert!(h.query_by_role_and_label(Role::ComboBox, "Component Usage 2").is_some());
+}
+
+#[test]
+fn levels_switches_between_histogram_channels_and_the_numeric_parameters() {
+    let mut h = node_of("levels");
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Histogram channel").is_some());
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Clamp intermediate values").is_none());
+    h.get_by_label("Values").click();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Histogram channel").is_none());
+    assert!(h.query_by_role_and_label(Role::CheckBox, "Clamp intermediate values").is_some());
+    h.get_by_label("Histogram").click();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Histogram channel").is_some());
+}
+
+#[test]
+fn atomic_material_inspectors_show_the_groups_their_node_uses() {
+    for def in materialcraft_engine::nodes::catalog().iter().filter(|d| d.atomic) {
+        let h = node_of(def.id);
+        let shown = |label: &str| h.query_all_by_label(label).next().is_some();
+        let port = matches!(def.id, "output" | "input_value" | "input_color" | "input_grayscale");
+        assert_eq!(shown("Base parameters"), !matches!(def.id, "output" | "input_value" | "dot"), "{}", def.id);
+        assert_eq!(shown("Value inputs"), !matches!(def.id, "output" | "input_value" | "dot"), "{}", def.id);
+        assert_eq!(shown("Integration attributes"), port, "{}", def.id);
+        if port {
+            assert!(h.query_by_role_and_label(Role::Button, "Remove usage").is_none(), "{}", def.id);
+        }
+        assert!(!shown("Node label"), "{}", def.id);
+    }
 }
