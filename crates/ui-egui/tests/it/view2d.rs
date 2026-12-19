@@ -494,7 +494,7 @@ fn the_checkerboard_toolbar_floats_and_redocks_above_the_image() {
     let floated = grip(&harness);
     let canvas = image(&harness);
     assert!(canvas.contains(floated) && canvas.bottom() > before.bottom(), "grip {from:?} -> {floated:?}, canvas {before:?} -> {canvas:?}");
-    let checker = harness.get_by_label("Show a checkerboard behind transparent pixels").rect();
+    let checker = harness.get_by_label("Show Checkerboard").rect();
     assert!(checker.y_range().contains(floated.y), "the checkerboard moved with the grip");
     super::view3d::drag(&mut harness, PointerButton::Primary, Modifiers::NONE, floated, canvas.center_top() + vec2(0.0, 3.0));
     assert!(grip(&harness).y < image(&harness).top());
