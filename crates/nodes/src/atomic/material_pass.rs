@@ -133,6 +133,10 @@ impl MaterialPass {
         if !normalized(context.format) || definition == "blend" && super::blend_crop(context.params).is_some() {
             return None;
         }
+        // The device warp samples bilinearly without an offset
+        if definition == "directional_warp" && (context.b("nearest") || context.f("map_offset") != 0.0) {
+            return None;
+        }
 
         if definition == "bitmap" {
             return super::bitmap::gpu_bitmap(context, source(0), executor, cancel);
@@ -380,6 +384,10 @@ impl MaterialPass {
     pub fn prepare(definition: &str, context: &CookContext<'_>, inputs: &[Option<MaterialInput<'_>>]) -> Option<(Self, Kind)> {
         // The device lookups clamp; repeated addressing of out-of-range inputs cooks on the host
         if matches!(definition, "curve" | "gradient_map" | "gradient_dynamic") && context.b("repeat") {
+            return None;
+        }
+        // The device warp samples bilinearly without an offset; other settings cook on the host
+        if definition == "directional_warp" && (context.b("nearest") || context.f("map_offset") != 0.0) {
             return None;
         }
         if !matches!(context.format, OutputFormat::U8 | OutputFormat::U16 | OutputFormat::Inherit)

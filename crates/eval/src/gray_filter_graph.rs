@@ -71,11 +71,17 @@ impl GrayFilterGraph {
             let scalar = |name: &str| properties.parameters.get(name)?.as_f32().filter(|v| v.is_finite());
             let step = match node.def.as_str() {
                 "input_grayscale" => continue,
-                "directional_warp" => GrayFilter::DirectionalWarp {
-                    source: input("input")?,
-                    map: input("intensity_input")?,
-                    sampling: WarpSampling::new(size.0, size.1, scalar("intensity")?, scalar("angle")?, base.tiling, base.format),
-                },
+                // The chained warp samples bilinearly without a map offset
+                "directional_warp"
+                    if !properties.parameters.get("nearest").and_then(Value::as_bool).unwrap_or(false)
+                        && properties.parameters.get("map_offset").and_then(Value::as_f32).unwrap_or(0.0) == 0.0 =>
+                {
+                    GrayFilter::DirectionalWarp {
+                        source: input("input")?,
+                        map: input("intensity_input")?,
+                        sampling: WarpSampling::new(size.0, size.1, scalar("intensity")?, scalar("angle")?, base.tiling, base.format),
+                    }
+                }
                 "blend"
                     if properties.parameters.get("mode").and_then(Value::as_i32) == Some(SWITCH_BLEND_MODE)
                         && graph.index.input_of(id, "mask").is_none()
