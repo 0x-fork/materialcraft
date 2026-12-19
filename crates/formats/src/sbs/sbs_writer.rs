@@ -184,7 +184,14 @@ impl SbsWriter {
         out.push_str("</options><root><rootOutputs>");
         for (node, uid) in graph.nodes.iter().filter_map(|n| Some((n, output_uids.get(&n.id)?))) {
             let tag = xml_escape(&text_param(node, "user_data", ""));
-            let _ = write!(out, "<rootOutput><output v=\"{uid}\"/><format v=\"0\"/><usertag v=\"{tag}\"/></rootOutput>");
+            let position = |name| node.params.get(name).and_then(Value::as_i32).and_then(|value| usize::try_from(value).ok()).unwrap_or(0);
+            let format = materialcraft_nodes::atomic::EXPORT_FORMAT_CODES.get(position("export_format")).copied().unwrap_or(0);
+            // The full mip chain is the default and writes no element
+            let mipmaps = match position("mipmaps") {
+                0 => String::new(),
+                levels => format!("<mipmaps v=\"{}\"/>", levels.min(15)),
+            };
+            let _ = write!(out, "<rootOutput><output v=\"{uid}\"/><format v=\"{format}\"/>{mipmaps}<usertag v=\"{tag}\"/></rootOutput>");
         }
         out.push_str("</rootOutputs></root></graph>");
         Ok(())

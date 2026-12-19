@@ -130,3 +130,24 @@ fn image_input_label_description_group_and_user_data_survive_a_save() {
 
     assert_eq!(texts(&saved), expected);
 }
+
+#[test]
+fn an_output_export_format_and_mipmaps_survive_a_save() {
+    let xml = br#"<package><content><graph><identifier v="Out"/>
+        <graphOutputs><graphoutput><identifier v="basecolor"/><uid v="7"/></graphoutput></graphOutputs>
+        <compNodes><compNode><uid v="9"/><compImplementation><compOutputBridge><output v="7"/></compOutputBridge></compImplementation></compNode></compNodes>
+        <root><rootOutputs><rootOutput><output v="7"/><format v="17"/><mipmaps v="3"/><usertag v=""/></rootOutput></rootOutputs></root>
+        </graph></content></package>"#;
+    let imported = read_sbs(xml, "out.sbs", &|_| None).unwrap().pkg;
+    let bytes = write_sbs(&imported).unwrap();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+
+    assert!(text.contains(r#"<format v="17"/>"#), "the stored format number survives");
+    assert!(text.contains(r#"<mipmaps v="3"/>"#), "the mipmap levels survive");
+
+    let saved = read_sbs(&bytes, "saved.sbs", &|_| None).unwrap().pkg;
+    let node = &saved.graphs[0].nodes[0];
+
+    assert_eq!(node.params.get("export_format"), imported.graphs[0].nodes[0].params.get("export_format"));
+    assert_eq!(node.params.get("mipmaps"), imported.graphs[0].nodes[0].params.get("mipmaps"));
+}

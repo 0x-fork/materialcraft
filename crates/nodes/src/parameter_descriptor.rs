@@ -123,8 +123,8 @@ impl ParameterDescriptor {
     }
 }
 
-/// An output node's descriptive texts. Files store them only as constants, so a function or binding on one would be
-/// lost on save.
+/// An output node's descriptive texts, export format and mipmaps. Files store them only as constants, so a function
+/// or binding on one would be lost on save.
 fn output_metadata(definition: &str, parameter: &str) -> bool {
-    definition == "output" && matches!(parameter, "description" | "group" | "user_data")
+    definition == "output" && matches!(parameter, "description" | "group" | "user_data" | "export_format" | "mipmaps")
 }

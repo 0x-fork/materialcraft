@@ -62,7 +62,7 @@ pub use levels::{LevelsCurve, levels_fn};
 pub use material_pass::MaterialPass;
 pub use material_plane::{ComputedImage, MaterialImage, MaterialInput, MaterialPlane};
 pub use normal::height_to_normal;
-pub use output::output_kind;
+pub use output::{EXPORT_FORMAT_CODES, output_kind};
 
 /// The lookup position of an input value for nodes that map values through a curve or gradient: values outside
 /// 0..1 wrap to their fractional part with `repeat`, and clamp to the nearer end without it. Values inside 0..1 are
