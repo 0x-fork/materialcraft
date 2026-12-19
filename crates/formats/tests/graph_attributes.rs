@@ -83,3 +83,25 @@ fn a_list_with_its_own_stored_values_keeps_them_through_a_save() {
 
     assert_eq!((input.options.len(), input.option_values.as_slice(), input.default.as_i32()), (4, [0, 1, 10, 1000].as_slice(), Some(10)));
 }
+
+#[test]
+fn output_description_group_and_user_data_survive_a_save() {
+    let xml = br#"<package><content><graph><identifier v="Out"/>
+        <graphOutputs><graphoutput><identifier v="basecolor"/><uid v="7"/><attributes><label v="Base"/><description v="Albedo of the surface"/></attributes>
+        <group v="Surface"/></graphoutput></graphOutputs>
+        <compNodes><compNode><uid v="9"/><compImplementation><compOutputBridge><output v="7"/></compOutputBridge></compImplementation></compNode></compNodes>
+        <root><rootOutputs><rootOutput><output v="7"/><format v="0"/><usertag v="pipeline tag"/></rootOutput></rootOutputs></root>
+        </graph></content></package>"#;
+    let text = |package: &materialcraft_core::Package, name: &str| match package.graphs[0].nodes[0].params.get(name) {
+        Some(materialcraft_core::Value::Text(text)) => text.clone(),
+        _ => String::new(),
+    };
+    let imported = read_sbs(xml, "out.sbs", &|_| None).unwrap().pkg;
+    let expected = ["Albedo of the surface", "Surface", "pipeline tag"];
+
+    assert_eq!(["description", "group", "user_data"].map(|name| text(&imported, name)), expected);
+
+    let saved = read_sbs(&write_sbs(&imported).unwrap(), "saved.sbs", &|_| None).unwrap().pkg;
+
+    assert_eq!(["description", "group", "user_data"].map(|name| text(&saved, name)), expected);
+}

@@ -115,7 +115,16 @@ impl ParameterDescriptor {
             min: definition.min,
             max: definition.max,
             options: definition.options.iter().map(|option| (*option).into()).collect(),
-            supports_function: !definition.resource && ValueType::of(&definition.default).is_some() && !matches!(parameter, "identifier" | "graph"),
+            supports_function: !definition.resource
+                && ValueType::of(&definition.default).is_some()
+                && !matches!(parameter, "identifier" | "graph")
+                && !output_metadata(&node.def, parameter),
         })
     }
+}
+
+/// An output node's descriptive texts. Files store them only as constants, so a function or binding on one would be
+/// lost on save.
+fn output_metadata(definition: &str, parameter: &str) -> bool {
+    definition == "output" && matches!(parameter, "description" | "group" | "user_data")
 }

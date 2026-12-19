@@ -182,8 +182,9 @@ impl SbsWriter {
         let _ = write!(out, "<options><option><name v=\"defaultParentSize\"/><value v=\"{width}x{height}\"/></option>");
         super::preview_binding::write(out, graph);
         out.push_str("</options><root><rootOutputs>");
-        for uid in graph.nodes.iter().filter_map(|n| output_uids.get(&n.id)) {
-            let _ = write!(out, "<rootOutput><output v=\"{uid}\"/><format v=\"0\"/><usertag v=\"\"/></rootOutput>");
+        for (node, uid) in graph.nodes.iter().filter_map(|n| Some((n, output_uids.get(&n.id)?))) {
+            let tag = xml_escape(&text_param(node, "user_data", ""));
+            let _ = write!(out, "<rootOutput><output v=\"{uid}\"/><format v=\"0\"/><usertag v=\"{tag}\"/></rootOutput>");
         }
         out.push_str("</rootOutputs></root></graph>");
         Ok(())
@@ -275,14 +276,18 @@ impl SbsWriter {
             let identifier = text_param(node, "identifier", "output");
             let label = if node.label.is_empty() { identifier.clone() } else { node.label.clone() };
 
+            let description = text_param(node, "description", "");
+            let description = if description.is_empty() { String::new() } else { format!("<description v=\"{}\"/>", xml_escape(&description)) };
             let _ = write!(
                 out,
-                "<graphoutput><identifier v=\"{}\"/><uid v=\"{uid}\"/><attributes><label v=\"{}\"/></attributes>",
+                "<graphoutput><identifier v=\"{}\"/><uid v=\"{uid}\"/><attributes><label v=\"{}\"/>{description}</attributes>",
                 xml_escape(&identifier),
                 xml_escape(&label)
             );
             component_usage::write(out, node, 0);
-            let _ = write!(out, "<group v=\"Material\"/>{channels}</graphoutput>");
+            let group = text_param(node, "group", "");
+            let group = if group.is_empty() { String::new() } else { format!("<group v=\"{}\"/>", xml_escape(&group)) };
+            let _ = write!(out, "{group}{channels}</graphoutput>");
         }
 
         out.push_str("</graphOutputs>");
