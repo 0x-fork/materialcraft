@@ -214,7 +214,7 @@ fn an_inspection_an_explorer_action_requests_after_activating_a_package_is_kept(
     f.run(Vec::new(), egui::Modifiers::NONE);
     assert!(f.app.session.document_id != source && f.app.session.selection.is_empty());
 
-    crate::explorer::invoke(&mut f.app, crate::explorer::ExplorerTarget::Package { document: source }, "folder.create").unwrap();
+    crate::explorer::invoke(&mut f.app, &f.ctx, crate::explorer::ExplorerTarget::Package { document: source }, "folder.create").unwrap();
     f.run(Vec::new(), egui::Modifiers::NONE);
 
     assert!(!f.app.session.selection.is_empty(), "the activated package keeps its selection");
