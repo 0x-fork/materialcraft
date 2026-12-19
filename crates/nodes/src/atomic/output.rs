@@ -9,6 +9,9 @@ pub(super) fn definition() -> NodeDefinition {
         .any_in("input", "Input")
         .text("identifier", "Identifier", "output")
         .component_usage(0)
+        .text("description", "Description", "")
+        .text("group", "Group", "")
+        .text("user_data", "User data", "")
         .cook(output)
 }
 
