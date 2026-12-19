@@ -11,6 +11,9 @@ pub(super) fn definition() -> NodeDefinition {
         .text("identifier", "Identifier", "input")
         .component_usage(ComponentUsage::ANY_INDEX)
         .color("default", "Default value", [0.5, 0.5, 0.5, 1.0])
+        .text("description", "Description", "")
+        .text("group", "Group", "")
+        .text("user_data", "User data", "")
         .gray_out()
         .cook(input_gray_default)
 }

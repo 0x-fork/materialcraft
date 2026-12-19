@@ -217,12 +217,28 @@ impl SbsWriter {
                 _ => type_code::COLOR_IMAGE,
             };
 
+            // An image input's label, description and user data go in its attributes, its group after its usage
+            let mut attributes = String::new();
+            if node.def != "input_value" {
+                for (tag, value) in
+                    [("label", node.label.clone()), ("description", text_param(node, "description", "")), ("usertags", text_param(node, "user_data", ""))]
+                {
+                    if !value.is_empty() {
+                        let _ = write!(attributes, "<{tag} v=\"{}\"/>", xml_escape(&value));
+                    }
+                }
+            }
+            let attributes = if attributes.is_empty() { attributes } else { format!("<attributes>{attributes}</attributes>") };
             let _ = write!(
                 out,
-                "<paraminput><identifier v=\"{}\"/><uid v=\"{uid}\"/><isConnectable v=\"1\"/><type v=\"{code}\"/><defaultValue>{default}</defaultValue><defaultWidget><name v=\"\"/><options/></defaultWidget>",
+                "<paraminput><identifier v=\"{}\"/><uid v=\"{uid}\"/>{attributes}<isConnectable v=\"1\"/><type v=\"{code}\"/><defaultValue>{default}</defaultValue><defaultWidget><name v=\"\"/><options/></defaultWidget>",
                 xml_escape(&text_param(node, "identifier", "input"))
             );
             component_usage::write(out, node, ComponentUsage::ANY_INDEX);
+            let group = if node.def == "input_value" { String::new() } else { text_param(node, "group", "") };
+            if !group.is_empty() {
+                let _ = write!(out, "<group v=\"{}\"/>", xml_escape(&group));
+            }
             out.push_str("</paraminput>");
         }
 
