@@ -7,7 +7,7 @@ use craft_ui::buttons::{Button, IconButton};
 use craft_ui::contract::{
     Bind, CollectionEvent, ColumnSpec, Entry, Props as _, ReorderRule, RowAlign, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
-use craft_ui::display::Icon;
+use craft_ui::display::{Elide, Icon, Text};
 use craft_ui::list::ListRow;
 use craft_ui::pickers::{ComboBox, Select};
 use craft_ui::primitives::IconSpec;
@@ -144,7 +144,12 @@ fn reorder<T>(keys: &mut Vec<usize>, rows: &mut Vec<T>, remove: Option<usize>, e
 }
 
 fn property_table(name: &str, columns: Vec<ColumnSpec>) -> Table<'static, usize> {
-    Table::new(name.to_owned(), columns).select(SelectMode::Single).natural_height(true).reorder(ReorderRule::new())
+    let headings: Vec<_> = columns.iter().map(|column| (column.key.clone(), column.header.clone())).collect();
+    let mut table = Table::new(name.to_owned(), columns).plain_header_menu(true).select(SelectMode::Single).natural_height(true).reorder(ReorderRule::new());
+    for (key, heading) in headings {
+        table = table.header_field(key, Text::new(heading).role(craft_ui::style::TypeRole::Label).elide(Elide::End), |_| {});
+    }
+    table
 }
 
 fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBinding]) {
@@ -190,7 +195,7 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
         let delete = &delete;
         let item = ListRow::new(format!("{} ({})", data.name, data.components.as_deref().unwrap_or_default()))
             .cells(cx.cells())
-            .cell_field(GRIP, Icon::new(IconSpec::svg(IconId::new("grip-vertical"))), |_| {})
+            .cell_field(GRIP, Icon::new(crate::viewport_toolbar::grip_icon()), |_| {})
             .cell_field(MASK, Select::new(label("Components", index), Bind::given(data.components.clone().unwrap_or_default()), &masks), move |out| {
                 if !out.events.is_empty() {
                     edits.borrow_mut().push((index, MASK, out.events));
@@ -240,7 +245,7 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
     }
     ui.data_mut(|d| d.insert_temp(slot, keys));
     craft_ui::layout_components::Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
-        if Button::new(tr("Add usage")).icon(IconSpec::svg(IconId::new("plus"))).show(ui).clicked() {
+        if Button::new(tr("Add item")).icon(IconSpec::svg(IconId::new("plus"))).show(ui).clicked() {
             let mut live = current(app, id);
             live.push(UsageBinding { name: ComponentUsage::ANY.id.into(), components: (!value_port).then(|| "RGBA".into()), color_space: None });
             replace(app, id, &live);
@@ -292,7 +297,7 @@ fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
             let delete = &delete;
             let item = ListRow::new(row.key.clone())
                 .cells(cx.cells())
-                .cell_field(GRIP, Icon::new(IconSpec::svg(IconId::new("grip-vertical"))), |_| {})
+                .cell_field(GRIP, Icon::new(crate::viewport_toolbar::grip_icon()), |_| {})
                 .cell_field(KIND, Select::new(label("Metadata type", i), Bind::given(row.kind), &kinds), move |out| {
                     if !out.events.is_empty() {
                         edits.borrow_mut().push((i, Field::Type(out.events)));

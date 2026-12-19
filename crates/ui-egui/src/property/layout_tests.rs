@@ -168,6 +168,49 @@ fn sharpen_offers_both_alpha_modes_before_an_image_is_connected() {
 }
 
 #[test]
+fn uniform_base_parameters_show_each_caption_once_and_the_parent_scale_for_both_axes() {
+    let mut h = node_of("uniform");
+    for label in ["Random seed", "Pixel ratio", "Width", "Height"] {
+        assert_eq!(h.query_all(By::new().role(Role::Label).label(label)).count(), 1, "{label}");
+    }
+    for label in ["Width", "Height", "Random seed"] {
+        assert!(h.query_by_role_and_label(Role::Slider, label).is_some(), "{label}");
+    }
+    assert_eq!(h.query_all(By::new().role(Role::Label).label("Parent x 1")).count(), 2);
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Pixel ratio").is_some());
+    let base = h.get_by_role_and_label(Role::Group, "Base parameters");
+    assert!(base.query_by_role_and_label(Role::Label, "Value").is_none());
+
+    let id = h.state().session.selection[0];
+    h.state_mut().run("graph.node.base", json!({"id":id.0,"param":"randomseed","value":1000})).unwrap();
+    h.run();
+    let randomize = h.get_by_role_and_label(Role::Button, "New random seed");
+    let actions = h.get_by_role_and_label(Role::Button, "Parameter actions: Random seed").rect();
+    assert!(randomize.rect().right() <= actions.left() && randomize.rect().y_range().intersects(actions.y_range()));
+    randomize.click();
+    h.run();
+    assert_ne!(h.state().session.graph().unwrap().node(id).unwrap().base.seed, 1000);
+}
+
+#[test]
+fn port_table_titles_are_plain_text_and_the_metadata_action_fits_the_section_band() {
+    let mut h = node_of("output");
+    let add = h.get_by_role_and_label(Role::Button, "Add metadata");
+    let band = h.get_by_role_and_label(Role::Heading, "Conditions").rect();
+    assert!(add.rect().height() <= band.height() + 1.0, "add {:?}, band {band:?}", add.rect());
+    add.click();
+    h.run();
+    for caption in ["Components", "Usage", "Color space", "Type", "Key", "Value"] {
+        let text = h.get_by_role_and_label(Role::Label, caption);
+        assert!(!text.accesskit_node().data().supports_action(egui::accesskit::Action::Click), "{caption}");
+        text.click_secondary();
+        h.run();
+        assert!(h.query_all_by_role(Role::Menu).next().is_none(), "{caption}");
+    }
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Metadata type").is_some());
+}
+
+#[test]
 fn output_properties_edit_ordered_channel_assignments_and_visibility() {
     let mut h = node_of("output");
     let id = h.state().session.selection[0];
@@ -217,7 +260,7 @@ fn output_properties_edit_ordered_channel_assignments_and_visibility() {
     h.get_by_role_and_label(Role::Button, "Remove usage 2").click();
     h.run();
     assert_eq!(bindings(&h).len(), 1);
-    h.get_by_role_and_label(Role::Button, "Add usage").click();
+    h.get_by_role_and_label(Role::Button, "Add item").click();
     h.run();
     assert_eq!(bindings(&h)[1].name, "any");
     assert!(h.query_by_role_and_label(Role::ComboBox, "Component Usage 2").is_some());

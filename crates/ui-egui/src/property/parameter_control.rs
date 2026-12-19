@@ -161,8 +161,12 @@ pub(super) fn row(
         None => saved.params.get(&descriptor.id) != node.params.get(&descriptor.id),
     });
     let actions_name = format!("{}: {}", tr("Parameter actions"), descriptor.label);
+    let mut randomize_seed = false;
     ui.push_id((node.id, base.is_some(), &descriptor.id), |ui| {
         let mut actions = |ui: &mut Ui| {
+            if base == Some(BaseParameter::RandomSeed) && !driven {
+                randomize_seed |= IconButton::new(IconId::new("shuffle")).label(tr("New random seed")).tooltip(tr("New random seed")).show(ui).clicked();
+            }
             if let Some(parameter) = base {
                 let held = inheritance_request.then_some(&mut inheritance_menu_open);
                 let shown = inheritance_menu(ui, parameter.label(), parameter.inheritance(&node.base), held);
@@ -205,6 +209,10 @@ pub(super) fn row(
         });
     }
 
+    if randomize_seed {
+        let seed = (crate::now_ms() as u64 ^ node.id.0).wrapping_mul(2654435761) % 1000;
+        crate::edit_commit::run_alone(app, "graph.node.base", json!({"id":node.id,"param":BaseParameter::RandomSeed.identifier(),"value":seed}));
+    }
     if edit_clicked {
         edit(app, node, descriptor, base);
     }

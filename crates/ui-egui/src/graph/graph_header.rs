@@ -133,9 +133,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                     .variant(BREADCRUMB_FACE)
                     .show(ui);
                 if let Some(outline) = outline {
-                    let stroke = segment.outline(index.checked_sub(1).and_then(|i| route.get(i)), &app.session, &cx);
                     let rect = button.response.rect.shrink(cx.tokens.stroke.thin);
-                    ui.painter().set(outline, egui::Shape::rect_stroke(rect, egui::CornerRadius::ZERO, stroke, egui::StrokeKind::Inside));
+                    ui.painter().set(outline, segment.outline(rect, index.checked_sub(1).and_then(|i| route.get(i)), &app.session, &cx));
                 }
 
                 if button.clicks > 0 {
@@ -445,6 +444,41 @@ mod tests {
         assert_eq!(labels(h.state()), original);
     }
 
+    fn outlined(shape: &egui::Shape, area: egui::Rect, color: Option<egui::Color32>) -> bool {
+        match shape {
+            egui::Shape::Vec(parts) => parts.iter().any(|part| outlined(part, area, color)),
+            egui::Shape::PaintChunk(parts) => parts.iter().any(|part| outlined(&part.shape, area, color)),
+            egui::Shape::Rect(part) => {
+                part.stroke.width > 0.0
+                    && part.stroke.color.a() > 0
+                    && color.is_none_or(|expected| part.stroke.color == expected)
+                    && part.rect.min.distance(area.min) < 1.0
+                    && part.rect.max.distance(area.max) < 1.0
+            }
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn editing_a_parameter_function_draws_the_function_outline() {
+        for (parameter, base, label) in [("intensity", false, "Intensity [Blur]"), ("randomseed", true, "Random seed [Blur]")] {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+            let owner = app.run("graph.node.add", json!({"def":"blur"})).unwrap()["id"].clone();
+            let target = json!({"id":owner,"param":parameter,"base":base});
+            app.run("graph.node.function", target.clone()).unwrap();
+            app.run("graph.node.function.edit", target).unwrap();
+            let mut h = harness(app);
+            h.run_steps(3);
+
+            let button = h.get_by_role_and_label(Role::Button, label);
+            assert_eq!(button.accesskit_node().data().toggled(), Some(Toggled::True));
+            let env = Env::of_root(&h.ctx);
+            let cx = StyleCx::of_env(&h.ctx, &env);
+            let bounds = button.rect().shrink(cx.tokens.stroke.thin);
+            assert!(h.output().shapes.iter().any(|s| outlined(&s.shape, bounds, Some(egui::Color32::WHITE))), "{label}");
+        }
+    }
+
     #[test]
     fn dock_title_actions_follow_the_selected_graph_tab_and_hold_the_properties_target() {
         use crate::docking::Panel;
@@ -466,21 +500,6 @@ mod tests {
                     Some(text.override_text_color.unwrap_or(if section == egui::Color32::PLACEHOLDER { text.fallback_color } else { section }))
                 }
                 _ => None,
-            }
-        }
-
-        fn outlined(shape: &egui::Shape, area: egui::Rect, color: Option<egui::Color32>) -> bool {
-            match shape {
-                egui::Shape::Vec(parts) => parts.iter().any(|part| outlined(part, area, color)),
-                egui::Shape::PaintChunk(parts) => parts.iter().any(|part| outlined(&part.shape, area, color)),
-                egui::Shape::Rect(part) => {
-                    part.stroke.width > 0.0
-                        && part.stroke.color.a() > 0
-                        && color.is_none_or(|expected| part.stroke.color == expected)
-                        && part.rect.min.distance(area.min) < 1.0
-                        && part.rect.max.distance(area.max) < 1.0
-                }
-                _ => false,
             }
         }
 

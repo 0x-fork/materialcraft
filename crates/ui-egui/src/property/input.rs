@@ -62,7 +62,7 @@ pub(crate) fn edit_input_value(
     input_control(app, ui, exposed, current, label, true)
 }
 
-fn input_control(
+pub(super) fn input_control(
     app: &mut crate::MaterialCraftApp,
     ui: &mut Ui,
     exposed: &ExposedParameter,

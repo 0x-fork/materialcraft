@@ -274,7 +274,7 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
                     clamp: false,
                     step: None,
                     id: descriptor.id.clone(),
-                    label: if parameter == BaseParameter::RandomSeed { descriptor.label.clone() } else { tr("Value").into() },
+                    label: tr(&descriptor.label).into(),
                     group: String::new(),
                     default: descriptor.default,
                     min: descriptor.min,
@@ -284,15 +284,9 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
 
                 // A stack lets the control fill the panel as in production
                 let _ = Stack::new().fill_width().enabled(editable).show(ui, |ui, _| {
-                    input_editor(app, ui, &input, &value, false, &mut |_| {}, |app, events| {
-                        let _ =
-                            edit_commit::send(app, events, "graph.node.base", |value| json!({"id": node.id, "param": parameter.identifier(), "value": value}));
-                    });
+                    let events = super::input::input_control(app, ui, &input, &value, &input.label.clone().into(), false);
+                    let _ = edit_commit::send(app, &events, "graph.node.base", |value| json!({"id": node.id, "param": parameter.identifier(), "value": value}));
                 });
-                if parameter == BaseParameter::RandomSeed && Button::new(tr("New random seed")).icon(IconSpec::svg(IconId::new("shuffle"))).show(ui).clicked() {
-                    let seed = (crate::now_ms() as u64 ^ node.id.0).wrapping_mul(2654435761) % 1000;
-                    app.run("graph.node.base", json!({"id": node.id, "param": parameter.identifier(), "value": seed}));
-                }
             }
         });
     }
@@ -312,28 +306,30 @@ fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_en
 }
 
 fn size_axes(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node, linked: bool) {
-    use materialcraft_engine::core::{MAX_SIZE_LOG2, MIN_SIZE_LOG2};
+    use materialcraft_engine::core::{MAX_SIZE_LOG2, MIN_SIZE_LOG2, SizeMode};
     const MIN_OFFSET: i32 = -12;
 
-    let absolute = node.base.size_mode == materialcraft_engine::core::SizeMode::Absolute;
+    let absolute = node.base.size_mode == SizeMode::Absolute;
+    let from_input = node.base.size_mode == SizeMode::RelativeToInput && inherits_image_size(app, node);
     for (axis, label) in [(0, "Width"), (1, "Height")] {
-        let factor = 2f32.powi(node.base.size[axis].clamp(MIN_OFFSET, MAX_SIZE_LOG2 as i32));
-
-        // A relative size names what it scales, so "Ã—2" reads as twice the input or twice the graph size
-        let caption = match node.base.size_mode {
-            materialcraft_engine::core::SizeMode::Absolute => {
-                format!("{}: {} px", tr(label), 1u32 << node.base.size[axis].clamp(MIN_SIZE_LOG2 as i32, MAX_SIZE_LOG2 as i32))
-            }
-            materialcraft_engine::core::SizeMode::RelativeToParent => {
-                crate::i18n::trf("{label}: parent Ã—{factor}", &[("label", &tr(label)), ("factor", &factor)])
-            }
-            materialcraft_engine::core::SizeMode::RelativeToInput => {
-                crate::i18n::trf("{label}: input Ã—{factor}", &[("label", &tr(label)), ("factor", &factor)])
-            }
+        let label = tr(label);
+        let readout = if absolute {
+            let pixels = 1u32 << node.base.size[axis].clamp(MIN_SIZE_LOG2 as i32, MAX_SIZE_LOG2 as i32);
+            crate::i18n::trf("{pixels} px", &[("pixels", &pixels)])
+        } else {
+            let factor = 2f32.powi(node.base.size[axis].clamp(MIN_OFFSET, MAX_SIZE_LOG2 as i32));
+            crate::i18n::trf(if from_input { "Input x {factor}" } else { "Parent x {factor}" }, &[("factor", &factor)])
         };
+        super::caption::line(
+            ui,
+            |ui| super::caption::caption(ui, label, false),
+            |ui| {
+                let _ = Text::new(readout.clone()).shade(Shade::Muted).show(ui);
+            },
+        );
         let minimum = if absolute { MIN_SIZE_LOG2 as i32 } else { MIN_OFFSET };
         let range = f64::from(minimum)..=f64::from(MAX_SIZE_LOG2);
-        let events = super::parameter::slider_row(ui, &caption, f64::from(node.base.size[axis]), range, 0);
+        let events = super::parameter::slider(label, f64::from(node.base.size[axis]), range, 0).show(ui).edit.events;
         let _ = edit_commit::send(app, &events, "graph.node.base", |exponent| {
             let mut size = node.base.size;
             size[axis] = exponent.round() as i32;
@@ -344,6 +340,20 @@ fn size_axes(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engin
             json!({"id": node.id, "param": "outputsize", "value": size})
         });
     }
+}
+
+/// The image connection that supplies this node's output dimensions, if it has one.
+fn inherits_image_size(app: &MaterialCraftApp, node: &materialcraft_engine::core::Node) -> bool {
+    let definition = materialcraft_engine::nodes::find(&node.def);
+    if !node.disabled && definition.is_some_and(|def| def.generator) {
+        return false;
+    }
+    let Ok(graph) = app.session.graph() else { return false };
+    let primary = definition.and_then(|def| if node.disabled { def.bypass_input } else { def.primary_input });
+    let (inputs, _) = materialcraft_engine::eval::ports(&app.session.pkg, graph, node);
+    inputs.iter().any(|port| {
+        port.kind != materialcraft_engine::nodes::PortKind::Value && primary.is_none_or(|id| id == port.id) && graph.input_of(node.id, &port.id).is_some()
+    })
 }
 
 /// An input's value as a visibility condition reads it: integers exactly, and a float as its shortest decimal, which is
@@ -892,7 +902,8 @@ mod tests {
 
         harness.run();
 
-        assert!(harness.query_all_by_label("Width: 1 px").count() > 0);
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Slider, "Width").is_some());
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Label, "1 px").is_some());
     }
 
     #[test]
@@ -904,7 +915,16 @@ mod tests {
 
         harness.run();
 
-        assert!(harness.query_all_by_label("Width: input Ã—8192").count() > 0);
+        let width = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Width").rect();
+        let scale = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Parent x 8192").rect();
+        assert!(scale.left() >= width.right() && scale.y_range().intersects(width.y_range()));
+
+        let app = harness.state_mut();
+        let blur = app.session.graph().unwrap().nodes[0].id;
+        let source = app.run("graph.node.add", json!({"def":"uniform"})).unwrap()["id"].as_u64().unwrap();
+        app.run("graph.connect", json!({"from":source,"fromPort":"output","to":blur.0,"toPort":"input"})).unwrap();
+        harness.run();
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Label, "Input x 8192").is_some());
     }
 
     #[test]
@@ -919,7 +939,7 @@ mod tests {
         let lock = harness.get(link.clone()).rect();
         let tracks: Vec<_> = harness
             .query_all(By::new().role(egui::accesskit::Role::Slider))
-            .filter(|n| n.accesskit_node().label().is_some_and(|label| label.starts_with("Width:") || label.starts_with("Height:")))
+            .filter(|n| matches!(n.accesskit_node().label().as_deref(), Some("Width" | "Height")))
             .map(|n| n.rect())
             .collect();
         assert_eq!(tracks.len(), 2);

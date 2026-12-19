@@ -36,6 +36,7 @@ pub(super) fn with_add(ui: &mut Ui, id: &str, title: &str, action: &str, body: i
         title,
         |ui| {
             add |= craft_ui::buttons::IconButton::new(craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new("plus")))
+                .size(craft_theme::ControlSize::Sm)
                 .label(action.to_owned())
                 .show(ui)
                 .clicked();
