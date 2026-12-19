@@ -118,13 +118,13 @@ impl ParameterDescriptor {
             supports_function: !definition.resource
                 && ValueType::of(&definition.default).is_some()
                 && !matches!(parameter, "identifier" | "graph")
-                && !output_metadata(&node.def, parameter),
+                && !constant_metadata(&node.def, parameter),
         })
     }
 }
 
-/// An output node's descriptive texts, export format and mipmaps. Files store them only as constants, so a function
-/// or binding on one would be lost on save.
-fn output_metadata(definition: &str, parameter: &str) -> bool {
-    definition == "output" && matches!(parameter, "description" | "group" | "user_data" | "export_format" | "mipmaps")
+/// Files store image port metadata only as constants, so functions or bindings would be lost on save.
+fn constant_metadata(definition: &str, parameter: &str) -> bool {
+    matches!(definition, "output" | "input_color" | "input_grayscale") && matches!(parameter, "description" | "group" | "user_data")
+        || definition == "output" && matches!(parameter, "export_format" | "mipmaps")
 }

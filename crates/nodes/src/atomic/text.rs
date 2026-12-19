@@ -330,6 +330,14 @@ mod tests {
     }
 
     #[test]
+    fn enlarged_tiled_strokes_span_the_visible_canvas() {
+        let line = scaled_strokes("-", 0.001, true).unwrap();
+
+        assert!(line.coverage(32.0, 512.0) > 0.0);
+        assert!(line.coverage(992.0, 512.0) > 0.0);
+    }
+
+    #[test]
     fn enlarged_tiled_strokes_cannot_fill_every_bin_without_limit() {
         let text = "X".repeat(300);
 

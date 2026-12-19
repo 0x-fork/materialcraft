@@ -354,13 +354,6 @@ pub(super) fn canvas(app: &mut MaterialCraftApp, editor: &mut FunctionEditor, ui
     search::show(app, ui, SearchEditor::Function(editor));
     super::context_menu::show(app, editor, ui, &response);
     finish(app, editor);
-    crate::graph::canvas::mark_inspected(
-        app,
-        ui,
-        app.graph.view,
-        editor.selection.len(),
-        editor.inspected_node.map(|id| materialcraft_engine::core::NodeId(u64::from(id))),
-    );
 }
 
 /// A node move: the update previews the offset, the commit moves the selection by it; a press with no drag moves

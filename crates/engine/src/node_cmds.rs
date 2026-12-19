@@ -250,8 +250,9 @@ fn auto_levels(s: &mut Session, p: &J) -> Result<J> {
         s.output_ports(connection.from).iter().position(|port| *port == connection.from_port).ok_or_else(|| bad(NAME, "the input port was not found"))?;
 
     // Cook here: a background cook may have cleared `dirty` before it published the current image
+    let dependencies = materialcraft_core::GraphIndex::new(s.graph()?).required_nodes(&[connection.from]);
     let cooked = s.cook();
-    if let Some(error) = cooked.nodes.get(&connection.from).and_then(|result| result.error.as_deref()) {
+    if let Some(error) = dependencies.iter().find_map(|id| cooked.nodes.get(id).and_then(|result| result.error.as_deref())) {
         return Err(bad(NAME, format!("the input failed to cook: {error}")));
     }
 
@@ -512,6 +513,32 @@ mod levels_invert_tests {
         assert!(result.is_err(), "a diagnostic image is not a valid input for auto level");
         assert_eq!(session.graph().unwrap().node(id).unwrap().params, previous);
         assert!(!session.can_undo());
+    }
+
+    #[test]
+    fn auto_level_rejects_a_failed_dependency_but_not_an_unrelated_branch() {
+        let mut session = crate::new_session();
+        let run = |session: &mut crate::Session, name: &str, parameters: serde_json::Value| crate::commands::execute(session, name, &parameters).unwrap();
+        let bitmap = run(&mut session, "graph.node.add", json!({"def": "bitmap", "params": {"resource": "missing-bitmap"}}))["id"].clone();
+        let dot = run(&mut session, "graph.node.add", json!({"def": "dot"}))["id"].clone();
+        let levels = run(&mut session, "graph.node.add", json!({"def": "levels"}))["id"].as_u64().unwrap();
+        let uniform = run(&mut session, "graph.node.add", json!({"def": "uniform"}))["id"].clone();
+        run(&mut session, "graph.connect", json!({"from": bitmap, "to": dot, "toPort": "input"}));
+        run(&mut session, "graph.connect", json!({"from": dot, "to": levels, "toPort": "input"}));
+        let id = materialcraft_core::NodeId(levels);
+        let previous = session.graph().unwrap().node(id).unwrap().params.clone();
+        session.reset_history();
+
+        let result = crate::commands::execute(&mut session, "graph.node.levels.auto", &json!({"id": levels}));
+
+        assert!(session.cooked.nodes[&materialcraft_core::NodeId(bitmap.as_u64().unwrap())].error.is_some());
+        assert!(session.cooked.nodes[&materialcraft_core::NodeId(dot.as_u64().unwrap())].error.is_none());
+        assert!(result.is_err());
+        assert_eq!(session.graph().unwrap().node(id).unwrap().params, previous);
+        assert!(!session.can_undo());
+
+        run(&mut session, "graph.connect", json!({"from": uniform, "to": levels, "toPort": "input"}));
+        run(&mut session, "graph.node.levels.auto", json!({"id": levels}));
     }
 
     #[test]

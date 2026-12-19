@@ -418,3 +418,77 @@ fn a_displacement_scale_in_range_is_accepted() {
     assert_ne!(got.code, 2, "{}", got.err);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn info_reports_missing_library_references_as_warnings() {
+    use materialcraft_engine::core::{Graph, GraphInstance, Package};
+
+    let dir = workdir("missing-library-info");
+    let path = dir.join("missing.sbs");
+    let mut graph = Graph::new("Caller");
+    let id = graph.add_node("graph_instance", [0.0; 2]);
+    graph.node_mut(id).unwrap().instance = Some(GraphInstance {
+        label: String::new(),
+        package: "sbs://materialcraft-test-missing-library.sbs".into(),
+        graph: "Missing".into(),
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        defaults: Default::default(),
+    });
+    let mut package = Package::new("Missing reference");
+    package.graphs.push(graph);
+    std::fs::write(&path, materialcraft_engine::formats::sbs::write_sbs(&package).unwrap()).unwrap();
+
+    let got = invoke(argv(&[&"info", &path]));
+    let info: serde_json::Value = serde_json::from_str(&got.out).unwrap();
+
+    assert_eq!(got.code, 0, "{}", got.err);
+    assert!(info["package"]["warnings"].as_array().is_some_and(|warnings| !warnings.is_empty()));
+    assert!(invoke(["--help"]).out.contains("load warning"));
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn run_output_warns_when_sbs_uses_the_builtin_font() {
+    let dir = workdir("font-run");
+    let path = dir.join("text.sbs");
+    let got = invoke(argv(&[
+        &"run",
+        &"sample",
+        &"graph.node.add",
+        &r#"{"def":"text","params":{"text":"Test","fontdata":"materialcraft://font/stroke"}}"#,
+        &"-o",
+        &path,
+    ]));
+
+    assert_eq!(got.code, 0, "{}", got.err);
+    assert!(path.is_file());
+    assert!(got.err.contains("built-in stroke font"));
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn batch_output_warns_when_sbs_uses_the_builtin_font() {
+    let dir = workdir("font-batch");
+    let script = dir.join("script.json");
+    let path = dir.join("text.sbs");
+    std::fs::write(
+        &script,
+        serde_json::to_vec(&serde_json::json!({
+            "steps": [{"id": "graph.node.add", "params": {"def": "text", "params": {"text": "Test", "fontdata": "materialcraft://font/stroke"}}}],
+            "save": path,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let got = invoke(argv(&[&"batch", &script]));
+
+    assert_eq!(got.code, 0, "{}", got.err);
+    assert!(path.is_file());
+    assert!(got.err.contains("built-in stroke font"));
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

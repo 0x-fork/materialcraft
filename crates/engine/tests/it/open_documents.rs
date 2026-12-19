@@ -306,3 +306,24 @@ fn explicit_save_paths_cannot_replace_bundled_packages() {
     assert!(session.path.is_none());
     assert!(session.modified);
 }
+
+#[test]
+fn sbs_saves_report_builtin_font_compatibility() {
+    let directory = std::env::temp_dir().join(format!("materialcraft-font-save-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let mut session = materialcraft_engine::new_session();
+    let path = directory.join("original.sbs");
+    execute(&mut session, "file.save", &json!({"path": path})).unwrap();
+    execute(&mut session, "graph.node.add", &json!({"def": "text", "params": {"text": "Test", "fontdata": "materialcraft://font/stroke"}})).unwrap();
+
+    let copy = execute(&mut session, "file.saveCopyAs", &json!({"path": directory.join("copy.sbs")})).unwrap();
+    let archive = execute(&mut session, "file.saveCopyAs", &json!({"path": directory.join("copy.mcraft")})).unwrap();
+    let all = execute(&mut session, "file.saveAll", &json!({})).unwrap();
+
+    assert!(copy["warnings"].as_array().is_some_and(|warnings| !warnings.is_empty()));
+    assert!(archive.get("warnings").is_none());
+    assert_eq!(all["warnings"], json!([{"path": path.canonicalize().unwrap(), "message": copy["warnings"][0]}]));
+    assert!(!session.modified);
+
+    std::fs::remove_dir_all(directory).unwrap();
+}

@@ -210,6 +210,7 @@ pub(super) fn param_row(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,
     node: NodeId,
+    definition: &str,
     parameter: &ParameterDefinition,
     current: Value,
     unsaved: bool,
@@ -218,7 +219,8 @@ pub(super) fn param_row(
     let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<JsonValue>| {
         let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": shown}));
     };
-    param_row_with(app, ui, node, parameter, current, unsaved, &mut out, actions);
+    let angle_limits = materialcraft_engine::nodes::numeric_limits(definition, parameter).unwrap_or((f32::MIN, f32::MAX));
+    param_row_with(app, ui, node, parameter, current, unsaved, angle_limits, &mut out, actions);
 }
 
 /// `param_row` with the edits handed to `out`: the FX-Map's node parameters share the material node's rows.
@@ -229,6 +231,7 @@ pub(crate) fn param_row_with(
     parameter: &ParameterDefinition,
     current: Value,
     unsaved: bool,
+    angle_limits: (f32, f32),
     out: Sender<'_>,
     actions: Actions<'_>,
 ) {
@@ -261,7 +264,7 @@ pub(crate) fn param_row_with(
     }
 
     match current {
-        Value::Float(value) if parameter.angle => angle_row(app, ui, out, label, f64::from(value), parameter.hard_limits()),
+        Value::Float(value) if parameter.angle => angle_row(app, ui, out, label, f64::from(value), angle_limits),
         Value::Float(value) => {
             let range = f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value));
             let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
@@ -420,6 +423,15 @@ mod tests {
 
     #[test]
     fn a_multi_turn_dial_drag_crosses_the_seam_in_one_edit() {
+        drag_angle_across_seam("directional_warp", "Warp angle direction", 10.0);
+    }
+
+    #[test]
+    fn a_directional_blur_dial_keeps_angles_above_the_slider_limits() {
+        drag_angle_across_seam("directional_blur", "Angle direction", 40.0);
+    }
+
+    fn drag_angle_across_seam(definition: &'static str, label: &str, initial: f32) {
         use egui::{Event, Modifiers, PointerButton, accesskit::Role};
         use egui_kittest::{
             Harness,
@@ -427,11 +439,10 @@ mod tests {
         };
 
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
-        let initial = 10.0;
-        let added = app.run("graph.node.add", json!({"def": "directional_warp", "params": {"angle": initial}})).unwrap();
+        let added = app.run("graph.node.add", json!({"def": definition, "params": {"angle": initial}})).unwrap();
         let node = NodeId(added["id"].as_u64().unwrap());
         app.session.reset_history();
-        let parameter = materialcraft_engine::nodes::find("directional_warp").unwrap().param("angle").unwrap();
+        let parameter = materialcraft_engine::nodes::find(definition).unwrap().param("angle").unwrap();
         let angle = move |app: &MaterialCraftApp| app.session.graph().unwrap().node(node).unwrap().params["angle"].as_f32().unwrap();
         let mut harness = Harness::builder()
             .with_size(egui::vec2(420.0, 400.0))
@@ -440,13 +451,13 @@ mod tests {
             })
             .build_ui_state(
                 move |ui, app: &mut MaterialCraftApp| {
-                    param_row(app, ui, node, parameter, Value::Float(angle(app)), false, &mut |_| {});
+                    param_row(app, ui, node, definition, parameter, Value::Float(angle(app)), false, &mut |_| {});
                 },
                 app,
             );
 
         harness.run();
-        let face = harness.get(By::new().role(Role::Slider).label("Warp angle direction")).rect();
+        let face = harness.get(By::new().role(Role::Slider).label(label)).rect();
         let point = |degrees| face.center() + AngleOrientation::Clockwise.direction(degrees) * (face.height() * 0.4);
         let button = |degrees, pressed| Event::PointerButton { pos: point(degrees), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
 

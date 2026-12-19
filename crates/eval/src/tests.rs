@@ -2912,3 +2912,19 @@ fn packed_and_expanded_input_keys_match_including_the_final_odd_texel() {
 
     assert_ne!(original, crate::cache_key::image_key(&make(codes), &cache));
 }
+
+#[test]
+fn inherited_root_format_preserves_word_precision() {
+    let mut graph = Graph::new("Inherited format");
+    graph.size = [2; 2];
+    graph.format = materialcraft_core::OutputFormat::Inherit;
+    let uniform = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(uniform).unwrap().params.insert("color".into(), Value::Color([1.0 / 65535.0; 4]));
+    let mut package = Package::new("Inherited format");
+    package.graphs.push(graph);
+
+    let cooked = cook(&package, 0, &Options::new(&no_res), &Mutex::new(Cache::default()));
+
+    assert_eq!(cooked.nodes[&uniform].base.format, materialcraft_core::OutputFormat::U16);
+    assert!(cooked.image(uniform, 0).unwrap().get(0, 0, false)[0] > 0.0);
+}

@@ -568,6 +568,12 @@ impl MaterialCraftApp {
                     self.ui.dock.focus(docking::Panel::Properties);
                 }
 
+                if matches!(id, "file.save" | "file.saveAs" | "file.saveCopyAs") {
+                    for warning in v["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                        self.toast_only(crate::i18n::tr(warning).to_owned(), false);
+                    }
+                }
+
                 self.after_command(id, &params, previous_document, view_before_edit);
                 self.show_pattern_selection(id, &params, &v);
                 if id == "graph.node.function.edit"
@@ -688,7 +694,10 @@ impl MaterialCraftApp {
         crate::view2d::refresh_pin(self, command);
         crate::view3d::refresh_pin(self, command);
         graph::view_tabs::reconcile(self, command);
-        if matches!(command, "graph.select" | "graph.annotation.select" | "edit.selectAll" | "edit.selectNone") {
+        if matches!(command, "graph.select" | "graph.annotation.select" | "edit.selectAll" | "graph.selectUpstream" | "graph.selectDownstream") {
+            self.clear_inspection();
+            crate::properties::clear_breadcrumb(self);
+        } else if command == "edit.selectNone" {
             crate::properties::clear_breadcrumb(self);
         }
 

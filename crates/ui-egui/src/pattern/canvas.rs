@@ -68,14 +68,12 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
     canvas(app, &mut editor, ui);
     editor.inspected_node = crate::graph::node_selection::inspected(&editor.selection, editor.inspected_node);
-    crate::graph::canvas::mark_inspected(
-        app,
-        ui,
-        app.graph.view,
-        editor.selection.len(),
-        editor.inspected_node.map(|id| materialcraft_engine::core::NodeId(u64::from(id))),
-    );
+    let count = editor.selection.len();
+    let inspected = editor.inspected_node.map(|node| crate::properties::OwnerProperties::Pattern { owner: editor.node, node });
     app.pattern_editor = Some(editor);
+
+    // The Properties context includes the editor that the canvas temporarily took
+    crate::graph::canvas::mark_inspected(app, ui, app.graph.view, count, inspected);
 }
 
 fn canvas(app: &mut MaterialCraftApp, editor: &mut PatternEditor, ui: &mut Ui) {

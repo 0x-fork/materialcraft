@@ -131,19 +131,7 @@ fn sampler_images(
 ) -> Vec<i32> {
     // The evaluator removes value ports before indexing images. Pattern functions also omit the FX-Map background
     let ports = materialcraft_engine::eval::ports(package, graph, owner).0;
-    let mut images = ports.iter().filter(|port| port.value_type.is_none()).skip(usize::from(pattern)).peekable();
-    if images.peek().is_none() {
-        return Vec::new();
-    }
-
-    let slots: Vec<_> = images
-        .enumerate()
-        .filter_map(|(index, port)| {
-            graph.input_of(owner.id, &port.id)?;
-            i32::try_from(index).ok()
-        })
-        .collect();
-    if slots.is_empty() { vec![0] } else { slots }
+    ports.iter().filter(|port| port.value_type.is_none()).skip(usize::from(pattern)).enumerate().filter_map(|(index, _)| i32::try_from(index).ok()).collect()
 }
 
 #[cfg(test)]
@@ -227,7 +215,7 @@ mod tests {
 
             assert_eq!(indices(&graph), [0]);
             graph.connect(source, "output", owner, &format!("{prefix}2")).unwrap();
-            assert_eq!(indices(&graph), [2]);
+            assert_eq!(indices(&graph), [0, 1, 2, 3]);
         }
     }
 

@@ -141,10 +141,10 @@ fn specific_row(
         && descriptor.supports_function
     {
         super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
-            param_row(app, ui, node.id, parameter, current.clone(), changed, actions)
+            param_row(app, ui, node.id, &node.def, parameter, current.clone(), changed, actions)
         });
     } else {
-        param_row(app, ui, node.id, parameter, current, changed, &mut |_| {});
+        param_row(app, ui, node.id, &node.def, parameter, current, changed, &mut |_| {});
     }
 }
 
@@ -284,8 +284,26 @@ fn instance_params(
             return super::parameter_control::evaluated(app, node.id, id, None).as_ref().and_then(condition_number);
         }
 
-        let current = node.params.get(id).or_else(|| subgraph.inputs.get(id)).unwrap_or(&entry.default);
-        condition_number(current)
+        if let Some(current) = node.params.get(id) {
+            return condition_number(current);
+        }
+
+        // Instance arguments from wires live on the source output, not in the instance's parameter map
+        if let Some(connection) = app.session.graph().ok()?.input_of(node.id, id) {
+            if !crate::cook::preview_ready(app) || app.session.cooked.nodes.get(&node.id)?.error.is_some() {
+                return None;
+            }
+
+            let source = app.session.cooked.nodes.get(&connection.from)?;
+            if source.error.is_some() {
+                return None;
+            }
+
+            let port = app.session.output_ports(connection.from).iter().position(|port| *port == connection.from_port)?;
+            return source.outputs.get(port)?.as_value().and_then(condition_number);
+        }
+
+        condition_number(subgraph.inputs.get(id).unwrap_or(&entry.default))
     };
     let exposed: Vec<ExposedParameter> =
         subgraph.exposed.iter().filter(|entry| materialcraft_engine::core::visibility::visible(&entry.visible_if, value)).cloned().collect();
@@ -562,6 +580,66 @@ mod tests {
         harness.run();
 
         assert!(shown(&harness), "shown once mode is 1");
+    }
+
+    #[test]
+    fn instance_visibility_reads_a_wired_value_and_keeps_literal_priority() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mode", "label": "Mode", "default": {"t": "int", "v": 0}})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "amount", "label": "Amount", "default": 0.5})).unwrap();
+        app.run("graph.node.add", json!({"def": "input_value", "params": {"identifier": "mode", "default": {"t": "int", "v": 0}}})).unwrap();
+        app.session.graph_mut().unwrap().exposed.iter_mut().find(|entry| entry.id == "amount").unwrap().visible_if = "input[\"mode\"] == 1".into();
+        app.run("file.new", json!({"name": "Target", "template": "empty", "size": 16})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let source = NodeId(app.run("graph.node.add", json!({"def": "value_processor"})).unwrap()["id"].as_u64().unwrap());
+        let function = materialcraft_engine::core::FunctionGraph::constant(Value::Int(1));
+        app.run("graph.function.set", json!({"target": {"kind": "parameter", "node": source, "parameter": "function"}, "function": function})).unwrap();
+        app.run("graph.connect", json!({"from": source, "to": instance, "toPort": "mode"})).unwrap();
+        app.session.cook();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node, None);
+                },
+                app,
+            );
+        harness.run();
+        let shown = |harness: &Harness<'_, MaterialCraftApp>| harness.query_all(By::new().label("Amount")).count() > 0;
+
+        assert!(harness.state().session.cooked.nodes[&instance].error.is_none());
+        assert_eq!(harness.state().session.cooked.value(source, 0), Some(&Value::Int(1)));
+        assert!(shown(&harness), "mode is supplied by the cooked wire");
+
+        harness.state_mut().run("graph.function.set", json!({"target": {"kind": "parameter", "node": source, "parameter": "function"}, "function": materialcraft_engine::core::FunctionGraph::constant(Value::Int(0))})).unwrap();
+        harness.state_mut().session.cook();
+        harness.run();
+
+        assert!(!shown(&harness), "the new cooked wire hides the input");
+
+        harness.state_mut().session.dirty = true;
+        harness.run();
+
+        assert!(shown(&harness), "an unavailable cooked value leaves the input visible");
+
+        let function = materialcraft_engine::core::FunctionGraph::constant(Value::Int(1));
+        harness
+            .state_mut()
+            .run("graph.function.set", json!({"target": {"kind": "parameter", "node": source, "parameter": "function"}, "function": function}))
+            .unwrap();
+        harness.state_mut().run("graph.node.param", json!({"id": instance, "param": "mode", "value": 0})).unwrap();
+        harness.state_mut().session.cook();
+        harness.run();
+
+        assert!(harness.state().session.cooked.nodes[&instance].error.is_none());
+        assert_eq!(harness.state().session.cooked.value(source, 0), Some(&Value::Int(1)));
+        assert!(!shown(&harness), "a stored argument takes priority over the wire");
     }
 
     /// Guards the review of #453: a condition reads an integer exactly and a float as the decimal it was typed as.

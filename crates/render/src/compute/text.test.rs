@@ -24,6 +24,7 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
             ("A?", false, false, Some(field(Kind::Gray))),
             ("", false, true, Some(field(Kind::Gray))),
             (".", true, true, None),
+            ("/", true, false, None),
         ] {
             let params = resolve_params(
                 definition,
@@ -33,7 +34,7 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
                     ("color_mode".into(), Value::Bool(color)),
                     ("background".into(), Value::Color([0.25, 0.5, 0.75, 0.375])),
                     ("position".into(), Value::Float2(if tile { [0.49, -0.46] } else { [0.0; 2] })),
-                    ("matrix".into(), Value::Float4([0.875, 0.25, -0.375, 1.0])),
+                    ("matrix".into(), Value::Float4(if text == "/" { [0.025, 0.0, 0.0, 0.025] } else { [0.875, 0.25, -0.375, 1.0] })),
                 ]),
             );
             let inputs = [source];

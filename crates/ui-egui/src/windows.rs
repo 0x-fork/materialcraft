@@ -306,6 +306,12 @@ fn save_all(app: &mut MaterialCraftApp) {
         message.push_str(&format!("\n{} {}", tr("Not saved:"), failures.join("; ")));
     }
 
+    for warning in reply["warnings"].as_array().into_iter().flatten() {
+        if let (Some(path), Some(warning)) = (warning["path"].as_str(), warning["message"].as_str()) {
+            message.push_str(&format!("\n{path}: {}", tr(warning)));
+        }
+    }
+
     app.session.log(format!("Save all: {saved_count} saved, {} need Save as, {} failed", without_file.len(), failures.len()));
     app.toast_only(message, !failures.is_empty());
 }

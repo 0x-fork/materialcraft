@@ -5,23 +5,29 @@ const MAX_GRID_SIDE: usize = 128;
 // Bound CPU index storage by the largest grid the device path accepts
 const MAX_BIN_ENTRIES: usize = MAX_GRID_SIDE * MAX_GRID_SIDE * CapsuleRaster::MAX_GPU_BIN;
 
+// A packed segment uses six words; bound translated geometry separately from its bin references
+const SEGMENT_WORDS: usize = 6;
+const MAX_SEGMENTS: usize = MAX_BIN_ENTRIES / SEGMENT_WORDS;
+
 pub(crate) struct CapsuleRaster {
     segments: Vec<CapsuleSegment>,
     radius: f32,
     grid_side: usize,
     cell_size: [f32; 2],
     bins: Vec<Vec<u32>>,
-    image_size: [f32; 2],
-    tile: bool,
 }
 
 impl CapsuleRaster {
     pub(crate) const MAX_GPU_BIN: usize = 512;
 
-    pub fn try_new(segments: Vec<CapsuleSegment>, radius: f32, w: u32, h: u32, tile: bool, max_bin: usize) -> Option<Self> {
+    pub fn try_new(mut segments: Vec<CapsuleSegment>, radius: f32, w: u32, h: u32, tile: bool, max_bin: usize) -> Option<Self> {
         // Keep bins at least eight pixels wide on the long axis and large enough for thick strokes
         const MIN_CELL_PX: f32 = 8.0;
         const CELL_REACHES: f32 = 4.0;
+
+        if w == 0 || h == 0 || segments.len() > MAX_SEGMENTS {
+            return None;
+        }
 
         let radius = if radius.is_finite() { radius.max(0.0) } else { 0.0 };
         let reach = radius + 1.0;
@@ -35,29 +41,24 @@ impl CapsuleRaster {
             let last = ((start.max(end) + reach) / cell).floor() as i64;
             let limit = grid_side as i64 - 1;
 
-            // Only wrapping spans may start outside the grid and visit each bin once
-            if tile { (first, last.min(first.saturating_add(limit))) } else { (first.max(0), last.min(limit)) }
+            (first.max(0), last.min(limit))
         };
 
-        for (index, segment) in segments.iter().enumerate() {
-            if !segment.start.iter().chain(&segment.end).all(|v| v.is_finite()) {
-                continue;
-            }
-
+        let mut insert = |index: usize, segment: &CapsuleSegment| {
             let (x0, x1) = span(segment.start[0], segment.end[0], cell_size[0]);
             let (y0, y1) = span(segment.start[1], segment.end[1], cell_size[1]);
             if x0 > x1 || y0 > y1 {
-                continue;
+                return Some(());
             }
 
-            // Each nonempty axis spans at most one grid side
+            // Charge every translated copy against the same aggregate bin budget
             let entries = ((x1 - x0 + 1) * (y1 - y0 + 1)) as usize;
             remaining = remaining.checked_sub(entries)?;
 
             for gy in y0..=y1 {
-                let row = gy.rem_euclid(grid_side as i64) as usize * grid_side;
+                let row = gy as usize * grid_side;
                 for gx in x0..=x1 {
-                    let bin = bins.get_mut(row + gx.rem_euclid(grid_side as i64) as usize)?;
+                    let bin = bins.get_mut(row + gx as usize)?;
                     if bin.len() >= max_bin {
                         return None;
                     }
@@ -65,9 +66,58 @@ impl CapsuleRaster {
                     bin.push(index as u32);
                 }
             }
+
+            Some(())
+        };
+
+        let original_count = segments.len();
+        for index in 0..original_count {
+            let segment = segments[index];
+            if !segment.start.iter().chain(&segment.end).all(|v| v.is_finite()) {
+                continue;
+            }
+
+            if !tile {
+                insert(index, &segment)?;
+                continue;
+            }
+
+            // Place every periodic copy whose expanded bounds touch the canvas
+            // The pixel loop then uses the same distance calculation for tiled and untiled strokes
+            let periods = |axis: usize, period: u32| {
+                let (start, end) = (f64::from(segment.start[axis]), f64::from(segment.end[axis]));
+                let (period, reach) = (f64::from(period), f64::from(reach));
+                let first = ((-reach - start.max(end)) / period).ceil() as i64;
+                let last = ((period + reach - start.min(end)) / period).floor() as i64;
+                (first, last)
+            };
+            let (x0, x1) = periods(0, w);
+            let (y0, y1) = periods(1, h);
+            let copies = usize::try_from(x1.checked_sub(x0)?.checked_add(1)?).ok()?.checked_mul(usize::try_from(y1.checked_sub(y0)?.checked_add(1)?).ok()?)?;
+            if copies > MAX_SEGMENTS - segments.len() + 1 {
+                return None;
+            }
+
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let offset = [x as f64 * f64::from(w), y as f64 * f64::from(h)];
+                    let translate = |point: [f32; 2]| std::array::from_fn(|axis| (f64::from(point[axis]) + offset[axis]) as f32);
+                    let copy = CapsuleSegment { start: translate(segment.start), end: translate(segment.end), weight: segment.weight };
+
+                    // Reuse the original segment's slot for its first copy
+                    if x == x0 && y == y0 {
+                        insert(index, &copy)?;
+                        segments[index] = copy;
+                    } else {
+                        insert(segments.len(), &copy)?;
+                        segments.try_reserve(1).ok()?;
+                        segments.push(copy);
+                    }
+                }
+            }
         }
 
-        Some(CapsuleRaster { segments, radius, grid_side, cell_size, bins, image_size: [w as f32, h as f32], tile })
+        Some(CapsuleRaster { segments, radius, grid_side, cell_size, bins })
     }
 
     /// Pack the built-in font's unit-weight strokes for text.wgsl. Each bin
@@ -75,8 +125,7 @@ impl CapsuleRaster {
     pub fn text_geometry(&self) -> Option<Vec<u32>> {
         let header = 4 + self.bins.len() + 1;
         let segments = header + self.bins.iter().map(Vec::len).sum::<usize>();
-        const STRIDE: usize = 6;
-        let mut words = Vec::with_capacity(segments + STRIDE * self.segments.len());
+        let mut words = Vec::with_capacity(segments + SEGMENT_WORDS * self.segments.len());
         words.extend([self.cell_size[0].to_bits(), self.cell_size[1].to_bits(), self.radius.to_bits(), self.grid_side as u32]);
         let mut offset = header;
         words.push(offset as u32);
@@ -85,7 +134,7 @@ impl CapsuleRaster {
             words.push(offset as u32);
         }
         for &index in self.bins.iter().flatten() {
-            words.push(u32::try_from(segments + index as usize * STRIDE).ok()?);
+            words.push(u32::try_from(segments + index as usize * SEGMENT_WORDS).ok()?);
         }
         for segment in &self.segments {
             // Beyond this range subpixel distances cannot be represented
@@ -107,11 +156,7 @@ impl CapsuleRaster {
         let mut best = 0.0f32;
         for &index in self.bins.get(gy * self.grid_side + gx).into_iter().flatten() {
             let Some(segment) = self.segments.get(index as usize) else { continue };
-            let (mut px, mut py) = (x - segment.start[0], y - segment.start[1]);
-            if self.tile {
-                px -= (px / self.image_size[0]).round() * self.image_size[0];
-                py -= (py / self.image_size[1]).round() * self.image_size[1];
-            }
+            let (px, py) = (x - segment.start[0], y - segment.start[1]);
             let (dx, dy) = (segment.end[0] - segment.start[0], segment.end[1] - segment.start[1]);
             let t = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
             let d = ((px - dx * t).powi(2) + (py - dy * t).powi(2)).sqrt();

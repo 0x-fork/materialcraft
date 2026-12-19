@@ -56,7 +56,7 @@ pub(super) fn show(
             let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<serde_json::Value>| {
                 send(app, &events.clone().map(|shown| current.coerce_json(&shown).unwrap_or_else(|| current.clone())));
             };
-            crate::properties::parameter::param_row_with(app, ui, owner, definition, value.clone(), unsaved, &mut out, actions);
+            crate::properties::parameter::param_row_with(app, ui, owner, definition, value.clone(), unsaved, definition.hard_limits(), &mut out, actions);
             return;
         }
     };

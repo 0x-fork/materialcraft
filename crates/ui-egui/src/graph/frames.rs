@@ -91,6 +91,18 @@ impl Frames {
         output.shapes
     }
 
+    /// Whether the inspected-node indicator is painted inside the given node's card
+    pub(super) fn paints_inspected_marker(&mut self, node: NodeId) -> bool {
+        let shapes = self.draw_frame(Vec::new(), egui::Modifiers::NONE);
+        let tokens = crate::theme::Tokens::get(&self.ctx);
+        let (_, rect) = self.app.graph.rects.iter().find(|(id, _)| *id == node).unwrap();
+
+        shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Circle(circle)
+            if rect.contains(circle.center) && circle.fill == tokens.accent && circle.stroke.color == tokens.text_strong)
+        })
+    }
+
     /// Looks for the theme's node colour in the actual paint output for one control or card.
     pub(super) fn paints_node_tone(&mut self, bounds: Rect, node: super::NodeType<'_>) -> bool {
         let env = craft_ui::runtime::env::Env::of_root(&self.ctx);

@@ -111,6 +111,7 @@ fn background_output(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarget
                 parameter,
                 value,
                 false,
+                materialcraft_engine::nodes::numeric_limits(&node.def, parameter).unwrap_or((f32::MIN, f32::MAX)),
                 &mut |app, events| {
                     let _ = crate::edit_commit::send(app, events, "graph.node.param", |value| target(json!({"param": parameter.id, "value": value})));
                 },

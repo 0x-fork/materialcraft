@@ -69,7 +69,7 @@ fn save_copy(session: &mut Session, parameters: &Value) -> Result<Value> {
     }
 
     let bytes = crate::file_cmds::write_package_at(session, &path)?;
-    Ok(json!({"path": path, "bytes": bytes}))
+    Ok(crate::file_cmds::save_result(session, &path, bytes))
 }
 
 #[cfg(target_arch = "wasm32")]

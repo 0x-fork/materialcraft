@@ -475,13 +475,24 @@ pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
     s.refresh_saved_links(&path);
     s.modified = false;
 
+    Ok(save_result(s, &path, bytes))
+}
+
+/// Compatibility notice for SBS sharing; a MaterialCraft project retains the built-in font.
+pub fn save_warning(package: &Package, path: &str) -> Option<&'static str> {
+    (!is_mcraft(path) && package.graphs.iter().flat_map(|graph| &graph.nodes).any(materialcraft_nodes::atomic::uses_builtin_font))
+        .then_some("The built-in stroke font renders only in MaterialCraft. Assign a package font to share this Text node with other applications.")
+}
+
+/// Report the result of a successful package save, including compatibility notices.
+pub fn save_result(session: &mut Session, path: &str, bytes: usize) -> J {
     let mut reply = json!({"path": path, "bytes": bytes});
-    if !is_mcraft(&path) && s.pkg.graphs.iter().flat_map(|graph| &graph.nodes).any(materialcraft_nodes::atomic::uses_builtin_font) {
-        let message = "The built-in stroke font renders only in MaterialCraft. Assign a package font to share this Text node with other applications.";
-        s.log(message.to_owned());
+    if let Some(message) = save_warning(&session.pkg, path) {
+        session.warn(message);
         reply["warnings"] = json!([message]);
     }
-    Ok(reply)
+
+    reply
 }
 
 #[cfg(target_arch = "wasm32")]

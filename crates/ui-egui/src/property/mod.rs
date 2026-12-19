@@ -133,6 +133,30 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     );
 }
 
+/// Whether the selected canvas node owns the Properties panel, including explicit and pinned inspections.
+pub(crate) fn marks_owner(app: &MaterialCraftApp, owner: &OwnerProperties) -> bool {
+    let active = materialcraft_engine::GraphTarget::active(&app.session);
+    if let Some(pinned) = &app.pinned_properties {
+        return matches!(pinned, PinnedProperties::Owner(tab, pinned_owner) if tab.target == active && pinned_owner == owner);
+    }
+
+    if crate::view3d::inspected(app).is_some()
+        || app.inspected_folder.is_some()
+        || app.inspected_package.is_some_and(|document| app.session.package(document).is_ok())
+    {
+        return false;
+    }
+
+    if let Some(target) = app.inspected_graph.filter(|target| target.get(&app.session).is_ok()) {
+        return target == active && breadcrumb_properties::owner(app) == Some(owner);
+    }
+
+    match owner {
+        OwnerProperties::Material(_) => app.session.annotation_selection.is_none(),
+        _ => !EditorTarget::annotation_active(app),
+    }
+}
+
 fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(pinned) = app.pinned_properties.clone() {
         pinned.show(app, ui);

@@ -101,8 +101,8 @@ fn dispatch(command: Command, out: &mut dyn Write, err: &mut dyn Write) -> Resul
         Command::Publish(a) => publish(&a, out),
         Command::Commands(a) => commands(&a, out),
         Command::Nodes(a) => nodes(&a, out),
-        Command::Run(a) => run_command(&a, out),
-        Command::Batch(a) => batch(&a, out),
+        Command::Run(a) => run_command(&a, out, err),
+        Command::Batch(a) => batch(&a, out, err),
         Command::New(a) => new(&a, out),
         Command::Cook(a) => cook(&a, out),
         Command::Export(a) => export(&a, out),
@@ -170,16 +170,22 @@ fn nodes(a: &NodesArgs, out: &mut dyn Write) -> Result<(), CliError> {
     Ok(())
 }
 
-fn run_command(a: &RunArgs, out: &mut dyn Write) -> Result<(), CliError> {
+fn save_warnings(reply: &Value, err: &mut dyn Write) {
+    for warning in reply["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        outln!(err, "warning: {warning}");
+    }
+}
+
+fn run_command(a: &RunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
     let mut h = open(&a.input, false)?;
     print(out, &h.command_run(&a.id, a.params.clone().unwrap_or(Value::Null))?)?;
     if let Some(path) = &a.output {
-        h.save(Some(unicode(path)?))?;
+        save_warnings(&h.save(Some(unicode(path)?))?, err);
     }
     Ok(())
 }
 
-fn batch(a: &BatchArgs, out: &mut dyn Write) -> Result<(), CliError> {
+fn batch(a: &BatchArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
     let text = std::fs::read_to_string(&a.script).map_err(|source| CliError::File { path: a.script.clone(), source })?;
     let script: Value = serde_json::from_str(&text).map_err(CliError::Script)?;
     let (input, steps, save) = match &script {
@@ -199,7 +205,7 @@ fn batch(a: &BatchArgs, out: &mut dyn Write) -> Result<(), CliError> {
     }
 
     if let Some(path) = save {
-        h.save(Some(path))?;
+        save_warnings(&h.save(Some(path))?, err);
     }
     Ok(())
 }
