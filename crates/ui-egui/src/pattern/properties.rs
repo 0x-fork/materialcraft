@@ -71,8 +71,18 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialc
                     to_function |= IconButton::new(IconSpec::svg(IconId::new("fx"))).label(tr("Function")).show(ui).clicked();
                 }
             };
-
+            // Image settings apply only to a pattern that draws an image input
+            let pattern = node
+                .parameters
+                .get("patterntype")
+                .or_else(|| definition.params.iter().find(|other| other.id == "patterntype").map(|other| &other.default))
+                .and_then(Value::as_i32);
+            let applies = !matches!(parameter.id, "imageindex" | "imagefiltering" | "imagepremul")
+                || pattern.is_none_or(materialcraft_engine::nodes::pattern::image_pattern);
             ui.push_id(parameter.id, |ui| {
+                if !applies && !function {
+                    ui.disable();
+                }
                 if function {
                     crate::properties::caption::line(ui, |ui| caption(ui, tr(parameter.label), unsaved), &mut actions);
                     let _ = craft_ui::display::Text::new(tr("Function")).tone(craft_theme::variant::Tone::Accent).show(ui);
@@ -114,7 +124,10 @@ pub(crate) fn show_at(app: &mut MaterialCraftApp, ui: &mut Ui, target: materialc
 #[cfg(test)]
 mod tests {
     use crate::{MaterialCraftApp, UiState};
-    use materialcraft_engine::core::{NodeId, PatternGraph, PatternNodeKind};
+    use egui::accesskit::Role;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{By, NodeT as _, Queryable};
+    use materialcraft_engine::core::{FunctionGraph, NodeId, PatternGraph, PatternNodeKind, Value};
     use serde_json::json;
 
     /// An agent's `graph.select` aimed at the open FX-Map graph selects in its editor, so Properties and `ui.inspect` show
@@ -137,5 +150,55 @@ mod tests {
 
         app.run("edit.selectNone", json!({"pattern": owner.0})).unwrap();
         assert!(app.pattern_editor.as_ref().is_some_and(|editor| editor.selection.is_empty()));
+    }
+
+    /// The Properties panel of an FX-Map's Quadrant, in a panel 320 points wide.
+    fn quadrant_harness() -> Harness<'static, MaterialCraftApp> {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let owner = NodeId(app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
+        let graph = PatternGraph::with_root(PatternNodeKind::Quadrant);
+        let root = graph.nodes[0].id;
+        app.run("graph.pattern.set", json!({"id": owner.0, "pattern": graph})).unwrap();
+        let mut editor = crate::pattern::PatternEditor::new(app.session.graph, owner);
+        editor.selection = vec![root];
+        app.pattern_editor = Some(editor);
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(320.0, 1400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app: &mut MaterialCraftApp| super::show(app, ui), app);
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn switching_to_a_shape_keeps_an_image_function_editable_and_resettable() {
+        let mut harness = quadrant_harness();
+        let editor = harness.state().pattern_editor.as_ref().unwrap();
+        let (owner, root) = (editor.node, editor.selection[0]);
+        let set = |harness: &mut Harness<'_, MaterialCraftApp>, parameter: &str, value: Value| {
+            let edit = materialcraft_engine::PatternEdit::Value { id: root, parameter: parameter.into(), value: Some(value) };
+            harness.state_mut().run("graph.pattern.edit", json!({"id": owner, "edit": edit})).unwrap();
+            harness.run();
+        };
+
+        // Configure Image input on an image pattern, then switch to Square
+        set(&mut harness, "patterntype", Value::Int(1));
+        set(&mut harness, "imageindex", Value::Function(Box::new(FunctionGraph::constant(Value::Int(0)))));
+        set(&mut harness, "patterntype", Value::Int(2));
+
+        for action in ["Edit function", "Reset"] {
+            let button = harness.get(By::new().role(Role::Button).label(action));
+            assert!(!button.accesskit_node().is_disabled(), "{action} remains available");
+        }
+
+        harness.get(By::new().role(Role::Button).label("Reset")).click();
+        harness.run();
+        let image_input = By::new().role(Role::SpinButton).label("Image input");
+        assert!(harness.get(image_input).accesskit_node().is_disabled(), "the literal image input is inactive for Square");
+
+        set(&mut harness, "patterntype", Value::Int(1));
+        assert!(!harness.get(By::new().role(Role::SpinButton).label("Image input")).accesskit_node().is_disabled());
     }
 }

@@ -98,7 +98,19 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         }
 
         for parameter in &definition.params {
-            specific_row(app, ui, node, parameter, unsaved(parameter.id));
+            let driven = |id: &str| node.functions.contains_key(id) || node.bindings.contains_key(id);
+            // A literal value; a driven one is known only when the graph cooks, so it gives none
+            let value = |id: &str| {
+                (!driven(id))
+                    .then(|| node.params.get(id).or_else(|| definition.params.iter().find(|other| other.id == id).map(|other| &other.default)))
+                    .flatten()
+            };
+            // A row that has no effect in the node's current state stays visible but disabled. A driven row stays enabled,
+            // so its function or binding can still be edited or removed.
+            let connected = |port: &str| app.session.graph().ok().and_then(|graph| graph.input_of(node.id, port)).is_some();
+            ui.add_enabled_ui(driven(parameter.id) || applies(&node.def, parameter.id, value, connected), |ui| {
+                specific_row(app, ui, node, parameter, unsaved(parameter.id));
+            });
         }
     });
 }
@@ -301,6 +313,21 @@ fn instance_param(
     }
 }
 
+/// Whether parameter `id` of a `def` node affects the result, given the node's other values. Rows that do not are
+/// shown disabled, as the cook functions ignore them.
+fn applies<'a>(def: &str, id: &str, value: impl Fn(&str) -> Option<&'a Value>, connected: impl Fn(&str) -> bool) -> bool {
+    match (def, id) {
+        // Combining needs a source image to combine with
+        ("distance", "combine") => connected("source"),
+        // The matte level only fills transparent pixels when alpha is flattened
+        // A driven controller (no literal value) keeps the row enabled.
+        ("grayscale_conversion", "matte") => value("flatten_alpha").is_none_or(|flatten| flatten.as_bool() == Some(true)),
+        // The fixed mip level applies only in manual mip mode
+        ("transformation", "mip_level") => value("mip_mode").is_none_or(|mode| mode.as_i32() == Some(1)),
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::input::install_decimal_point_runtime;
@@ -310,6 +337,15 @@ mod tests {
         kittest::{By, NodeT as _, Queryable},
     };
     use materialcraft_engine::core::NodeId;
+
+    /// Guards rows whose controller is driven: the cook may switch them on, so they stay enabled.
+    #[test]
+    fn a_driven_controller_keeps_its_dependent_row_enabled() {
+        let off = Value::Bool(false);
+        let literal = |id: &str| (id == "flatten_alpha").then_some(&off);
+        assert!(!applies("grayscale_conversion", "matte", literal, |_| true), "a literal off disables the row");
+        assert!(applies("grayscale_conversion", "matte", |_| None, |_| true), "a driven controller keeps it enabled");
+    }
 
     /// Guards each base enum showing its own value: a fresh node's Pixel ratio reads production's default, Stretch,
     /// whatever the dropdowns before it show.
@@ -565,6 +601,36 @@ mod tests {
             "the stored 10 shows as its name"
         );
         assert_eq!(harness.query_all(By::new().role(egui::accesskit::Role::SpinButton).label("Startup")).count(), 0, "no number field");
+    }
+
+    /// Guards #462: the matte level is disabled until flatten alpha is on, as the cook ignores it before.
+    #[test]
+    fn the_matte_level_is_disabled_until_alpha_is_flattened() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let id = NodeId(app.run("graph.node.add", json!({"def": "grayscale_conversion"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(320.0, 1400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(id).unwrap().clone();
+                    show(app, ui, &node);
+                },
+                app,
+            );
+        harness.run();
+        let disabled = |harness: &Harness<'_, MaterialCraftApp>| {
+            harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Matte level")).all(|node| node.accesskit_node().is_disabled())
+        };
+
+        assert!(disabled(&harness), "matte level is off while alpha is kept");
+
+        harness.state_mut().run("graph.node.param", json!({"id": id, "param": "flatten_alpha", "value": true})).unwrap();
+        harness.run();
+
+        assert!(!disabled(&harness), "matte level applies once alpha is flattened");
     }
 
     /// The node properties of a fresh Blur in a harness.
