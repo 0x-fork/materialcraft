@@ -65,7 +65,19 @@ pub(super) const FILTERS: &[FilterMap] = &[
         params: &[("alphamult", "flatten_alpha"), ("mattelevel", "matte"), ("channelsweights", "weights")],
     },
     FilterMap { sbs: "hsl", def: "hsl", inputs: &[("input1", "input")], params: &[("hue", "hue"), ("saturation", "saturation"), ("luminosity", "lightness")] },
-    FilterMap { sbs: "bitmap", def: "bitmap", inputs: &[], params: &[("colorswitch", "color_mode"), ("colorspace", "colour_space")] },
+    FilterMap {
+        sbs: "bitmap",
+        def: "bitmap",
+        inputs: &[],
+        params: &[
+            ("colorswitch", "color_mode"),
+            ("colorspace", "colour_space"),
+            ("resizemode", "resize_mode"),
+            ("resizemethod", "resize_method"),
+            ("resizealignment", "alignment"),
+            ("paddingcolor", "padding"),
+        ],
+    },
     FilterMap {
         sbs: "levels",
         def: "levels",
