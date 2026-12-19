@@ -53,12 +53,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     }
 
     let saved = super::caption::saved_node(app, node.id).cloned();
-    let base_unsaved = |parameter: BaseParameter| saved.as_ref().is_some_and(|saved| parameter.value(&saved.base) != parameter.value(&node.base));
-
     // A node that makes no image has no image base parameters
     if has_image_base(&node.def) {
-        let title = marked(tr("Base parameters"), BaseParameter::ALL.into_iter().any(base_unsaved));
-        section(ui, "base", &title, |ui| base_params(app, ui, node));
+        let unsaved = BaseParameter::ALL.map(|p| saved.as_ref().is_some_and(|saved| p.value(&saved.base) != p.value(&node.base)));
+        base_section(app, ui, node, unsaved);
     }
 
     if node.is_graph_port() {
@@ -238,6 +236,64 @@ pub(super) fn specific_row(
 /// Whether the node produces an image of its own to which base parameters apply.
 fn has_image_base(def: &str) -> bool {
     !matches!(def, "input_value" | "output" | "dot")
+}
+
+/// Base controls can be replayed while the pointer edits a node-specific parameter.
+#[derive(craft_ui::contract::MemoProps)]
+struct BaseSection<'a> {
+    target: (u64, usize, u64),
+    authored: u64,
+    unsaved: [bool; 6],
+    linked: Option<bool>,
+    input_size: bool,
+    inherited: Option<(u8, i32, [bool; 2])>,
+    driven: Option<(u64, bool, Option<u64>)>,
+    language: String,
+    live_edit: Option<u64>,
+    #[memo_props(covered_by = "authored", reason = "only the node's base parameters and input-size inheritance are shown")]
+    node: &'a materialcraft_engine::core::Node,
+    #[memo_props(covered_by = "driven", reason = "the other inputs are the saved marks, link, inherited fields, language and scripted requests above")]
+    app: &'a mut MaterialCraftApp,
+}
+
+fn base_section(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node, unsaved: [bool; 6]) {
+    let target = (app.session.document_id, app.session.graph, node.id.0);
+    let key = ui.make_persistent_id(("base values", target));
+    // A function-driven row also reads graph bindings and the latest successful evaluation
+    let result = app.session.cooked.nodes.get(&node.id);
+    let driven = (!node.base.functions.is_empty())
+        .then(|| (app.session.revision(), crate::cook::preview_ready(app), result.filter(|r| r.error.is_none()).map(|r| r.key)));
+    let authored = if let Some((revision, _, _)) = driven {
+        revision
+    } else {
+        ui.data_mut(|data| {
+            let (base, version) = data.get_temp_mut_or_insert_with(key, || (node.base.clone(), 0_u64));
+            if *base != node.base {
+                base.clone_from(&node.base);
+                *version = version.wrapping_add(1);
+            }
+            *version
+        })
+    };
+    let view = BaseSection {
+        target,
+        authored,
+        unsaved,
+        driven,
+        linked: app.size_links.get(&(materialcraft_engine::GraphTarget::active(&app.session), node.id)).copied(),
+        input_size: node.base.size_mode == materialcraft_engine::core::SizeMode::RelativeToInput && inherits_image_size(app, node),
+        inherited: result.map(|r| (r.base.format as u8, r.base.pixel_ratio, r.base.tiling)),
+        language: app.ui.prefs.language.clone(),
+        live_edit: (app.hooks.parameter_menu.is_some() || app.pending_text.is_some()).then(|| ui.ctx().cumulative_pass_nr()),
+        node,
+        app,
+    };
+    craft_ui::contract::MemoView::new("base-properties", view, |view, ui| {
+        let title = marked(tr("Base parameters"), view.unsaved.contains(&true));
+        section(ui, "base", &title, |ui| base_params(view.app, ui, view.node));
+    })
+    .shown_out_of_view()
+    .show(ui);
 }
 
 fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {

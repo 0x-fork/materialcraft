@@ -32,7 +32,11 @@ fn curve(context: &CookContext) -> CookResult {
         texture_sampler::sample(table, [u, 0.5], [repeat, false], OutputFormat::F32, None)[0]
     };
     if context.b("expose") && context.input(0).is_none() {
-        return Ok(vec![Image::gray(context.w, context.h, |x, _| sample(&table, (x as f32 + 0.5) / context.w as f32))]);
+        let (width, height) = craft_texture::clamp_size(context.w, context.h);
+        // Every row exposes the same ramp at the destination's pixel centers.
+        let row: Vec<_> = (0..width).map(|x| sample(&table, (x as f32 + 0.5) / context.w as f32)).collect();
+        let ramp = Image::from_data(width, height, Kind::Gray, row.repeat(height as usize), &Limits::default()).map_err(|error| error.to_string())?;
+        return Ok(vec![ramp]);
     }
     let image = context.any_or(0, Kind::Gray, [0.0; 4]);
     if image.is_gray() {

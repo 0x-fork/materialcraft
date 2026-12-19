@@ -48,26 +48,40 @@ fn send<T: Clone>(app: &mut MaterialCraftApp, out: Sender<'_>, events: &EditEven
 /// position, or, when the edit kept the count (a drag), a saved point no shown point sits on, in order, so a point
 /// dragged past its neighbours keeps its own. An added point gets none.
 fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
+    let position = |point: &CurvePoint| [point.x * level, point.y * level];
+    if saved.points.iter().map(position).eq(shown.iter().copied()) {
+        return saved.clone();
+    }
+    // Take identical positions first, in their original order even when a file has duplicates.
+    let key = |xy: [f32; 2]| xy.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
+    let mut positions = std::collections::HashMap::<_, Vec<usize>>::new();
+    for (i, point) in saved.points.iter().enumerate().rev() {
+        positions.entry(key(position(point))).or_default().push(i);
+    }
+    let mut used = vec![false; saved.points.len()];
+    let placed: Vec<_> = shown
+        .iter()
+        .map(|&xy| {
+            let index = positions.get_mut(&key(xy))?.pop()?;
+            used[index] = true;
+            Some(&saved.points[index])
+        })
+        .collect();
+    let mut remaining = saved.points.iter().zip(used).filter_map(|(p, used)| (!used).then_some(p));
     let same_count = saved.points.len() == shown.len();
-    let all: &[CurvePoint] = &saved.points;
-    let mut free = vec![true; all.len()];
-    let mut take = move |matches: &dyn Fn(&CurvePoint) -> bool| {
-        let index = all.iter().zip(&free).position(|(point, free)| *free && matches(point))?;
-        if let Some(slot) = free.get_mut(index) {
-            *slot = false;
-        }
-        all.get(index)
-    };
-    // The points the edit left in place first, so the moved ones take only what is left
-    let placed: Vec<Option<&CurvePoint>> = shown.iter().map(|&[x, y]| take(&|point: &CurvePoint| point.x * level == x && point.y * level == y)).collect();
-    let sources: Vec<Option<&CurvePoint>> =
-        placed.into_iter().map(|source| source.or_else(|| if same_count { take(&|_: &CurvePoint| true) } else { None })).collect();
     let points = shown
         .iter()
-        .zip(sources)
-        .map(|(&[x, y], source)| {
-            let (x, y) = (x / level, y / level);
-            source.map_or_else(|| CurvePoint::new(x, y), |point| CurvePoint { x, y, ..*point })
+        .zip(placed)
+        .map(|(&[x, y], placed)| {
+            let source = placed.or_else(|| if same_count { remaining.next() } else { None });
+            match source {
+                Some(point) => CurvePoint {
+                    x: if point.x * level == x { point.x } else { x / level },
+                    y: if point.y * level == y { point.y } else { y / level },
+                    ..*point
+                },
+                None => CurvePoint::new(x / level, y / level),
+            }
         })
         .collect();
     Curve { points }
@@ -451,7 +465,15 @@ pub(crate) fn param_row_with(
         }
         Value::Curve(curve) => {
             let level = CURVE_LEVELS as f32;
-            let shape = CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect());
+            let key = ui.make_persistent_id(("curve gesture", app.session.document_id, app.session.graph, node, parameter.id));
+            let revision = app.session.revision();
+            // Scaling through the stored f32 can change the last bit. Give the widget its exact accepted proposal
+            // during its drag, or it interprets that difference as an external edit and cancels
+            let previous = ui.data(|data| data.get_temp::<(u64, CurveShape)>(key));
+            let shape = match previous {
+                Some((accepted, shape)) if accepted == revision => shape,
+                _ => CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect()),
+            };
             let channels = [CurveChannel::new(label, ChannelColor::Accent)];
 
             let events = CurveEditor::new(label, Bind::given(shape))
@@ -466,10 +488,19 @@ pub(crate) fn param_row_with(
                 .edit
                 .events;
 
-            let saved = gesture_start(ui.ctx(), egui::Id::unique(("curve gesture", node.0, parameter.id)), &curve, &events);
-            send(app, out, &events, |shown| {
-                serde_json::to_value(Value::Curve(with_saved_handles(&saved, shown.points().unwrap_or_default(), level))).unwrap_or_default()
-            });
+            if !events.is_empty() {
+                let saved = gesture_start(ui.ctx(), key, &curve, &events);
+                send(app, out, &events, |shown| {
+                    serde_json::to_value(Value::Curve(with_saved_handles(&saved, shown.points().unwrap_or_default(), level))).unwrap_or_default()
+                });
+                if events.ended().is_some() {
+                    ui.data_mut(|data| data.remove::<(u64, CurveShape)>(key));
+                } else if app.session.revision() != revision
+                    && let Some(shown) = events.landed()
+                {
+                    ui.data_mut(|data| data.insert_temp(key, (app.session.revision(), shown.clone())));
+                }
+            }
         }
         Value::Gradient(gradient) => {
             let gray =

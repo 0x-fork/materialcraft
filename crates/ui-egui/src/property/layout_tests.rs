@@ -79,6 +79,39 @@ fn node_of(def: &str) -> Harness<'static, MaterialCraftApp> {
 }
 
 #[test]
+fn curve_drag_through_a_rounded_level_updates_live_and_undoes_once() {
+    use materialcraft_engine::core::{Curve, CurvePoint, NodeId, Value};
+    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+    let id = NodeId(app.run("graph.node.add", json!({"def": "curve"})).unwrap()["id"].as_u64().unwrap());
+    let middle = CurvePoint { right: Some([0.7, 0.55]), ..CurvePoint::new(0.5, 0.5) };
+    let initial = Value::Curve(Curve { points: vec![CurvePoint::new(0.0, 0.0), middle, CurvePoint::new(1.0, 1.0)] });
+    app.run("graph.node.param", json!({"id": id.0, "param": "curve", "value": initial})).unwrap();
+    app.run("graph.select", json!({"ids": [id.0]})).unwrap();
+    let mut h = panel(app, "curve-drag");
+    let point = |label| h.get_by_role_and_label(Role::GraphicsObject, label).rect().center();
+    let (first, start, last) = (point("Point 1 of 3"), point("Point 2 of 3"), point("Point 3 of 3"));
+    let at = |level| egui::pos2(start.x, first.y + (last.y - first.y) * level);
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(start));
+    h.step();
+    h.event(button(start, true));
+    h.step();
+    // 253/1000 stored in f32 multiplies back to just under 253, which used to cancel the next update.
+    for level in [0.3, 0.253, 0.24] {
+        h.event(egui::Event::PointerMoved(at(level)));
+        h.step();
+        let Value::Curve(curve) = &h.state().session.graph().unwrap().node(id).unwrap().params["curve"] else { panic!("expected curve") };
+        assert_eq!(curve.points[1].y, level);
+        assert_eq!(curve.points[1].right, middle.right);
+    }
+    h.event(button(at(0.24), false));
+    h.step();
+    assert_ne!(h.state().session.graph().unwrap().node(id).unwrap().params["curve"], initial);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.state().session.graph().unwrap().node(id).unwrap().params["curve"], initial);
+}
+
+#[test]
 fn the_value_input_shows_its_default_in_a_group_without_an_image_usage() {
     let harness = node_of("input_value");
 
@@ -184,6 +217,7 @@ fn uniform_base_parameters_show_each_caption_once_and_the_parent_scale_for_both_
     let id = h.state().session.selection[0];
     h.state_mut().run("graph.node.base", json!({"id":id.0,"param":"randomseed","value":1000})).unwrap();
     h.run();
+    assert_eq!(h.get_by_role_and_label(Role::Slider, "Random seed").accesskit_node().numeric_value(), Some(1000.0));
     let randomize = h.get_by_role_and_label(Role::Button, "New random seed");
     let actions = h.get_by_role_and_label(Role::Button, "Parameter actions: Random seed").rect();
     assert!(randomize.rect().right() <= actions.left() && randomize.rect().y_range().intersects(actions.y_range()));
