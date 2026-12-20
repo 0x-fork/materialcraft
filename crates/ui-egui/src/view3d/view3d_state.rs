@@ -1,8 +1,11 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::TextureHandle;
 use materialcraft_render::{Lighting, Scene};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::build_job::BuildJob;
 use super::frame_job::FrameJob;
 use super::frame_scene::FrameScene;
 use super::overlay::Overlay;
@@ -17,11 +20,22 @@ pub struct View3dState {
     pub(super) pinned: Option<super::pinned_material::PinnedMaterial>,
     pub(crate) viewport: Option<egui::Rect>,
     pub(super) scene: Option<(String, Arc<Scene>)>,
+    /// The plain scene building on a worker thread
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) scene_job: Option<BuildJob<Scene>>,
     /// The scene displaced by the height output, keyed by what it was built from
     pub(super) displaced: Option<(u64, Arc<Scene>)>,
     /// The displaced scene building on a worker thread
     pub(super) relief_job: Option<ReliefJob>,
-    pub(super) light: Option<Arc<Lighting>>,
+    /// The lighting of each environment shown so far, so switching back does not prefilter it again
+    pub(super) lights: HashMap<String, Arc<Lighting>>,
+    /// The lighting building on a worker thread
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) light_job: Option<BuildJob<Lighting>>,
+    /// A new scene or lighting builds on worker threads while the frame on screen stays up (the
+    /// window); otherwise it builds when a frame needs it (headless)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) background_builds: bool,
     pub(super) tex: Option<TextureHandle>,
     /// What the texture shows: (content key, full quality)
     pub(super) key: Option<(u64, bool)>,
@@ -115,9 +129,16 @@ impl View3dState {
         }
     }
 
-    /// A frame or its displaced geometry is still being built in the background
+    /// A frame, its displaced geometry, or a new scene or lighting is still being built in the background
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.relief_job.is_some() || self.gpu_busy()
+        self.job.is_some() || self.relief_job.is_some() || self.building() || self.gpu_busy()
+    }
+
+    fn building(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.scene_job.is_some() || self.light_job.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
     }
 
     /// The fraction of the shown frame's sample budget, while the path tracer is still gathering rays

@@ -9,15 +9,21 @@
 //! The height output raises the mesh for real ([`Scene::with_relief`]), built on a worker thread
 //! and cached until its inputs change. A height resident on the GPU is reduced there first, so
 //! only the texels the relief samples come back.
+//!
+//! In the window a new mesh or environment builds on worker threads too, and the frame on screen
+//! stays up until both are there. The lighting of each environment is kept, so switching back
+//! shows at once. A headless view and the browser build them in place when a frame needs them.
 
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
 use egui::{ColorImage, Rect, TextureOptions, vec2};
-use materialcraft_engine::{View3d, eval::NodeOutput, image::Image};
+use materialcraft_engine::{View3d, eval::NodeOutput, geom::Mesh, image::Image};
 use materialcraft_render::{Lighting, Maps, Scene, Settings};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::build_job::BuildJob;
 use super::frame_change::FrameChange;
 #[cfg(not(target_arch = "wasm32"))]
 use super::frame_job::FrameJob;
@@ -217,12 +223,21 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
 
     app.view3d.size = Some(size);
 
+    let ready = prepared(app, ctx);
     let Ok(relief_shown) = update_relief(app, ctx) else {
         report_map_error(app);
         return;
     };
 
     let (key, content) = content_key(app, size, frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point()), relief_shown);
+
+    // The frame on screen stays up while the mesh or lighting builds; a frame of the view as it was still lands, a CPU one is cancelled
+    if !ready {
+        collect(app, ctx, key);
+        #[cfg(not(target_arch = "wasm32"))]
+        super::gpu_view::GpuView::collect(app, ctx, key, None);
+        return;
+    }
 
     // Unless the GPU draws the full-quality frame within a moving frame's budget, a content change at rest waits like a camera move
     let quick_full = quick_full_frame(app, ctx, key);
@@ -320,24 +335,161 @@ fn collect(app: &mut MaterialCraftApp, ctx: &egui::Context, key: u64) {
     }
 }
 
-/// The plain scene of the current view and its cache key, building it when the scene changed.
-pub(super) fn base_scene(app: &mut MaterialCraftApp) -> (String, Arc<Scene>) {
+/// The cache key of the current view's plain scene
+fn scene_key(app: &MaterialCraftApp) -> String {
     let view = &app.session.view3d;
-    let scene_key = match (&*view.scene, &app.session.custom_mesh) {
+    match (&*view.scene, &app.session.custom_mesh) {
         ("custom", Some((name, _))) => format!("custom:{name}:{}", app.session.custom_mesh_generation),
         _ => view.scene.clone(),
-    };
+    }
+}
 
-    match &app.view3d.scene {
-        Some((key, scene)) if *key == scene_key => (scene_key, scene.clone()),
-        _ => {
-            let scene = match (&*view.scene, &app.session.custom_mesh) {
-                ("custom", Some((_, mesh))) => Scene::from_shared(mesh.clone()),
-                _ => Scene::builtin(&view.scene),
-            };
-            let scene = Arc::new(scene);
-            app.view3d.scene = Some((scene_key.clone(), scene.clone()));
-            (scene_key, scene)
+/// What the current view's plain scene is built from: its id and, for `custom`, the loaded mesh
+fn scene_source(app: &MaterialCraftApp) -> (String, Option<Arc<Mesh>>) {
+    let id = app.session.view3d.scene.clone();
+    let mesh = app.session.custom_mesh.as_ref().filter(|_| id == "custom").map(|(_, mesh)| mesh.clone());
+    (id, mesh)
+}
+
+fn build_scene(id: &str, mesh: Option<Arc<Mesh>>) -> Scene {
+    #[cfg(test)]
+    tests::built_here();
+    match mesh {
+        Some(mesh) => Scene::from_shared(mesh),
+        None => Scene::builtin(id),
+    }
+}
+
+fn build_lighting(environment: &str) -> Lighting {
+    #[cfg(test)]
+    tests::built_here();
+    Lighting::new(environment)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn scene_ready(app: &MaterialCraftApp, scene_key: &str) -> bool {
+    app.view3d.scene.as_ref().is_some_and(|(key, _)| key == scene_key)
+}
+
+/// The plain scene of the current view and its cache key, building it here when the scene changed.
+pub(super) fn base_scene(app: &mut MaterialCraftApp) -> (String, Arc<Scene>) {
+    let scene_key = scene_key(app);
+    if let Some((key, scene)) = &app.view3d.scene
+        && *key == scene_key
+    {
+        return (scene_key, scene.clone());
+    }
+
+    let (id, mesh) = scene_source(app);
+    let scene = Arc::new(build_scene(&id, mesh));
+    app.view3d.scene = Some((scene_key.clone(), scene.clone()));
+    (scene_key, scene)
+}
+
+/// The plain scene of the current view: none while a worker builds it ([`prepared`]), built here
+/// in a view that builds in place
+fn current_base(app: &mut MaterialCraftApp) -> Option<Arc<Scene>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.view3d.background_builds {
+        let ready = scene_ready(app, &scene_key(app));
+        return app.view3d.scene.as_ref().filter(|_| ready).map(|(_, scene)| scene.clone());
+    }
+
+    Some(base_scene(app).1)
+}
+
+/// The lighting of `environment`, kept per environment so switching back does not prefilter it
+/// again; built here when no worker built it
+fn lighting(app: &mut MaterialCraftApp, environment: &str) -> Arc<Lighting> {
+    if let Some(light) = app.view3d.lights.get(environment) {
+        return light.clone();
+    }
+
+    let light = Arc::new(build_lighting(environment));
+    app.view3d.lights.insert(environment.to_owned(), light.clone());
+    light
+}
+
+/// Whether the current view's plain scene and lighting are built. In the window each that is
+/// missing builds on a worker thread, one scene and one lighting at a time, while the frame on
+/// screen stays up; a headless view builds them in place when a frame needs them, so each of its
+/// frames shows what was asked.
+#[cfg(not(target_arch = "wasm32"))]
+fn prepared(app: &mut MaterialCraftApp, ctx: &egui::Context) -> bool {
+    if !app.view3d.background_builds {
+        return true;
+    }
+
+    let scene_key = scene_key(app);
+    let environment = super::pinned_material::rendered_view(app).environment;
+    if let Some(job) = app.view3d.scene_job.take() {
+        match job.rx.try_recv() {
+            // A scene no longer wanted is dropped; the cached one goes only when its successor lands
+            Ok(scene) if job.key == scene_key && !scene_ready(app, &scene_key) => app.view3d.scene = Some((job.key, scene)),
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => app.view3d.scene_job = Some(job),
+
+            // The worker failed: build here as before
+            Err(TryRecvError::Disconnected) => {
+                base_scene(app);
+            }
+        }
+    }
+
+    if let Some(job) = app.view3d.light_job.take() {
+        match job.rx.try_recv() {
+            // An environment switched away from meanwhile is kept for switching back
+            Ok(light) => {
+                app.view3d.lights.entry(job.key).or_insert(light);
+            }
+            Err(TryRecvError::Empty) => app.view3d.light_job = Some(job),
+            Err(TryRecvError::Disconnected) => {
+                lighting(app, &environment);
+            }
+        }
+    }
+
+    // Keep one worker of each until it finishes; dropping the receiver cannot cancel it
+    if !scene_ready(app, &scene_key) && app.view3d.scene_job.is_none() {
+        let (id, mesh) = scene_source(app);
+        app.view3d.scene_job = spawn_build(ctx, scene_key.clone(), move || build_scene(&id, mesh));
+        if app.view3d.scene_job.is_none() {
+            base_scene(app);
+        }
+    }
+
+    if !app.view3d.lights.contains_key(&environment) && app.view3d.light_job.is_none() {
+        let id = environment.clone();
+        app.view3d.light_job = spawn_build(ctx, environment.clone(), move || build_lighting(&id));
+        if app.view3d.light_job.is_none() {
+            lighting(app, &environment);
+        }
+    }
+
+    scene_ready(app, &scene_key) && app.view3d.lights.contains_key(&environment)
+}
+
+/// The browser has no threads: the scene and lighting build in place when a frame needs them.
+#[cfg(target_arch = "wasm32")]
+fn prepared(_app: &mut MaterialCraftApp, _ctx: &egui::Context) -> bool {
+    true
+}
+
+/// Build `T` on a worker thread that repaints the view when it is done; `None` when no thread starts
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_build<T: Send + Sync + 'static>(ctx: &egui::Context, key: String, build: impl FnOnce() -> T + Send + 'static) -> Option<BuildJob<T>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
+    let spawned = std::thread::Builder::new().name("materialcraft-view3d-scene".into()).spawn(move || {
+        let _ = tx.send(Arc::new(build()));
+        repaint.request_repaint_of(viewport);
+    });
+
+    match spawned {
+        Ok(_) => Some(BuildJob { key, rx }),
+        Err(error) => {
+            log::warn!("could not start a 3D view scene thread ({error}); building it here");
+            None
         }
     }
 }
@@ -377,7 +529,7 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
         return Ok(None);
     }
 
-    let (scene_key, base) = base_scene(app);
+    let scene_key = scene_key(app);
     let outputs = super::pinned_material::outputs(&app.view3d.pinned, &app.session);
     let height = outputs.iter().find(|(usage, _)| *usage == "height").map(|(_, output)| *output);
     let has_normal = outputs.iter().any(|(usage, _)| *usage == "normal");
@@ -411,6 +563,9 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
 
     if app.view3d.relief_job.is_none() {
         let height = height.clone();
+
+        // A new mesh's relief starts once its plain scene is built
+        let Some(base) = current_base(app) else { return Ok(None) };
         let view = super::pinned_material::rendered_view(app);
         start_relief(app, ctx, wanted, base, height, has_normal, view);
     }
@@ -506,13 +661,10 @@ pub(super) fn shown_label(app: &MaterialCraftApp) -> String {
 fn scene_inputs(app: &mut MaterialCraftApp, supersample: u32, resting: bool) -> Option<(FrameScene, Arc<Lighting>, Settings)> {
     let scene = requested_scene(app);
     let view = super::pinned_material::rendered_view(app);
-    if app.view3d.light.as_ref().is_none_or(|light| light.name != view.environment) {
-        app.view3d.light = Some(Arc::new(Lighting::new(&view.environment)));
-    }
+    let light = lighting(app, &view.environment);
 
     let mut settings = frame_settings(&view, supersample, resting);
     settings.materials = materialcraft_render::MeshMaterials::of(&view, &scene.mesh);
-    let light = app.view3d.light.clone()?;
 
     // The frame keeps the rays per pixel it renders with: a moving frame takes fewer than the view's resting count
     let view = View3d { samples: settings.supersample, ..view };
@@ -802,6 +954,114 @@ mod reducing_plane;
 mod tests {
     use super::*;
     use egui::pos2;
+
+    thread_local! {
+        /// Plain scenes and lighting built on this thread
+        static BUILT_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    pub(super) fn built_here() {
+        BUILT_HERE.with(|built| built.set(built.get() + 1));
+    }
+
+    /// Wait for a worker's build and leave it for the next frame to collect, as a finished worker
+    /// does; false when nothing builds
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish<T>(job: &mut Option<BuildJob<T>>) -> bool {
+        let Some(job) = job else { return false };
+        let built = job.rx.recv().expect("the build worker stopped");
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(built).unwrap();
+        job.rx = rx;
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn draw(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+        ctx.begin_pass(egui::RawInput::default());
+        render(app, ctx, Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0)), false, false);
+        let _ = ctx.end_pass();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_new_mesh_or_environment_builds_on_a_worker_and_each_lighting_is_kept() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.view3d.background_builds = true;
+        app.session.view3d.displacement = false;
+        app.session.view3d.samples = 1;
+        let ctx = egui::Context::default();
+        let built_before = BUILT_HERE.with(std::cell::Cell::get);
+        let mut lighting_builds = 0;
+        let mut built = |app: &mut MaterialCraftApp| {
+            finish(&mut app.view3d.scene_job);
+            lighting_builds += usize::from(finish(&mut app.view3d.light_job));
+        };
+
+        // The frame on screen stays up while the first scene and lighting build
+        app.view3d.key = Some((1, true));
+        draw(&mut app, &ctx);
+        assert!(app.view3d.scene_job.is_some() && app.view3d.light_job.is_some() && app.view3d.busy());
+        assert_eq!(app.view3d.key, Some((1, true)), "the frame on screen was replaced before its scene was built");
+        built(&mut app);
+        draw(&mut app, &ctx);
+        assert!(app.view3d.job.is_some(), "the built view did not start its frame");
+        let studio = app.view3d.lights.get("studio").unwrap().clone();
+
+        // A → B: only the lighting builds, and the frame of the view as it was is cancelled
+        app.session.view3d.environment = "overcast".into();
+        draw(&mut app, &ctx);
+        assert!(app.view3d.scene_job.is_none() && app.view3d.light_job.is_some());
+        assert!(app.view3d.job.is_none(), "the frame of the previous environment kept rendering");
+        built(&mut app);
+        draw(&mut app, &ctx);
+
+        // B → A: the kept lighting shows at once
+        let shown = app.view3d.key;
+        app.session.view3d.environment = "studio".into();
+        draw(&mut app, &ctx);
+        assert!(app.view3d.light_job.is_none() && app.view3d.key != shown, "switching back waited for a build");
+        assert!(Arc::ptr_eq(app.view3d.lights.get("studio").unwrap(), &studio));
+
+        // A new mesh builds while the previous one stays cached
+        app.session.view3d.scene = "torus".into();
+        draw(&mut app, &ctx);
+        assert!(app.view3d.scene_job.as_ref().is_some_and(|job| job.key == "torus") && app.view3d.light_job.is_none());
+        assert!(app.view3d.scene.as_ref().is_some_and(|(key, _)| key != "torus"));
+        built(&mut app);
+        draw(&mut app, &ctx);
+        assert!(app.view3d.scene.as_ref().is_some_and(|(key, _)| key == "torus"));
+
+        assert_eq!(lighting_builds, 2, "switching A → B → A prefiltered the environment again");
+        assert_eq!(BUILT_HERE.with(std::cell::Cell::get), built_before, "render built a scene or lighting on the calling thread");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_frame_after_a_switch_equals_the_frame_built_in_place() {
+        let switched = |background: bool| {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+            app.view3d.background_builds = background;
+            app.session.view3d.displacement = false;
+            let ctx = egui::Context::default();
+            for step in 0..2 {
+                if step == 1 {
+                    app.session
+                        .load_mesh_bytes("quad.obj", b"v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3\nf 1/1 3/3 4/4\n")
+                        .unwrap();
+                    app.session.view3d.environment = "overcast".into();
+                }
+                draw(&mut app, &ctx);
+                finish(&mut app.view3d.scene_job);
+                finish(&mut app.view3d.light_job);
+                draw(&mut app, &ctx);
+            }
+
+            render_now(&mut app, &ctx, (16, 16), 1, true).unwrap().pixels
+        };
+
+        assert!(switched(true) == switched(false), "the frame after a switch differs from the one built in place");
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

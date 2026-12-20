@@ -244,6 +244,12 @@ impl MaterialCraftApp {
         log::info!("settings loaded from {:?}", report.source);
 
         let mut app = Self::for_platform(session, settings.get().clone(), craft_ui::runtime::windows::os_of(&cc.egui_ctx));
+
+        // The window keeps its 3D frame up while a new mesh or environment builds on a worker thread
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            app.view3d.background_builds = true;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(display) = &cc.wgpu_render_state {
             let health = app.view3d.attach_gpu(display);

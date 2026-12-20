@@ -8,6 +8,8 @@
 //! [`navigation`] for the rest. The picture is kept up to date by [`frame`].
 
 mod area_edit;
+#[cfg(not(target_arch = "wasm32"))]
+mod build_job;
 mod color_modes;
 mod color_target;
 mod display_bar;

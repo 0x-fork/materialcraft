@@ -22,6 +22,9 @@ pub(super) struct GpuView {
     display: RenderState,
     pub(super) health: materialcraft_render::DeviceHealth,
     viewport: Option<GpuViewport>,
+    /// The viewport whose pipelines compile on a worker thread from the moment the window's device
+    /// exists, until the first frame takes it
+    warming: Option<mpsc::Receiver<GpuViewport>>,
     pending: Option<Pending>,
     shown: Option<ViewportFrame>,
     texture: Option<egui::TextureId>,
@@ -44,6 +47,17 @@ fn retry_frame(retry: &mut Option<(u64, Instant)>, key: u64, ctx: &egui::Context
     deadline_reached(*retry, key, ctx)
 }
 
+/// Compile the viewport's pipelines on a worker thread, so the first frame does not wait for them
+fn warm_up(display: &RenderState, health: &materialcraft_render::DeviceHealth) -> Option<mpsc::Receiver<GpuViewport>> {
+    let (sender, receiver) = mpsc::channel();
+    let (device, queue, health) = (display.device.clone(), display.queue.clone(), health.clone());
+    let worker = std::thread::Builder::new().name("materialcraft-view3d-pipelines".into()).spawn(move || {
+        let _ = sender.send(GpuViewport::new(&device, &queue, health));
+    });
+
+    worker.ok().map(|_| receiver)
+}
+
 fn deadline_reached(retry: Option<(u64, Instant)>, key: u64, ctx: &egui::Context) -> bool {
     let Some((_, deadline)) = retry.filter(|(pose, _)| *pose == key) else { return false };
     if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
@@ -56,16 +70,20 @@ fn deadline_reached(retry: Option<(u64, Instant)>, key: u64, ctx: &egui::Context
 
 impl GpuView {
     pub fn new(display: &RenderState) -> Option<Self> {
-        GpuViewport::available(&display.device, &display.adapter).then(|| Self {
-            display: display.clone(),
-            health: materialcraft_render::DeviceHealth::new(),
-            viewport: None,
-            pending: None,
-            shown: None,
-            texture: None,
-            declined: None,
-            retry: None,
-            memory_wait: MemoryWait::default(),
+        GpuViewport::available(&display.device, &display.adapter).then(|| {
+            let health = materialcraft_render::DeviceHealth::new();
+            Self {
+                display: display.clone(),
+                warming: warm_up(display, &health),
+                health,
+                viewport: None,
+                pending: None,
+                shown: None,
+                texture: None,
+                declined: None,
+                retry: None,
+                memory_wait: MemoryWait::default(),
+            }
         })
     }
 
@@ -103,6 +121,7 @@ impl GpuView {
     pub fn release(&mut self) {
         self.hide();
         self.viewport = None;
+        self.warming = None;
         self.declined = None;
         self.retry = None;
         self.memory_wait.clear();
@@ -250,11 +269,14 @@ impl GpuView {
         let queue = self.display.queue.clone();
         let health = self.health.clone();
         let viewport = self.viewport.take();
+        let warming = self.warming.take();
         let (repaint, viewport_id) = (ctx.clone(), ctx.viewport_id());
         let (key, area, full, content) = (job.key, job.area, job.full, job.content);
         let worker = std::thread::Builder::new().name("materialcraft-view3d-gpu".into()).spawn(move || {
             let start = std::time::Instant::now();
-            let mut viewport = viewport.unwrap_or_else(|| GpuViewport::new(&device, &queue, health));
+            // The first frame waits here, off the UI thread, for the pipelines compiling since the window opened
+            let mut viewport =
+                viewport.or_else(|| warming.and_then(|warming| warming.recv().ok())).unwrap_or_else(|| GpuViewport::new(&device, &queue, health));
             let maps = job.maps.each_ref().map(|m| match m {
                 Some(NodeOutput::Device(image)) => Some(MaterialInput::Device(image)),
                 Some(output) => output.ready_image().map(MaterialInput::Host),
