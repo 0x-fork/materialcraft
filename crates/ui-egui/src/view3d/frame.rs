@@ -1224,12 +1224,8 @@ mod tests {
         // A one-shot change (a cook result) after the release, within the drag's pause, starts the full frame at once
         app.session.view3d.exposure += 1.0;
         render_at(&mut app, 3.0, Vec::new());
-        let release = egui::Event::PointerButton {
-            pos: pos2(8.0, 8.0),
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let release =
+            egui::Event::PointerButton { pos: pos2(8.0, 8.0), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE };
         render_at(&mut app, 3.0 + SETTLE / 4.0, vec![release]);
         assert!(app.view3d.job.is_none(), "the drag's full frame started before the view rested");
         app.session.view3d.exposure += 1.0;
