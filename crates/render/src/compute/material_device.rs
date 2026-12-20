@@ -67,7 +67,8 @@ pub(crate) struct DeviceGray {
 }
 
 /// [`MaterialPlane::reduced_gray`] without the readback: the plane reduced to at most `side`
-/// texels a side, left on the device. `None` where that read would also decline
+/// texels a side, left on the device. A plane within the side is kept at its size, which that read
+/// leaves to the host; `None` for a plane that is not resident or not a whole multiple of the side
 pub(crate) fn reduced_gray_on_device(image: &materialcraft_nodes::atomic::MaterialImage, side: u32) -> Option<DeviceGray> {
     let float = image.plane.as_any().downcast_ref::<super::fx_map_float_plane::FxMapFloatPlane>();
     let plane = float.map_or(&image.plane, |fx| &fx.stored).as_any().downcast_ref::<BufferPlane>()?;
