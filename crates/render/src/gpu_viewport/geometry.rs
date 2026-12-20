@@ -82,7 +82,7 @@ impl Geometry {
 
 #[cfg(test)]
 thread_local! {
-    /// Bytes of geometry uploaded on this thread
+    /// Bytes of geometry and relief topology uploaded on this thread
     pub(super) static UPLOADED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 

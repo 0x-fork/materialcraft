@@ -185,7 +185,7 @@ impl Topology {
             first += count;
         }
 
-        Some(Topology {
+        let topology = Topology {
             device: device.clone(),
             tables: buffer(device, "Relief tables", bytemuck::cast_slice(&tables), wgpu::BufferUsages::STORAGE)?,
             base: buffer(device, "Relief unraised vertices", bytemuck::cast_slice(&vertex_rows(mesh)), wgpu::BufferUsages::STORAGE)?,
@@ -203,7 +203,14 @@ impl Topology {
             spots,
             faces,
             unraised: Arc::new(unraised),
-        })
+        };
+
+        #[cfg(test)]
+        super::geometry::UPLOADED.with(|uploaded| {
+            let buffers = [&topology.tables, &topology.base, &topology.triangles, &topology.nodes, &topology.levels];
+            uploaded.set(uploaded.get() + buffers.into_iter().map(wgpu::Buffer::size).sum::<u64>());
+        });
+        Some(topology)
     }
 }
 

@@ -133,8 +133,8 @@ fn a_relief_raised_on_the_device_keeps_tangents_near_the_host_mikktspace_tangent
     assert!(same_handedness, "a tangent's handedness differs from the host's");
 }
 
-/// Two height edits raised on the device draw without a geometry upload and read back only the
-/// raised bounds; the frames match frames of the host copies
+/// Two height edits raised on the device after the first draw without uploading geometry or the
+/// relief's topology and read back only the raised bounds; the frames match frames of the host copies
 #[test]
 fn a_height_edit_on_the_device_uploads_no_geometry_and_reads_back_only_the_bounds() {
     let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -148,15 +148,17 @@ fn a_height_edit_on_the_device_uploads_no_geometry_and_reads_back_only_the_bound
     let budget = relief_triangles(&View3d::default());
 
     // The first edit uploads the relief's topology once
+    let before_first = geometry::UPLOADED.with(std::cell::Cell::get);
     let first = base.with_height_on_device(&resident(&device, [1024, 1024], 0), false, relief, [1.0; 2], budget).unwrap();
     gpu.render(&Arc::new(first), [None; CHANNELS], &light, &settings, [64, 64]).unwrap();
+    assert!(geometry::UPLOADED.with(std::cell::Cell::get) > before_first, "the first edit's topology upload was not counted");
 
     for seed in [5, 11] {
         let (uploaded, read_back) = (geometry::UPLOADED.with(std::cell::Cell::get), READ_BACK.with(std::cell::Cell::get));
         let raised = Arc::new(base.with_height_on_device(&resident(&device, [1024, 1024], seed), false, relief, [1.0; 2], budget).unwrap());
         let frame = gpu.render(&raised, [None; CHANNELS], &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
 
-        assert_eq!(geometry::UPLOADED.with(std::cell::Cell::get) - uploaded, 0, "the height edit uploaded geometry");
+        assert_eq!(geometry::UPLOADED.with(std::cell::Cell::get) - uploaded, 0, "the height edit uploaded geometry or topology");
         assert_eq!(READ_BACK.with(std::cell::Cell::get) - read_back, BOUNDS_BYTES, "the height edit read back more than the bounds");
 
         let host = gpu.render(&raised.on_host().unwrap(), [None; CHANNELS], &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
