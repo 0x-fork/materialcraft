@@ -220,8 +220,6 @@ fn pick(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) {
     }
 }
 
-/// Settle a click that waits for the host copy of the device relief it met the bounds of: once the copy is
-/// built, the click selects the mesh when its ray meets the surface and nothing when it passes through a gap.
 /// Select the mesh from outside the viewport (the scene browser); a click still waiting for its host copy is
 /// older than this choice, so it is dropped instead of settling over it
 pub(super) fn select_mesh(app: &mut MaterialCraftApp) {
@@ -229,6 +227,8 @@ pub(super) fn select_mesh(app: &mut MaterialCraftApp) {
     app.view3d.selected = true;
 }
 
+/// Settle a click that waits for the host copy of the device relief it met the bounds of: once the copy is
+/// built, the click selects the mesh when its ray meets the surface and nothing when it passes through a gap.
 /// A click whose relief left the screen or is no longer the current relief, or gave no host copy, is dropped
 /// and clears the selection: nothing would build the copy it waits for
 pub(super) fn settle_click(app: &mut MaterialCraftApp) {
