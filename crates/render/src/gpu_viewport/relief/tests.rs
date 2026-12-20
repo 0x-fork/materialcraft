@@ -85,7 +85,11 @@ fn a_relief_raised_on_the_device_matches_the_host_relief() {
                     .zip(&expected.mesh.tangents)
                     .map(|(row, host)| Vec4::from(row[2]).truncate().dot(host.truncate()).clamp(-1.0, 1.0).acos().to_degrees())
                     .fold(0.0f32, f32::max);
-                eprintln!("{case}: largest tangent deviation from the host's MikkTSpace tangents {deviation:.2} degrees");
+                let same_handedness = rows.iter().zip(&expected.mesh.tangents).all(|(row, host)| (row[2][3] < 0.0) == (host.w < 0.0));
+
+                // Both follow the UVs along the same surface, so they part by the raise's bend, not by a turn
+                assert!(deviation <= 30.0, "{case}: a tangent is {deviation:.2} degrees from the host's MikkTSpace tangent");
+                assert!(same_handedness, "{case}: a tangent's handedness differs from the host's");
             }
 
             // The boxes are min and max of the device's positions, so the host refit of those positions gives the same bits
