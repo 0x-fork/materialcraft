@@ -10,6 +10,7 @@ use craft_ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolKey, ToolPath, T
 use craft_ui::primitives::Draw;
 use egui::{Pos2, Rect, Vec2};
 use materialcraft_engine::View3d;
+use materialcraft_engine::geom::glam::Vec3;
 use materialcraft_engine::geom::view::PointLight;
 use materialcraft_render::Settings;
 use serde_json::json;
@@ -198,12 +199,23 @@ fn hits_mesh(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) -> bool {
         return false;
     }
 
-    // A relief raised on the device is picked on its host copy
-    let Some(scene) = super::frame::shown_scene(app) else { return false };
-    let scene = scene.on_host().unwrap_or(scene);
-    let sight = Sight::of(&scene, super::frame::shown_view(app), area.width() / area.height());
+    let Some(shown) = super::frame::shown_scene(app) else { return false };
+    let sight = Sight::of(&shown, super::frame::shown_view(app), area.width() / area.height());
     let ray = sight.ray([(pointer.x - area.left()) / area.width(), (pointer.y - area.top()) / area.height()]);
-    scene.bvh.closest(ray.origin, ray.dir, f32::MAX).is_some()
+
+    // A relief raised on the device is picked on its host copy, or on its raised bounds while the worker builds that
+    match shown.on_host_if_built() {
+        Some(scene) => scene.bvh.closest(ray.origin, ray.dir, f32::MAX).is_some(),
+        None => meets_box(ray.origin, ray.dir, shown.bounds),
+    }
+}
+
+/// The ray from `origin` along `dir` meets the box from `low` to `high`
+fn meets_box(origin: Vec3, dir: Vec3, (low, high): (Vec3, Vec3)) -> bool {
+    let (to_low, to_high) = ((low - origin) / dir, (high - origin) / dir);
+    let enter = to_low.min(to_high).max_element();
+    let exit = to_low.max(to_high).min_element();
+    enter <= exit && exit >= 0.0
 }
 
 /// Runs the 3D view's command `id` (`view3d.frame`, `view3d.resetCamera`, `view3d.saveRender`, ...); true when the
