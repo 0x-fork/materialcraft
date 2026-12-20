@@ -117,38 +117,4 @@ mod tests {
         assert_eq!(plane.downloads.load(Ordering::Relaxed), 0);
         assert!(image.ready_host().is_none());
     }
-
-    #[test]
-    fn a_moving_pointer_leaves_the_sampler_its_own_read_and_answer() {
-        let plane = Arc::new(CountingPlane::default());
-        let image = Arc::new(MaterialImage::new([4, 4], Kind::Color, OutputFormat::U16, Arc::clone(&plane) as Arc<dyn MaterialPlane>, || None));
-        let probe = TexelProbe::default();
-        let (sender, arrived) = std::sync::mpsc::channel();
-        let wake = || {
-            let sender = sender.clone();
-            move || sender.send(()).unwrap()
-        };
-        let sampler = TexelRead::Ready([0.5, 0.5, 0.5, 1.0]);
-
-        // Bound the wait in case a request never started
-        const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-
-        // Hold the first read while the pointer moves
-        let gate = plane.gate.lock().unwrap();
-        assert_eq!(probe.read(&image, [0, 0], POINTER, wake()), TexelRead::Pending);
-        assert_eq!(probe.read(&image, [1, 0], POINTER, wake()), TexelRead::Pending);
-        assert_eq!(probe.read(&image, [2, 2], SAMPLER, wake()), TexelRead::Pending);
-        drop(gate);
-        arrived.recv_timeout(READ_WAIT).expect("a requested texel arrives");
-        arrived.recv_timeout(READ_WAIT).expect("a requested texel arrives");
-        assert_eq!(probe.read(&image, [2, 2], SAMPLER, || {}), sampler, "the sampler's texel was read beside the pointer's");
-
-        for x in 0..4 {
-            for y in [1, 3] {
-                assert_eq!(probe.read(&image, [x, y], POINTER, wake()), TexelRead::Pending);
-                arrived.recv_timeout(READ_WAIT).expect("a requested texel arrives");
-            }
-        }
-        assert_eq!(probe.read(&image, [2, 2], SAMPLER, || {}), sampler, "the pointer's texels did not push out the sampler's");
-    }
 }

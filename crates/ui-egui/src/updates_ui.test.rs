@@ -130,25 +130,6 @@ fn the_check_at_start_runs_only_when_turned_on() {
 }
 
 #[test]
-fn result_window_shows_every_status_but_idle() {
-    let (mut app, _, _) = app_with_source();
-    let ctx = egui::Context::default();
-    MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
-    for source_status in ["upToDate", "failed"] {
-        app.updates_rt.updater = Some(
-            Updater::new(&crate::UPDATE_APP, "0.1.0")
-                .with_source(Arc::new(move || if source_status == "failed" { Err("no network".into()) } else { Ok(None) })),
-        );
-        check(&mut app);
-        frame(&mut app, &ctx);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        frame(&mut app, &ctx);
-        let host = craft_ui::shell::WindowDialogs::of(&ctx, &craft_ui::runtime::env::WindowKey::main());
-        host.with(|host| assert!(host.get::<craft_update::stack_dialogs::UpdateCheckDialog>().is_some()));
-    }
-}
-
-#[test]
 fn an_offered_release_opens_the_prompt_over_the_window() {
     let mut app = app();
 

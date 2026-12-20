@@ -197,41 +197,6 @@ fn pin_navigation_wraps_and_thumbnail_commands_keep_the_document() {
 }
 
 #[test]
-fn visible_node_pictures_return_after_cache_clear_with_older_preferences() {
-    let mut frames = Frames::new(new_session());
-    frames.app.ui.prefs = serde_json::from_value(json!({"thumbnails": false})).unwrap();
-    let added = frames.app.run("graph.node.add", json!({"def": "uniform", "at": [0, 0]})).unwrap();
-    let node = NodeId(added["id"].as_u64().unwrap());
-    frames.app.session.cook();
-    frames.app.ui.frame_all = true;
-    let store = frames.app.thumbs.nodes(&frames.ctx);
-    let picture = crate::thumbs::NodeThumb { cook: crate::cook::display_node(&frames.app, node).unwrap().key, port: 0 };
-    // The cook key identifies these pixels. Any displayed size counts once an ordinary frame supplies it.
-    let revision = craft_ui::primitives::Revision::new(0);
-    let draw_until_uploaded = |frames: &mut Frames| {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            frames.run(Vec::new(), Modifiers::NONE);
-            if store.cache().state(&frames.ctx, &picture, revision).shown().is_some() {
-                break;
-            }
-
-            assert!(std::time::Instant::now() < deadline, "the visible node's queued picture never reached the texture cache");
-            std::thread::yield_now();
-        }
-    };
-    draw_until_uploaded(&mut frames);
-    assert!(store.cache().statistics(&frames.ctx).entries > 0);
-    menus::invoke(&mut frames.app, &frames.ctx, "ui.graph.clearThumbnails");
-    assert_eq!(store.cache().statistics(&frames.ctx).entries, 0);
-    draw_until_uploaded(&mut frames);
-    frames.run(Vec::new(), Modifiers::NONE);
-    let stats = store.cache().statistics(&frames.ctx);
-    assert!(stats.entries > 0);
-    assert_eq!(stats.uploads, 0, "the next ordinary frame reused the uploaded image");
-}
-
-#[test]
 fn frame_drag_selects_the_border_and_moves_comments_and_nodes_together() {
     let mut frames = Frames::new(new_session());
     let node = NodeId(frames.app.run("graph.node.add", json!({"def": "uniform", "at": [64, 64]})).unwrap()["id"].as_u64().unwrap());

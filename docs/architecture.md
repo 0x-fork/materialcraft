@@ -357,9 +357,6 @@ indices stay stable as choices are added; renderable channels remain a separate 
 Explorer and canvas node labels share display formatting without rewriting identifiers. Explorer
 lists every graph input/output, and graph drops dispatch the existing material assignment command.
 
-`crates/ui-egui/tests/snapshot.rs` renders the real UI offscreen with egui_kittest + wgpu for visual
-checks and README screenshots.
-
 The regular and function canvases separate drawing, geometry, navigation and input handling.
 Shared modules own node cards, selection and annotation gestures. The regular canvas borrows the
 document while drawing, then dispatches edits. Graph Properties follows the same pattern; its

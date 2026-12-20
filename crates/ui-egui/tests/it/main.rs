@@ -1,7 +1,4 @@
 //! One integration-test executable avoids linking the same dependencies for every feature.
-//! Keep snapshot.rs standalone.
-//! resize.rs and normal_maps.rs isolate their bounded render waits from unrelated tests sharing
-//! the global Rayon pool.
 
 mod agent_requests;
 mod canvas_focus;

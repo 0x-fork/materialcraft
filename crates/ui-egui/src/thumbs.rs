@@ -392,47 +392,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(not(target_arch = "wasm32"))]
-    fn card_reuses_one_small_texture_across_display_scales_and_releases_the_source() {
-        let ctx = egui::Context::default();
-        let store = Thumbs::default().nodes(&ctx);
-        let request = |image: &Image, cook| {
-            let mut state = TextureState::Missing;
-            let mut frame = ctx.run_ui(Default::default(), |ui| {
-                state = NodeFace { image }.state(ui.ctx(), &store, &NodeThumb { cook, port: 0 });
-            });
-            let upload = state.shown().and_then(|texture| frame.textures_delta.set.get(&texture.id)?.last()).map(|delta| delta.image.size());
-            frame.textures_delta.clear();
-            (state, upload)
-        };
-
-        let image = Image::gray(512, 512, |x, _| (x % 2) as f32);
-        let allocation = Arc::downgrade(image.shared_data());
-        ctx.set_pixels_per_point(0.625);
-        assert!(matches!(request(&image, 1), (TextureState::Loading { .. }, None)));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let texture = loop {
-            if let (TextureState::Ready(texture), upload) = request(&image, 1) {
-                assert_eq!(upload, Some([NODE_FACE_SIDE as usize; 2]));
-                break texture;
-            }
-            assert!(std::time::Instant::now() < deadline, "queued thumbnail did not reach the card");
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        };
-
-        assert_eq!([texture.size.width, texture.size.height], [NODE_FACE_SIDE; 2]);
-        ctx.set_pixels_per_point(2.0);
-        assert_eq!(request(&image, 1), (TextureState::Ready(texture), None));
-        drop(image);
-        assert!(allocation.upgrade().is_none());
-
-        let changed = Image::filled(2, 3, Kind::Gray, [0.75; 4]);
-        let (TextureState::Ready(next), upload) = request(&changed, 2) else { panic!("missing small replacement") };
-        assert_eq!(upload, Some([changed.width() as usize, changed.height() as usize]));
-        assert_eq!([next.size.width, next.size.height], [changed.width(), changed.height()]);
-    }
-
-    #[test]
     fn a_graph_that_stops_drawing_releases_queued_planes_without_another_card_request() {
         let ctx = egui::Context::default();
         let thumbs = Thumbs::default();

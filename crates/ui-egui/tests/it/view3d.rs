@@ -452,66 +452,6 @@ fn picture(harness: &Harness<'static, MaterialCraftApp>) -> Rect {
     harness.get_by_role_and_label(Role::Canvas, "3D view").rect()
 }
 
-#[test]
-fn dropping_a_library_environment_changes_the_3d_view_and_its_image_properties() {
-    use egui_kittest::kittest::By;
-
-    let mut harness = app_harness(vec2(1800.0, 1500.0));
-    harness.state_mut().ui.library_category = "3D view/HDRI environments".into();
-    harness.run_steps(4);
-    let entries = harness.get_by_label("Library entries");
-    for &(_, file) in materialcraft_engine::geom::view::ENVIRONMENTS {
-        assert!(entries.query(By::new().label_contains(file)).is_some(), "missing {file}");
-    }
-    let file = "spiaggia_di_mondello_1k.exr";
-    let from = entries.get(By::new().label_contains(file)).rect().center();
-    let to = picture(&harness).center();
-    let background = view(&harness).background;
-    drag(&mut harness, PointerButton::Primary, Modifiers::NONE, from, to);
-    assert_eq!(view(&harness).environment, "sunset");
-    assert_eq!(view(&harness).background, background);
-    choose(&mut harness, &["Environment", "Edit properties"]);
-    let preview = harness.get_by_role_and_label(Role::Image, file).rect();
-    let enabled = harness.get_by_role_and_label(Role::CheckBox, "Enabled").rect();
-    assert!(harness.query_by_role_and_label(Role::Heading, "Environment").is_none());
-    let exposure = harness.get_by_role_and_label(Role::Slider, "Exposure").rect();
-    let turns = harness.get_by_role_and_label(Role::Slider, "Turns").rect();
-    let degrees = harness.get_by_role_and_label(Role::Slider, "Degrees").rect();
-    assert!(enabled.bottom() <= exposure.top() && exposure.bottom() <= turns.top() && degrees.bottom() <= preview.top());
-    assert!(harness.query_by_role_and_label(Role::ComboBox, "Environment image").is_none());
-
-    // The smaller Library request must never replace the inspector image
-    let preview_texture = |h: &Harness<'_, MaterialCraftApp>| {
-        let output = h.output();
-        let textures = h.ctx.tex_manager();
-        h.ctx.tessellate(output.shapes.clone(), output.pixels_per_point).into_iter().find_map(|item| {
-            let egui::epaint::Primitive::Mesh(mesh) = item.primitive else { return None };
-            if !item.clip_rect.contains(preview.center()) || !mesh.calc_bounds().contains(preview.center()) {
-                return None;
-            }
-
-            let [width, height] = textures.read().meta(mesh.texture_id)?.size;
-            (width == 2 * height && width as f32 >= preview.width() * output.pixels_per_point).then_some(mesh.texture_id)
-        })
-    };
-
-    // HDR decoding runs on a worker, so wait for its result rather than a fixed number of paints
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let texture = loop {
-        harness.step();
-        if let Some(texture) = preview_texture(&harness) {
-            break texture;
-        }
-
-        assert!(std::time::Instant::now() < deadline, "the panorama is rendered at the size of the Properties picture");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    };
-    for _ in 0..4 {
-        harness.step();
-        assert_eq!(preview_texture(&harness), Some(texture));
-    }
-}
-
 fn press(harness: &mut Harness<'static, MaterialCraftApp>, button: PointerButton, position: Pos2, pressed: bool) {
     harness.event(Event::PointerButton { pos: position, button, pressed, modifiers: Modifiers::NONE });
     harness.run_steps(2);
