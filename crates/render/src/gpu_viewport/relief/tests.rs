@@ -5,7 +5,7 @@ use materialcraft_core::OutputFormat;
 use materialcraft_geom::Mesh;
 use materialcraft_geom::glam::Vec4;
 use materialcraft_geom::view::View3d;
-use materialcraft_nodes::atomic::{MaterialImage, MaterialPlane};
+use materialcraft_nodes::atomic::MaterialImage;
 
 use super::*;
 use crate::gpu_viewport::{CHANNELS, GpuViewport, geometry, tests::compute_device};
@@ -127,9 +127,9 @@ fn a_relief_raised_on_the_device_keeps_tangents_near_the_host_mikktspace_tangent
     let same_handedness = rows.iter().zip(&expected.mesh.tangents).all(|(row, host)| (row[2][3] < 0.0) == (host.w < 0.0));
     eprintln!("largest tangent deviation from the host's MikkTSpace tangent: {deviation:.3} degrees");
 
-    // The bend at these slopes is a few degrees; a turn would be a right angle
+    // The bend at these slopes is about 1.1 degrees on an RTX 5090; a turn would be a right angle
     assert_eq!(rows.len(), expected.mesh.tangents.len());
-    assert!(deviation <= 30.0, "a tangent is {deviation:.2} degrees from the host's MikkTSpace tangent");
+    assert!(deviation <= 5.0, "a tangent is {deviation:.2} degrees from the host's MikkTSpace tangent");
     assert!(same_handedness, "a tangent's handedness differs from the host's");
 }
 

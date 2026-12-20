@@ -1124,11 +1124,10 @@ mod tests {
         built(&mut app);
         draw(&mut app, &ctx);
 
-        // B → A: the kept lighting shows at once
-        let shown = app.view3d.key;
+        // B → A: the kept lighting starts the frame at once
         app.session.view3d.environment = "studio".into();
         draw(&mut app, &ctx);
-        assert!(app.view3d.light_job.is_none() && app.view3d.key != shown, "switching back waited for a build");
+        assert!(app.view3d.light_job.is_none() && app.view3d.job.is_some(), "switching back waited for a build");
         assert!(Arc::ptr_eq(app.view3d.lights.get("studio").unwrap(), &studio));
 
         // A new mesh builds while the previous one stays cached

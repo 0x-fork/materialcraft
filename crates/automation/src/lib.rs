@@ -1,4 +1,7 @@
 #![forbid(unsafe_code)]
+// The scene keeps device buffers of the GPU relief; proving a session `Send` walks wgpu-core's
+// resource types deeper than the default limit of 128
+#![recursion_limit = "256"]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 //! MaterialCraft automation: the headless session ([`Headless`]), the MCP server
