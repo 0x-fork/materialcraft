@@ -198,7 +198,7 @@ fn hits_mesh(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) -> bool {
         return false;
     }
 
-    let scene = super::frame::shown_scene(app);
+    let Some(scene) = super::frame::shown_scene(app) else { return false };
     let sight = Sight::of(&scene, super::frame::shown_view(app), area.width() / area.height());
     let ray = sight.ray([(pointer.x - area.left()) / area.width(), (pointer.y - area.top()) / area.height()]);
     scene.bvh.closest(ray.origin, ray.dir, f32::MAX).is_some()

@@ -53,7 +53,8 @@ pub(super) fn prepare(app: &mut MaterialCraftApp, area: Rect, view_rect: Rect, p
         return None;
     }
 
-    let scene = super::frame::shown_scene(app);
+    // Nothing is drawn over a view whose first scene still builds
+    let scene = super::frame::shown_scene(app)?;
     let view = &app.session.view3d;
     let shown_view = super::frame::shown_view(app);
     let aspect = area.width() / area.height().max(1.0);

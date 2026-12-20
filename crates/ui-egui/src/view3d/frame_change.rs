@@ -8,6 +8,6 @@ pub(super) enum FrameChange {
     Wheel,
     /// The view's size
     Resize,
-    /// The material, look or scene at rest, when the full-quality frame is not a quick GPU one
+    /// The material, look or scene while a pointer button is held, when the full-quality frame is not a quick GPU one
     Content,
 }

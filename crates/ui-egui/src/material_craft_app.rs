@@ -1016,7 +1016,10 @@ impl MaterialCraftApp {
 
         crate::edit_commit::step_pending_text(self);
         #[cfg(not(target_arch = "wasm32"))]
-        if !self.viewport_gpu_available() {
+        if self.viewport_gpu_available() {
+            // The pipelines compile only once the 3D view may draw on the GPU
+            self.view3d.warm_up_gpu();
+        } else {
             self.view3d.release_gpu();
         }
         cook::drive(self, ctx);

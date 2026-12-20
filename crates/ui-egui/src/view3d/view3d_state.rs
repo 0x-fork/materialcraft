@@ -162,6 +162,14 @@ impl View3dState {
         self.gpu.as_ref().map(|gpu| gpu.health.clone())
     }
 
+    /// Start compiling the GPU viewport's pipelines ahead of its first frame
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn warm_up_gpu(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.start_warm_up();
+        }
+    }
+
     pub(crate) fn gpu_available(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         return self.gpu.as_ref().is_some_and(super::gpu_view::GpuView::available);

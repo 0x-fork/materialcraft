@@ -3,8 +3,9 @@
 //! view's size and the camera have rested for [`SETTLE`]; until it lands the last frame stays up,
 //! kept in proportion. A full-quality frame the GPU draws within a moving frame's budget needs no
 //! such pause: it starts when the gesture ends, and a resize redraws as it goes. Otherwise a
-//! content change at rest shows a quick frame first and waits like a camera move. A frame that is
-//! no longer wanted is cancelled. The browser has no threads and renders here.
+//! content change while a pointer button is held (a slider or colour drag) shows a quick frame
+//! first and waits like a camera move; a one-shot change starts the full-quality frame at once.
+//! A frame that is no longer wanted is cancelled. The browser has no threads and renders here.
 //!
 //! The height output raises the mesh for real ([`Scene::with_relief`]), built on a worker thread
 //! and cached until its inputs change. A height resident on the GPU is reduced there first, so
@@ -239,10 +240,12 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
         return;
     }
 
-    // Unless the GPU draws the full-quality frame within a moving frame's budget, a content change at rest waits like a camera move
+    // Unless the GPU draws the full-quality frame within a moving frame's budget, a content change during a drag waits like a camera move
+    // A one-shot change (a click, a pick, a cook result) starts the full frame at once
     let quick_full = quick_full_frame(app, ctx, key);
     let content_changed = app.view3d.content.replace(content).is_some_and(|last| last != content);
-    if content_changed && !moving && !resized && !quick_full {
+    let dragging_value = ctx.input(|input| input.pointer.any_down());
+    if content_changed && dragging_value && !moving && !resized && !quick_full {
         app.view3d.changed_at = Some(now);
         app.view3d.change = FrameChange::Content;
     }
@@ -645,12 +648,16 @@ fn requested_scene(app: &mut MaterialCraftApp) -> Arc<Scene> {
     if Some(*key) == wanted { displaced.clone() } else { base }
 }
 
-/// Export and picking follow the uploaded frame while replacement work is pending
-pub(super) fn shown_scene(app: &mut MaterialCraftApp) -> Arc<Scene> {
-    match &app.view3d.shown_scene {
-        Some(frame) => frame.scene.clone(),
-        None => requested_scene(app),
+/// Export and picking follow the uploaded frame while replacement work is pending. Before the
+/// first frame they follow the requested scene once its plain scene is built; `None` while a
+/// worker still builds it, so it is not built a second time here.
+pub(super) fn shown_scene(app: &mut MaterialCraftApp) -> Option<Arc<Scene>> {
+    if let Some(frame) = &app.view3d.shown_scene {
+        return Some(frame.scene.clone());
     }
+
+    current_base(app)?;
+    Some(requested_scene(app))
 }
 
 /// The camera and render settings used for the uploaded frame
@@ -1008,6 +1015,7 @@ mod tests {
         draw(&mut app, &ctx);
         assert!(app.view3d.scene_job.is_some() && app.view3d.light_job.is_some() && app.view3d.busy());
         assert_eq!(app.view3d.key, Some((1, true)), "the frame on screen was replaced before its scene was built");
+        assert!(shown_scene(&mut app).is_none(), "picking before the first frame built the scene here");
         built(&mut app);
         draw(&mut app, &ctx);
         assert!(app.view3d.job.is_some(), "the built view did not start its frame");
@@ -1070,29 +1078,37 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn a_content_change_at_rest_on_the_cpu_renderer_shows_a_quick_frame_and_waits_for_the_full_one() {
+    fn a_content_change_on_the_cpu_renderer_waits_for_the_full_frame_only_while_a_value_is_dragged() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         app.session.view3d.displacement = false;
         app.session.view3d.samples = 1;
         let ctx = egui::Context::default();
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
-        let render_at = |app: &mut MaterialCraftApp, time: f64| {
-            ctx.begin_pass(egui::RawInput { time: Some(time), ..Default::default() });
+        let render_at = |app: &mut MaterialCraftApp, time: f64, events: Vec<egui::Event>| {
+            ctx.begin_pass(egui::RawInput { time: Some(time), events, ..Default::default() });
             render(app, &ctx, rect, false, false);
             let _ = ctx.end_pass();
         };
-        render_at(&mut app, 0.0);
+        render_at(&mut app, 0.0, Vec::new());
 
+        // A one-shot edit starts the full frame at once
+        let before = app.view3d.job.as_ref().map(|job| job.key);
         app.session.view3d.exposure += 1.0;
-        render_at(&mut app, 1.0);
-        let quick = app.view3d.key;
-        assert!(quick.is_some_and(|(_, full)| !full), "the edit showed no quick frame");
-        assert!(app.view3d.job.is_none(), "a full frame started while the edit may still continue");
+        render_at(&mut app, 1.0, Vec::new());
+        assert!(app.view3d.job.as_ref().is_some_and(|job| Some(job.key) != before), "a one-shot edit waited for the full frame");
 
-        render_at(&mut app, 1.0 + SETTLE / 2.0);
+        // An edit while the pointer holds a slider shows a quick frame and waits until the drag rests
+        let press = egui::Event::PointerButton { pos: pos2(8.0, 8.0), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE };
+        app.session.view3d.exposure += 1.0;
+        render_at(&mut app, 2.0, vec![press]);
+        let quick = app.view3d.key;
+        assert!(quick.is_some_and(|(_, full)| !full), "the drag showed no quick frame");
+        assert!(app.view3d.job.is_none(), "a full frame started while the drag may still continue");
+
+        render_at(&mut app, 2.0 + SETTLE / 2.0, Vec::new());
         assert!(app.view3d.job.is_none(), "the full frame started before the view rested");
 
-        render_at(&mut app, 1.0 + SETTLE * 2.0);
+        render_at(&mut app, 2.0 + SETTLE * 2.0, Vec::new());
         assert!(app.view3d.job.as_ref().is_some_and(|job| quick.is_some_and(|(key, _)| key == job.key)), "the full frame did not follow the pause");
     }
 
@@ -1337,7 +1353,10 @@ mod tests {
         app.session.view3d.scene = "rounded_cube".into();
         assert_eq!(update_relief(&mut app, &context), Ok(None));
 
-        assert!(Arc::ptr_eq(&shown_scene(&mut app), &displayed_scene), "export and picking must use the mesh still visible on screen");
+        assert!(
+            shown_scene(&mut app).is_some_and(|scene| Arc::ptr_eq(&scene, &displayed_scene)),
+            "export and picking must use the mesh still visible on screen"
+        );
         assert_eq!(shown_view(&app).yaw, displayed_camera, "picking and overlays must use the displayed camera");
         assert_eq!(shown_label(&app), displayed_label, "export filenames must describe the displayed mesh");
     }

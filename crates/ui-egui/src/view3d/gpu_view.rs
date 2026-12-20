@@ -22,8 +22,8 @@ pub(super) struct GpuView {
     display: RenderState,
     pub(super) health: materialcraft_render::DeviceHealth,
     viewport: Option<GpuViewport>,
-    /// The viewport whose pipelines compile on a worker thread from the moment the window's device
-    /// exists, until the first frame takes it
+    /// The viewport whose pipelines compile on a worker thread from the first frame the 3D view may
+    /// draw on the GPU, until the first GPU frame takes it
     warming: Option<mpsc::Receiver<GpuViewport>>,
     pending: Option<Pending>,
     shown: Option<ViewportFrame>,
@@ -74,7 +74,7 @@ impl GpuView {
             let health = materialcraft_render::DeviceHealth::new();
             Self {
                 display: display.clone(),
-                warming: warm_up(display, &health),
+                warming: None,
                 health,
                 viewport: None,
                 pending: None,
@@ -85,6 +85,15 @@ impl GpuView {
                 memory_wait: MemoryWait::default(),
             }
         })
+    }
+
+    /// Start compiling the viewport's pipelines on a worker thread unless they are compiled,
+    /// compiling or held by a running frame. Called only while the 3D view may draw on the GPU, so
+    /// a view with GPU drawing off compiles nothing.
+    pub fn start_warm_up(&mut self) {
+        if self.viewport.is_none() && self.warming.is_none() && self.pending.is_none() {
+            self.warming = warm_up(&self.display, &self.health);
+        }
     }
 
     pub fn available(&self) -> bool {
