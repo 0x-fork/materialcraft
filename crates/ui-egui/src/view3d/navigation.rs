@@ -198,28 +198,32 @@ fn move_light(app: &mut MaterialCraftApp, delta: Vec2) {
 
 /// Select the mesh when the ray from the camera through the pointer meets it. A relief raised on the device is
 /// tested on its host copy; while the relief worker builds that, a ray that misses the raised bounds selects
-/// nothing and one that meets them waits for the copy ([`settle_click`])
+/// nothing and one that meets them waits for the copy ([`settle_click`]) and leaves the selection as it is
 fn pick(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) {
     app.view3d.pending_pick = None;
-    app.view3d.selected = false;
     if area.width() <= 0.0 || area.height() <= 0.0 {
+        app.view3d.selected = false;
         return;
     }
 
-    let Some(shown) = super::frame::shown_scene(app) else { return };
+    let Some(shown) = super::frame::shown_scene(app) else {
+        app.view3d.selected = false;
+        return;
+    };
     let sight = Sight::of(&shown, super::frame::shown_view(app), area.width() / area.height());
     let ray = sight.ray([(pointer.x - area.left()) / area.width(), (pointer.y - area.top()) / area.height()]);
     let click = PendingPick { scene: shown, ray };
     match click.hit() {
         Some(hit) => app.view3d.selected = hit,
         None if meets_box(ray.origin, ray.dir, click.scene.bounds) => app.view3d.pending_pick = Some(click),
-        None => {}
+        None => app.view3d.selected = false,
     }
 }
 
 /// Settle a click that waits for the host copy of the device relief it met the bounds of: once the copy is
 /// built, the click selects the mesh when its ray meets the surface and nothing when it passes through a gap.
-/// A click whose relief left the screen, or gave no host copy, is dropped
+/// A click whose relief left the screen or is no longer the current relief, or gave no host copy, is dropped:
+/// nothing would build the copy it waits for
 pub(super) fn settle_click(app: &mut MaterialCraftApp) {
     let Some(click) = &app.view3d.pending_pick else { return };
     if let Some(hit) = click.hit() {
@@ -230,9 +234,15 @@ pub(super) fn settle_click(app: &mut MaterialCraftApp) {
 
     let scene = click.scene.clone();
     let shown = super::frame::shown_scene(app).is_some_and(|shown| std::sync::Arc::ptr_eq(&shown, &scene));
-    if !shown || scene.host_copy_failed() {
+    if !shown || !waits_on_current_relief(app) || scene.host_copy_failed() {
         app.view3d.pending_pick = None;
     }
+}
+
+/// A click waits on the relief the view keeps now, the only one whose host copy the relief worker builds
+pub(super) fn waits_on_current_relief(app: &MaterialCraftApp) -> bool {
+    let current = app.view3d.displaced.as_ref().map(|(_, scene)| scene);
+    app.view3d.pending_pick.as_ref().is_some_and(|click| current.is_some_and(|scene| std::sync::Arc::ptr_eq(scene, &click.scene)))
 }
 
 /// The ray from `origin` along `dir` meets the box from `low` to `high`

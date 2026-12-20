@@ -585,7 +585,7 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
 
     if app.view3d.displaced.as_ref().is_some_and(|(key, _)| *key == wanted) {
         // Helpers, CPU frames and a click waiting to select read the raised mesh on the host
-        if !relief_on_device(app) || app.view3d.pending_pick.is_some() {
+        if !relief_on_device(app) || super::navigation::waits_on_current_relief(app) {
             start_host_copy(app, ctx);
         }
         return Ok(Some(wanted));
