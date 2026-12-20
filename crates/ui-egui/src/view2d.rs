@@ -88,7 +88,7 @@ enum StripTool {
 /// The window title of the 2D view: what it shows, then the view's name.
 pub fn title(app: &MaterialCraftApp) -> String {
     let name = image_name(app);
-    format!("{} - {}", name.unwrap_or_default(), tr("2D View"))
+    format!("{} - {}", name.unwrap_or_default(), tr("2D View").to_uppercase())
 }
 
 /// The name of what is shown: the port of a node with several outputs, else the node

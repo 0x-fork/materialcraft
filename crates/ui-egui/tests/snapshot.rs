@@ -37,6 +37,9 @@ mod menus_and_preferences;
 #[path = "snapshot/view3d_panel.rs"]
 mod view3d_panel;
 
+#[path = "snapshot/view2d_panel.rs"]
+mod view2d_panel;
+
 use std::{sync::Arc, time::Duration};
 
 use egui::vec2;

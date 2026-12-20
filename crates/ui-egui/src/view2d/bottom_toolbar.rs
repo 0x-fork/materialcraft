@@ -3,15 +3,16 @@
 use craft_behavior::IconId;
 use craft_behavior::kurbo::Size;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{IconButton, PopupMark, ToggleButton};
+use craft_ui::buttons::{ActiveLook, IconButton, PopupMark, ToggleButton};
 use craft_ui::canvas::{ViewCommands, ViewTarget};
-use craft_ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui::contract::{Bind, Gap, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::display::Divider;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::env::Env;
+use craft_ui::style::GlyphRole;
 use craft_ui::text::ZoomField;
-use egui::{Rect, Ui, vec2};
+use egui::{Rect, Sense, Ui, vec2};
 use serde_json::json;
 
 use super::shown::Shown;
@@ -35,14 +36,24 @@ enum Act {
     Fit,
 }
 
+/// The size of the zoom field, in points
+const ZOOM_FIELD: egui::Vec2 = vec2(76.0, 22.0);
+
 fn icon(name: &'static str) -> IconSpec<'static> {
     IconSpec::svg(IconId::new(name))
 }
 
-/// A toggle button for one boolean `view.2d` setting, named by its tooltip text
+/// A toggle button for one boolean `view.2d` setting, named by its tooltip text; pressed in while on
 fn setting(ui: &mut Ui, acts: &mut Vec<Act>, glyph: &'static str, name: &'static str, parameter: &str, on: bool, enabled: bool) {
     let mut value = on;
-    ToggleButton::new(tr(name), Bind::bound(&mut value)).icon(icon(glyph)).icon_only().tooltip(tr(name)).enabled(enabled).show(ui);
+    ToggleButton::new(tr(name), Bind::bound(&mut value))
+        .icon(icon(glyph))
+        .icon_only()
+        .tooltip(tr(name))
+        .active_look(ActiveLook::Pressed)
+        .glyphs(GlyphRole::ToolRail)
+        .enabled(enabled)
+        .show(ui);
     if value != on {
         acts.push(Act::View(json!({parameter: value})));
     }
@@ -60,19 +71,23 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let mut body_acts = Vec::new();
     let mut trailing_acts = Vec::new();
 
-    Bar::new(tr("2D view display"), BarKind::Options).compact().trailing(|ui, _| zoom_controls(ui, &mut trailing_acts, &settings, image, fit)).show(
-        ui,
-        |ui, _| {
+    // The bar stands in the middle of its deeper dock slot, its pad only at the ends
+    let control = Env::of(ui).tokens.size.control.md;
+    ui.add_space(((ui.available_height() - control) / 2.0).max(0.0));
+    Bar::new(tr("2D view display"), BarKind::Options)
+        .pad_edges(PadEdges::Inline)
+        .gap(Gap::None)
+        .trailing(|ui, _| zoom_controls(ui, &mut trailing_acts, &settings, image, fit))
+        .show(ui, |ui, _| {
             moving = crate::viewport_toolbar::Toolbar::Image.grip(ui, &mut app.ui.view_toolbars);
             channel_menu(ui, &mut body_acts, &channel);
 
             // The backdrop and alpha handling only act with all channels; the bar keeps its members either way
             let all_channels = channel == "rgba";
-            setting(ui, &mut body_acts, "checkerboard", "Show Checkerboard", "checkerboard", settings.checkerboard, all_channels);
-            setting(ui, &mut body_acts, "columns", "Consider image is alpha premultiplied.", "premultiplied", settings.premultiplied, all_channels);
-            setting(ui, &mut body_acts, "monitor", "Consider image in sRGB color space.", "srgb", settings.srgb, true);
-        },
-    );
+            setting(ui, &mut body_acts, "checker-swatch", "Show Checkerboard", "checkerboard", settings.checkerboard, all_channels);
+            setting(ui, &mut body_acts, "rgb-bars", "Consider image is alpha premultiplied.", "premultiplied", settings.premultiplied, all_channels);
+            setting(ui, &mut body_acts, "monitor-rgb", "Consider image in sRGB color space.", "srgb", settings.srgb, true);
+        });
 
     let ppp = ui.ctx().pixels_per_point();
     let scheme = Env::of(ui).view().get::<craft_behavior::ZoomScheme>();
@@ -100,11 +115,12 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
     let name = tr("Channels shown");
     // The tooltip names the shown channel, as the icon alone does not
     let tooltip = trf("Channels shown: {channel}", &[("channel", &tr(label))]);
-    let opener = IconButton::new(icon("layers"))
+    let opener = IconButton::new(icon("color-layers"))
         .label(name)
         .tooltip(tooltip)
         .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::Menu)
+        .popup_mark(PopupMark::Beside)
+        .glyphs(GlyphRole::ToolRail)
         .choice(tr(label))
         .selected(current != "rgba")
         .show(ui);
@@ -131,22 +147,27 @@ fn channel_menu(ui: &mut Ui, acts: &mut Vec<Act>, current: &str) {
 /// sets each group off from the next.
 fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engine::View2d, image: Option<(craft_behavior::CanvasView, Size)>, fit: bool) {
     let has_image = image.is_some();
-    setting(ui, acts, "grid", "Toggle repeated tiling on or off", "tiled", settings.tiled, true);
-    setting(ui, acts, "person-simple", "Use the physical size to display the image", "physicalSize", settings.physical_size, true);
+    setting(ui, acts, "grid-nine-fill", "Toggle repeated tiling on or off", "tiled", settings.tiled, true);
+    setting(ui, acts, "physical-size", "Use the physical size to display the image", "physicalSize", settings.physical_size, true);
 
-    if IconButton::new(icon("corners-out"))
-        .label(tr("Make the image fit in the view"))
-        .tooltip(tr("Make the image fit in the view"))
-        .selected(fit)
+    // Pressed in while the image is fitted; a press fits it again either way
+    let mut fitted = fit;
+    let name = tr("Make the image fit in the view");
+    ToggleButton::new(name, Bind::bound(&mut fitted))
+        .icon(icon("fit-square"))
+        .icon_only()
+        .tooltip(name)
+        .active_look(ActiveLook::Pressed)
+        .glyphs(GlyphRole::ToolRail)
         .enabled(has_image)
-        .show(ui)
-        .clicked()
-    {
+        .show(ui);
+    if fitted != fit {
         acts.push(Act::Fit);
     }
     if IconButton::new(icon("arrows-out-cardinal"))
         .label("1:1")
         .tooltip(tr("Reset the zoom by setting a 1:1 ratio between the image and the view."))
+        .glyphs(GlyphRole::ToolRail)
         .enabled(has_image)
         .show(ui)
         .clicked()
@@ -155,14 +176,16 @@ fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engi
     }
     Divider::vertical().show(ui);
 
-    if IconButton::new(icon("minus-circle")).label(tr("Zoom out")).tooltip(tr("Zoom out")).enabled(has_image).show(ui).clicked() {
+    if IconButton::new(icon("zoom-out-dot")).label(tr("Zoom out")).tooltip(tr("Zoom out")).glyphs(GlyphRole::ToolRail).enabled(has_image).show(ui).clicked() {
         acts.push(Act::Zoom(ViewCommands::ZoomOut));
     }
-    let field = ZoomField::new(tr("Zoom"), image.map(|(view, _)| view), image.map_or(Size::ZERO, |(_, document)| document)).show(ui);
+    let (slot, _) = ui.allocate_exact_size(vec2(ZOOM_FIELD.x, Env::of(ui).tokens.size.control.md), Sense::hover());
+    let field = ZoomField::new(tr("Zoom"), image.map(|(view, _)| view), image.map_or(Size::ZERO, |(_, document)| document))
+        .show_at(ui, Rect::from_center_size(slot.center(), ZOOM_FIELD));
     if let Some(view) = field.view.value() {
         acts.push(Act::Field(*view));
     }
-    if IconButton::new(icon("plus-circle")).label(tr("Zoom in")).tooltip(tr("Zoom in")).enabled(has_image).show(ui).clicked() {
+    if IconButton::new(icon("zoom-in-dot")).label(tr("Zoom in")).tooltip(tr("Zoom in")).glyphs(GlyphRole::ToolRail).enabled(has_image).show(ui).clicked() {
         acts.push(Act::Zoom(ViewCommands::ZoomIn));
     }
     Divider::vertical().show(ui);
@@ -171,8 +194,14 @@ fn zoom_controls(ui: &mut Ui, acts: &mut Vec<Act>, settings: &materialcraft_engi
     let name = tr("Maintain zoom");
     let tooltip = format!("{name}\n{}\n{}", tr("ON: Maintain pixel size"), tr("OFF: Zoom to fit largest dimension"));
     let mut maintain = settings.maintain_zoom;
-    let lock = if maintain { "lock" } else { "lock_open" };
-    ToggleButton::new(name, Bind::bound(&mut maintain)).icon(icon(lock)).icon_only().tooltip(tooltip).show(ui);
+    let lock = if maintain { "lock-small" } else { "lock-small-open" };
+    ToggleButton::new(name, Bind::bound(&mut maintain))
+        .icon(icon(lock))
+        .icon_only()
+        .tooltip(tooltip)
+        .active_look(ActiveLook::Pressed)
+        .glyphs(GlyphRole::ToolRail)
+        .show(ui);
     if maintain != settings.maintain_zoom {
         acts.push(Act::View(json!({"maintainZoom": maintain})));
     }

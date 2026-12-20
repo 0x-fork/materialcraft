@@ -112,52 +112,48 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let hand = &mut app.view2d.hand;
     let mut hosted: Option<ToolHostResponse> = None;
 
-    let canvas = Canvas::new(tr("2D view")).document(target).navigation(navigation).pasteboard(PasteboardColor::DarkGray).view(Bind::given(given)).show(
-        ui,
-        |ui, body| {
-            // Skip tool input on measuring passes to avoid handling gestures twice
-            let pass = tool_pass(&body.env);
-            let measuring = pass.is_none();
-            if let Some(pass) = pass {
-                let tool: &mut dyn CanvasTool = if sampling { &mut sampler } else { &mut *hand };
-                hosted = Some(ToolHost::new().run(ui, &pass, tool));
-            }
+    let canvas = Canvas::new(tr("2D view")).document(target).navigation(navigation).pasteboard(pasteboard(ui)).view(Bind::given(given)).show(ui, |ui, body| {
+        // Skip tool input on measuring passes to avoid handling gestures twice
+        let pass = tool_pass(&body.env);
+        let measuring = pass.is_none();
+        if let Some(pass) = pass {
+            let tool: &mut dyn CanvasTool = if sampling { &mut sampler } else { &mut *hand };
+            hosted = Some(ToolHost::new().run(ui, &pass, tool));
+        }
 
-            // RasterDisplay clamps tiled pictures to 31 copies per axis
-            // Repeat one textured quad over the checkerboard instead
-            let wrapped = host_source.is_none() && settings.tiled;
-            let display = match &host_source {
-                Some(source) => RasterDisplay::new(tr("Image"), source),
-                None if wrapped => device_tiled_display(&mut device, size, ppp, measuring, all_channels && settings.checkerboard),
-                None => device_display(&mut device, size, ppp, measuring),
-            };
+        // RasterDisplay clamps tiled pictures to 31 copies per axis
+        // Repeat one textured quad over the checkerboard instead
+        let wrapped = host_source.is_none() && settings.tiled;
+        let display = match &host_source {
+            Some(source) => RasterDisplay::new(tr("Image"), source),
+            None if wrapped => device_tiled_display(&mut device, size, ppp, measuring, all_channels && settings.checkerboard),
+            None => device_display(&mut device, size, ppp, measuring),
+        };
 
-            let mut display = display.picture();
-            if all_channels && settings.checkerboard && !wrapped {
-                display = display.checkerboard(checker());
-            }
+        let mut display = display.picture();
+        if all_channels && settings.checkerboard && !wrapped {
+            display = display.checkerboard(checker());
+        }
 
-            if settings.tiled && !wrapped {
-                display = display.extent(Extent::Tiled).uncapped(true);
-            }
+        if settings.tiled && !wrapped {
+            display = display.extent(Extent::Tiled).uncapped(true);
+        }
 
-            if raster_size == size {
-                display.show_at(ui, body.rect);
-            } else if let Some(mut space) = canvas_space(&body.env) {
-                let [sx, sy]: [f64; 2] = std::array::from_fn(|axis| f64::from(size[axis]) / f64::from(raster_size[axis]));
-                space.view.center.x /= sx;
-                space.view.center.y /= sy;
-                space.view.zoom *= sy;
-                space.view.aspect *= sx / sy;
-                with_canvas_space(ui, space, |ui| display.show_at(ui, body.rect));
-            }
+        if raster_size == size {
+            display.show_at(ui, body.rect);
+        } else if let Some(mut space) = canvas_space(&body.env) {
+            let [sx, sy]: [f64; 2] = std::array::from_fn(|axis| f64::from(size[axis]) / f64::from(raster_size[axis]));
+            space.view.center.x /= sx;
+            space.view.center.y /= sy;
+            space.view.zoom *= sy;
+            space.view.aspect *= sx / sy;
+            with_canvas_space(ui, space, |ui| display.show_at(ui, body.rect));
+        }
 
-            let paint = AppPaint::new(|painter, view: CanvasView| {
-                paint_overlays(painter, &view, size, settings.tiled, edges.as_deref().map(Vec::as_slice), sampler_mark)
-            });
-            RasterDisplay::painted(Label::Empty, PixelSize::new(size[0], size[1]), paint).id_salt("overlays").show_at(ui, body.rect);
-        },
-    );
+        let paint =
+            AppPaint::new(|painter, view: CanvasView| paint_overlays(painter, &view, size, settings.tiled, edges.as_deref().map(Vec::as_slice), sampler_mark));
+        RasterDisplay::painted(Label::Empty, PixelSize::new(size[0], size[1]), paint).id_salt("overlays").show_at(ui, body.rect);
+    });
 
     let output = canvas.output;
     let area = output.view.map_or(output.response.rect, |view| view.rect);
@@ -187,14 +183,20 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     if let Some(fraction) = sampler.hover {
         app.view2d.hover = Some(super::pixel_readout::PixelReadout::position(size, fraction));
     }
-    size_line(ui, output.response.rect, shown, crate::cook::held_preview_status(app), settings.information);
+    size_line(ui, output.response.rect, shown, crate::cook::held_preview_status(app));
 }
 
 /// The view with no image: the dark surround and the hint, and nothing kept of the last image
+/// What surrounds the image
+fn pasteboard(ui: &Ui) -> PasteboardColor {
+    let ink: ViewportInk = StyleCx::of_env(ui.ctx(), &Env::of(ui)).token_group();
+    PasteboardColor::Custom(DataColor::new(rgba_color(ink.pasteboard)))
+}
+
 fn empty(app: &mut MaterialCraftApp, ui: &mut Ui) {
     let text = tr("Click a node to show it here");
     let given = CanvasView::new(ui.available_rect_before_wrap(), Point::ZERO, 1.0);
-    Canvas::new(tr("2D view")).pasteboard(PasteboardColor::DarkGray).view(Bind::given(given)).show(ui, |ui, body| {
+    Canvas::new(tr("2D view")).pasteboard(pasteboard(ui)).view(Bind::given(given)).show(ui, |ui, body| {
         let paint = AppPaint::new(|painter, view: CanvasView| {
             let ink: ViewportInk = painter.style_cx().token_group();
             let style = painter.style_cx().tokens.typography.get(craft_theme::TypeRole::Body);
@@ -533,13 +535,13 @@ fn sampler_mark(painter: &ContentPainterCx<'_>, center: Pos2) {
 }
 
 /// The size, kind and bit depth of the image at the bottom-left corner of `rect`, on a dark backing so it reads over
-/// any image, while Image Information is on; the rendering status shows either way. It senses nothing, so every press
+/// any image, and the rendering status. It senses nothing, so every press
 /// stays the canvas's.
-fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, held: Option<&str>, information: bool) {
+fn size_line(ui: &mut Ui, rect: Rect, shown: &Shown, held: Option<&str>) {
     let kind = if shown.image.is_gray() { tr("Grayscale") } else { "RGBA" };
     let [image_width, image_height] = shown.image.size();
     let [width, height] = shown.size;
-    let mut line = if information { format!("{width} x {height} ({kind}, {}bpc)", shown.bits) } else { String::new() };
+    let mut line = format!("{width} x {height} ({kind}, {}bpc)", shown.bits);
     if let Some([width, height]) = shown.refining_to {
         if !line.is_empty() {
             line.push_str(" · ");

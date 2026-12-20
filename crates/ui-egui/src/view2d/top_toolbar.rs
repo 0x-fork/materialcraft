@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use craft_behavior::IconId;
+use craft_theme::Variant;
 use craft_ui::bars::{Bar, BarKind};
-use craft_ui::buttons::{IconButton, PopupMark, ToggleButton};
-use craft_ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
-use craft_ui::display::Divider;
+use craft_ui::buttons::{ActiveLook, IconButton, PopupMark, ToggleButton};
+use craft_ui::contract::{Bind, PadEdges, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::IconSpec;
 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
+use craft_ui::style::GlyphRole;
 use craft_ui::value_drag::Slider;
 use egui::Ui;
 use serde_json::json;
@@ -46,38 +47,59 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, shown: Option<&Shown
     let outputs = shown.is_some_and(|shown| OutputChoice::shows_output(app, shown));
     let mut acts = Vec::new();
 
-    Bar::new(tr("2D view tools"), BarKind::Tool).compact().show(ui, |ui, _| {
+    Bar::new(tr("2D view tools"), BarKind::Tool).pad_edges(PadEdges::Inline).show(ui, |ui, _| {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let name = tr("Background Image");
-            if IconButton::new(icon("intersect-square")).label(name).tooltip(name).selected(view.background.is_some()).show(ui).clicked() {
+            if IconButton::new(icon("background-image"))
+                .label(name)
+                .tooltip(name)
+                .selected(view.background.is_some())
+                .glyphs(GlyphRole::ToolRail)
+                .show(ui)
+                .clicked()
+            {
                 acts.push(Act::Background);
             }
-            if IconButton::new(icon("save")).label(tr("Save Image...")).tooltip(tr("Save Image...")).enabled(full_image).show(ui).clicked() {
+            let save = tr("Save Image...");
+            if IconButton::new(icon("floppy-disk-fill")).label(save).tooltip(save).enabled(full_image).glyphs(GlyphRole::ToolRail).show(ui).clicked() {
                 acts.push(Act::Save);
             }
         }
         let copy = tr("Copy Image to Clipboard");
-        if IconButton::new(icon("copy")).label(copy).tooltip(copy).enabled(full_image).show(ui).clicked() {
+        if IconButton::new(icon("copy-fill")).label(copy).tooltip(copy).enabled(full_image).glyphs(GlyphRole::ToolRail).show(ui).clicked() {
             acts.push(Act::Copy);
         }
         if let Some(parameters) = output_menu(ui, &choices, outputs) {
             acts.push(Act::View(parameters));
         }
-        Divider::vertical().show(ui);
 
         // Greyed until the 3D view's Scene menu turns Display UVs in 2D View on; then it shows the mesh's UVs and a
-        // press turns them off again
+        // press turns them off again. Plain text, framed only while on
         let mut uv = view.uv;
-        ToggleButton::new("UV", Bind::bound(&mut uv)).trailing_icon(icon("chevron_down")).tooltip("UV").enabled(view.uv).show(ui);
+        ToggleButton::new("UV", Bind::bound(&mut uv))
+            .trailing_icon(icon("chevron_down"))
+            .tooltip("UV")
+            .variant(Variant::GHOST)
+            .active_look(ActiveLook::Pressed)
+            .enabled(view.uv)
+            .show(ui);
         if uv != view.uv {
             acts.push(Act::View(json!({"uv": uv})));
         }
         for (glyph, name, parameter, on) in
-            [("info", "Image Information", "information", view.information), ("chart_line", "Display Histogram", "histogram", view.histogram)]
+            [("info-italic", "Image Information", "information", view.information), ("histogram", "Display Histogram", "histogram", view.histogram)]
         {
-            if IconButton::new(icon(glyph)).label(tr(name)).tooltip(tr(name)).selected(on).show(ui).clicked() {
-                acts.push(Act::View(json!({parameter: !on})));
+            let mut value = on;
+            ToggleButton::new(tr(name), Bind::bound(&mut value))
+                .icon(icon(glyph))
+                .icon_only()
+                .tooltip(tr(name))
+                .active_look(ActiveLook::Pressed)
+                .glyphs(GlyphRole::ToolRail)
+                .show(ui);
+            if value != on {
+                acts.push(Act::View(json!({parameter: value})));
             }
         }
     });
@@ -140,11 +162,13 @@ pub(crate) fn copy_image(app: &mut MaterialCraftApp, context: &egui::Context) ->
 /// shown node. Returns the `view.2d` parameters of the row picked this pass.
 fn output_menu(ui: &mut Ui, choices: &[OutputChoice], outputs: bool) -> Option<serde_json::Value> {
     let name = tr("Select output");
-    let opener = IconButton::new(icon("open"))
+    // The icon draws its own arrow
+    let opener = IconButton::new(icon("output-pick"))
         .label(name)
         .tooltip(name)
         .popup(PopupKind::Menu)
-        .popup_mark(PopupMark::Menu)
+        .popup_mark(PopupMark::None)
+        .glyphs(GlyphRole::ToolRail)
         .enabled(outputs || choices.len() > 1)
         .show(ui);
 

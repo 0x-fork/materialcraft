@@ -123,8 +123,32 @@ pub(crate) static APP_ICONS: AppIcons = AppIcons::new(
             "stack-fill",
             "picture-in-picture-bold",
             "selection-all-bold",
+            // The 2D view's bars
+            "floppy-disk-fill",
+            "copy-fill",
+            "grid-nine-fill",
         ],
-        ["ball-on-ground", "wire-quad", "boxed-cube", "clear-cube", "floor-grid", "color-layers"]
+        [
+            "ball-on-ground",
+            "wire-quad",
+            "boxed-cube",
+            "clear-cube",
+            "floor-grid",
+            "color-layers",
+            "background-image",
+            "output-pick",
+            "info-italic",
+            "histogram",
+            "checker-swatch",
+            "rgb-bars",
+            "monitor-rgb",
+            "physical-size",
+            "fit-square",
+            "zoom-out-dot",
+            "zoom-in-dot",
+            "lock-small",
+            "lock-small-open"
+        ]
     ),
 );
 

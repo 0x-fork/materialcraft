@@ -15,7 +15,7 @@ pub(crate) fn glyph(target: PanelTitleTarget) -> &'static str {
         Panel::Library => "squares-four-fill",
         Panel::Properties => "wrench",
         Panel::View3d => "cube-transparent",
-        Panel::View2d => "image-square-fill",
+        Panel::View2d => "checkerboard-fill",
         Panel::Console => "code",
         Panel::History => "clock",
     }

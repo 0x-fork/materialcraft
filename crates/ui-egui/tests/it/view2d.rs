@@ -326,7 +326,7 @@ fn select_output_switches_between_the_graph_outputs() {
     let mut harness = harness(app(true));
 
     // A node with one output has nothing to choose from; the title names the node
-    assert!(view2d::title(harness.state()).ends_with(" - 2D View"));
+    assert!(view2d::title(harness.state()).ends_with(" - 2D VIEW"));
     let outputs: Vec<u64> = {
         let graph = harness.state().session.graph().unwrap();
         graph.nodes.iter().filter(|node| node.def == "output").map(|node| node.id.0).collect()
@@ -334,14 +334,14 @@ fn select_output_switches_between_the_graph_outputs() {
     harness.state_mut().run("view.2d", json!({"node": outputs[0]})).unwrap();
     harness.state_mut().session.cook();
     harness.run();
-    assert_eq!(view2d::title(harness.state()), "Basecolor - 2D View");
+    assert_eq!(view2d::title(harness.state()), "Basecolor - 2D VIEW");
 
     click(&mut harness, "Select output");
     harness.get_by_label("Roughness (roughness)").click();
     harness.run();
 
     assert_eq!(harness.state().session.view2d.node.map(|node| node.0), Some(outputs[1]));
-    assert_eq!(view2d::title(harness.state()), "Roughness - 2D View");
+    assert_eq!(view2d::title(harness.state()), "Roughness - 2D VIEW");
 }
 
 #[test]

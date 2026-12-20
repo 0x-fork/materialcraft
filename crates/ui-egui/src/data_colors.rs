@@ -31,6 +31,8 @@ pub(crate) struct ViewportInk {
     pub accent: Rgba,
     /// A thin dark outline around a picture.
     pub frame: Rgba,
+    /// What surrounds the image in the 2D view.
+    pub pasteboard: Rgba,
 }
 
 impl ViewportInk {
@@ -48,6 +50,7 @@ impl ViewportInk {
             grid: Rgba([0xa0, 0xa0, 0xa0, 96]),
             accent: tokens.color.accent.solid,
             frame: Rgba::rgb(0x00, 0x00, 0x00),
+            pasteboard: Rgba::rgb(0x20, 0x20, 0x20),
         }
     }
 }

@@ -22,6 +22,15 @@ impl Toolbar {
         }
     }
 
+    /// How deep the bar is docked at an edge of the view whose controls are `control` high: the 2D view's display bar
+    /// leaves room around its pressed-in plates
+    pub(super) fn thickness(self, control: f32) -> f32 {
+        match self {
+            Self::Image => control + 6.0,
+            Self::Tools | Self::Display => control,
+        }
+    }
+
     pub(crate) fn grip(self, ui: &mut Ui, layout: &mut ToolbarLayout) -> bool {
         let label = match self {
             Self::Tools => "Move 3D view tools",

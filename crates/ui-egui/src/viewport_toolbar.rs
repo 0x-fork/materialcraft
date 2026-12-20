@@ -98,6 +98,7 @@ pub(crate) fn show(
     let mut remaining = room;
     let mut moving = None;
     for &(toolbar, floating_width) in bars {
+        let side = toolbar.thickness(side);
         let target = BarTarget { toolbar, room, side, rail_width: side + 2.0 * tokens.space.pad.control, floating_width, dock_room: remaining };
         let place = *toolbar.place(&mut app.ui.view_toolbars);
         let rect = target.rect(place, &mut remaining);
