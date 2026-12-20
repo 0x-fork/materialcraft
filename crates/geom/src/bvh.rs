@@ -312,7 +312,7 @@ impl Bvh {
             }
             let node = self.nodes[index];
             let next = nodes.len();
-            nodes.push((node.lo.into(), node.hi.into(), node.first..node.first + node.count, (next + 1) as u32));
+            nodes.push((node.lo, node.hi, node.first..node.first + node.count, (next + 1) as u32));
             if node.count == 0 && !self.order.is_empty() {
                 stack.extend([(index, Some(next)), (node.first as usize + 1, None), (node.first as usize, None)]);
             }
