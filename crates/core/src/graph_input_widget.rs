@@ -95,6 +95,7 @@ impl GraphInputWidget {
         if ValueType::of(value) != Some(self.value_type) || matches!(self.name.as_str(), "dropdownlist" | "enumbuttons") {
             return;
         }
+
         let mut input = ExposedParameter::new("", value.clone());
         self.configure(&mut input);
         input.clamp_value(value);
@@ -109,6 +110,7 @@ impl GraphInputWidget {
         if ValueType::of(value) != Some(self.value_type) {
             return None;
         }
+
         let mut input = ExposedParameter::new(id, value.clone());
         self.configure(&mut input);
         input.widget = Some(Box::new(self.clone()));
@@ -153,6 +155,7 @@ impl GraphInputWidget {
                             labels.clear();
                             break;
                         };
+
                         values.push(value);
                         labels.push(label.to_owned());
                     }
@@ -174,6 +177,7 @@ impl GraphInputWidget {
             "text" => ParameterEditor::Text,
             _ => return,
         };
+
         input.editor = (input.editor_choices().contains(&editor) && ParameterEditor::for_value(&input.default) != editor).then_some(editor);
     }
 }

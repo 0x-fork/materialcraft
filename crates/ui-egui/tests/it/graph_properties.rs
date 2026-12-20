@@ -376,6 +376,41 @@ fn explorer_package_and_output_rows_show_their_own_properties() {
 }
 
 #[test]
+fn pin_keeps_the_inspected_package_until_it_closes() {
+    use egui_kittest::kittest::NodeT;
+
+    let mut harness = harness(false);
+    let package_name =
+        |harness: &Harness<'_, MaterialCraftApp>| harness.query_all(field("Name")).filter(|field| field.value().as_deref() == Some("Source")).count();
+    let node = harness.state_mut().run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].clone();
+    harness.state_mut().run("graph.select", json!({"ids": [node]})).unwrap();
+    harness.run_steps(5);
+
+    select(&mut harness, "Source");
+
+    assert!(!harness.state().session.selection.is_empty());
+    assert_eq!(package_name(&harness), 1);
+    harness.get_by_role_and_label(egui::Role::Button, "Pin Source - Properties").click();
+    harness.run_steps(5);
+
+    assert_eq!(package_name(&harness), 1);
+    assert_eq!(
+        harness.get_by_role_and_label(egui::Role::Button, "Unpin Source - Properties").accesskit_node().data().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+
+    select(&mut harness, "Material");
+
+    assert_eq!(package_name(&harness), 1);
+    harness.state_mut().run("package.close", json!({"document": 0, "discard": true})).unwrap();
+    harness.run_steps(5);
+
+    assert!(harness.query_by_role_and_label(egui::Role::Button, "Pin Uniform color - Properties").is_some());
+    assert_eq!(package_name(&harness), 0);
+    assert!(harness.query_by_role_and_label(egui::Role::ColorWell, "Color").is_some());
+}
+
+#[test]
 fn explorer_marks_the_bundled_package_read_only_until_save_as() {
     use egui_kittest::kittest::NodeT;
 

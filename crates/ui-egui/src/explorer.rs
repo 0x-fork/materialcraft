@@ -113,11 +113,11 @@ fn select_node(app: &mut MaterialCraftApp, document: u64, index: usize, node: ma
     crate::view3d::uninspect(app);
     app.function_editor = None;
 
-    // With the editors closed, annotation commands address the material graph, not a closed editor's FX-Map
+    // Closing embedded editors directs annotation commands to the material graph
     crate::annotation::activate(app, materialcraft_engine::AnnotationTarget::Graph);
     app.run("graph.annotation.select", json!({}));
 
-    // The pick replaces the whole selection, wires included, so a later Delete removes only the picked node
+    // Clear wires too so Delete removes only the selected node
     app.graph.selected_wires = Default::default();
     app.run("graph.select", json!({"ids": [node.0]}));
     app.graph.inspected_node = Some(node);
@@ -133,6 +133,7 @@ fn pick_node(app: &mut MaterialCraftApp, document: u64, graph: usize, node: mate
         crate::properties::inspect_owner(app, target, crate::properties::OwnerProperties::Material(node));
         return true;
     }
+
     select_node(app, document, graph, node)
 }
 

@@ -83,6 +83,7 @@ pub(crate) fn literal(ui: &mut Ui, value: &Value, track: std::ops::RangeInclusiv
         Value::Int(_) | Value::Int2(_) | Value::Int3(_) | Value::Int4(_) => f64::from(i32::MIN)..=f64::from(i32::MAX),
         _ => return show(ui, value),
     };
+
     let limits = if clamp { track.clone() } else { limits };
     component_sliders(ui, value, None, track, limits)
 }
@@ -150,7 +151,8 @@ fn numbers(ui: &mut Ui, value: &Value) -> EditEvents<Value> {
     let vector = captions.len() > 1;
     for (index, (number, caption)) in numbers.into_iter().zip(captions).enumerate() {
         let caption = tr(caption);
-        // A single number fills the row under its caption; a component carries its letter in its field's leading slot.
+
+        // Vector components use their field’s leading slot for the axis name
         let edits = if vector {
             Field::new(caption)
                 .layout(FieldLayout::Inside)

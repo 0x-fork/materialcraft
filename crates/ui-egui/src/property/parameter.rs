@@ -52,7 +52,8 @@ fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
     if saved.points.iter().map(position).eq(shown.iter().copied()) {
         return saved.clone();
     }
-    // Take identical positions first, in their original order even when a file has duplicates.
+
+    // Take identical positions first, in their original order even when a file has duplicates
     let key = |xy: [f32; 2]| xy.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
     let mut positions = std::collections::HashMap::<_, Vec<usize>>::new();
     for (i, point) in saved.points.iter().enumerate().rev() {
@@ -92,28 +93,36 @@ fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
 fn preview_samples(saved: &Curve, shown: &[[f32; 2]], levels: u32) -> Vec<f32> {
     let level = levels.max(1) as f32;
     let curve = with_saved_handles(saved, shown, level);
-    (0..=levels).map(|input| curve.eval(input as f32 / level) * level).collect()
+    let mut sample = curve.sampler();
+
+    (0..=levels).map(|input| sample(input as f32 / level) * level).collect()
 }
 
-/// The curve whose point metadata an edit of `current` keeps: the one the running gesture began on, kept under `key`.
-/// Updates reach the engine as they come, so a point dragged off the plot is gone from `current` mid-gesture; reading
-/// the start gives it back its handles, broken-handle flags and lock when the same drag brings it back.
-fn gesture_start(ctx: &egui::Context, key: egui::Id, current: &Curve, events: &EditEvents<CurveShape>) -> Curve {
+/// The original value supplies point and stop metadata throughout a gesture, even after a removal or reorder.
+fn gesture_start<T: Clone + Send + Sync + 'static, E>(state: &mut egui::util::IdTypeMap, key: egui::Id, current: &T, events: &EditEvents<E>) -> T {
     let gesture = events.iter().find_map(EditEvent::id);
-    let stored = ctx.data(|data| data.get_temp::<(GestureId, Curve)>(key));
+
+    // A disappearing editor may never receive its final event
+    if events.began() {
+        state.clear();
+    }
+
+    let stored = state.get_temp::<(GestureId, T)>(key);
     let start = match stored {
         Some((id, start)) if !events.began() && Some(id) == gesture => start,
         _ => current.clone(),
     };
-    ctx.data_mut(|data| match gesture {
+
+    match gesture {
         _ if events.ended().is_some() => {
-            data.remove::<(GestureId, Curve)>(key);
+            state.clear();
         }
         Some(id) if events.began() => {
-            data.insert_temp(key, (id, start.clone()));
+            state.insert_temp(key, (id, start.clone()));
         }
         _ => {}
-    });
+    }
+
     start
 }
 
@@ -171,7 +180,8 @@ pub(crate) fn angle_control(
 
     let (low, high) = (*typed.start(), *typed.end());
     let id = dial.response.id;
-    // The sizing pass may omit the dial. Only update a node that the widget attached to the tree.
+
+    // Only update an attached dial because the sizing pass may omit it
     if ui.ctx().has_accesskit_node(id) {
         ui.ctx().accesskit_node_builder(id, |node| {
             node.set_numeric_value(degrees);
@@ -179,6 +189,7 @@ pub(crate) fn angle_control(
             node.set_max_numeric_value(high * 360.0);
         });
     }
+
     // Assistive SetValue is absolute in the document's coordinate system
     let absolute = ui.input(|input| {
         input.raw.events.iter().rev().find_map(|event| {
@@ -246,12 +257,15 @@ pub(crate) fn soft_track(
     limits: &std::ops::RangeInclusive<f64>,
     reset: bool,
 ) -> std::ops::RangeInclusive<f64> {
-    let id = ui.make_persistent_id(("slider track", key, nominal.start().to_bits(), nominal.end().to_bits(), limits.start().to_bits(), limits.end().to_bits()));
+    let id = ui.make_persistent_id(("slider track", key));
+    let bounds = egui::Id::unique((nominal.start().to_bits(), nominal.end().to_bits(), limits.start().to_bits(), limits.end().to_bits()));
     ui.data_mut(|data| {
-        if reset {
-            data.remove::<(f64, f64)>(id);
-        }
-        let (mut low, mut high) = data.get_temp::<(f64, f64)>(id).unwrap_or((*nominal.start(), *nominal.end()));
+        let stored = data.get_temp::<(egui::Id, f64, f64)>(id);
+        let (mut low, mut high) = match stored {
+            Some((previous, low, high)) if !reset && previous == bounds => (low, high),
+            _ => (*nominal.start(), *nominal.end()),
+        };
+
         if value < low {
             low = (2.0 * value - high).max(*limits.start());
         }
@@ -259,8 +273,11 @@ pub(crate) fn soft_track(
             high = (2.0 * value - low).min(*limits.end());
         }
         if low != *nominal.start() || high != *nominal.end() {
-            data.insert_temp(id, (low, high));
+            data.insert_temp(id, (bounds, low, high));
+        } else if stored.is_some() {
+            data.remove::<(egui::Id, f64, f64)>(id);
         }
+
         low..=high
     })
 }
@@ -292,6 +309,7 @@ pub(super) fn param_row(
             send(app, &mut out, &events, |value| json!(value));
             return;
         }
+
         let grayscale = !owner
             .params
             .get("color_mode")
@@ -467,9 +485,9 @@ pub(crate) fn param_row_with(
             let level = CURVE_LEVELS as f32;
             let key = ui.make_persistent_id(("curve gesture", app.session.document_id, app.session.graph, node, parameter.id));
             let revision = app.session.revision();
-            // Scaling through the stored f32 can change the last bit. Give the widget its exact accepted proposal
-            // during its drag, or it interprets that difference as an external edit and cancels
-            let previous = ui.data(|data| data.get_temp::<(u64, CurveShape)>(key));
+
+            // Replay the exact proposal so f32 scaling cannot cancel the drag
+            let previous = app.parameter_gesture.get_temp::<(u64, CurveShape)>(key);
             let shape = match previous {
                 Some((accepted, shape)) if accepted == revision => shape,
                 _ => CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect()),
@@ -489,67 +507,84 @@ pub(crate) fn param_row_with(
                 .events;
 
             if !events.is_empty() {
-                let saved = gesture_start(ui.ctx(), key, &curve, &events);
+                let saved = gesture_start(&mut app.parameter_gesture, key, &curve, &events);
                 send(app, out, &events, |shown| {
                     serde_json::to_value(Value::Curve(with_saved_handles(&saved, shown.points().unwrap_or_default(), level))).unwrap_or_default()
                 });
-                if events.ended().is_some() {
-                    ui.data_mut(|data| data.remove::<(u64, CurveShape)>(key));
-                } else if app.session.revision() != revision
+                if events.ended().is_none()
+                    && app.session.revision() != revision
                     && let Some(shown) = events.landed()
                 {
-                    ui.data_mut(|data| data.insert_temp(key, (app.session.revision(), shown.clone())));
+                    app.parameter_gesture.insert_temp(key, (app.session.revision(), shown.clone()));
                 }
             }
         }
         Value::Gradient(gradient) => {
+            let key = ui.make_persistent_id(("gradient gesture", app.session.document_id, app.session.graph, node, parameter.id));
+            let revision = app.session.revision();
             let gray =
                 app.session.graph().ok().and_then(|g| g.node(node).ok()).and_then(|n| n.params.get("color_mode")).and_then(Value::as_bool) == Some(false);
             let preview = |[r, g, b, a]: [f32; 4]| {
                 let rgb = if gray { [(r + g + b) / 3.0; 3] } else { [r, g, b] };
                 Srgba::from_rgb_array(rgb.map(linear_to_srgb)).with_alpha(a)
             };
-            let stops = GradientStops::new(
-                gradient
-                    .keys
-                    .iter()
-                    .enumerate()
-                    .map(|(i, key)| ColorStop::new(key.pos, preview(key.color)).with_midpoint(key.midpoint).with_tag(i as u64 + 1))
-                    .collect(),
-            );
+            let previous = app.parameter_gesture.get_temp::<(u64, GradientStops)>(key);
+            let stops = match previous {
+                Some((accepted, stops)) if accepted == revision => stops,
+                _ => GradientStops::new(
+                    gradient
+                        .keys
+                        .iter()
+                        .enumerate()
+                        .map(|(index, stop)| ColorStop::new(stop.pos, preview(stop.color)).with_midpoint(stop.midpoint).with_tag(index as u64 + 1))
+                        .collect(),
+                ),
+            };
 
             let output =
                 GradientEditor::new(label, Bind::given(stops)).rules(StopRules::new(StopRows::Combined)).midpoints(false).opacity_midpoints(false).show(ui);
-            send(app, out, &output.edit.events, |shown| {
-                let keys = shown
-                    .color
-                    .iter()
-                    .map(|stop| {
-                        let source = stop.tag.checked_sub(1).and_then(|tag| gradient.keys.get(tag as usize));
-                        let rgb = if let Some(key) = source
-                            && preview(key.color).to_rgb_array() == stop.color.to_rgb_array()
-                        {
-                            [key.color[0], key.color[1], key.color[2]]
-                        } else {
-                            stop.color.to_rgb_array().map(srgb_to_linear)
-                        };
-                        GradientKey { pos: stop.location, color: [rgb[0], rgb[1], rgb[2], stop.color.a], midpoint: stop.midpoint }
-                    })
-                    .collect();
-                serde_json::to_value(Value::Gradient(Gradient { keys })).unwrap_or_default()
-            });
+            let events = &output.edit.events;
+            if !events.is_empty() {
+                let saved = gesture_start(&mut app.parameter_gesture, key, &gradient, events);
+                send(app, out, events, |shown| {
+                    let keys = shown
+                        .color
+                        .iter()
+                        .map(|stop| {
+                            let source = stop.tag.checked_sub(1).and_then(|tag| saved.keys.get(tag as usize));
+                            let rgb = if let Some(source) = source
+                                && preview(source.color).to_rgb_array() == stop.color.to_rgb_array()
+                            {
+                                [source.color[0], source.color[1], source.color[2]]
+                            } else {
+                                stop.color.to_rgb_array().map(srgb_to_linear)
+                            };
+                            GradientKey { pos: stop.location, color: [rgb[0], rgb[1], rgb[2], stop.color.a], midpoint: stop.midpoint }
+                        })
+                        .collect();
+                    serde_json::to_value(Value::Gradient(Gradient { keys })).unwrap_or_default()
+                });
+
+                // Present the accepted tags in their new order for the rest of the gesture
+                if events.ended().is_none()
+                    && app.session.revision() != revision
+                    && let Some(shown) = events.landed()
+                {
+                    app.parameter_gesture.insert_temp(key, (app.session.revision(), shown.clone()));
+                }
+            }
             if let Some(StopRef::Color(index)) = output.selected
                 && let Some(stop) = gradient.keys.get(index)
             {
-                // The stop's own well and keyboard activation open the same picker as a color parameter.
+                // The stop's own well and keyboard activation open the same picker as a color parameter
                 let owner = (node, parameter.id, index);
                 if output.color_requested.is_some() {
                     property_colors::open(app, ui, owner);
                 }
                 let edits = if gray {
-                    let [r, g, b, _] = stop.color;
+                    let [r, g, b, alpha] = stop.color;
                     let level = (r + g + b) / 3.0;
-                    property_colors::grayscale(app, ui, owner, tr("Stop color"), level).map(|v| if v == level { stop.color } else { [v, v, v, 1.0] })
+                    property_colors::grayscale(app, ui, owner, tr("Stop color"), level).map(|v| if v == level { stop.color } else { [v, v, v, alpha] })
                 } else {
                     property_colors::graph_input(app, ui, owner, tr("Stop color"), stop.color, Channels::Rgba)
                 };
@@ -569,6 +604,141 @@ pub(crate) fn param_row_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_slider_bounds_does_not_restore_a_stale_expansion() {
+        let context = egui::Context::default();
+        let mut output = context.run_ui(Default::default(), |ui| {
+            let track = |max, value| soft_track(ui, "intensity", 0.0..=max, value, &(-100.0..=100.0), false);
+            let expanded = track(1.0, 5.0);
+
+            assert!(expanded.contains(&5.0));
+            assert_eq!(track(1.0, 0.5), expanded);
+
+            let changed = track(2.0, 0.5);
+            let restored = track(1.0, 0.5);
+
+            assert!(!changed.contains(&5.0));
+            assert!(!restored.contains(&5.0));
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_new_gesture_releases_an_abandoned_snapshot() {
+        use std::sync::Arc;
+
+        let mut state = egui::util::IdTypeMap::default();
+        let first = Arc::new(Curve::default());
+        let previous = Arc::downgrade(&first);
+        let mut begin = |key, curve: &Arc<Curve>| {
+            let mut events = EditEvents::new();
+            events.push(EditEvent::begin(GestureId::new(key), craft_behavior::value::Mixed::Same(()), "Curve".into(), None));
+            gesture_start(&mut state, egui::Id::unique(key), curve, &events);
+        };
+
+        begin(1, &first);
+        drop(first);
+
+        assert!(previous.upgrade().is_some());
+
+        begin(2, &Arc::new(Curve::default()));
+
+        assert!(previous.upgrade().is_none());
+    }
+
+    fn gray_gradient_harness() -> (egui_kittest::Harness<'static, MaterialCraftApp>, NodeId, Gradient) {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let added = app.run("graph.node.add", json!({"def": "gradient_map", "params": {"color_mode": false}})).unwrap();
+        let node = NodeId(added["id"].as_u64().unwrap());
+        let gradient = Gradient {
+            keys: vec![
+                GradientKey::new(0.15, [0.75, 0.0, 0.0, 0.25]),
+                GradientKey::new(0.55, [0.0, 0.75, 0.0, 0.6]),
+                GradientKey::new(0.9, [0.0, 0.0, 0.75, 1.0]),
+            ],
+        };
+        app.session.graph_mut().unwrap().node_mut(node).unwrap().params.insert("gradient".into(), Value::Gradient(gradient.clone()));
+        app.session.reset_history();
+        let parameter = materialcraft_engine::nodes::find("gradient_map").unwrap().param("gradient").unwrap();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(480.0, 600.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let value = app.session.graph().unwrap().node(node).unwrap().params["gradient"].clone();
+                    param_row(app, ui, node, "gradient_map", parameter, value, false, &mut |_| {});
+                },
+                app,
+            );
+        harness.run();
+        (harness, node, gradient)
+    }
+
+    fn stored_gradient(app: &MaterialCraftApp, node: NodeId) -> Gradient {
+        let Value::Gradient(gradient) = &app.session.graph().unwrap().node(node).unwrap().params["gradient"] else { panic!("gradient parameter") };
+        gradient.clone()
+    }
+
+    #[test]
+    fn crossing_gray_gradient_stops_keeps_their_original_colors() {
+        use egui::{Event, Modifiers, PointerButton};
+        use egui_kittest::kittest::Queryable;
+
+        let (mut harness, node, original) = gray_gradient_harness();
+        let first = harness.get_by_label("Color stop 1 of 3").rect().center();
+        let second = harness.get_by_label("Color stop 2 of 3").rect().center();
+        let third = harness.get_by_label("Color stop 3 of 3").rect().center();
+        let position = |fraction| second.lerp(third, fraction);
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+
+        harness.event(Event::PointerMoved(first));
+        harness.step();
+        harness.event(button(first, true));
+        harness.step();
+        harness.event(Event::PointerMoved(first.lerp(second, 0.25)));
+        harness.run_steps(2);
+        let mut previous = original.keys[1].pos;
+        for fraction in [0.25, 0.6] {
+            harness.event(Event::PointerMoved(position(fraction)));
+            harness.run_steps(2);
+            let live = stored_gradient(harness.state(), node);
+
+            assert!(live.keys[1].pos > previous, "the drag must continue after crossing: {live:?}");
+            previous = live.keys[1].pos;
+        }
+        harness.event(button(position(0.6), false));
+        harness.run();
+
+        let gradient = stored_gradient(harness.state(), node);
+
+        assert_eq!(gradient.keys.iter().map(|key| key.color).collect::<Vec<_>>(), [original.keys[1].color, original.keys[0].color, original.keys[2].color]);
+        assert!(gradient.keys[1].pos > original.keys[1].pos);
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+
+        assert_eq!(stored_gradient(harness.state(), node), original);
+    }
+
+    #[test]
+    fn gray_gradient_intensity_edits_keep_stop_opacity() {
+        use egui::{Event, Key, Modifiers, accesskit::Role};
+        use egui_kittest::kittest::Queryable;
+
+        let (mut harness, node, original) = gray_gradient_harness();
+        harness.get_by_role_and_label(Role::SpinButton, "Grayscale").click();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.event(Event::Text("0.5".into()));
+        harness.key_press(Key::Enter);
+        harness.run();
+
+        let gradient = stored_gradient(harness.state(), node);
+
+        assert_eq!(gradient.keys[0].color, [0.5, 0.5, 0.5, original.keys[0].color[3]]);
+        assert_eq!(gradient.keys[1..], original.keys[1..]);
+    }
 
     #[test]
     fn a_multi_turn_dial_drag_crosses_the_seam_in_one_edit() {
@@ -676,30 +846,32 @@ mod tests {
         let handled = |x: f32, y: f32| CurvePoint { left: Some([x - 0.05, y]), right: Some([x + 0.05, y]), left_broken: true, ..CurvePoint::new(x, y) };
         let saved = Curve { points: vec![handled(0.0, 0.25), handled(0.5, 0.5), handled(1.0, 0.75)] };
         let shape = |points: &[[f32; 2]]| CurveShape::smooth(points.iter().map(|[x, y]| [x * level, y * level]).collect());
-        let (ctx, key, gesture) = (egui::Context::default(), egui::Id::unique("curve"), GestureId::new(7));
+        let (mut state, key, gesture) = (egui::util::IdTypeMap::default(), egui::Id::unique("curve"), GestureId::new(7));
 
         // The drag leaves the plot: the engine's curve loses the middle point
         let mut off = EditEvents::new();
         off.push(EditEvent::begin(gesture, craft_behavior::value::Mixed::Same(shape(&[[0.0, 0.25], [0.5, 0.5], [1.0, 0.75]])), "Curve".into(), None));
         off.push(EditEvent::update(gesture, shape(&[[0.0, 0.25], [1.0, 0.75]])));
-        let start = gesture_start(&ctx, key, &saved, &off);
+        let start = gesture_start(&mut state, key, &saved, &off);
         let removed = with_saved_handles(&start, off.landed().and_then(CurveShape::points).unwrap_or_default(), level);
+
         assert_eq!(removed.points.len(), 2);
 
-        // ...and comes back before release
+        // The same drag returns to the plot before release
         let mut back = EditEvents::new();
         back.push(EditEvent::commit(
             gesture,
             craft_behavior::value::Mixed::Same(shape(&[[0.0, 0.25], [0.5, 0.5], [1.0, 0.75]])),
             shape(&[[0.0, 0.25], [0.6, 0.4], [1.0, 0.75]]),
         ));
-        let start = gesture_start(&ctx, key, &removed, &back);
+        let start = gesture_start(&mut state, key, &removed, &back);
         let returned = with_saved_handles(&start, back.landed().and_then(CurveShape::points).unwrap_or_default(), level);
+
         assert_eq!(returned.points[1].left, saved.points[1].left, "the returned point keeps its handles");
         assert!(returned.points[1].left_broken);
 
         // The gesture's end forgets its start
-        assert!(ctx.data(|data| data.get_temp::<(GestureId, Curve)>(key)).is_none());
+        assert!(state.get_temp::<(GestureId, Curve)>(key).is_none());
     }
 
     /// Guards against restoring metadata by index: a point dragged past its neighbour keeps its own handles, and the

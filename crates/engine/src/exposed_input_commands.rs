@@ -157,7 +157,7 @@ fn prepare_input(session: &Session, parameters: &J) -> Result<(ExposedParameter,
         user_data: strp(parameters, "userData").or_else(|| source_input.map(|input| input.user_data.as_str())).unwrap_or_default().into(),
         widget: None,
         visible_if: String::new(),
-        // A dropdown keeps the values its entries store, as its labels are kept; another editor stores no list
+        // Preserve label and value pairs only for dropdowns
         option_values: list.filter(|_| editor == Some(ParameterEditor::Dropdown)).map_or_else(Vec::new, |input| input.option_values.clone()),
         id: identifier.clone(),
         connectable: false,

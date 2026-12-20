@@ -58,6 +58,7 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
             });
             let sources = [resident.as_ref().map(MaterialInput::Device)];
             let (kind, plane, stats) = MaterialPass::execute("text", &context, &sources, &executor, None).unwrap();
+
             assert_eq!(kind, reference.kind());
             assert_eq!(stats.readback_bytes, 0);
             if !text.is_empty() {
@@ -67,6 +68,7 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
             let actual = plane.download().unwrap();
             let scale = if format == OutputFormat::U8 { 255.0 } else { 65535.0 };
             let delta = actual.data().iter().zip(reference.data()).map(|(a, b)| (a - b).abs() * scale).fold(0.0, f32::max);
+
             assert!(delta <= 1.01, "{text:?} {format:?} differs by {delta} levels");
         }
     }

@@ -261,6 +261,7 @@ impl Graph {
         if from == to || self.reaches(to, from) {
             return Err(CoreError::Cycle);
         }
+
         if to_port == "input" {
             let node = self.node_mut(to)?;
             if let Some(portal) = node.portal.as_deref_mut() {

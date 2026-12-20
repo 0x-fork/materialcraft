@@ -48,9 +48,11 @@ impl GraphHeaderSegment {
         ) {
             let white = stroke(cx.tokens.stroke.medium, Rgba::WHITE, egui::StrokeKind::Inside);
             let edge = contrast(Rgba::WHITE);
+
             // Keep the white outline visible against light toolbar surfaces
             return if edge == Rgba::WHITE { white } else { egui::Shape::Vec(vec![stroke(cx.tokens.stroke.thin, edge, egui::StrokeKind::Outside), white]) };
         }
+
         let owner = parent.and_then(|parent| self.entry().owner_type(&parent.editor, parent.graph.get(session).ok()?));
         let tone = match owner {
             Some(node) => NodePalette::from_style(cx).tone(node),

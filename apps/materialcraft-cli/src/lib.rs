@@ -176,37 +176,41 @@ fn save_warnings(reply: &Value, err: &mut dyn Write) {
     }
 }
 
-fn run_command(a: &RunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(&a.input, false)?;
-    print(out, &h.command_run(&a.id, a.params.clone().unwrap_or(Value::Null))?)?;
-    if let Some(path) = &a.output {
-        save_warnings(&h.save(Some(unicode(path)?))?, err);
+fn run_command(args: &RunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
+    let mut headless = open(&args.input, false)?;
+
+    print(out, &headless.command_run(&args.id, args.params.clone().unwrap_or(Value::Null))?)?;
+
+    if let Some(path) = &args.output {
+        save_warnings(&headless.save(Some(unicode(path)?))?, err);
     }
+
     Ok(())
 }
 
-fn batch(a: &BatchArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
-    let text = std::fs::read_to_string(&a.script).map_err(|source| CliError::File { path: a.script.clone(), source })?;
+fn batch(args: &BatchArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
+    let text = std::fs::read_to_string(&args.script).map_err(|source| CliError::File { path: args.script.clone(), source })?;
     let script: Value = serde_json::from_str(&text).map_err(CliError::Script)?;
     let (input, steps, save) = match &script {
-        Value::Array(s) => ("sample", s.clone(), None),
+        Value::Array(steps) => ("sample", steps.as_slice(), None),
         obj => (
             obj.get("open").and_then(Value::as_str).unwrap_or("sample"),
-            obj.get("steps").and_then(Value::as_array).cloned().unwrap_or_default(),
+            obj.get("steps").and_then(Value::as_array).map_or(&[][..], Vec::as_slice),
             obj.get("save").and_then(Value::as_str),
         ),
     };
 
-    let mut h = open(Path::new(input), true)?;
-    let report = h.batch(&steps);
+    let mut headless = open(Path::new(input), true)?;
+    let report = headless.batch(steps);
     print(out, &report)?;
     if !report["failed"].is_null() {
         return Err(CliError::BatchStopped);
     }
 
     if let Some(path) = save {
-        save_warnings(&h.save(Some(path))?, err);
+        save_warnings(&headless.save(Some(path))?, err);
     }
+
     Ok(())
 }
 

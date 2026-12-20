@@ -26,37 +26,51 @@ pub fn is_archive(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06")
 }
 
-fn references(package: &Package) -> Vec<String> {
-    package
-        .graphs
-        .iter()
-        .flat_map(|graph| {
-            graph.instances().map(|instance| instance.package.clone()).chain(
-                graph.nodes.iter().filter_map(|node| if let Some(Value::Text(path)) = node.params.get("sbs_package") { Some(path.clone()) } else { None }),
-            )
-        })
-        .filter(|path| !path.is_empty())
-        .collect()
+fn graph_references(graph: &materialcraft_core::Graph) -> impl Iterator<Item = &str> {
+    let instances = graph.instances().map(|instance| instance.package.as_str());
+    let legacy = graph.nodes.iter().filter_map(|node| match node.params.get("sbs_package") {
+        Some(Value::Text(path)) => Some(path.as_str()),
+        _ => None,
+    });
+    let metadata = graph.nodes.iter().flat_map(materialcraft_core::Node::metadata_dependencies);
+
+    instances.chain(legacy).chain(metadata).filter(|path| !path.is_empty())
 }
 
-fn remap(package: &mut Package, names: &BTreeMap<String, String>) {
-    // Mutable access would copy shared graphs even when no references need rewriting
+fn references(package: &Package) -> Vec<String> {
+    package.graphs.iter().flat_map(graph_references).map(str::to_owned).collect()
+}
+
+fn remap(package: &mut Package, names: &BTreeMap<String, String>, folder: &str) {
     if names.is_empty() {
         return;
     }
 
+    // Only bundled siblings share a directory with their owner
+    let replacement = |source: &str| {
+        let path = names.get(source)?;
+        let relative = path.strip_prefix(folder).and_then(|rest| rest.strip_prefix('/'));
+        Some(if folder.is_empty() { path.clone() } else { relative.unwrap_or(path).to_owned() })
+    };
+
     for graph in &mut package.graphs {
+        // Mutable access would copy every node of a shared graph
+        if !graph_references(graph).any(|path| names.contains_key(path)) {
+            continue;
+        }
+
         for instance in graph.instances_mut() {
-            if let Some(path) = names.get(&instance.package) {
-                instance.package = path.clone();
+            if let Some(path) = replacement(&instance.package) {
+                instance.package = path;
             }
         }
 
         for node in &mut graph.nodes {
+            node.remap_metadata_dependencies(replacement);
             if let Some(Value::Text(path)) = node.params.get_mut("sbs_package")
-                && let Some(new) = names.get(path)
+                && let Some(new) = replacement(path)
             {
-                *path = new.clone();
+                *path = new;
             }
         }
     }
@@ -159,7 +173,7 @@ pub fn read_files(
             pending.push(target);
         }
 
-        remap(&mut read.pkg, &names);
+        remap(&mut read.pkg, &names, "");
         packages.insert(file, read.pkg);
     }
 
@@ -231,7 +245,12 @@ fn remapping_without_links_preserves_shared_graphs() {
     document.graphs.push(graph);
     let mut snapshot = document.clone();
 
-    remap(&mut snapshot, &BTreeMap::new());
+    remap(&mut snapshot, &BTreeMap::new(), "");
+
+    assert!(document.graphs[0].weak_snapshot().ptr_eq(&snapshot.graphs[0].weak_snapshot()));
+
+    let unrelated = BTreeMap::from([("external.sbs".into(), "resources/1.sbs".into())]);
+    remap(&mut snapshot, &unrelated, "resources");
 
     assert!(document.graphs[0].weak_snapshot().ptr_eq(&snapshot.graphs[0].weak_snapshot()));
 }

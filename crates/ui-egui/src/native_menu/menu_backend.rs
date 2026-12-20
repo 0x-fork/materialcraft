@@ -89,6 +89,7 @@ fn native_copy_and_cut_act_on_the_label_while_typing() {
     let click = backend.click.clone();
     let mut harness = harness(backend);
     let label = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Label").value().unwrap();
+
     assert!(!label.is_empty());
     harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Label").click();
     harness.run_steps(2);
@@ -128,6 +129,7 @@ fn native_paste_into_a_label_uses_the_system_clipboard_without_a_graph_binding()
     harness.run_steps(3);
     harness.key_press_modifiers(Modifiers::MAC_CMD | Modifiers::COMMAND, Key::A);
     harness.run_steps(2);
+
     assert!(harness.state().session.clipboard.is_none());
 
     click.set(Some("edit.paste"));
@@ -135,9 +137,11 @@ fn native_paste_into_a_label_uses_the_system_clipboard_without_a_graph_binding()
         harness.step();
         harness.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|root| root.commands.contains(&egui::ViewportCommand::RequestPaste))
     });
+
     assert!(requested);
     harness.event(egui::Event::Paste("Pasted label".into()));
     harness.run_steps(3);
+
     assert_eq!(harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Label").value().as_deref(), Some("Pasted label"));
     assert_eq!(harness.state().session.graph().unwrap().nodes.len(), 1);
 }

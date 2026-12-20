@@ -87,6 +87,7 @@ impl Frames {
                 _ => None,
             })
             .collect();
+
         // These interaction tests inspect shapes without uploading textures
         output.textures_delta.clear();
         output.shapes

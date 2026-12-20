@@ -1,24 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{ComponentUsage, Node, UsageBinding, Value};
-
-/// A resource reference uses its path inside the package and the file of an external package.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MetadataEntry {
-    pub key: String,
-    #[serde(rename = "type")]
-    pub kind: MetadataKind,
-    pub value: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub package: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MetadataKind {
-    String,
-    Url,
-}
+use crate::{ComponentUsage, MetadataEntry, Node, UsageBinding, Value};
 
 /// Authored interface settings of a graph input or output node.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -46,6 +28,26 @@ impl GraphPortMetadata {
 }
 
 impl Node {
+    /// External package references used by graph port resource metadata.
+    pub fn metadata_dependencies(&self) -> impl Iterator<Item = &str> {
+        self.port_metadata.iter().filter(|_| self.is_graph_port()).flat_map(|metadata| &metadata.entries).filter_map(MetadataEntry::dependency)
+    }
+
+    /// Rewrite the external package paths without copying shared metadata on a no-op.
+    pub fn remap_metadata_dependencies(&mut self, mut remap: impl FnMut(&str) -> Option<String>) {
+        let Some(metadata) = &mut self.port_metadata else { return };
+
+        for index in 0..metadata.entries.len() {
+            let entry = &metadata.entries[index];
+            if let Some(path) = entry.dependency()
+                && let Some(replacement) = remap(path)
+                && replacement != path
+            {
+                std::sync::Arc::make_mut(metadata).entries[index].package = replacement;
+            }
+        }
+    }
+
     pub fn is_graph_port(&self) -> bool {
         matches!(self.def.as_str(), "output" | "input_color" | "input_grayscale" | "input_value")
     }

@@ -31,6 +31,7 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     let panel = harness.get(By::new().role(egui::accesskit::Role::Group).label(&title)).rect();
     for parameter in BaseParameter::ALL {
         let label = format!("Parameter actions: {}", parameter.label());
+
         assert!(
             panel.contains_rect(harness.get(By::new().role(egui::accesskit::Role::Button).label(&label)).rect()),
             "{} must fit in Properties",
@@ -67,6 +68,7 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     settle(&mut harness, 3);
     harness.get(item("Absolute")).click();
     settle(&mut harness, 3);
+
     assert_eq!(harness.state().session.graph().unwrap().node(owner).unwrap().base.size_mode, materialcraft_engine::core::SizeMode::Absolute);
     save(&mut harness, &directory, "inheritance-absolute");
     harness.get(button("Output size inheritance: Absolute")).click();
@@ -74,6 +76,7 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     harness.get_by_label("Relative to parent").click();
     settle(&mut harness, 3);
     let base = &harness.state().session.graph().unwrap().node(owner).unwrap().base;
+
     assert_eq!(base.size_mode, materialcraft_engine::core::SizeMode::RelativeToParent);
     assert!(base.functions[&BaseParameter::OutputSize].nodes.is_empty());
 
@@ -87,12 +90,14 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     harness.get(button("Parameter actions: Output size")).click();
     settle(&mut harness, 8);
     save(&mut harness, &directory, "parameter-after-reset-menu");
+
     assert!(harness.query(item("Constant value")).is_some(), "the reset parameter menu must offer a constant");
     harness.get(item("Constant value")).click();
     settle(&mut harness, 4);
     wait_for_cook(&mut harness);
 
     let function = &harness.state().session.graph().unwrap().node(owner).unwrap().base.functions[&BaseParameter::OutputSize];
+
     assert_eq!(function.nodes.len(), 1);
     assert_eq!(function.output, Some(function.nodes[0].id));
     assert!(harness.query(By::new().label_contains("No output node defined")).is_none());
@@ -100,6 +105,7 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
 
     harness.get(By::new().role(egui::accesskit::Role::GraphicsObject).label("Integer2")).click();
     settle(&mut harness, 3);
+
     assert!(harness.query(By::new().label("Output node")).is_none(), "the output designation is already shown on the graph");
     assert!(harness.query_all(By::new().role(egui::accesskit::Role::SpinButton).label("X")).next().is_some());
     save(&mut harness, &directory, "parameter-constant-properties");
@@ -111,6 +117,7 @@ fn parameter_functions_create_edit_reset_and_return_to_the_owner() {
     harness.get(item("Constant value")).click();
     settle(&mut harness, 4);
     wait_for_cook(&mut harness);
+
     assert!(harness.query(By::new().label("Expected output: Float")).is_some());
     assert!(harness.state().session.graph().unwrap().node(owner).unwrap().functions.contains_key("angle"));
     save(&mut harness, &directory, "parameter-specific-function");

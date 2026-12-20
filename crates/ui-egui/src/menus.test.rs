@@ -125,7 +125,7 @@ fn command_e_follows_a_selected_linked_graph_by_default() {
 
 #[test]
 fn a_shortcut_needs_exactly_its_modifiers() {
-    // Holding Undo should undo both edits.
+    // Holding Undo should undo both edits
     let mut harness = harness_of(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()));
     let before = nodes(&harness);
     for at in [0, 200] {
@@ -133,6 +133,7 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     }
     harness.run_steps(2);
     hold(&mut harness, Modifiers::COMMAND, Key::Z);
+
     assert_eq!(nodes(&harness), before, "a held key runs the shortcut again");
 
     let mut ui = UiState::default();
@@ -148,8 +149,10 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     }
     let before = nodes(&harness);
     hold(&mut harness, Modifiers::NONE, Key::B);
+
     assert_eq!(nodes(&harness), before + 1, "B adds its node once, and its repeat adds no second one");
     press(&mut harness, Modifiers::ALT, Key::B);
+
     assert_eq!(nodes(&harness), before + 1, "Alt+B is not the B entry's chord");
 
     // A focused text field keeps the plain key
@@ -159,6 +162,7 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Label").click();
     harness.run_steps(2);
     press(&mut harness, Modifiers::NONE, Key::B);
+
     assert_eq!(nodes(&harness), before_typing, "B types into the focused field");
 
     // With the linked-graph shortcut disabled the menu still opens the source
@@ -171,15 +175,17 @@ fn a_shortcut_needs_exactly_its_modifiers() {
     let mut harness = harness_of(app);
     let active = harness.state().session.graph;
     press(&mut harness, Modifiers::COMMAND, Key::E);
+
     assert_eq!(harness.state().session.graph, active, "Ctrl+E does not follow a linked instance");
     let ctx = harness.ctx.clone();
     invoke(harness.state_mut(), &ctx, "graph.node.edit");
+
     assert_ne!(harness.state().session.graph, active, "Edit node graph from the menu opens the instanced graph");
 
-    // Escape cancels a cook only while one runs. Use an empty graph; this verifies
-    // command availability, not the cost of cooking the sample material.
+    // An empty graph isolates Escape availability from the sample cook
     let mut harness = harness_of(MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()));
-    // The board is filled in during the pass, before a cook that ends in it reports idle: wait for a pass that starts idle.
+
+    // Wait until the pass starts idle so the board reflects the completed cook
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let idle = loop {
         let was_idle = !harness.state().cooker.busy();
@@ -187,17 +193,21 @@ fn a_shortcut_needs_exactly_its_modifiers() {
         if was_idle && !harness.state().cooker.busy() {
             break true;
         }
+
         if std::time::Instant::now() >= deadline {
             break false;
         }
+
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
     assert!(idle, "the opening cook ends");
     assert!(!board_enabled(&harness, "ui.cook.cancel"), "with no cook, Escape is left to the focused component");
-    // A small cook ends within the frame that starts it, so a worker channel with no worker keeps one running. A
-    // capture's `hold` alone is not a cook to cancel.
+
+    // A workerless channel keeps a cook active beyond its first frame
+    // A capture hold alone cannot exercise cancellation
     let _worker = harness.state_mut().cooker.hold_worker();
     harness.run_steps(2);
+
     assert!(board_enabled(&harness, "ui.cook.cancel"), "Escape cancels the running cook");
 }
 

@@ -84,6 +84,7 @@ impl NodeDefinitionBuilder {
     pub fn any_out(self) -> NodeDefinitionBuilder {
         self.output("output", "Output", PortKind::Any)
     }
+
     fn push(mut self, id: &'static str, label: &'static str, default: Value, min: f32, max: f32) -> NodeDefinitionBuilder {
         let margin = crate::parameter::HARD_SPAN * (max - min);
         let numeric_bounds = (min - margin, max + margin);
@@ -102,6 +103,7 @@ impl NodeDefinitionBuilder {
         });
         self
     }
+
     fn last(&mut self) -> Option<&mut ParameterDefinition> {
         self.0.params.last_mut()
     }

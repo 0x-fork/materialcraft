@@ -239,6 +239,7 @@ pub(crate) async fn cook_node<'a>(
             Ok(parameters) => parameters,
             Err(error) => return fail(error, 0),
         };
+
     let bound_image = if node.disabled {
         base.bound_image
     } else {

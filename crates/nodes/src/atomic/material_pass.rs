@@ -130,12 +130,12 @@ impl MaterialPass {
         let size = [context.w, context.h];
         let source = |i: usize| inputs.get(i).copied().flatten();
 
-        // The device blend covers the whole image; a cropped Blend cooks on the host
+        // Cropped Blend needs the host because the device fills the whole image
         if !normalized(context.format) || definition == "blend" && super::blend_crop(context.params).is_some() {
             return None;
         }
 
-        // The device warp samples bilinearly without an offset
+        // Device warp supports only bilinear sampling without an offset
         if definition == "directional_warp" && (context.b("nearest") || context.f("map_offset") != 0.0) {
             return None;
         }
@@ -385,12 +385,12 @@ impl MaterialPass {
 
     /// Resolve a pass from the same parameters used by the CPU implementation.
     pub fn prepare(definition: &str, context: &CookContext<'_>, inputs: &[Option<MaterialInput<'_>>]) -> Option<(Self, Kind)> {
-        // The device lookups clamp; repeated addressing of out-of-range inputs cooks on the host
+        // Repeated addressing needs the host because device lookups clamp
         if matches!(definition, "curve" | "gradient_map" | "gradient_dynamic") && context.b("repeat") {
             return None;
         }
 
-        // The device warp samples bilinearly without an offset; other settings cook on the host
+        // Device warp supports only bilinear sampling without an offset
         if definition == "directional_warp" && (context.b("nearest") || context.f("map_offset") != 0.0) {
             return None;
         }
@@ -450,6 +450,7 @@ impl MaterialPass {
                 {
                     return None;
                 }
+
                 let table = super::curve::lookup_table(&context.curve("curve")).ok()?;
                 table
                     .data()
@@ -517,7 +518,7 @@ impl MaterialPass {
             "text" => {
                 let (kind, background) = Self::raster_background(context, input(0));
 
-                // The device pass draws white text; another font colour cooks on the host
+                // Only white text can use the device pass
                 if background.is_some_and(|color| !color.into_iter().all(f32::is_finite)) || context.v4("font_color") != super::text::WHITE {
                     return None;
                 }
@@ -529,7 +530,7 @@ impl MaterialPass {
                 let weights = super::sharpen::weights(context);
                 let kind = input(0)?.kind();
 
-                // The device pass sharpens every channel; a kept alpha cooks on the host
+                // Keeping alpha requires the host because the device sharpens every channel
                 (weights.into_iter().all(f32::is_finite) && !context.b("keep_alpha")).then_some((Self::Sharpen { weights, tile: context.tiling_axes() }, kind))
             }
             "emboss" if input(1)?.kind() == Kind::Gray => {

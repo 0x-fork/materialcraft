@@ -75,6 +75,7 @@ pub(crate) fn show_at(
                 if !enabled {
                     return;
                 }
+
                 let _ = crate::edit_commit::send(
                     app,
                     &name,
@@ -90,10 +91,12 @@ pub(crate) fn show_at(
             });
             return;
         }
-        // A stored constant on a parameterless operation in an older file does not add an editor to it.
+
+        // Ignore legacy constants on operations without parameters
         if materialcraft_engine::nodes::function::default_value(&op).is_none() {
             return;
         }
+
         let Some(value) = &value else { return };
         if document_graph != materialcraft_engine::GraphTarget::active(&app.session) {
             crate::properties::caption::caption(ui, tr("Value"), false);
@@ -178,7 +181,7 @@ pub(crate) fn image_slots(
     pattern: bool,
     stored: Option<i32>,
 ) -> Vec<i32> {
-    // The evaluator removes value ports before indexing images. Pattern functions also omit the FX-Map background
+    // Image indices exclude value ports and the FX-Map background
     let ports = materialcraft_engine::eval::ports(package, graph, owner).0;
     let mut slots: Vec<_> = ports
         .iter()
@@ -278,10 +281,12 @@ mod tests {
                 .iter()
                 .map(|name| {
                     let track = harness.get_by_role_and_label(Role::Slider, name);
+
                     assert_eq!((track.accesskit_node().min_numeric_value(), track.accesskit_node().max_numeric_value()), (Some(-limit), Some(limit)));
                     track.rect()
                 })
                 .collect();
+
             assert!(tracks.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()), "{op} stacks its tracks vertically");
             let field = names.last().unwrap();
             harness.get_by_role_and_label(Role::SpinButton, field).click();
@@ -299,6 +304,7 @@ mod tests {
             };
             assert_eq!(current(harness.state()), crate::value_editor::with_component(&initial, count - 1, number), "{op} keeps the typed value");
             harness.state_mut().run("edit.undo", json!({})).unwrap();
+
             assert_eq!(current(harness.state()), initial);
             assert!(!harness.state().session.can_undo());
         }
@@ -329,6 +335,7 @@ mod tests {
             assert!(indices(&graph, None).is_empty());
             assert_eq!(indices(&graph, Some(0)), [0]);
             graph.connect(source, "output", owner, &format!("{prefix}2")).unwrap();
+
             assert_eq!(indices(&graph, Some(2)), [2]);
             assert_eq!(indices(&graph, Some(1)), [2, 1]);
         }
@@ -383,6 +390,7 @@ mod inspector_tests {
             let has_field = [Role::ComboBox, Role::Slider, Role::SpinButton, Role::CheckBox, Role::TextInput, Role::MultilineTextInput]
                 .into_iter()
                 .any(|role| harness.query_all(By::new().role(role)).next().is_some());
+
             assert_eq!(has_field, initial.is_some() || def.id == "passthrough", "{}", def.id);
             for absent in ["Base parameters", "Value inputs", "Node label", "Output node"] {
                 assert!(harness.query_all_by_label(absent).next().is_none(), "{}: {absent}", def.id);

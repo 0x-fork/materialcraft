@@ -33,15 +33,18 @@ fn curve(context: &CookContext) -> CookResult {
     };
     if context.b("expose") && context.input(0).is_none() {
         let (width, height) = craft_texture::clamp_size(context.w, context.h);
-        // Every row exposes the same ramp at the destination's pixel centers.
+
+        // Every row exposes the same ramp at the destination's pixel centers
         let row: Vec<_> = (0..width).map(|x| sample(&table, (x as f32 + 0.5) / context.w as f32)).collect();
         let ramp = Image::from_data(width, height, Kind::Gray, row.repeat(height as usize), &Limits::default()).map_err(|error| error.to_string())?;
         return Ok(vec![ramp]);
     }
+
     let image = context.any_or(0, Kind::Gray, [0.0; 4]);
     if image.is_gray() {
         return Ok(vec![image.map(Kind::Gray, |pixel| [sample(&table, pixel[0]); 4])]);
     }
+
     let identity = Curve::default();
     let mut channels: [Option<Image>; 4] = Default::default();
     for ((key, _), out) in CURVE_CHANNELS[1..].iter().zip(&mut channels) {
@@ -62,6 +65,7 @@ fn curve(context: &CookContext) -> CookResult {
 pub(super) fn lookup_table(curve: &Curve) -> Result<Image, String> {
     let step = 1.0 / (TABLE_WIDTH - 1) as f32;
     let position = |i: usize| i as f32 * step;
+    let mut sample = curve.sampler();
     let mut entries = Vec::with_capacity(TABLE_WIDTH);
     let fill_anchor = |entries: &mut Vec<f32>, x, y| {
         while entries.len() < TABLE_WIDTH && position(entries.len()) <= x + 0.5 * step {
@@ -76,14 +80,17 @@ pub(super) fn lookup_table(curve: &Curve) -> Result<Image, String> {
             if entries.len() == TABLE_WIDTH {
                 break;
             }
+
             if right.x <= left.x {
                 continue;
             }
+
             let slope = (right.y - left.y) / (right.x - left.x);
-            // Even anchors closer than one table texel leave one sample of their segment.
+
+            // Even anchors closer than one table texel leave one sample of their segment
             loop {
                 let x = position(entries.len());
-                let y = if left.right_broken && right.left_broken { (x - left.x) * slope + left.y } else { curve.eval(x) };
+                let y = if left.right_broken && right.left_broken { (x - left.x) * slope + left.y } else { sample(x) };
                 entries.push(y);
                 if entries.len() == TABLE_WIDTH || position(entries.len()) >= right.x - 0.5 * step {
                     break;

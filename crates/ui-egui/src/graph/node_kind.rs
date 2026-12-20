@@ -34,8 +34,8 @@ pub(crate) fn port_y(index: usize, count: usize, side: f32) -> f32 {
 
 /// Function and FX-Map nodes keep their title band visible on hover.
 pub(crate) fn node_header(tone: craft_theme::Rgba) -> NodeHeader {
-    // The card supplies the band, hover hit testing, accessible title and tooltip. Its
-    // built-in label uses regular type. The title below uses our emphasis face.
+    // The card still provides the hit area, accessible title and tooltip
+    // Draw the title separately to use the emphasis face
     NodeHeader::new(DataColor::new(craft_ui::style::rgba_color(tone)), HEADER_HEIGHT).ink(DataColor::new(egui::Color32::TRANSPARENT))
 }
 
@@ -116,6 +116,7 @@ impl NodeKind<()> for MaterialKind {
         let tone = palette.tone(NodeType::Material(&self.def));
         Some(node_header(tone).overlay())
     }
+
     fn controls(&self, ui: &mut craft_ui::contract::PaintUi<'_>, rect: egui::Rect) -> Option<()> {
         if let Some(zoom) = self.title_zoom.get() {
             paint_title(ui, rect, &self.title, Some(zoom), |cx| {
@@ -188,6 +189,7 @@ impl MaterialKind {
         let format = image
             .filter(|_| app.ui.prefs.display_node_format)
             .map(|([w, h], kind)| format!("{w}x{h} - {}{bits}", if kind == materialcraft_engine::image::Kind::Gray { "L" } else { "C" }));
+
         // Lead with the last cook time so it survives caption clipping
         let timing = result.filter(|_| app.ui.prefs.display_timings).map(|r| format!("{:.1} ms", r.ms));
         let footer = match (format, timing) {

@@ -9,7 +9,9 @@ mod input;
 #[cfg(test)]
 mod layout_tests;
 mod node;
+mod node_controls;
 pub(crate) use node::condition_number;
+pub(crate) use node_controls::NodeControls;
 mod graph_port;
 mod owner_properties;
 mod package;
@@ -246,7 +248,7 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
             modified: app.session.modified,
             ready: crate::cook::preview_ready(app),
             cooked: result.map(|result| (result.key, result.error.clone())),
-            linked_size: app.size_links.get(&(materialcraft_engine::GraphTarget::active(&app.session), id)).copied(),
+            linked_size: app.node_controls.get(&(materialcraft_engine::GraphTarget::active(&app.session), id)).and_then(|state| state.linked),
             language: app.ui.prefs.language.clone(),
             live_edit: (app.hooks.parameter_menu.is_some() || app.pending_text.is_some()).then(|| ui.ctx().cumulative_pass_nr()),
             app,

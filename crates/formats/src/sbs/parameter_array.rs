@@ -12,12 +12,16 @@ const CURVE_ARRAYS: [(&str, &str); 5] =
     [("curve", "curveluminance"), ("curve_red", "curvered"), ("curve_green", "curvegreen"), ("curve_blue", "curveblue"), ("curve_alpha", "curvealpha")];
 
 pub(super) fn read(node: &mut Node, implementation: XmlNode<'_, '_>) {
+    // Bound the work per imported curve or gradient
+    const MAX_ARRAY_CELLS: usize = 4096;
+
     for array in child_element(implementation, "paramsArrays").into_iter().flat_map(|arrays| children_named(arrays, "paramsArray")) {
         let array_name = child_value(array, "name");
         let key = CURVE_ARRAYS.iter().find(|(_, name)| Some(*name) == array_name).map(|(key, _)| *key);
         let mut curve = Curve { points: Vec::new() };
         let mut gradient = Gradient { keys: Vec::new() };
-        for cell in child_element(array, "paramsArrayCells").into_iter().flat_map(|cells| children_named(cells, "paramsArrayCell")).take(4096) {
+
+        for cell in child_element(array, "paramsArrayCells").into_iter().flat_map(|cells| children_named(cells, "paramsArrayCell")).take(MAX_ARRAY_CELLS) {
             let parameters: BTreeMap<_, _> = child_element(cell, "parameters")
                 .into_iter()
                 .flat_map(|parameters| children_named(parameters, "parameter"))
@@ -45,7 +49,8 @@ pub(super) fn read(node: &mut Node, implementation: XmlNode<'_, '_>) {
                         Some(value) => value.as_vec4().unwrap_or([0.0; 4]),
                         None => [0.0; 4],
                     };
-                    // SBS stores a signed bias. The document uses a centered 0..1 control.
+
+                    // Map the signed SBS bias to the centered document control
                     let bias = parameters.get("midpoint").and_then(Value::as_f32).unwrap_or(0.0);
                     let midpoint = 0.5 + 0.5 * bias.clamp(-1.0, 1.0);
                     gradient.keys.push(GradientKey { pos: position, color, midpoint });

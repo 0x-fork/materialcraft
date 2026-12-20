@@ -33,12 +33,13 @@ pub(crate) fn apply(action: TransformAction, matrix: [f32; 4]) -> [f32; 4] {
             let (sin, cos) = degrees.rem_euclid(360.0).to_radians().sin_cos();
             [cos, -sin, sin, cos]
         }
-        // Keep quarter turns exact so axis-aligned sampling remains available.
+
+        // Keep quarter turns exact so axis-aligned sampling remains available
         TransformAction::QuarterTurnClockwise => [0.0, -1.0, 1.0, 0.0],
         TransformAction::HalfTurn => [-1.0, 0.0, 0.0, -1.0],
         TransformAction::QuarterTurnCounterClockwise => [0.0, 1.0, -1.0, 0.0],
         TransformAction::Stretch(width, height) => {
-            // Scaling one dimension leaves the other column intact, including at zero width.
+            // Scaling one dimension leaves the other column intact, including at zero width
             let scale = |v: f32, by: f32| if v == 0.0 { 0.0 } else { (v / by).clamp(f32::MIN, f32::MAX) };
             return [scale(matrix[0], width), scale(matrix[1], width), scale(matrix[2], height), scale(matrix[3], height)];
         }
@@ -53,7 +54,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parame
     let Some(matrix) = current.as_vec4().filter(|_| matches!(current, Value::Float4(_))) else { return };
     let mut picked = None;
     let key = ui.make_persistent_id((materialcraft_engine::GraphTarget::active(&app.session), node, parameter, "transform actions"));
-    let mut draft = ui.data_mut(|d| d.get_temp::<[f64; 3]>(key)).unwrap_or([0.0, 100.0, 100.0]);
+    let mut draft = app.controls_for(node).transforms.get(&key).copied().unwrap_or([0.0, 100.0, 100.0]);
     for (i, (caption, action)) in [("Angle (degrees)", "Apply angle"), ("Width (%)", "Apply width"), ("Height (%)", "Apply height")].into_iter().enumerate() {
         ui.push_id(action, |ui| {
             super::caption::caption(ui, tr(caption), false);
@@ -79,7 +80,7 @@ pub(crate) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: NodeId, parame
             });
         });
     }
-    ui.data_mut(|d| d.insert_temp(key, draft));
+    app.controls_for(node).transforms.insert(key, draft);
     let mut buttons = |ui: &mut Ui, actions: &[(&'static str, TransformAction)]| {
         let _ = Row::new().show(ui, |ui, _| {
             for (label, action) in actions {
@@ -167,6 +168,7 @@ mod tests {
     fn actions_combine_with_the_current_matrix() {
         let rotated = apply(TransformAction::Rotate(30.0), IDENTITY);
         let (sin, cos) = 30.0f32.to_radians().sin_cos();
+
         assert!(close(rotated, [cos, -sin, sin, cos]));
         assert!(close(apply(TransformAction::Stretch(2.0, 1.0), rotated), [cos / 2.0, -sin / 2.0, sin, cos]));
         assert!(apply(TransformAction::Stretch(0.0, 1.0), rotated).iter().all(|v| v.is_finite()));

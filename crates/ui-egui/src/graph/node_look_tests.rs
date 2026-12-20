@@ -20,20 +20,25 @@ fn check_title_hover(frames: &mut Frames, id: NodeId, kind: NodeType<'_>) {
     let card = frames.app.graph.rects.iter().find(|(node, _)| *node == id).unwrap().1;
     let header = Rect::from_min_size(card.min, egui::vec2(card.width(), card.height() * super::node_kind::HEADER_HEIGHT / super::NODE_W));
     let (title, bounds, _, font) = frames.canvas_runs.iter().find(|(_, run, ..)| header.contains(run.center())).expect("visible title");
+
     assert_eq!(font, &egui::FontFamily::Name(craft_ui::fonts::SEMIBOLD.into()), "{title} should use the emphasis face");
     let title = title.clone();
     let left_gap = bounds.left() - card.left();
+
     assert!(left_gap > 0.0 && left_gap * 2.0 < card.right() - bounds.right(), "{title} should start inside the left edge of the header: {card:?}, {bounds:?}");
 
     let title_visible = |frames: &Frames| frames.canvas_runs.iter().any(|(text, run, ..)| *text == title && header.contains(run.center()));
     let visible_on_hover = matches!(kind, NodeType::Function(_) | NodeType::Pattern(_));
+
     assert!(frames.paints_node_tone(header, kind), "missing header band on {title}");
     for point in [header.center(), card.center()] {
         frames.run(vec![egui::Event::PointerMoved(point)], Modifiers::NONE);
         settle(frames);
+
         assert_eq!(frames.paints_node_tone(header, kind), visible_on_hover, "header band while hovering {title}");
         assert_eq!(title_visible(frames), visible_on_hover, "{title} while hovering {point:?}");
         let tree = frames.access.as_ref().unwrap();
+
         assert!(
             tree.keys()
                 .into_iter()
@@ -44,6 +49,7 @@ fn check_title_hover(frames: &mut Frames, id: NodeId, kind: NodeType<'_>) {
 
     frames.run(vec![egui::Event::PointerGone], Modifiers::NONE);
     settle(frames);
+
     assert!(frames.paints_node_tone(header, kind), "the header band should return when the pointer leaves");
     assert!(title_visible(frames), "{title} should return when the pointer leaves");
 }
@@ -91,15 +97,18 @@ fn material_node_titles_contrast_with_their_bands() {
     let palette = super::NodePalette::from_style(&cx);
     let minimum = craft_theme::text_contrast_min(cx.contrast());
     let graph = frames.app.session.graph().unwrap();
+
     assert_eq!(frames.app.graph.rects.len(), graph.nodes.len());
     for &(id, card) in &frames.app.graph.rects {
         let node = graph.node(id).unwrap();
         let tone = palette.tone(super::NodeType::Material(&node.def));
         let band = Rect::from_min_size(card.min, egui::vec2(card.width(), 0.18 * card.height()));
         let mut titles = frames.canvas_runs.iter().filter(|(_, run, ..)| band.expand(1.0).contains(run.center())).peekable();
+
         assert!(titles.peek().is_some(), "{} has no visible title", node.def);
         for (_, _, ink, _) in titles {
             let painted = craft_theme::Rgba::from(*ink);
+
             assert!(craft_theme::contrast_ratio(painted, tone) >= minimum, "{}: title {painted:?} over {tone:?}", node.def);
         }
     }
@@ -119,6 +128,7 @@ fn function_cards_keep_their_titles_on_hover_and_show_values_without_fields() {
     let mut frames = Frames::new(session);
     settle(&mut frames);
     let view = frames.app.graph.view;
+
     assert_eq!(frames.app.graph.rects.iter().filter(|(_, rect)| view.contains_rect(*rect)).count(), 2, "both scalar and vector cards are visible");
     let tree = frames.access.as_ref().expect("canvas accessibility tree");
     for key in tree.keys() {

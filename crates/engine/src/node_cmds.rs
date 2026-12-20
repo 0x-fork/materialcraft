@@ -156,7 +156,7 @@ fn add(session: &mut Session, parameters: &J) -> Result<J> {
         if definition == "value_processor" {
             node.input_values.insert("value1".into(), ValueType::Float);
         } else if definition == "input_value" {
-            // Seed newly added inputs explicitly so existing implicit zeroes still evaluate as authored.
+            // Seed only new inputs so implicit legacy zeroes stay unchanged
             node.params.insert("default".into(), Value::Float(1.0));
         }
         for (identifier, value) in parameter_values {
@@ -211,6 +211,7 @@ fn targeted_node(session: &Session, command: &str, parameters: &J) -> Result<(cr
         _ if target == crate::GraphTarget::active(session) => node_param(session, command, parameters, "id")?,
         _ => return Err(bad(command, "an explicit node id is required outside the active graph")),
     };
+
     target.get(session)?.node(id)?;
     Ok((target, id))
 }
@@ -331,12 +332,14 @@ fn auto_pattern_opacity(s: &mut Session, p: &J) -> Result<J> {
     if node.def != "fx_map" || node.functions.contains_key("opacity") || node.bindings.contains_key("opacity") {
         return Err(bad(CMD, "select an FX-Map with a literal opacity"));
     }
+
     let opacity = node.params.get("opacity").and_then(Value::as_f32).unwrap_or(1.0);
     let required = materialcraft_core::GraphIndex::new(s.graph()?).required_nodes(&[id]);
     let cooked = s.cook();
     if let Some(error) = required.iter().find_map(|id| cooked.nodes.get(id).and_then(|n| n.error.as_ref())) {
         return Err(bad(CMD, error.clone()));
     }
+
     let image = cooked.image(id, 0).ok_or_else(|| bad(CMD, "the FX-Map has no cooked image"))?;
     let (_, peak) = luminance_range(image).ok_or_else(|| bad(CMD, "the FX-Map has no finite pixels"))?;
     let bin = (peak.clamp(0.0, 1.0) * 255.0).floor();
@@ -370,6 +373,7 @@ fn portal(session: &mut Session, p: &J) -> Result<J> {
     if graph.node(id)?.def != "dot" {
         return Err(bad(CMD, "select a Dot"));
     }
+
     let name = p.get("name").map(|v| v.as_str().ok_or_else(|| bad(CMD, "expected a portal name"))).transpose()?;
     let source = p
         .get("source")
@@ -378,6 +382,7 @@ fn portal(session: &mut Session, p: &J) -> Result<J> {
     if name.is_none() && source.is_none() {
         return Err(bad(CMD, "supply a name or a portal source"));
     }
+
     if let Some(Some(from)) = source {
         let src = graph.node(from)?;
         if src.def != "dot" || !src.portal.as_deref().is_some_and(|p| !p.name.is_empty()) {
@@ -438,8 +443,8 @@ fn edit_port_settings(session: &mut Session, parameters: &J, command: &'static s
         }
         if visible.is_some() || entries.is_some() {
             if node.port_metadata.is_none() {
-                let usages = node.usage_bindings();
-                node.port_metadata = Some(std::sync::Arc::new(materialcraft_core::GraphPortMetadata { usages, ..Default::default() }));
+                // Materialize the legacy output default before attaching metadata
+                node.set_usage_bindings(node.usage_bindings());
             }
             let metadata = std::sync::Arc::make_mut(node.port_metadata.get_or_insert_with(Default::default));
             if let Some(condition) = visible {
@@ -462,6 +467,7 @@ fn inherited_value_input<'a>(
     if node.port_metadata.as_ref().is_some_and(|data| data.widget.is_some()) {
         return None;
     }
+
     let identifier = materialcraft_eval::identifier(node);
     graph.exposed.iter().find(|input| input.id == identifier && ValueType::of(&input.default) == ValueType::of(value))
 }
@@ -473,6 +479,7 @@ fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
     if node.def != "input_value" {
         return Err(bad(COMMAND, "select a value input"));
     }
+
     let setting = strp(parameters, "setting").ok_or_else(|| bad(COMMAND, "missing setting"))?;
     let supplied = &parameters["value"];
     let default = node.params.get("default").cloned().unwrap_or(Value::Float(0.0));
@@ -500,6 +507,7 @@ fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
             if (setting == "min" && n > max) || (setting == "max" && n < min) {
                 return Err(bad(COMMAND, "minimum must not exceed maximum"));
             }
+
             n.to_string()
         }
         "clamp" => u8::from(supplied.as_bool().ok_or_else(|| bad(COMMAND, "expected a Boolean"))?).to_string(),
@@ -508,6 +516,7 @@ fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
             if !authored.is_some_and(|w| w.value_type == ValueType::Integer && matches!(w.name.as_str(), "enumbuttons" | "dropdownlist")) {
                 return Err(bad(COMMAND, "select an integer choice editor"));
             }
+
             let n = node.params.get("default").and_then(Value::as_i32);
             let selected = choices.iter().position(|(number, _)| Some(*number) == n).unwrap_or(0);
             let chosen = choices.get(selected).ok_or_else(|| bad(COMMAND, "keep at least one choice"))?;
@@ -517,6 +526,7 @@ fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
                 if label.contains(';') {
                     return Err(bad(COMMAND, "an option label cannot contain a semicolon"));
                 }
+
                 use std::fmt::Write as _;
                 let _ = write!(rows, ";{n};{label}");
             }
@@ -526,6 +536,7 @@ fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
         "visibleIf" => supplied.as_str().ok_or_else(|| bad(COMMAND, "expected a visibility expression"))?.to_owned(),
         _ => return Err(bad(COMMAND, "unknown value input setting")),
     };
+
     target.edit_merged(session, &format!("input-setting:{}:{}:{setting}", target.graph, id.0), "Set value input setting", |pkg| {
         let node = pkg.graph_mut(target.graph)?.node_mut(id)?;
         let metadata = std::sync::Arc::make_mut(node.port_metadata.get_or_insert_with(Default::default));
@@ -542,6 +553,7 @@ fn input_setting(session: &mut Session, parameters: &J) -> Result<J> {
                 if !materialcraft_core::GraphInputWidget::editors(kind).iter().any(|(name, _)| *name == text) {
                     return Err(bad(COMMAND, "editor is unavailable for this input type"));
                 }
+
                 if widget.name != text {
                     *value = widget.select(text);
                 }
@@ -617,6 +629,7 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
         {
             return Err(bad("graph.node.param", "select a stored value from the choice list"));
         }
+
         widget.clamp_default(&mut value);
     } else if node.def == "input_value"
         && parameter == "default"
@@ -627,6 +640,7 @@ fn set_param(session: &mut Session, parameters: &J) -> Result<J> {
     if node.def == "curve" && parameter == "expose" && value == Value::Bool(true) && target.get(session)?.input_of(id, "input").is_some() {
         return Err(bad("graph.node.param", "disconnect the input to expose a curve"));
     }
+
     crate::graph_validation::value(&value).map_err(|error| bad("graph.node.param", error))?;
 
     target.edit_merged(session, &format!("param:{}:{}:{parameter}", target.graph, id.0), "Set parameter", |pkg| {

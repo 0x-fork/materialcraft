@@ -158,8 +158,11 @@ pub struct MaterialCraftApp {
     /// The material export jobs, queued through the host (desktop only)
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) material_export: crate::export::PublishJobs,
-    /// Whether a node's width and height are linked, per graph and node
-    pub(crate) size_links: std::collections::HashMap<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId), bool>,
+    /// At most one point or stop gesture can be active in Properties.
+    pub(crate) parameter_gesture: egui::util::IdTypeMap,
+    /// Per-node choices follow the lifetime of the graph and its nodes.
+    pub(crate) node_controls:
+        std::collections::HashMap<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId), Box<crate::properties::NodeControls>>,
     /// The name typed for a new preset
     pub(crate) preset_name: String,
     /// The unapplied Function JSON text, by the graph, node and parameter it was typed for
@@ -391,7 +394,8 @@ impl MaterialCraftApp {
             updates_rt: crate::updates_ui::Runtime::default(),
             #[cfg(not(target_arch = "wasm32"))]
             material_export: crate::export::PublishJobs::new(Arc::new(craft_host::InlineJobs), craft_host::Wake::new(|| {})),
-            size_links: Default::default(),
+            node_controls: Default::default(),
+            parameter_gesture: Default::default(),
             preset_name: String::new(),
             function_json: Default::default(),
             pending_text: None,
@@ -554,7 +558,7 @@ impl MaterialCraftApp {
         let previous_document = self.session.has_package().then_some(self.session.document_id);
         match cook::execute_guarded(&mut self.session, id, &params) {
             Ok(v) => {
-                // The desktop sends no Paste event while the system clipboard is empty, so Copy and Cut fill it
+                // A system clipboard entry enables desktop Paste events
                 if matches!(id, "edit.copy" | "edit.cut")
                     && let Some(clip) = v.get("clip")
                 {
@@ -650,8 +654,31 @@ impl MaterialCraftApp {
         }
     }
 
-    fn refresh_size_links(&mut self, command: &str) {
-        if self.size_links.is_empty() {
+    pub(crate) fn controls_for(&mut self, node: materialcraft_engine::core::NodeId) -> &mut crate::properties::NodeControls {
+        let key = (materialcraft_engine::GraphTarget::active(&self.session), node);
+        self.node_controls.entry(key).or_default()
+    }
+
+    fn refresh_node_controls(&mut self, command: &str) {
+        if matches!(
+            command,
+            "file.reload"
+                | "file.open"
+                | "graph.delete"
+                | "folder.remove"
+                | "package.close"
+                | "package.closeAll"
+                | "edit.delete"
+                | "edit.deleteRelink"
+                | "edit.cut"
+                | "edit.undo"
+                | "edit.redo"
+        ) {
+            self.parameter_gesture.clear();
+            self.levels_histograms.clear();
+        }
+
+        if self.node_controls.is_empty() {
             return;
         }
 
@@ -659,16 +686,16 @@ impl MaterialCraftApp {
         match command {
             "file.reload" | "graph.delete" | "folder.remove" => {
                 // Graph indices can be reused or shifted in the affected package
-                self.size_links.retain(|(target, _), _| target.document != active.document);
+                self.node_controls.retain(|(target, _), _| target.document != active.document);
             }
             "package.close" | "package.closeAll" | "file.open" => {
-                self.size_links.retain(|(target, _), _| target.get(&self.session).is_ok());
+                self.node_controls.retain(|(target, _), _| target.get(&self.session).is_ok());
             }
             "edit.delete" | "edit.deleteRelink" | "edit.cut" | "edit.undo" | "edit.redo" => {
                 let Ok(graph) = self.session.graph() else { return };
 
-                // Track only linked nodes, even when the graph is large
-                let mut removed: std::collections::HashSet<_> = self.size_links.keys().filter(|(target, _)| *target == active).copied().collect();
+                // Check only nodes with inspector state
+                let mut removed: std::collections::HashSet<_> = self.node_controls.keys().filter(|(target, _)| *target == active).copied().collect();
                 for node in &graph.nodes {
                     if removed.is_empty() {
                         break;
@@ -678,19 +705,20 @@ impl MaterialCraftApp {
                 }
 
                 for key in removed {
-                    self.size_links.remove(&key);
+                    self.node_controls.remove(&key);
                 }
             }
             _ => {}
         }
 
-        if self.size_links.is_empty() {
-            self.size_links = Default::default();
+        if self.node_controls.is_empty() {
+            self.node_controls = Default::default();
         }
     }
 
     pub(crate) fn close_subgraph_after(&mut self, command: &str) {
-        self.refresh_size_links(command);
+        self.refresh_node_controls(command);
+        crate::view3d::property_colors::refresh(self, command);
         crate::properties::refresh_pin(self, command);
         crate::view2d::refresh_pin(self, command);
         crate::view3d::refresh_pin(self, command);

@@ -96,6 +96,7 @@ fn input_histogram(app: &mut MaterialCraftApp, ui: &Ui, node: NodeId, channel: H
     if let Some(data) = app.levels_histograms.get(&key) {
         return Some(data.clone());
     }
+
     let ink = match channel {
         HistogramChannel::Red => ChannelColor::Red,
         HistogramChannel::Green => ChannelColor::Green,
@@ -129,7 +130,8 @@ fn input_histogram(app: &mut MaterialCraftApp, ui: &Ui, node: NodeId, channel: H
         host(output.ready_image()?)
     };
     let data = Arc::new(data?);
-    // Keep only the histograms whose cooked result still exists, so the map is bounded by the live cooks.
+
+    // Evict obsolete cook results on a cache miss
     app.levels_histograms.retain(|(cooked, _, _), _| app.session.cooked.nodes.values().any(|live| live.key == *cooked));
     app.levels_histograms.insert(key, data.clone());
     Some(data)
@@ -164,12 +166,11 @@ fn moves(events: &EditEvents<Levels>, part: LevelsPart, current: f32) -> bool {
 
 /// The editor for Levels node `n`
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
-    let key = ui.make_persistent_id((materialcraft_engine::GraphTarget::active(&app.session), n.id, "levels channel"));
-    let mut channel = ui.data_mut(|d| d.get_temp::<HistogramChannel>(key)).unwrap_or_default();
+    let mut channel = app.controls_for(n.id).histogram_channel;
     let choices: Vec<_> =
         HistogramChannel::ALL.into_iter().filter(|c| *c != HistogramChannel::Rgb).map(|c| craft_ui::contract::Entry::new(c, tr(c.label()))).collect();
     let _ = craft_ui::pickers::Select::new(tr("Histogram channel"), Bind::bound(&mut channel), &choices).show(ui);
-    ui.data_mut(|d| d.insert_temp(key, channel));
+    app.controls_for(n.id).histogram_channel = channel;
     let current = settings(n, channel);
     let levels = Levels::new(f64::from(current[0]), gamma_of(current[1]), f64::from(current[2]), f64::from(current[3]), f64::from(current[4]));
     let data = input_histogram(app, ui, n.id, channel);
@@ -193,14 +194,14 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui, n: &Node) {
     }
     let events = editor.show(ui).edit.events;
 
-    // Swaps the output ends in one undo step; disabled while either end is driven
+    // Either driven endpoint prevents an atomic swap
     let driven = ["out_low", "out_high"].iter().any(|id| n.bindings.contains_key(*id) || n.functions.contains_key(*id));
     let invert = ui.add_enabled_ui(!driven, |ui| craft_ui::buttons::Button::new(tr("Invert output")).show(ui).clicked()).inner;
     if invert {
         app.run("graph.node.levels.invert", json!({"id": n.id.0}));
     }
 
-    // Fits the input range to the input image's luminance; needs an input and free input ends
+    // Fitting requires an image and two undriven input ends
     let input_driven = ["in_low", "in_high"].iter().any(|id| n.bindings.contains_key(*id) || n.functions.contains_key(*id));
     let connected = app.session.graph().ok().and_then(|graph| graph.input_of(n.id, "input")).is_some();
     let auto = ui.add_enabled_ui(connected && !input_driven, |ui| craft_ui::buttons::Button::new(tr("Auto level")).show(ui).clicked()).inner;
@@ -258,6 +259,7 @@ mod tests {
         let mut node = Node::new(NodeId(1), "levels", [0.0; 2]);
         let original = [0.1, 0.2, 0.3, 0.4];
         node.params.insert("out_low".into(), Value::Float4(original));
+
         assert!((settings(&node, HistogramChannel::Luminance)[3] - 0.2).abs() < 1e-6);
         assert_eq!(set_band(original, HistogramChannel::Luminance, 0.7), Value::Float4([0.7, 0.7, 0.7, 0.4]));
         assert_eq!(set_band(original, HistogramChannel::Red, 0.7), Value::Float4([0.7, 0.2, 0.3, 0.4]));
@@ -268,6 +270,7 @@ mod tests {
     fn a_drag_writes_only_the_parts_it_moves() {
         use craft_behavior::value::GestureId;
         let mut node = Node::new(NodeId(1), "levels", [0.0, 0.0]);
+
         // A stored mid of 0 shows as 0.01: dragging output white must not write it back
         node.params.insert("in_mid".into(), Value::Float(0.0));
         let current = settings(&node, HistogramChannel::Luminance);
@@ -276,10 +279,12 @@ mod tests {
         dragged.out_white = 0.7;
         let mut events = EditEvents::new();
         events.push(EditEvent::update(GestureId::new(1), dragged));
+
         assert_eq!(writes(&node, &shown, &events), vec![(LevelsPart::OutWhite, "out_high")]);
 
         // A function-driven parameter is never written, even when the gesture moves it
         node.functions.insert("out_high".into(), Default::default());
+
         assert!(writes(&node, &shown, &events).is_empty());
     }
 
@@ -296,6 +301,7 @@ mod tests {
                 let x = step as f32 / 10.0;
                 let drawn = levels.transfer_at(f64::from(x));
                 let cooked = f64::from(levels_fn(x, low, mid_value, high, out_low, out_high));
+
                 assert!((drawn - cooked).abs() < 1e-4, "mid {mid} at {x}: drawn {drawn}, cooked {cooked}");
             }
             assert!((mid_of(gamma_of(mid)) - mid).abs() < 1e-4);

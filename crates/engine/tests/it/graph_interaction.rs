@@ -382,6 +382,7 @@ fn value_input_settings_drive_the_default_and_survive_a_native_save() {
     let default = input.params.get("default").unwrap();
     let widget = settings.widget.as_ref().unwrap();
     let param = widget.parameter("value", default).unwrap();
+
     assert_eq!(settings.visible_if, "show_angle");
     assert_eq!(param.editor(), materialcraft_engine::core::ParameterEditor::Angle);
     assert_eq!(default.as_f32(), Some(param.max));
@@ -400,13 +401,16 @@ fn removing_the_selected_integer_choice_selects_a_surviving_stored_value() {
     choices(&mut session, "choices", json!([[10, "Fast"], [40, "Fine"]])).unwrap();
     execute(&mut session, "graph.node.param", &json!({"id":id.0, "param":"default", "value":40})).unwrap();
     choices(&mut session, "choices", json!([[-7, "Custom"], [10, "Fast"]])).unwrap();
+
     assert!(choices(&mut session, "choices", json!([])).is_err());
     assert!(execute(&mut session, "graph.node.param", &json!({"id":id.0,"param":"default","value":40})).is_err());
     let data = write_sbs(&session.pkg).unwrap();
     let loaded = read_sbs(&data, "choices.sbs", &|_| None).unwrap().pkg;
     let node = loaded.graphs[0].nodes.iter().find(|n| n.def == "input_value").unwrap();
+
     assert_eq!(node.params["default"], Value::Int(-7));
     let widget = node.port_metadata.as_ref().unwrap().widget.as_ref().unwrap();
+
     assert!(widget.options.iter().any(|(key, val)| key == "parameters" && val == "0;-7;Custom;10;Fast"));
 }
 
@@ -422,18 +426,22 @@ fn range_edits_are_atomic_and_clamps_apply_to_automation_and_instances() {
     execute(&mut session, "graph.exposed.add", &json!({"id":"span","default":0.0,"min":-7,"max":42,"clamp":true})).unwrap();
     execute(&mut session, "graph.node.param", &json!({"id":id.0,"param":"identifier","value":"span"})).unwrap();
     execute(&mut session, "graph.node.param", &json!({"id":id.0,"param":"default","value":100})).unwrap();
+
     assert_eq!(session.graph().unwrap().node(id).unwrap().params["default"], Value::Float(42.0));
     execute(&mut session, "graph.node.input_setting", &json!({"id":id.0,"setting":"min","value":16})).unwrap();
+
     assert_eq!(session.graph().unwrap().node(id).unwrap().port_metadata.as_ref().unwrap().widget.as_ref().unwrap().range(), (16.0, 42.0));
     let source = session.graph().unwrap().name.clone();
     execute(&mut session, "graph.exposed.add", &json!({"id":"gain","default":{"t":"float2","v":[0.25,0.75]},"min":0,"max":1,"clamp":true})).unwrap();
     execute(&mut session, "graph.exposed.set", &json!({"id":"gain","value":[2.5,-0.5]})).unwrap();
+
     assert_eq!(session.graph().unwrap().inputs["gain"], Value::Float2([1.0, 0.0]));
     add(&mut session, "output");
     let document = session.document_id;
     execute(&mut session, "file.new", &json!({"name":"Parent","document":document})).unwrap();
     let instance = execute(&mut session, "graph.instance.add", &json!({"document":document,"graph":source})).unwrap()["id"].as_u64().unwrap();
     execute(&mut session, "graph.node.param", &json!({"id":instance,"param":"gain","value":[-1,0.5]})).unwrap();
+
     assert_eq!(session.graph().unwrap().node(NodeId(instance)).unwrap().params["gain"], Value::Float2([0.0, 0.5]));
 }
 
@@ -444,6 +452,7 @@ fn output_edits_keep_order_visibility_and_the_primary_preview_usage_in_sync() {
     let rows = json!([{"name":"height","components":"R","colorSpace":"raw"},{"name":"custom&packed","components":"GB"}]);
     execute(&mut session, "graph.node.output_settings", &json!({"id":id.0,"usages":rows,"visibleIf":"gate"})).unwrap();
     let live = session.graph().unwrap().node(id).unwrap();
+
     assert_eq!(materialcraft_engine::eval::output_usage(live), "height");
     let restored = read_sbs(&write_sbs(&session.pkg).unwrap(), "output.sbs", &|_| None).unwrap().pkg;
     let metadata = restored.graphs[0]
@@ -454,15 +463,18 @@ fn output_edits_keep_order_visibility_and_the_primary_preview_usage_in_sync() {
         .port_metadata
         .as_ref()
         .unwrap();
+
     assert_eq!(metadata.usages[1].name, "custom&packed");
     assert_eq!(metadata.usages[1].components.as_deref(), Some("GB"));
     assert_eq!(metadata.usages[0].color_space.as_deref(), Some("raw"));
 
     session.finish_edit();
     execute(&mut session, "graph.node.output_settings", &json!({"id":id.0,"usages":[]})).unwrap();
+
     assert!(session.graph().unwrap().node(id).unwrap().usage_bindings().is_empty());
     assert!(!session.graph().unwrap().node(id).unwrap().params.contains_key("usage_color_space"));
     execute(&mut session, "edit.undo", &json!({})).unwrap();
+
     assert_eq!(session.graph().unwrap().node(id).unwrap().port_metadata.as_ref().unwrap().usages, metadata.usages);
 }
 
@@ -473,13 +485,16 @@ fn curve_mode_and_channel_edits_survive_sbs_and_cook_in_channel_order() {
     execute(&mut s, "graph.size", &json!({"width":16})).unwrap();
     let id = add(&mut s, "curve");
     let ramp = s.cook().image(id, 0).unwrap();
+
     assert!(ramp.is_gray());
     let first = ramp.get_gray(0, 0, false);
     let last = ramp.get_gray(15, 0, false);
+
     assert!(first > 0.0 && first < 0.04 && last > 0.96 && last < 1.0);
     assert_eq!(first, ramp.get_gray(0, 15, false));
     let input = add(&mut s, "uniform");
     execute(&mut s, "graph.connect", &json!({"from":input.0,"to":id.0})).unwrap();
+
     assert_eq!(s.graph().unwrap().node(id).unwrap().params["expose"], Value::Bool(false));
     for (key, ends) in [("curve", [1., 0.]), ("curve_red", [0.25; 2]), ("curve_alpha", [0.125; 2])] {
         let value = Value::Curve(Curve { points: vec![CurvePoint::new(0., ends[0]), CurvePoint::new(1., ends[1])] });
@@ -493,6 +508,7 @@ fn curve_mode_and_channel_edits_survive_sbs_and_cook_in_channel_order() {
     let mut s = Session::new(read_sbs(&bytes, "curve.sbs", &|_| None).unwrap().pkg);
     let id = s.graph().unwrap().nodes.iter().find(|n| n.def == "curve").unwrap().id;
     let pixel = s.cook().image(id, 0).unwrap().get(0, 0, false);
+
     assert!((pixel[0] - 0.75).abs() < 0.01 && (pixel[3] - 0.125).abs() < 0.01, "{pixel:?}");
 }
 
@@ -505,8 +521,10 @@ fn pattern_auto_level_scales_global_opacity_from_the_cooked_luminance() {
     execute(&mut session, "graph.node.param", &json!({"id":id.0,"param":"opacity","value":0.5})).unwrap();
     session.finish_edit();
     let result = execute(&mut session, "graph.node.fx_map.auto_level", &json!({"id":id.0})).unwrap();
+
     assert!((result["opacity"].as_f64().unwrap() - 128.0 / 54.0).abs() < 1e-5);
     execute(&mut session, "edit.undo", &json!({})).unwrap();
+
     assert_eq!(session.graph().unwrap().node(id).unwrap().params["opacity"], Value::Float(0.5));
 }
 
@@ -516,13 +534,16 @@ fn fresh_port_usages_stay_empty_until_assigned() {
     for def in ["input_color", "input_grayscale", "input_value", "output"] {
         let id = add(&mut session, def);
         execute(&mut session, "graph.node.param", &json!({"id":id.0, "param":"identifier", "value":def})).unwrap();
+
         assert!(session.graph().unwrap().node(id).unwrap().usage_bindings().is_empty());
     }
     let sbs = write_sbs(&session.pkg).unwrap();
+
     assert!(!std::str::from_utf8(&sbs).unwrap().contains("<usages>"));
     let reopened = read_sbs(&sbs, "fresh.sbs", &|_| None).unwrap().pkg;
     for def in ["input_color", "input_grayscale", "input_value", "output"] {
         let node = reopened.graphs[0].nodes.iter().find(|node| node.def == def).unwrap();
+
         assert!(node.usage_bindings().is_empty());
     }
 }
@@ -534,6 +555,7 @@ fn portal_links_and_ordered_port_metadata_survive_sbs_and_normal_rewiring() {
     let receiver = add(&mut session, "dot");
     execute(&mut session, "graph.node.portal", &json!({"id":source.0,"name":"left & right"})).unwrap();
     execute(&mut session, "graph.node.portal", &json!({"id":receiver.0,"source":source.0})).unwrap();
+
     assert_eq!(session.graph().unwrap().input_of(receiver, "input").unwrap().from, source);
     assert!(execute(&mut session, "graph.node.portal", &json!({"id":source.0,"source":source.0})).is_err());
     let metadata = json!([{"type":"string","key":"review","value":"A & B"},{"type":"url","key":"swatch","value":"Resources/Swatch"}]);
@@ -548,23 +570,27 @@ fn portal_links_and_ordered_port_metadata_survive_sbs_and_normal_rewiring() {
     .unwrap();
     let output_xml = write_sbs(&session.pkg).unwrap();
     let xml = std::str::from_utf8(&output_xml).unwrap();
+
     assert!(xml.contains("<displayType v=\"1\"/>") && xml.contains("<userId v=\"left &amp; right\"/>"));
     assert!(xml.contains("pkg:///Resources/Swatch?dependency="));
     let loaded = read_sbs(&output_xml, "ports.sbs", &|_| None).unwrap().pkg;
     let graph = &loaded.graphs[0];
     let dest = graph.nodes.iter().find(|n| n.portal.as_deref().is_some_and(|p| p.linked)).unwrap();
     let src = graph.node(graph.input_of(dest.id, "input").unwrap().from).unwrap();
+
     assert_eq!(src.portal.as_deref().unwrap().name, "left & right");
     for n in
         graph.nodes.iter().filter(|n| matches!(n.def.as_str(), "output" | "input_color") && n.port_metadata.as_deref().is_some_and(|m| !m.entries.is_empty()))
     {
         let entries = &n.port_metadata.as_ref().unwrap().entries;
+
         assert_eq!(entries[0].value, "A & B");
         assert_eq!(entries[1].value, "Resources/Swatch");
         assert!(entries[1].package.is_empty());
     }
     assert_eq!(graph.nodes.iter().filter(|n| n.port_metadata.as_deref().is_some_and(|m| m.entries.len() == 2)).count(), 2);
     session.graph_mut().unwrap().connect(source, "output", receiver, "input").unwrap();
+
     assert!(!session.graph().unwrap().node(receiver).unwrap().portal.as_deref().unwrap().linked);
 }
 
@@ -581,7 +607,29 @@ fn function_portal_keeps_the_source_name_and_the_receiving_connection_style() {
     let loaded = read_sbs(&xml, "function.sbs", &|_| None).unwrap().pkg;
     let graph = loaded.graphs.iter().find_map(|g| g.function.as_ref()).unwrap();
     let target = graph.nodes.iter().find(|n| n.portal.as_deref().is_some_and(|p| p.linked)).unwrap();
+
     assert_eq!(graph.node(target.inputs[0].unwrap()).unwrap().portal.as_deref().unwrap().name, "feed");
     edit(&mut session, json!({"action":"portalInput","id":receiver,"source":null})).unwrap();
+
     assert!(session.graph().unwrap().function.as_ref().unwrap().node(receiver as u32).unwrap().inputs[0].is_none());
+}
+
+#[test]
+fn editing_metadata_preserves_an_implicit_legacy_output_usage() {
+    let mut session = new_session();
+    let id = add(&mut session, "output");
+    let legacy = session.graph_mut().unwrap().node_mut(id).unwrap();
+    legacy.port_metadata = None;
+    legacy.params.remove("usage");
+    let original = legacy.usage_bindings();
+
+    assert_eq!(original[0].name, "baseColor");
+
+    execute(&mut session, "graph.node.port_settings", &json!({"id":id.0, "visibleIf":"true"})).unwrap();
+
+    assert_eq!(session.graph().unwrap().node(id).unwrap().usage_bindings(), original);
+    let saved = read_sbs(&write_sbs(&session.pkg).unwrap(), "legacy.sbs", &|_| None).unwrap().pkg;
+    let output = saved.graphs[0].nodes.iter().find(|node| node.def == "output").unwrap();
+
+    assert_eq!(output.usage_bindings(), original);
 }

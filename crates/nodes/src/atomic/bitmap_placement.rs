@@ -54,18 +54,30 @@ impl BitmapPlacement {
         };
         let (ox, oy) = if self.top_left { (0.0, 0.0) } else { (((fw - dw) * 0.5).floor(), ((fh - dh) * 0.5).floor()) };
 
-        // Box filtering preserves detail beyond a bilinear sample's footprint
-        let reduced =
-            (!self.nearest && (dw < sw || dh < sh)).then(|| box_reduced(source, dw.round().max(1.0) as u32, dh.round().max(1.0) as u32, cancel)).transpose()?;
-        let source = reduced.as_ref().unwrap_or(source);
         let levels = match source_format {
             OutputFormat::U8 => Some(255.0),
             OutputFormat::U16 => Some(65535.0),
             _ => None,
         };
 
-        // BitmapPlacement keeps every channel, padding alpha included; the output conversion comes last
         let kind = if color { Kind::Color } else { Kind::Gray };
+        let convert = |pixel| {
+            let output = if color { pixel } else { [luminance(pixel); 4] };
+            crate::output_precision::store_pixel(output, format)
+        };
+        let reduce = !self.nearest && (dw < sw || dh < sh);
+        let integer = crate::output_precision::integer_sampling(format);
+
+        // Exact texel centers need no second filter or intermediate image
+        let aligned = (dw, dh) == (fw, fh) && w.is_power_of_two() && h.is_power_of_two();
+        if reduce && dw <= sw && dh <= sh && levels.is_none() && source.kind() == Kind::Color && aligned {
+            let image = box_reduced(source, w, h, kind, cancel, convert)?;
+            return Ok(image.with_integer_sampling(integer));
+        }
+
+        // Keep every source channel through normalized interpolation and padding
+        let reduced = reduce.then(|| box_reduced(source, dw as u32, dh as u32, source.kind(), cancel, std::convert::identity)).transpose()?;
+        let source = reduced.as_ref().unwrap_or(source);
         let image = generate(w, h, kind, cancel, |x, y| {
             let (u, v) = ((x as f32 + 0.5 - ox) / dw, (y as f32 + 0.5 - oy) / dh);
             let pixel = if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
@@ -77,11 +89,10 @@ impl BitmapPlacement {
             } else {
                 crate::texture_sampler::sample(source, [u, v], [false; 2], OutputFormat::F32, None)
             };
-            let output = if color { pixel } else { [luminance(pixel); 4] };
-            Ok(crate::output_precision::store_pixel(output, format))
+            Ok(convert(pixel))
         })?;
 
-        Ok(image.with_integer_sampling(crate::output_precision::integer_sampling(format)))
+        Ok(image.with_integer_sampling(integer))
     }
 }
 
@@ -135,14 +146,21 @@ fn generate(w: u32, h: u32, kind: Kind, cancel: Option<&AtomicBool>, pixel: impl
 
 /// `source` reduced to `w` × `h` (each no larger than the source's) by averaging every texel each output pixel covers, for
 /// any ratio: a texel on a footprint's edge counts for its share.
-fn box_reduced(source: &Image, w: u32, h: u32, cancel: Option<&AtomicBool>) -> Result<Image, String> {
+fn box_reduced(
+    source: &Image,
+    w: u32,
+    h: u32,
+    kind: Kind,
+    cancel: Option<&AtomicBool>,
+    convert: impl Fn([f32; 4]) -> [f32; 4] + Sync,
+) -> Result<Image, String> {
     let (sw, sh) = (source.width().max(1), source.height().max(1));
     let (w, h) = (w.clamp(1, sw), h.clamp(1, sh));
     let (step_x, step_y) = (f64::from(sw) / f64::from(w), f64::from(sh) / f64::from(h));
 
     // The share of texel `t` inside the span `[start, end)`
     let share = |t: u32, start: f64, end: f64| (end.min(f64::from(t) + 1.0) - start.max(f64::from(t))).max(0.0);
-    generate(w, h, source.kind(), cancel, |x, y| {
+    generate(w, h, kind, cancel, |x, y| {
         let (left, top) = (f64::from(x) * step_x, f64::from(y) * step_y);
         let (right, bottom) = (left + step_x, top + step_y);
 
@@ -164,7 +182,7 @@ fn box_reduced(source: &Image, w: u32, h: u32, cancel: Option<&AtomicBool>) -> R
                 weight += texel_weight;
             }
         }
-        Ok(if weight > 0.0 { sum.map(|total| (total / weight) as f32) } else { [0.0; 4] })
+        Ok(convert(if weight > 0.0 { sum.map(|total| (total / weight) as f32) } else { [0.0; 4] }))
     })
 }
 
@@ -245,6 +263,29 @@ mod placement_tests {
 
             assert!(covered >= 1, "nearest {nearest}: the line shows");
         }
+    }
+
+    #[test]
+    fn an_aligned_reduction_matches_the_same_pixels_with_padding() {
+        let source = Image::generate(17, 17, Kind::Color, |x, y| [x as f32 / 16.0, y as f32 / 16.0, 0.2, 0.75]);
+        let fit = BitmapPlacement { mode: 1, top_left: true, ..placement() };
+
+        for color in [false, true] {
+            let draw = |size| fit.image(&source, size, color, OutputFormat::F32, OutputFormat::U16, None).unwrap();
+            let aligned = draw([8, 8]);
+            let padded = draw([16, 8]);
+
+            assert_eq!(aligned.integer_sampling(), padded.integer_sampling());
+            for y in 0..8 {
+                for x in 0..8 {
+                    assert_eq!(aligned.get(x, y, false), padded.get(x, y, false));
+                }
+            }
+        }
+
+        let cancelled = AtomicBool::new(true);
+
+        assert!(fit.image(&source, [8, 8], false, OutputFormat::F32, OutputFormat::F32, Some(&cancelled)).is_err());
     }
 
     #[test]

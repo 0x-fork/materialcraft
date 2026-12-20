@@ -74,6 +74,7 @@ impl ExposedParameter {
         if !self.clamp || self.editor() == ParameterEditor::Dropdown {
             return;
         }
+
         let (low, high) = (self.min.min(self.max), self.max.max(self.min));
         let floats = |xs: &mut [f32]| xs.iter_mut().for_each(|v| *v = v.clamp(low, high));
         let min = low.ceil() as i32;

@@ -582,9 +582,11 @@ fn light_colors_are_inline_and_point_lights_only_add_intensity() {
         let light = h.get_by_role_and_label(Role::Group, group);
         let created = light.get_by_role_and_label(Role::CheckBox, "Created").rect();
         let color = light.get_by_role_and_label(Role::Label, "Color").rect();
+
         assert_eq!(created.left(), enabled.left());
         assert_eq!(color.top() - created.bottom(), exposure.top() - enabled.bottom());
         let widths = ["sRGB", "Float", "HSV"].map(|name| light.get_by_role_and_label(Role::CheckBox, name).rect().width());
+
         assert_eq!(widths, [widths[0]; 3]);
     }
 
@@ -601,6 +603,7 @@ fn light_colors_are_inline_and_point_lights_only_add_intensity() {
 
     h.query_all_by_role_and_label(Role::CheckBox, "Created").nth(1).unwrap().click();
     h.run_steps(3);
+
     assert!(view(&h).lights[0].enabled);
 
     let set_red = |h: &mut Harness<'static, MaterialCraftApp>, value: &str| {
@@ -622,6 +625,7 @@ fn light_colors_are_inline_and_point_lights_only_add_intensity() {
     let unchanged = view(&h).clone();
     h.query_all_by_role_and_label(Role::CheckBox, "Float").nth(1).unwrap().click();
     h.run_steps(3);
+
     assert!((values(&h, "Red")[1] - 128.0 / 255.0).abs() < 0.001);
     h.query_all_by_role_and_label(Role::CheckBox, "sRGB").nth(1).unwrap().click();
     h.run_steps(3);
@@ -636,13 +640,16 @@ fn light_colors_are_inline_and_point_lights_only_add_intensity() {
 
     h.query_all_by_role_and_label(Role::CheckBox, "HSV").nth(1).unwrap().click();
     h.run_steps(3);
+
     assert_eq!(values(&h, "Hue").len(), 1);
     h.query_all_by_role_and_label(Role::CheckBox, "sRGB").nth(1).unwrap().click();
     h.run_steps(3);
+
     assert_eq!(*view(&h), unchanged);
 
     h.query_all_by_role_and_label(Role::CheckBox, "Created").nth(1).unwrap().click();
     h.run_steps(3);
+
     assert!(h.get_by_role_and_label(Role::Slider, "Hue").accesskit_node().is_disabled());
     assert!(!view(&h).lights[0].enabled);
 }
@@ -655,6 +662,7 @@ fn the_camera_background_picker_writes_the_camera_color_independently_of_the_lig
     choose(&mut h, &["Camera", "Edit properties"]);
     let initial = view(&h).clone();
     let component = h.get_by_role_and_label(Role::Group, "Camera Component");
+
     assert!(component.query_by_role_and_label(Role::ComboBox, "Background Type").is_some());
     assert!(h.query_by_role_and_label(Role::Heading, "Camera").is_none());
     assert!(h.get_by_role_and_label(Role::ColorWell, "Background Color").accesskit_node().is_disabled());
@@ -663,12 +671,14 @@ fn the_camera_background_picker_writes_the_camera_color_independently_of_the_lig
     for name in ["sRGB", "Float", "HSV"] {
         assert!(!h.get_by_role_and_label(Role::CheckBox, name).accesskit_node().is_disabled());
         let caption = h.get_by_role_and_label(Role::Label, name).rect();
+
         assert!(
             caption.width() > 0.0 && caption.left() >= h.get_by_role_and_label(Role::CheckBox, name).rect().right() - 1.0,
             "{name} caption beside checkbox"
         );
     }
     click(&mut h, Role::ColorWell, "Background Color");
+
     assert!(h.query_by_role_and_label(Role::Dialog, "Color Editor").is_some());
     h.get_by_label("Hex color").click();
     h.run_steps(2);
@@ -679,6 +689,7 @@ fn the_camera_background_picker_writes_the_camera_color_independently_of_the_lig
     h.key_press(Key::Enter);
     h.run_steps(4);
     let background = view(&h).background_color;
+
     assert_eq!([background[0], background[2]], [0.0, 1.0]);
     assert!((view(&h).background_alpha - 64.0 / 255.0).abs() < 0.0001);
     assert!((background[1] - materialcraft_engine::image::srgb_to_linear(128.0 / 255.0)).abs() < 0.0001);
@@ -693,6 +704,7 @@ fn the_light_swatch_opens_a_live_rgba_editor_for_its_own_light() {
     h.query_all_by_role_and_label(Role::ColorWell, "Color").next().unwrap().click();
     h.run_steps(4);
     let editor = h.get_by_role_and_label(Role::Dialog, "Color Editor");
+
     assert_eq!(editor.get_by_role_and_label(Role::CheckBox, "sRGB").rect().width(), editor.get_by_role_and_label(Role::CheckBox, "Float").rect().width());
     h.get_by_label("Hex color").click();
     h.run_steps(2);
@@ -703,6 +715,7 @@ fn the_light_swatch_opens_a_live_rgba_editor_for_its_own_light() {
     h.key_press(Key::Enter);
     h.run_steps(4);
     let ambient = view(&h).ambient;
+
     assert_eq!(ambient.color[0], 1.0);
     assert_eq!(ambient.color[2], 0.0);
     assert!((ambient.color[1] - materialcraft_engine::image::srgb_to_linear(128.0 / 255.0)).abs() < 0.0001);

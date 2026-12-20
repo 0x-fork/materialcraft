@@ -146,7 +146,7 @@ const MAX_DRAW_SCALE: f64 = 1e4;
 /// its inverse, as the package-font renderer does. A singular matrix draws untransformed, as there; one whose inverse
 /// would enlarge more than [`MAX_DRAW_SCALE`] is an error.
 fn drawing_matrix(matrix: [f32; 4]) -> Result<[f32; 4], String> {
-    // In f64, as the package font computes it, so a nearly singular but invertible matrix keeps its inverse
+    // Use the font’s f64 precision for nearly singular transforms
     let [a, b, c, d] = matrix.map(f64::from);
     let determinant = a * d - b * c;
     let inverse = [d / determinant, -b / determinant, -c / determinant, a / determinant];
@@ -171,7 +171,7 @@ fn layout(context: &CookContext, text: &str) -> Result<Vec<CapsuleSegment>, Stri
     let anchor = [(0.5 + position[0]) * width_px, (0.5 + position[1]) * height_px];
     let lines = text.split('\n');
 
-    // The block is centered vertically on the anchor (cap height of the first line to baseline of the last)
+    // Center from the first cap height to the last baseline
     let top = -((lines.clone().count() - 1) as f32 * line_height + 6.0) * 0.5;
     let mut segments = Vec::new();
     for (line_index, line) in lines.enumerate() {
@@ -244,6 +244,7 @@ fn text(context: &CookContext) -> CookResult {
     if context.text("fontdata").is_empty() {
         return Ok(vec![crate::raster::text_background(context)]);
     }
+
     let raster = raster(context, usize::MAX)?;
     Ok(vec![composite_text(context, |x, y| raster.coverage(x as f32 + 0.5, y as f32 + 0.5))])
 }
@@ -282,7 +283,7 @@ mod tests {
 
         assert!(extent([0.5, 0.0, 0.0, 0.5]) > extent([1.0, 0.0, 0.0, 1.0]), "half the stored scale is twice the drawn size");
 
-        // The stored order: b couples y to x in Transformation 2D, so it leaves the drawn width alone
+        // In the stored matrix, b couples y to x without changing the drawn width
         assert!((extent([1.0, 0.5, 0.0, 1.0]) - extent([1.0, 0.0, 0.0, 1.0])).abs() < 0.5, "b shears y by x, leaving the x extent");
     }
 
@@ -443,6 +444,7 @@ mod tests {
             vars: &BTreeMap::new(),
         };
         let output = text(&context).unwrap().remove(0);
+
         assert_eq!(output.data(), background.data());
     }
 

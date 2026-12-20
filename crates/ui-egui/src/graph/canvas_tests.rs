@@ -139,6 +139,7 @@ fn a_fast_drag_of_joined_nodes_keeps_every_card_on_its_wires() {
         for (id, card) in frames.app.graph.rects.iter().filter(|(_, card)| view.contains_rect(*card)) {
             let titled =
                 frames.canvas_runs.iter().any(|(_, run, ..)| card.x_range().contains(run.center().x) && (run.top() - card.top()).abs() < card.height() * 0.25);
+
             assert!(titled, "{when}: node {id:?}'s title is painted at the top of its card {card:?}: {:?}", frames.canvas_runs);
         }
     };
@@ -161,7 +162,8 @@ fn a_fast_drag_of_joined_nodes_keeps_every_card_on_its_wires() {
     for _ in 0..4 {
         frames.run(Vec::new(), Modifiers::NONE);
     }
-    // Hover hides a standard card's title. Leave the canvas before measuring every title.
+
+    // Move off the canvas so hover cannot hide a standard card title
     frames.run(vec![Event::PointerGone], Modifiers::NONE);
     on_cards(&frames, "after the drag");
 }
@@ -245,6 +247,7 @@ fn inspected_node_marker_follows_properties_target() {
     frames.app.clear_inspection();
     let target = materialcraft_engine::GraphTarget::active(&frames.app.session);
     crate::properties::inspect_graph(&mut frames.app, target);
+
     assert!(crate::properties::toggle_pin(&mut frames.app));
     frames.app.clear_inspection();
 

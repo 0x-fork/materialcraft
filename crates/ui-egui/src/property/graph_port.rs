@@ -1,4 +1,7 @@
 //! Shared graph interface Properties and their ordered usage assignments.
+mod metadata_field_edit;
+use metadata_field_edit::MetadataFieldEdit;
+
 use super::{caption, node::specific_row, section};
 use crate::{MaterialCraftApp, edit_commit, i18n::tr};
 use craft_behavior::value::EditEvents;
@@ -37,6 +40,7 @@ fn edit_row<R: Clone + serde::Serialize, T>(
     if events.is_empty() || index >= rows.len() {
         return;
     }
+
     let _ = edit_commit::send(app, events, COMMAND, |v| {
         let mut rows = rows.to_vec();
         change(&mut rows[index], v);
@@ -108,15 +112,15 @@ const USAGE: ColumnKey = ColumnKey::new("usage");
 const SPACE: ColumnKey = ColumnKey::new("space");
 const REMOVE: ColumnKey = ColumnKey::new("remove");
 
-fn row_keys(app: &MaterialCraftApp, ui: &Ui, id: NodeId, group: &str, count: usize) -> (egui::Id, Vec<usize>) {
-    let slot = ui.make_persistent_id((materialcraft_engine::GraphTarget::active(&app.session), id, group));
-    let mut keys = ui.data_mut(|d| d.get_temp::<Vec<usize>>(slot)).unwrap_or_default();
+fn row_keys(stored: &mut Vec<usize>, count: usize) -> Vec<usize> {
+    let mut keys = std::mem::take(stored);
     let mut next = keys.iter().max().copied().unwrap_or(0);
     keys.resize_with(count, || {
         next += 1;
         next
     });
-    (slot, keys)
+
+    keys
 }
 
 /// Apply a table gesture only to the current rows, after any field that just lost focus has committed.
@@ -126,6 +130,7 @@ fn reorder<T>(keys: &mut Vec<usize>, rows: &mut Vec<T>, remove: Option<usize>, e
         rows.remove(i);
         return true;
     }
+
     for event in events {
         if let CollectionEvent::Reorder(edit) = event
             && let Some(moved) = edit.value()
@@ -184,7 +189,7 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
         }
     }
 
-    let (slot, mut keys) = row_keys(app, ui, id, "usage order", rows.len());
+    let mut keys = row_keys(&mut app.controls_for(id).usage_keys, rows.len());
     let source = craft_behavior::keyed(&keys, |key| *key);
     let edits = RefCell::new(Vec::new());
     let delete = std::cell::Cell::new(None);
@@ -243,7 +248,8 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
     if reorder(&mut keys, &mut live, delete.get(), &result.events) {
         replace(app, id, &live);
     }
-    ui.data_mut(|d| d.insert_temp(slot, keys));
+    app.controls_for(id).usage_keys = keys;
+
     craft_ui::layout_components::Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
         if Button::new(tr("Add item")).icon(IconSpec::svg(IconId::new("plus"))).show(ui).clicked() {
             let mut live = current(app, id);
@@ -253,6 +259,30 @@ fn usages(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node, rows: &[UsageBin
     });
 }
 
+fn metadata_resources(package: &materialcraft_engine::core::Package, rows: &[materialcraft_engine::core::MetadataEntry]) -> Vec<Entry<(String, String)>> {
+    use materialcraft_engine::core::MetadataKind;
+
+    if !rows.iter().any(|row| row.kind == MetadataKind::Url) {
+        return Vec::new();
+    }
+
+    let mut resources = vec![Entry::new((String::new(), String::new()), tr("None"))];
+    resources.extend(package.resources.iter().map(|r| Entry::new((r.sbs_path(), String::new()), r.name.clone())));
+    for (path, dependency) in &package.dependencies {
+        resources.extend(dependency.resources.iter().map(|r| Entry::new((r.sbs_path(), path.clone()), format!("{} / {}", dependency.name, r.name))));
+    }
+
+    // Keep unresolved selections available until the user replaces them
+    for r in rows.iter().filter(|r| r.kind == MetadataKind::Url && !r.value.is_empty()) {
+        let key = (r.value.clone(), r.package.clone());
+        if !resources.iter().any(|e| e.value() == Some(&key)) {
+            resources.push(Entry::new(key, r.value.clone()));
+        }
+    }
+
+    resources
+}
+
 fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
     use materialcraft_engine::core::MetadataKind;
     const KIND: ColumnKey = ColumnKey::new("type");
@@ -260,27 +290,12 @@ fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
     const VALUE: ColumnKey = ColumnKey::new("value");
     let rows = node.port_metadata.as_deref().map_or(&[][..], |m| m.entries.as_slice());
     let id = node.id;
-    let (slot, mut keys) = row_keys(app, ui, id, "metadata order", rows.len());
+    let mut keys = row_keys(&mut app.controls_for(id).metadata_keys, rows.len());
     let delete = std::cell::Cell::new(None);
     let edits = RefCell::new(Vec::new());
-    enum Field {
-        Key(EditEvents<String>),
-        Text(EditEvents<String>),
-        Resource(EditEvents<(String, String)>),
-        Type(EditEvents<MetadataKind>),
-    }
     let kinds = [Entry::new(MetadataKind::String, tr("String")), Entry::new(MetadataKind::Url, tr("Resource URL"))];
-    let mut resources = vec![Entry::new((String::new(), String::new()), tr("None"))];
-    resources.extend(app.session.pkg.resources.iter().map(|r| Entry::new((r.sbs_path(), String::new()), r.name.clone())));
-    for (path, package) in &app.session.pkg.dependencies {
-        resources.extend(package.resources.iter().map(|r| Entry::new((r.sbs_path(), path.clone()), format!("{} / {}", package.name, r.name))));
-    }
-    for r in rows.iter().filter(|r| r.kind == MetadataKind::Url && !r.value.is_empty()) {
-        let key = (r.value.clone(), r.package.clone());
-        if !resources.iter().any(|e| e.value() == Some(&key)) {
-            resources.push(Entry::new(key, r.value.clone()));
-        }
-    }
+    let resources = metadata_resources(&app.session.pkg, rows);
+
     if !rows.is_empty() {
         let columns = vec![
             ColumnSpec::new(GRIP, "", ColumnWidth::Controls(1.2)),
@@ -300,18 +315,18 @@ fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
                 .cell_field(GRIP, Icon::new(crate::viewport_toolbar::grip_icon()), |_| {})
                 .cell_field(KIND, Select::new(label("Metadata type", i), Bind::given(row.kind), &kinds), move |out| {
                     if !out.events.is_empty() {
-                        edits.borrow_mut().push((i, Field::Type(out.events)));
+                        edits.borrow_mut().push((i, MetadataFieldEdit::Type(out.events)));
                     }
                 })
                 .cell_field(KEY, TextField::new(label("Metadata key", i), Bind::given(row.key.clone())), move |out| {
                     if !out.events.is_empty() {
-                        edits.borrow_mut().push((i, Field::Key(out.events)));
+                        edits.borrow_mut().push((i, MetadataFieldEdit::Key(out.events)));
                     }
                 });
             let item = match row.kind {
                 MetadataKind::String => item.cell_field(VALUE, TextField::new(label("Metadata value", i), Bind::given(row.value.clone())), move |out| {
                     if !out.events.is_empty() {
-                        edits.borrow_mut().push((i, Field::Text(out.events)));
+                        edits.borrow_mut().push((i, MetadataFieldEdit::Text(out.events)));
                     }
                 }),
                 MetadataKind::Url => item.cell_field(
@@ -319,7 +334,7 @@ fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
                     Select::new(label("Metadata resource", i), Bind::given((row.value.clone(), row.package.clone())), &resources),
                     move |out| {
                         if !out.events.is_empty() {
-                            edits.borrow_mut().push((i, Field::Resource(out.events)));
+                            edits.borrow_mut().push((i, MetadataFieldEdit::Resource(out.events)));
                         }
                     },
                 ),
@@ -333,13 +348,13 @@ fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
         drop(source);
         for (i, field) in edits.into_inner() {
             match field {
-                Field::Key(events) => edit_metadata(app, id, i, &events, |row, key| row.key.clone_from(key)),
-                Field::Text(events) => edit_metadata(app, id, i, &events, |row, text| row.value.clone_from(text)),
-                Field::Resource(events) => edit_metadata(app, id, i, &events, |row, (path, package)| {
+                MetadataFieldEdit::Key(events) => edit_metadata(app, id, i, &events, |row, key| row.key.clone_from(key)),
+                MetadataFieldEdit::Text(events) => edit_metadata(app, id, i, &events, |row, text| row.value.clone_from(text)),
+                MetadataFieldEdit::Resource(events) => edit_metadata(app, id, i, &events, |row, (path, package)| {
                     row.value.clone_from(path);
                     row.package.clone_from(package);
                 }),
-                Field::Type(events) => edit_metadata(app, id, i, &events, |row, kind| {
+                MetadataFieldEdit::Type(events) => edit_metadata(app, id, i, &events, |row, kind| {
                     if row.kind != *kind {
                         row.kind = *kind;
                         row.value.clear();
@@ -353,7 +368,7 @@ fn metadata(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node) {
             edit_commit::run_alone(app, COMMAND, json!({"id":id.0,"metadata":live}));
         }
     }
-    ui.data_mut(|d| d.insert_temp(slot, keys));
+    app.controls_for(id).metadata_keys = keys;
 }
 
 fn add_metadata(app: &mut MaterialCraftApp, id: NodeId) {

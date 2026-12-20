@@ -1,13 +1,11 @@
 //! Shared property color controls, their floating editor, and the screen picker.
-use craft_behavior::value::{EditEvent, EditEvents, Mixed};
+use craft_behavior::value::EditEvents;
 use craft_behavior::{ColumnWidth, IconId, Proposal};
-use craft_color_ui::ui::{
-    AreaMode, ChannelRow, ChannelRule, ColorArea, ColorRamp, ColorStrip, RampKind, RampPick, ScreenColorPicker, ScreenPick, ScreenPickerWords,
-};
+use craft_color_ui::ui::{AreaMode, ChannelRow, ChannelRule, ColorArea, ColorStrip, ScreenColorPicker, ScreenPick, ScreenPickerWords};
 use craft_theme::{ModelValues, Srgba};
 use craft_ui::buttons::IconButton;
-use craft_ui::choice::{Checkbox, Swatch, SwatchFace};
-use craft_ui::contract::{Bind, FieldLayout, Gap, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui::choice::{Checkbox, SwatchFace};
+use craft_ui::contract::{Bind, FieldLayout, Gap, Props as _, Show as _, ShowContainer as _};
 use craft_ui::dialog::Dialog;
 use craft_ui::display::{Picture, PictureSize};
 use craft_ui::form::Field;
@@ -21,10 +19,12 @@ use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 
 use crate::{MaterialCraftApp, i18n::tr};
 
-use super::{
-    color_modes::{AreaEdit, ColorModes},
-    color_target::ColorTarget,
-};
+use super::{area_edit::AreaEdit, color_modes::ColorModes, color_target::ColorTarget};
+
+mod channels;
+mod color_control;
+pub(crate) use channels::Channels;
+use color_control::ColorControl;
 
 const MAX_HUE_DEGREES: f32 = 359.0;
 
@@ -34,13 +34,24 @@ pub(super) struct PropertyColors {
     editor: Option<(u64, ColorTarget)>,
     pick: ScreenPick,
     material_editor: Option<egui::Id>,
+    material_modes: std::collections::HashMap<(u64, egui::Id), ColorModes>,
+}
+
+pub(crate) fn refresh(app: &mut MaterialCraftApp, command: &str) {
+    let session = &app.session;
+    let modes = &mut app.view3d.property_colors.material_modes;
+    match command {
+        "file.reload" | "graph.delete" | "folder.remove" => modes.retain(|(document, _), _| *document != session.document_id),
+        "package.close" | "package.closeAll" | "file.open" => modes.retain(|(document, _), _| session.package(*document).is_ok()),
+        _ => {}
+    }
 }
 
 pub(super) fn row(app: &mut MaterialCraftApp, ui: &mut Ui, target: ColorTarget) {
     let (enabled, color) = target.read(app);
     let mut modes = app.view3d.property_colors.modes[target as usize];
     let label = tr(if target == ColorTarget::CameraBackground { "Background Color" } else { "Color" });
-    let mut control = Control::new(egui::Id::unique((app.session.document_id, target)), color, Channels::Swatch, false);
+    let mut control = ColorControl::new(egui::Id::unique((app.session.document_id, target)), color, Channels::Swatch, false);
     Field::new(label).layout(FieldLayout::Above).id_salt(target.key()).enabled(enabled).show(ui, |ui, _| {
         if control.row(app, ui, label, &mut modes) {
             app.view3d.property_colors.editor = Some((app.session.document_id, target));
@@ -49,88 +60,6 @@ pub(super) fn row(app: &mut MaterialCraftApp, ui: &mut Ui, target: ColorTarget) 
     });
     target.edits(app, control.events);
     app.view3d.property_colors.modes[target as usize] = modes;
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Channels {
-    /// A physically RGB light keeps its swatch opacity as a separate view setting.
-    Swatch,
-    Rgba,
-    Rgb,
-    Gray,
-}
-
-struct Control {
-    id: egui::Id,
-    color: Srgba,
-    graph_channels: bool,
-    channels: Channels,
-    events: EditEvents<Srgba>,
-}
-
-impl Control {
-    fn new(id: egui::Id, color: Srgba, channels: Channels, graph_channels: bool) -> Self {
-        Self { id, color, channels, graph_channels, events: EditEvents::new() }
-    }
-
-    /// Graph values keep their stored RGB numbers in every mode. sRGB encodes their preview only.
-    fn preview(&self, color: Srgba, modes: &ColorModes) -> Srgba {
-        if self.graph_channels && modes.srgb { Srgba::from_rgb_array(color.to_rgb_array().map(linear_to_srgb)).with_alpha(color.a) } else { color }
-    }
-
-    fn sampled(&self, color: Srgba, modes: &ColorModes) -> Srgba {
-        if self.graph_channels && modes.srgb { Srgba::from_rgb_array(color.to_rgb_array().map(srgb_to_linear)).with_alpha(color.a) } else { color }
-    }
-
-    fn set(&mut self, color: Srgba) {
-        let color = match self.channels {
-            Channels::Rgb => color.with_alpha(self.color.a),
-            _ => color,
-        };
-        self.events.push(EditEvent::set(Mixed::Same(self.color), color, tr("Color").into(), None));
-    }
-
-    /// Returns whether the swatch opened the full editor.
-    fn row(&mut self, app: &mut MaterialCraftApp, ui: &mut Ui, label: &str, modes: &mut ColorModes) -> bool {
-        let mut open = false;
-        let color = self.color;
-        modes.remember(color);
-        Stack::new().fill_width().show(ui, |ui, _| {
-            Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
-                eyedropper(app, ui, self.id);
-                open = Swatch::new(label.to_owned(), self.preview(color, modes)).show(ui).clicked;
-                let (name, kind) = if self.channels == Channels::Gray { ("Grayscale ramp", RampKind::Between) } else { ("Color spectrum", RampKind::Spectrum) };
-                let ramp = ColorRamp::new(tr(name), kind, Bind::given(RampPick::new(color, false))).sizing(Sizing::FillWidth).boxes(false).square_boxes(true);
-                let picked = ramp.show(ui);
-                if self.channels == Channels::Gray {
-                    let rect = picked.edit.response.rect;
-                    let x = egui::lerp(rect.x_range(), color.r.clamp(0.0, 1.0));
-                    let env = Env::of(ui);
-                    let edge = craft_ui::style::rgba_color(env.tokens.color.text.normal);
-                    let fill = craft_ui::style::rgba_color(env.tokens.color.surface.control);
-                    let h = (rect.height() * 0.25).max(env.tokens.stroke.thin);
-                    let tip = egui::pos2(x, rect.bottom() - h);
-                    ui.painter().add(egui::Shape::convex_polygon(
-                        vec![tip, egui::pos2(x - h, rect.bottom()), egui::pos2(x + h, rect.bottom())],
-                        fill,
-                        egui::Stroke::new(env.tokens.stroke.thin, edge),
-                    ));
-                }
-                self.events.extend(picked.edit.events.map(|pick| pick.color.with_alpha(color.a)));
-            });
-            Row::new().fill_width().gap(Gap::Tight).show(ui, |ui, _| {
-                if self.channels == Channels::Gray {
-                    mode_checkboxes(ui, modes, false);
-                    gray_channel(self, ui, modes);
-                    return;
-                }
-                mode_checkboxes(ui, modes, true);
-                let hsv = modes.hsv;
-                Stack::new().fill_width().gap(Gap::None).show(ui, |ui, _| channels(self, ui, modes, hsv, self.channels != Channels::Rgb));
-            });
-        });
-        open
-    }
 }
 
 pub(crate) fn open(app: &mut MaterialCraftApp, ui: &Ui, owner: impl std::hash::Hash + std::fmt::Debug) {
@@ -149,8 +78,11 @@ fn input(
     graph_channels: bool,
 ) -> EditEvents<Srgba> {
     let id = ui.scope_id().with(("property-color", app.session.document_id, app.session.graph, owner));
-    let mut control = Control::new(id, color, channels, graph_channels);
-    let mut modes = ui.ctx().data_mut(|data| data.get_temp::<ColorModes>(id).unwrap_or_else(|| ColorModes { float: true, hsv: true, ..ColorModes::default() }));
+    let mut control = ColorControl::new(id, color, channels, graph_channels);
+    let key = (app.session.document_id, id);
+    let mut modes =
+        app.view3d.property_colors.material_modes.get(&key).copied().unwrap_or_else(|| ColorModes { float: true, hsv: true, ..ColorModes::default() });
+
     ui.push_id(id, |ui| {
         if control.row(app, ui, label, &mut modes) {
             app.view3d.property_colors.material_editor = Some(id);
@@ -172,7 +104,8 @@ fn input(
             }
         }
     });
-    ui.ctx().data_mut(|data| data.insert_temp(id, modes));
+
+    app.view3d.property_colors.material_modes.insert(key, modes);
     control.events
 }
 
@@ -205,7 +138,7 @@ fn mode_checkbox<'a>(name: &'static str, value: Bind<'a, bool>) -> Checkbox<'a> 
 }
 
 fn mode_checkboxes(ui: &mut Ui, modes: &mut ColorModes, stacked: bool) {
-    // Checkbox::measure_in measures the indicator. Its trailing caption uses body type.
+    // Measure the body caption separately from the checkbox indicator
     let indicator = Checkbox::new(Bind::given(false)).measure_in(ui, Proposal::Ideal).x;
     let gap = Env::of(ui).tokens.space.gap.inline;
     let caption = ["sRGB", "Float", "HSV"]
@@ -263,7 +196,7 @@ fn replace(color: Srgba, modes: ColorModes, hsv: bool, index: usize, value: f32,
 }
 
 /// A grayscale intensity uses the same byte/float field, gradient track and color-space switch as RGB.
-fn gray_channel(control: &mut Control, ui: &mut Ui, modes: &ColorModes) {
+fn gray_channel(control: &mut ColorControl, ui: &mut Ui, modes: &ColorModes) {
     let mut rule = ChannelRule::ALPHA;
     let max = if modes.float { 1.0 } else { 255.0 };
     rule.range = 0.0..=max;
@@ -288,7 +221,7 @@ pub(crate) fn grayscale(app: &mut MaterialCraftApp, ui: &mut Ui, owner: impl std
     graph_input(app, ui, owner, label, [level, level, level, 1.0], Channels::Gray).map(|[r, g, b, _]| if r == g && g == b { r } else { (r + g + b) / 3.0 })
 }
 
-fn channels(control: &mut Control, ui: &mut Ui, modes: &mut ColorModes, hsv: bool, alpha: bool) {
+fn channels(control: &mut ColorControl, ui: &mut Ui, modes: &mut ColorModes, hsv: bool, alpha: bool) {
     let color = control.color;
     let alpha_name = if control.channels == Channels::Swatch { "Alpha (swatch only)" } else { "Alpha" };
     let model = modes.hsb(color);
@@ -372,7 +305,7 @@ pub(crate) fn windows(app: &mut MaterialCraftApp, ui: &mut Ui) {
 
     let mut open = true;
     let mut modes = app.view3d.property_colors.modes[target as usize];
-    let mut control = Control::new(egui::Id::unique((owner, target)), color, Channels::Swatch, false);
+    let mut control = ColorControl::new(egui::Id::unique((owner, target)), color, Channels::Swatch, false);
     Dialog::new(tr("Color Editor")).id_salt(("property-color-editor", owner, target)).modeless().resizable(true).opened(Bind::bound(&mut open)).show(
         ui,
         |ui, _| {
@@ -386,7 +319,7 @@ pub(crate) fn windows(app: &mut MaterialCraftApp, ui: &mut Ui) {
     }
 }
 
-fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut Control, modes: &mut ColorModes) {
+fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut ColorControl, modes: &mut ColorModes) {
     let color = control.color;
     modes.remember(color);
     let hsv = modes.hsb(color);
@@ -402,7 +335,9 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut Control, modes:
                 let picked = AreaMode::Hue.model().to_srgb(&model.values).with_alpha(color.a);
                 let after = match control.channels {
                     Channels::Gray => Srgba::from_rgb_array([(picked.r + picked.g + picked.b) / 3.0; 3]),
-                    Channels::Swatch => Srgba::from_rgb_array(picked.to_rgb_array().map(|v| linear_to_srgb(srgb_to_linear(v)))).with_alpha(picked.a),
+                    Channels::Swatch | Channels::Rgb if !control.graph_channels => {
+                        Srgba::from_rgb_array(picked.to_rgb_array().map(|v| linear_to_srgb(srgb_to_linear(v)))).with_alpha(picked.a)
+                    }
                     _ => picked,
                 };
                 modes.area_edit = Some(AreaEdit { values: *model, before: color, after });
@@ -427,6 +362,7 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut Control, modes:
                     let y = if control.graph_channels {
                         (color.r + color.g + color.b) / 3.0
                     } else {
+                        // Display colors use Rec. 709 luminance in linear space
                         linear_to_srgb(0.2126 * srgb_to_linear(color.r) + 0.7152 * srgb_to_linear(color.g) + 0.0722 * srgb_to_linear(color.b))
                     };
                     control.set(Srgba::from_rgb_array([y; 3]).with_alpha(color.a));
@@ -465,4 +401,42 @@ fn editor(app: &mut MaterialCraftApp, ui: &mut Ui, control: &mut Control, modes:
 
 fn icon(ui: &mut Ui, glyph: &'static str, name: &'static str) -> bool {
     IconButton::new(IconId::new(glyph)).label(tr(name)).tooltip(tr(name)).show(ui).clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn closing_a_background_package_releases_only_its_color_modes() {
+        let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let original = app.session.document_id;
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            })
+            .build_ui_state(
+                |ui, app: &mut MaterialCraftApp| {
+                    let _ = graph_input(app, ui, "color", "Color", [0.5; 4], Channels::Rgba);
+                },
+                app,
+            );
+        harness.run();
+
+        for index in 0..4 {
+            harness.state_mut().run("file.new", json!({"name":format!("Other{index}"), "template":"empty", "newPackage":true})).unwrap();
+            harness.run();
+            let document = harness.state().session.document_id;
+
+            assert!(harness.state().view3d.property_colors.material_modes.keys().any(|(owner, _)| *owner == document));
+
+            harness.state_mut().run("package.activate", json!({"document":original})).unwrap();
+            harness.state_mut().run("package.close", json!({"document":document,"discard":true})).unwrap();
+            let modes = &harness.state().view3d.property_colors.material_modes;
+
+            assert!(!modes.is_empty());
+            assert!(modes.keys().all(|(owner, _)| *owner == original));
+        }
+    }
 }

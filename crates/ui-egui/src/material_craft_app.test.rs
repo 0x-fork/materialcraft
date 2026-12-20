@@ -5,6 +5,43 @@ mod lib_tests {
     use materialcraft_engine::sample_session;
     use serde_json::json;
 
+    #[test]
+    fn inspector_state_follows_live_nodes_and_releases_closed_documents() {
+        use materialcraft_engine::core::NodeId;
+        use std::sync::Arc;
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let original = app.session.document_id;
+        let first = app.run("graph.node.add", json!({"def":"levels"})).unwrap();
+        let node = NodeId(first["id"].as_u64().unwrap());
+        app.controls_for(node).levels_values = true;
+
+        for index in 0..8 {
+            app.run("file.new", json!({"name":format!("Other{index}"), "template":"empty", "newPackage":true})).unwrap();
+            let document = app.session.document_id;
+            let new = app.run("graph.node.add", json!({"def":"levels"})).unwrap();
+            let other = NodeId(new["id"].as_u64().unwrap());
+
+            assert!(!app.controls_for(other).levels_values);
+            app.controls_for(other).metadata_keys = (0..512).collect();
+            let data = Arc::new(craft_imaging::ui::histogram::HistogramData::tone(&[0_u32; 256], craft_imaging::ui::histogram::ChannelColor::Neutral));
+            let histogram = Arc::downgrade(&data);
+            app.levels_histograms.insert((index, 0, materialcraft_engine::HistogramChannel::Red), data);
+
+            app.run("package.activate", json!({"document":original})).unwrap();
+            app.run("package.close", json!({"document":document,"discard":true})).unwrap();
+
+            assert!(app.controls_for(node).levels_values);
+            assert!(app.node_controls.keys().all(|(target, _)| target.document == original));
+            assert!(histogram.upgrade().is_none());
+        }
+
+        app.run("graph.select", json!({"ids":[node.0]})).unwrap();
+        app.run("edit.delete", json!({})).unwrap();
+
+        assert!(app.node_controls.is_empty());
+    }
+
     /// Guards the grid snap size (review on #347): Preferences ▸ Graph's size reaches the engine, a node added with
     /// snapping on rounds to it, and `graph.grid.size` from an agent writes the preference back.
     #[test]
@@ -91,7 +128,8 @@ mod lib_tests {
         let target = materialcraft_engine::FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
         app.run("graph.function.set", json!({"target": target, "function": FunctionGraph::constant(Value::Float(0.5))})).unwrap();
         let context = egui::Context::default();
-        // `invoke` asks the modality, which reads the window's dialog host.
+
+        // `invoke` asks the modality, which reads the window's dialog host
         MaterialCraftApp::install_headless_runtime(&context, None).unwrap();
 
         crate::menus::invoke(&mut app, &context, "edit.selectAll");

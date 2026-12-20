@@ -192,6 +192,8 @@ fallback is also unavailable, the original SBS font name and reference remain av
 The Text cook rasterizes resolved package fonts. Selecting the built-in stroke font stores the
 explicit `materialcraft://font/stroke` reference in the model. A MaterialCraft SBS extension
 preserves this option on reopen. To share visible lettering across applications, assign a package font.
+Older MaterialCraft builds that predate this extension may discard the explicit stroke-font choice
+when resaving SBS or MaterialCraft archives. Keep the original file when exchanging with such builds.
 
 The formats build reads Liberation Mono Regular and its OFL notice from the optional
 `CRAFT_FONTS_DIR/fonts/latin-manifest.txt` catalog, verifies its checksum, and embeds only that

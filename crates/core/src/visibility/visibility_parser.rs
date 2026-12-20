@@ -16,6 +16,7 @@ impl VisibilityParser<'_> {
         if condition.is_empty() {
             return Some(true);
         }
+
         if condition.len() > MAX_LEN {
             return None;
         }

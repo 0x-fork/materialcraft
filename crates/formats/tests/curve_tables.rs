@@ -93,8 +93,9 @@ fn sbs_repeat_addressing_wraps_the_texel_index_before_and_after_save() {
             let node = &package.graphs[0].nodes[0];
             let definition = find(&node.def).unwrap();
             let params = resolve_params(definition, &node.params);
-            // A unit change in the driver spans the distance between the two endpoint centers.
-            // One full texture repeat is one additional texel beyond that distance.
+
+            // A unit change in the driver spans the distance between the two endpoint centers
+            // One full texture repeat is one additional texel beyond that distance
             let width = if filter == "dyngradient" { 4 } else { 1024 };
             let period = f64::from(width) / f64::from(width - 1);
             let drivers = [0.5, 1.5, 1.0, (1.5 - period) as f32, -0.5, (-0.5 + period) as f32];

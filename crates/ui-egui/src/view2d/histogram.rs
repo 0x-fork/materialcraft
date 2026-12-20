@@ -23,7 +23,7 @@ impl Histogram {
         let series_count = if channel == HistogramChannel::Rgb { 3 } else { 1 };
         let mut histogram = Histogram { series: vec![[0; BINS]; series_count], pixels: 0, used: [f32::INFINITY, f32::NEG_INFINITY] };
 
-        // Count the stored representation directly; a packed preview need not expand to floats.
+        // Read packed samples directly to avoid expanding the preview
         use materialcraft_engine::image::StoredSamples;
         let stride = image.channels();
         match image.stored_samples() {

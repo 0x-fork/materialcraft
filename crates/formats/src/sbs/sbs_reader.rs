@@ -334,6 +334,7 @@ impl<'text> SbsReader<'text, '_> {
             if !image && graph.exposed.iter().any(|e| e.id == id) {
                 continue;
             }
+
             let mut default = if image {
                 let fallback = Value::Color([0.0, 0.0, 0.0, if code == type_code::GRAY_IMAGE { 1.0 } else { 0.0 }]);
                 child_element(input, "defaultValue").and_then(sbs_constant).and_then(|value| to_param_value(&fallback, &value, 0)).unwrap_or(fallback)
@@ -419,6 +420,7 @@ impl<'text> SbsReader<'text, '_> {
                                     self.warnings.add(format!("graph `{name}`: empty instance input identifier; wire was dropped"));
                                     continue;
                                 }
+
                                 let known = known_ports.get_or_insert_with(|| instance.inputs.iter().map(|p| p.identifier.clone()).collect::<HashSet<_>>());
                                 if !known.contains(sbs_input) {
                                     known.insert(sbs_input.to_string());

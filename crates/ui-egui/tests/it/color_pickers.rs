@@ -105,13 +105,16 @@ fn alpha_edits_preserve_stored_hdr_rgb_and_survive_sbs_and_undo() {
     let (mut h, id) = harness(start);
     type_channel(&mut h, "Alpha", "0.25");
     let rgba = color(&h, id);
+
     assert_eq!(&rgba[..3], &start[..3]);
     assert_eq!(rgba[3], 0.25);
     let bytes = materialcraft_engine::formats::sbs::write_sbs(&h.state().session.pkg).unwrap();
     let pkg = materialcraft_engine::formats::sbs::read_sbs(&bytes, "edited.sbs", &|_| None).unwrap().pkg;
     let saved = pkg.graphs[0].nodes.iter().find(|n| n.def == "uniform").unwrap();
+
     assert_eq!(saved.params["color"], Value::Color(rgba));
     h.state_mut().run("edit.undo", json!({})).unwrap();
+
     assert_eq!(color(&h, id), start);
     assert!(!h.state().session.can_undo());
 }
@@ -120,33 +123,42 @@ fn alpha_edits_preserve_stored_hdr_rgb_and_survive_sbs_and_undo() {
 fn grayscale_mode_preserves_rgba_until_its_luminance_is_edited() {
     let start = [0.125, 0.5, 0.875, 0.25];
     let (mut h, id) = harness(start);
+
     assert_eq!(h.get_by_role_and_label(Role::Slider, "Value").accesskit_node().numeric_value(), Some(f64::from(start[2])));
     choose_mode(&mut h, "Grayscale");
+
     assert_eq!(color(&h, id), start);
     for name in ["sRGB", "Float"] {
         let caption = h.get_by_role_and_label(Role::Label, name).rect();
         let checkbox = h.get_by_role_and_label(Role::CheckBox, name).rect();
+
         assert!(caption.width() > 0.0 && caption.height() <= checkbox.height(), "{name} caption must fit on one line");
     }
     let luminance = |h: &Harness<'static, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, "Grayscale").accesskit_node().numeric_value();
+
     assert_eq!(luminance(&h), Some(0.5));
     h.get_by_role_and_label(Role::CheckBox, "sRGB").click();
     h.run_steps(3);
+
     assert_eq!(luminance(&h), Some(0.5));
     assert!(h.query_by_role_and_label(Role::Slider, "Alpha").is_none());
     choose_mode(&mut h, "Color");
+
     assert_eq!(color(&h, id), start);
     choose_mode(&mut h, "Grayscale");
     type_channel(&mut h, "Grayscale", "0.25");
     let [r, g, b, a] = color(&h, id);
+
     assert_eq!(r, 0.25);
     assert_eq!([g, b, a], [r, r, 1.0]);
     let bytes = materialcraft_engine::formats::sbs::write_sbs(&h.state().session.pkg).unwrap();
     let pkg = materialcraft_engine::formats::sbs::read_sbs(&bytes, "gray.sbs", &|_| None).unwrap().pkg;
     let saved = pkg.graphs[0].nodes.iter().find(|n| n.def == "uniform").unwrap();
+
     assert_eq!(saved.params["color"], Value::Color([r, r, r, 1.0]));
     assert_eq!(saved.params["color_mode"], Value::Bool(false));
     h.state_mut().run("edit.undo", json!({})).unwrap();
+
     assert_eq!(color(&h, id), start);
 }
 
@@ -159,12 +171,15 @@ fn graph_image_input_pickers_edit_the_selected_default() {
     h.run_steps(6);
     type_channel(&mut h, "Alpha", "0.375");
     let stored = |h: &Harness<'static, MaterialCraftApp>, node| h.state().session.graph().unwrap().node(node).unwrap().params["default"].as_vec4().unwrap();
+
     assert_eq!(stored(&h, rgb), [original[0], original[1], original[2], 0.375]);
     let gray = NodeId(h.state_mut().run("graph.node.add", json!({"def":"input_grayscale"})).unwrap()["id"].as_u64().unwrap());
     h.run_steps(6);
+
     assert!(h.query_by_role_and_label(Role::Slider, "Alpha").is_none());
     assert!(h.query_by_role_and_label(Role::ComboBox, "Path").is_some());
     type_channel(&mut h, "Grayscale", "0.375");
+
     assert_eq!(stored(&h, gray), [0.375, 0.375, 0.375, 1.0]);
     assert_eq!(stored(&h, rgb), [original[0], original[1], original[2], 0.375]);
 }
@@ -175,8 +190,10 @@ fn grayscale_dialog_displays_alpha_without_changing_the_stored_color() {
     let (mut h, id) = harness(original);
     choose_mode(&mut h, "Grayscale");
     open_well(&mut h);
+
     assert!(h.query_by_role_and_label(Role::Dialog, "Color Editor").is_some());
     type_channel(&mut h, "Alpha", "0.25");
+
     assert_eq!(color(&h, id), original);
 }
 
@@ -196,9 +213,11 @@ fn instance_color_editor_keeps_float4_alpha_separate_from_rgb_vectors() {
     app.session.pkg.graphs.push(source);
     let node = NodeId(app.run("graph.instance.add", json!({"document":app.session.document_id,"graph":"Paint"})).unwrap()["id"].as_u64().unwrap());
     h.run_steps(6);
+
     assert_eq!(h.query_all_by_role_and_label(Role::Slider, "Alpha").count(), 1);
     type_channel(&mut h, "Alpha", "0.325");
     let node = h.state().session.graph().unwrap().node(node).unwrap();
+
     assert_eq!(node.params.get("Tint"), Some(&Value::Float4([start[0], start[1], start[2], 0.325])));
     assert!(!node.params.contains_key("RGB"));
 }

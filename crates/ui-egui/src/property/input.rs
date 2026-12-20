@@ -34,14 +34,14 @@ pub(super) fn input_editor(
     let stack = if exposed.description.is_empty() { stack } else { stack.tooltip(exposed.description.clone()) };
     let events = stack
         .show(ui, |ui, _| {
-            // A check box names itself beside its box; every other control has the caption over it. The check box's label
-            // is its accessible name too, so it carries no unsaved mark.
+            // Leave the unsaved mark out of the accessible checkbox label
             if let Value::Bool(value) = current
                 && exposed.widget.as_ref().is_none_or(|w| w.name != "enumbuttons")
             {
                 let line = super::caption::line(ui, |ui| Checkbox::new(Bind::given(*value)).label(label.clone()).show(ui).events, &mut *actions);
                 return line.unwrap_or_default().map(Value::Bool);
             }
+
             super::caption::line(ui, |ui| super::caption::caption(ui, label.as_str(), unsaved), &mut *actions);
             input_control(app, ui, exposed, current, &label, false)
         })
@@ -78,6 +78,7 @@ pub(super) fn input_control(
             let entries = [Entry::new(false, text("label0", "False")), Entry::new(true, text("label1", "True"))];
             return Segmented::new(label.clone(), Bind::given(*on), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Bool);
         }
+
         if let Value::Int(n) = current {
             let mut entries: Vec<_> = exposed.option_values.iter().copied().zip(&exposed.options).map(|(n, l)| Entry::new(n, l.clone())).collect();
             if !exposed.option_values.contains(n) {
@@ -127,13 +128,13 @@ pub(super) fn input_control(
     }
 
     match current {
-        Value::Float(value) => slider(ui, exposed, label.as_str(), f64::from(*value), wire_default)
+        Value::Float(value) => slider(ui, exposed, label.as_str(), f64::from(*value), false, wire_default)
             .layout(SliderFieldLayout::Inline)
             .show(ui)
             .edit
             .events
             .map(|shown| Value::Float(shown as f32)),
-        Value::Int(value) => slider(ui, exposed, label.as_str(), f64::from(*value), false)
+        Value::Int(value) => slider(ui, exposed, label.as_str(), f64::from(*value), true, false)
             .layout(SliderFieldLayout::Inline)
             .show(ui)
             .edit
@@ -163,6 +164,13 @@ fn ranges(exposed: &ExposedParameter) -> (RangeInclusive<f64>, Option<RangeInclu
     if exposed.clamp { (low..=high, None) } else { (low..=high, Some(f64::from(f32::MIN)..=f64::from(f32::MAX))) }
 }
 
+/// The whole-number bounds used by the model's clamp, with a single value for an empty interval.
+fn integer_bounds(range: &RangeInclusive<f64>) -> RangeInclusive<f64> {
+    let min = range.start().ceil() as i32;
+    let max = (range.end().floor() as i32).max(min);
+    f64::from(min)..=f64::from(max)
+}
+
 /// The input's step as the decimal it was written as: an `f32` step widened as is reads 0.1 as 0.100000001490116, and
 /// the field would show nine decimals for it.
 fn step_of(exposed: &ExposedParameter) -> f64 {
@@ -171,15 +179,26 @@ fn step_of(exposed: &ExposedParameter) -> f64 {
 }
 
 /// A wire default retains the entire stored float. Published controls can specify a snapping step.
-fn slider<'a>(ui: &Ui, exposed: &ExposedParameter, name: &str, value: f64, exact_float: bool) -> SliderField<'a> {
-    let (track, typed) = ranges(exposed);
+fn slider<'a>(ui: &Ui, exposed: &ExposedParameter, name: &str, value: f64, integer: bool, exact_float: bool) -> SliderField<'a> {
+    let (mut track, mut typed) = ranges(exposed);
+    if integer {
+        if exposed.clamp {
+            track = integer_bounds(&track);
+        } else {
+            typed = Some(f64::from(i32::MIN)..=f64::from(i32::MAX));
+        }
+    }
+
     let track = match &typed {
         Some(limits) => super::parameter::soft_track(ui, (&exposed.id, name), track, value, limits, false),
         None => track,
     };
-    // The field shows the step's decimals, zeros included ("1.0" for a step of 0.1), as 0.4.1's sliders did.
+
+    // Preserve trailing zeros at the step precision
     let step = step_of(exposed);
+    let step = if integer { step.round().max(1.0) } else { step };
     let field = SliderField::new(name.to_owned(), Bind::given(value), track).step(step).pointer_model_step(step).field_decimals(FieldDecimals::Step);
+    let field = if integer { field.typed_decimals(0) } else { field };
     let field = if exact_float { field.round_trip_f32(true) } else { field };
     match typed {
         Some(typed) => field.typed_range(typed),
@@ -227,17 +246,26 @@ fn numeric_fields(ui: &mut Ui, exposed: &ExposedParameter, value: &Value, label:
 /// spans the row as every other slider of the panel does, named by its axis.
 fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &str, number: f64, integer: bool, wire_default: bool) -> EditEvents<f64> {
     if exposed.editor() == ParameterEditor::Slider {
-        return slider(ui, exposed, name, number, wire_default && !integer).layout(SliderFieldLayout::Inline).show(ui).edit.events;
+        return slider(ui, exposed, name, number, integer, wire_default && !integer).layout(SliderFieldLayout::Inline).show(ui).edit.events;
     }
+
     let (track, _) = ranges(exposed);
+    let track = if integer { integer_bounds(&track) } else { track };
     let field = NumberField::new(name.to_owned(), Bind::given(Some(number))).sizing(Sizing::FillWidth);
     let field = if integer {
         field.scrub_step(step_of(exposed)).fixed_decimals(0).commit_decimals(0)
     } else {
         field.step(step_of(exposed)).round_trip_f32(wire_default)
     };
-    // The range holds typed values only when the input clamps.
-    let field = if exposed.clamp { field.range(track) } else { field };
+
+    // The range holds typed values only when the input clamps
+    let field = if exposed.clamp {
+        field.range(track)
+    } else if integer {
+        field.range(f64::from(i32::MIN)..=f64::from(i32::MAX))
+    } else {
+        field
+    };
     field.show(ui).edit.events.map(|typed| typed.unwrap_or(number))
 }
 
@@ -311,6 +339,53 @@ mod tests {
             harness.run();
 
             assert_eq!(harness.state().value, Value::Float(expected), "clamp={clamp}");
+        }
+    }
+
+    #[test]
+    fn integer_slider_emits_whole_values_inside_fractional_clamps() {
+        check_integer_input(ParameterEditor::Slider, Value::Int(1), "Amount");
+    }
+
+    #[test]
+    fn integer_field_emits_whole_values_inside_fractional_clamps() {
+        check_integer_input(ParameterEditor::Input, Value::Int2([1, 2]), "X");
+    }
+
+    fn check_integer_input(editor: ParameterEditor, initial: Value, label: &str) {
+        let mut input = ExposedParameter::new("amount", initial.clone());
+        input.label = "Amount".into();
+        input.min = 0.2;
+        input.max = 2.8;
+        input.clamp = true;
+        input.editor = Some(editor);
+        let state = State { app: MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), value: initial.clone() };
+        let mut harness = Harness::builder().with_context_setup(install_decimal_point_runtime).build_ui_state(
+            |ui, state: &mut State| {
+                let State { app, value } = state;
+                let shown = value.clone();
+                let events = edit_input_value(app, ui, &input, &shown, &Label::from("Amount"));
+                for event in events.iter() {
+                    event.apply(value);
+                }
+            },
+            state,
+        );
+        harness.run();
+
+        for (typed, expected) in [("9", 2), ("-9", 1)] {
+            let field = harness
+                .get_all(By::new().label(label))
+                .find(|node| matches!(node.accesskit_node().role(), egui::accesskit::Role::TextInput | egui::accesskit::Role::SpinButton))
+                .unwrap();
+            field.click();
+            harness.run();
+            harness.key_combination_modifiers(egui::Modifiers::COMMAND, &[egui::Key::A]);
+            harness.event(egui::Event::Text(typed.into()));
+            harness.key_press(egui::Key::Enter);
+            harness.run();
+
+            assert_eq!(harness.state().value, crate::value_editor::with_component(&initial, 0, f64::from(expected)), "{editor:?}: {typed}");
         }
     }
 

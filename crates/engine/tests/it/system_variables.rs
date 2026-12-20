@@ -61,6 +61,7 @@ fn pixel_and_value_processor_suggestions_include_position() {
         let session = Session::new(package);
         let target = FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
         let variables = target.variables(&session, 1).unwrap();
+
         assert_eq!(variables.iter().map(|variable| variable.name.as_str()).collect::<Vec<_>>(), ["$size", "$sizelog2", "$pos"]);
     }
 }
@@ -77,6 +78,7 @@ fn a_set_node_suggests_local_names_of_its_connected_type() {
     execute(&mut session, "file.new", &json!({"kind":"function","name":"Variables"})).unwrap();
     execute(&mut session, "graph.function.set", &json!({"function":function})).unwrap();
     let names = FunctionGraphTarget::Graph.variables(&session, set).unwrap();
+
     assert_eq!(names.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["$time", "gain", "local"]);
 }
 

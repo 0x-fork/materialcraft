@@ -138,7 +138,7 @@ pub(super) fn row(
     let evaluated = evaluated(app, node.id, &descriptor.id, base);
     let rows = actions(node, descriptor, base, app.session.graph().ok(), evaluated.as_ref());
 
-    // A request naming this row opens its menu; the request stays until that menu reports closed.
+    // Keep the scripted request until its menu closes
     let request =
         app.hooks.parameter_menu.as_ref().is_some_and(|request| request.node == node.id && request.param == descriptor.id && request.base == base.is_some());
     let inheritance_request = request && base.is_some() && app.hooks.parameter_menu.as_ref().is_some_and(|request| request.inheritance);
@@ -146,7 +146,7 @@ pub(super) fn row(
         app.hooks.parameter_menu_shown = true;
     }
 
-    // The open binding exists only while a request holds the menu open; the user opens it through its button.
+    // Only scripted requests hold the menu open
     let hold_actions = request && !inheritance_request;
     let mut menu_open = hold_actions;
     let mut inheritance_menu_open = inheritance_request;
@@ -155,7 +155,8 @@ pub(super) fn row(
     let mut inheritance_picked = None;
     let mut menu_closed = false;
     let label = tr(&descriptor.label).to_owned();
-    // The caption this row draws (a base or driven parameter's) is italic with " *" while the value is unsaved.
+
+    // Unsaved base and driven values share the italic caption and asterisk
     let unsaved = super::caption::saved_node(app, node.id).is_some_and(|saved| match base {
         Some(parameter) => parameter.value(&saved.base) != parameter.value(&node.base),
         None => saved.params.get(&descriptor.id) != node.params.get(&descriptor.id),
@@ -210,7 +211,11 @@ pub(super) fn row(
     }
 
     if randomize_seed {
-        let seed = (crate::now_ms() as u64 ^ node.id.0).wrapping_mul(2654435761) % 1000;
+        // Spread consecutive ticks across the three-digit seed range
+        const SEED_MULTIPLIER: u64 = 2_654_435_761;
+        const SEED_COUNT: u64 = 1000;
+
+        let seed = (crate::now_ms() as u64 ^ node.id.0).wrapping_mul(SEED_MULTIPLIER) % SEED_COUNT;
         crate::edit_commit::run_alone(app, "graph.node.base", json!({"id":node.id,"param":BaseParameter::RandomSeed.identifier(),"value":seed}));
     }
     if edit_clicked {

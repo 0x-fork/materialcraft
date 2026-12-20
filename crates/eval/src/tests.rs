@@ -546,8 +546,10 @@ fn assert_instance_angle_precision(argument: Value) {
             node.bindings.remove("turn");
         }
         let result = cook(&package, 0, &options, &cache);
+
         assert_eq!(result.nodes[&instance].error, None);
         let red = result.image(instance, 0).unwrap().get(0, 0, false)[0];
+
         assert_eq!(red.to_bits(), if bound { (-0.0_f32).to_bits() } else { 0x343b_bd2e }, "{argument:?}, explicit {explicit}, bound {bound}");
     }
 }
@@ -1848,6 +1850,7 @@ fn input_change_recooks_only_readers() {
     let mut opts = Options::new(&no_res);
     opts.overrides.insert("a".into(), Value::Float(0.25));
     let first = cook(&p, 0, &opts, cache);
+
     assert!(first.nodes.values().all(|r| r.error.is_none() && !r.cached));
     opts.overrides.insert("a".into(), Value::Float(0.75));
     let second = cook(&p, 0, &opts, cache);

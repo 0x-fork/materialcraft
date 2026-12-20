@@ -102,12 +102,14 @@ impl FunctionEdit {
                     if !valid || *source == *id {
                         return Err("select a named source Dot".into());
                     }
+
                     let mut seen = std::collections::BTreeSet::new();
                     let mut stack = vec![*source];
                     while let Some(input) = stack.pop() {
                         if input == *id {
                             return Err("a portal cannot create a cycle".into());
                         }
+
                         if seen.insert(input)
                             && let Some(n) = graph.node(input)
                         {

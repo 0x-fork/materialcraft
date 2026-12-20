@@ -233,17 +233,20 @@ fn inactive_output_and_physical_size_edits_ignore_colliding_canvas_ids() {
     }
     session.finish_edit();
     let target = &session.pkg.graphs[1];
+
     assert_eq!(target.physical_size, [4.0, 0.0, 0.0]);
     assert_eq!(target.node(output).unwrap().label, "Packing");
     assert_eq!(target.node(output).unwrap().params["description"], Value::Text("Blue mask".into()));
     assert_eq!(session.graph, 0);
     assert_eq!(session.selection, [output]);
     let canvas = session.graph().unwrap();
+
     assert!(canvas.node(output).unwrap().label.is_empty());
     assert!(!canvas.node(output).unwrap().params.contains_key("description"));
     assert_eq!(canvas.physical_size, [0.0; 3]);
 
     execute(&mut session, "edit.undo", &json!({})).unwrap();
+
     assert_eq!(session.pkg.graphs[1].physical_size, [0.0; 3]);
     assert_eq!(session.pkg.graphs[1].node(output).unwrap().label, "Packing");
 }

@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use super::property_colors::Channels;
 use craft_behavior::value::EditEvents;
 use craft_behavior::{IconId, Value as BoundValue};
+use craft_theme::Srgba;
 use craft_ui::buttons::Button;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, FieldLayout, LabelKind, Props as _, Show as _, ShowContainer as _, SideLabel, Sizing};
@@ -24,6 +25,7 @@ use materialcraft_engine::View3d;
 use materialcraft_engine::geom::view::{
     Background, DiagnosticMode, HeightTechnique, MaterialParameter, MaterialValue, MeshInfo, PARAMETERS, ParameterKind, PointLight, Projection, Shader,
 };
+use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
 use serde_json::{Value, json};
 
 use super::{Subject, color_target::ColorTarget, for_material};
@@ -122,12 +124,19 @@ fn repeats(ui: &mut Ui, label: &'static str, value: f32) -> EditEvents<f32> {
 
 /// A colour well for a linear colour, and its edits as linear colours
 fn color_row(app: &mut MaterialCraftApp, ui: &mut Ui, index: usize, label: &'static str, color: [f32; 3], enabled: bool) -> EditEvents<[f32; 3]> {
+    let displayed = color.map(linear_to_srgb);
     Field::new(tr(label))
         .layout(FieldLayout::Above)
         .enabled(enabled)
         .show(ui, |ui, _| {
-            let [r, g, b] = color;
-            super::property_colors::graph_input(app, ui, ("material", index, label), tr(label), [r, g, b, 1.0], Channels::Rgb).map(|[r, g, b, _]| [r, g, b])
+            super::property_colors::display_input(app, ui, ("material", index, label), tr(label), Srgba::from_rgb_array(displayed), Channels::Rgb).map(
+                |picked| {
+                    let rgb = picked.to_rgb_array();
+
+                    // Keep untouched linear channels exact through an sRGB round trip
+                    std::array::from_fn(|channel| if rgb[channel] == displayed[channel] { color[channel] } else { srgb_to_linear(rgb[channel]) })
+                },
+            )
         })
         .inner
         .unwrap_or_default()
@@ -544,6 +553,43 @@ mod tests {
 
     use super::Subject;
     use crate::{MaterialCraftApp, UiState};
+
+    #[test]
+    fn material_color_hex_edits_store_linear_rgb() {
+        use egui::{Event, Key, Modifiers, accesskit::Role};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        app.run("view.3d", json!({"material": {"baseColor": [0.1, 0.2, 0.3]}})).unwrap();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(640.0, 800.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            })
+            .build_ui_state(
+                |ui, app: &mut MaterialCraftApp| {
+                    let color = app.session.view3d.color("baseColor");
+                    let events = super::color_row(app, ui, 0, "Color", color, true);
+                    super::send(app, &events, |color| json!({"material": {"baseColor": color}}));
+                },
+                app,
+            );
+        harness.run();
+
+        harness.get_by_role_and_label(Role::ColorWell, "Color").click();
+        harness.run_steps(4);
+        harness.get_by_label("Hex color").click();
+        harness.run_steps(2);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.run_steps(2);
+        harness.event(Event::Text("#808080".into()));
+        harness.run_steps(2);
+        harness.key_press(Key::Enter);
+        harness.run_steps(4);
+
+        let expected = materialcraft_engine::image::srgb_to_linear(128.0 / 255.0);
+
+        assert!(harness.state().session.view3d.color("baseColor").iter().all(|value| (value - expected).abs() < 1e-6));
+    }
 
     #[test]
     fn removing_or_replacing_an_inspected_material_does_not_select_its_successor() {

@@ -185,7 +185,7 @@ fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
             let Ok(size) = target.get(&app.session).map(|graph| graph.physical_size) else { return };
             let value = f64::from(size[axis]);
 
-            // The track covers a metre; a typed size may be larger, never negative
+            // Typed physical sizes may exceed the one-metre track
             super::caption::caption(ui, label, false);
             let name = format!("{label} {}", tr("physical size"));
 
@@ -252,6 +252,7 @@ fn input_previews(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, 
     if graph.images.is_empty() {
         return;
     }
+
     section(ui, "graph-input-images", tr("Input previews"), |ui| {
         for (id, bound) in &graph.images {
             input_preview(app, ui, target, id, bound.as_ref(), id);

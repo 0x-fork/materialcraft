@@ -18,7 +18,8 @@ fn text_coverage(position: vec2f) -> f32 {
         let products = fma(p, delta, vec2f(0.0));
         let numerator = products.x + products.y;
         let estimate = numerator * inverse;
-        // Correct reciprocal multiplication before clamping to the endpoints.
+
+        // Correct reciprocal multiplication before clamping to the endpoints
         let error = fma(-estimate, length_squared, numerator);
         let t = clamp(fma(error, inverse, estimate), 0.0, 1.0);
         let d = p - fma(delta, vec2f(t), vec2f(0.0));
@@ -27,6 +28,7 @@ fn text_coverage(position: vec2f) -> f32 {
         best = max(best, radius - distance_to_stroke + 0.5);
         if best >= 1.0 { return 1.0; }
     }
+
     return best;
 }
 

@@ -25,6 +25,7 @@ pub fn numeric_limits(definition: &str, parameter: &crate::ParameterDefinition) 
             | ("transformation", "matrix" | "offset")
             | ("directional_warp", "intensity")
             | ("directional_blur", "angle")
+
             // The pattern renderer bounds copy count and pixel work using the resolved region
             | ("fx_map", "roughness" | "opacity" | "tiling_region")
     );
@@ -57,7 +58,7 @@ pub fn clamp_params(definition: &NodeDefinition, params: &mut BTreeMap<String, V
             continue;
         }
 
-        // These colors supply image samples, including signed HDR values.
+        // These colors supply image samples, including signed HDR values
         let image_color = matches!((definition.id, parameter.id), ("fx_map", "background") | ("uniform", "color"));
         if let Value::Color(components) = value {
             let (lo, hi) = if image_color { (f32::MIN, f32::MAX) } else { (-HARD_SPAN, 1.0 + HARD_SPAN) };

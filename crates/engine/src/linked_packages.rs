@@ -5,15 +5,22 @@ use std::{
     sync::Arc,
 };
 
-fn references(package: &Package) -> impl Iterator<Item = &GraphInstance> {
-    package.graphs.iter().flat_map(|graph| graph.instances())
+fn references(package: &Package) -> impl Iterator<Item = &str> {
+    package
+        .graphs
+        .iter()
+        .flat_map(|graph| graph.instances())
+        .map(|instance| instance.package.as_str())
+        .chain(package.metadata_dependencies())
+        .filter(|path| !path.is_empty())
 }
 
 fn reaches(package: &Package, changed: &BTreeSet<String>, sources: &BTreeMap<String, Arc<Package>>) -> bool {
     if changed.is_empty() {
         return false;
     }
-    let mut pending: Vec<_> = references(package).filter(|instance| !instance.package.is_empty()).map(|instance| instance.package.as_str()).collect();
+
+    let mut pending: Vec<_> = references(package).collect();
     let mut visited = BTreeSet::new();
     while let Some(file) = pending.pop() {
         if !visited.insert(file) {
@@ -25,7 +32,7 @@ fn reaches(package: &Package, changed: &BTreeSet<String>, sources: &BTreeMap<Str
         }
 
         if let Some(source) = sources.get(file) {
-            pending.extend(references(source).filter(|instance| !instance.package.is_empty()).map(|instance| instance.package.as_str()));
+            pending.extend(references(source));
         }
     }
 
@@ -182,16 +189,12 @@ impl Session {
             // Only sources reachable from open work need interface refreshes
             // Cloning every installed graph retains unused compiled functions
             let mut active = open_paths.clone();
-            let mut pending: Vec<_> = self
-                .open_packages()
-                .into_iter()
-                .flat_map(|(_, package, _, _)| references(package).filter(|instance| !instance.package.is_empty()).map(|instance| instance.package.clone()))
-                .collect();
+            let mut pending: Vec<_> = self.open_packages().into_iter().flat_map(|(_, package, _, _)| references(package).map(str::to_owned)).collect();
             while let Some(path) = pending.pop() {
                 if active.insert(path.clone())
                     && let Some(source) = previous_sources.get(&path)
                 {
-                    pending.extend(references(source).filter(|instance| !instance.package.is_empty()).map(|instance| instance.package.clone()));
+                    pending.extend(references(source).map(str::to_owned));
                 }
             }
 
@@ -214,8 +217,8 @@ impl Session {
             }
 
             passes += 1;
-            // A type can cross one definition per pass. Bound cyclic references by the
-            // actual reachable definitions while allowing a valid chain of any length.
+
+            // Bound cyclic propagation to one pass per reachable definition
             let definitions = active.iter().filter_map(|path| previous_sources.get(path)).fold(open_graphs, |count, p| count.saturating_add(p.graphs.len()));
             if !updated || passes > definitions {
                 break;

@@ -119,6 +119,7 @@ impl GrayFilterGraph {
 
                 _ => return None,
             };
+
             slots.insert(id, inputs.len() + filters.len());
             filters.push(step);
             formats.push(base.format);

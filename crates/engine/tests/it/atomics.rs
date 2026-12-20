@@ -18,6 +18,7 @@ fn selecting_any_explicitly_assigns_an_empty_input_usage() {
     let assign = json!({"id": id.0, "param": "usage", "value": ComponentUsage::ANY_INDEX});
     execute(&mut session, "graph.node.param", &assign).unwrap();
     let saved = read_sbs(&write_sbs(&session.pkg).unwrap(), "assigned.sbs", &|_| None).unwrap().pkg;
+
     assert_eq!(saved.graphs[0].nodes[0].port_metadata.as_ref().unwrap().usages[0].name, ComponentUsage::ANY.id);
 }
 
@@ -29,6 +30,7 @@ fn fresh_input_values_keep_their_default_without_changing_legacy_zeroes() {
     execute(&mut session, "graph.node.add", &json!({"def": "input_value", "params": {"default": 0.0}})).unwrap();
     let loaded = read_sbs(&write_sbs(&session.pkg).unwrap(), "values.sbs", &|_| None).unwrap();
     let defaults: Vec<_> = loaded.pkg.graphs[0].nodes.iter().filter(|node| node.def == "input_value").map(|node| &node.params["default"]).collect();
+
     assert_eq!(defaults, [&Value::Float(0.0), &Value::Float(1.0), &Value::Float(0.0)]);
 }
 

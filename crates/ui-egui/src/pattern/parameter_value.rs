@@ -47,6 +47,7 @@ pub(super) fn show(
         send(app, &picked.events.map(Value::Int));
         return;
     }
+
     if parameter == "opacity"
         && let Some(rgba) = value.as_vec4()
     {
@@ -73,6 +74,7 @@ pub(super) fn show(
         send(app, &events);
         return;
     }
+
     let options: &[(i32, &str)] = match parameter {
         "patterntype" => &[
             (0, "None"),

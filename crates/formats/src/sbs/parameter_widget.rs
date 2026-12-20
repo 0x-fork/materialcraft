@@ -7,7 +7,7 @@ pub(super) fn read(element: Node<'_, '_>, input: &mut ExposedParameter) {
     input.description = child_element(element, "attributes").and_then(|attributes| child_value(attributes, "description")).unwrap_or("").into();
     let Some(widget) = ValueType::of(&input.default).and_then(|kind| read_widget(element, kind)) else { return };
     if widget.interprets_color() && matches!(input.default, Value::Float4(_)) {
-        // Color defaults use the same displayed-to-linear conversion as node colors.
+        // Color defaults use the same displayed-to-linear conversion as node colors
         if let Some(value) = child_element(element, "materialcraftDefault")
             .or_else(|| child_element(element, "defaultValue"))
             .and_then(super::sbs_value::sbs_constant)
@@ -22,7 +22,8 @@ pub(super) fn read(element: Node<'_, '_>, input: &mut ExposedParameter) {
     {
         input.widget = Some(Box::new(widget.clone()));
     }
-    // Exposed zero-based lists use the document enum. Connectable inputs keep their wire's integer type.
+
+    // Connectable inputs retain integer wires even for zero-based lists
     if widget.name == "dropdownlist"
         && !input.options.is_empty()
         && input.option_values.iter().copied().eq(0..input.options.len() as i32)
@@ -55,6 +56,7 @@ pub(super) fn write(out: &mut String, input: &ExposedParameter, stored: &Value) 
         write_connectable(out, Some(&widget), stored, true);
         return;
     }
+
     let name = match input.editor() {
         ParameterEditor::Slider => "slider",
         ParameterEditor::Angle => "angle",
@@ -135,6 +137,7 @@ pub(super) fn write_connectable(out: &mut String, widget: Option<&GraphInputWidg
         out.push_str("<defaultWidget><name v=\"\"/><options/></defaultWidget>");
         return;
     };
+
     let _ = write!(out, "<defaultWidget><name v=\"{}\"/><options>", xml_escape(&widget.name));
     let default_text = || match value {
         Value::Float(x) => format_float(*x),

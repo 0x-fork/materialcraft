@@ -5,9 +5,12 @@ const MAX_GRID_SIDE: usize = 128;
 // Bound CPU index storage by the largest grid the device path accepts
 const MAX_BIN_ENTRIES: usize = MAX_GRID_SIDE * MAX_GRID_SIDE * CapsuleRaster::MAX_GPU_BIN;
 
-// A packed segment uses six words; bound translated geometry separately from its bin references
+// Bound the six-word geometry separately from the bin references
 const SEGMENT_WORDS: usize = 6;
 const MAX_SEGMENTS: usize = MAX_BIN_ENTRIES / SEGMENT_WORDS;
+
+// Coincident endpoints still need a finite projection on both CPU and GPU
+const MIN_LENGTH_SQUARED_PX: f32 = 1e-12;
 
 pub(crate) struct CapsuleRaster {
     segments: Vec<CapsuleSegment>,
@@ -137,14 +140,15 @@ impl CapsuleRaster {
             words.push(u32::try_from(segments + index as usize * SEGMENT_WORDS).ok()?);
         }
         for segment in &self.segments {
-            // Beyond this range subpixel distances cannot be represented
-            if !segment.start.iter().chain(&segment.end).all(|v| v.abs() < 16_777_216.0) {
+            // Binary32 cannot distinguish adjacent pixels beyond its significand
+            const PIXEL_LIMIT: f32 = (1_u32 << f32::MANTISSA_DIGITS) as f32;
+            if !segment.start.iter().chain(&segment.end).all(|v| v.abs() < PIXEL_LIMIT) {
                 return None;
             }
 
             let [x, y] = segment.start;
             let [dx, dy] = [segment.end[0] - x, segment.end[1] - y];
-            let length_squared = (dx * dx + dy * dy).max(1e-12);
+            let length_squared = (dx * dx + dy * dy).max(MIN_LENGTH_SQUARED_PX);
             words.extend([x, y, dx, dy, length_squared, length_squared.recip()].map(f32::to_bits));
         }
         Some(words)
@@ -158,7 +162,7 @@ impl CapsuleRaster {
             let Some(segment) = self.segments.get(index as usize) else { continue };
             let (px, py) = (x - segment.start[0], y - segment.start[1]);
             let (dx, dy) = (segment.end[0] - segment.start[0], segment.end[1] - segment.start[1]);
-            let t = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+            let t = ((px * dx + py * dy) / (dx * dx + dy * dy).max(MIN_LENGTH_SQUARED_PX)).clamp(0.0, 1.0);
             let d = ((px - dx * t).powi(2) + (py - dy * t).powi(2)).sqrt();
             best = best.max((self.radius - d + 0.5).clamp(0.0, 1.0) * segment.weight);
         }

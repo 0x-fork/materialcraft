@@ -69,6 +69,7 @@ pub(crate) fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     if parameters.get("pattern").is_some() {
         return Err(bad(COMMAND, "FX-Map graphs do not accept graph instances"));
     }
+
     let target: Option<crate::FunctionGraphTarget> = parameters
         .get("function")
         .cloned()
@@ -97,6 +98,7 @@ pub(crate) fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     if graph.function.is_some() != target.is_some() {
         return Err(bad(COMMAND, "Function instances require a Function canvas; main instances require a main graph"));
     }
+
     let (inputs, outputs) = if target.is_some() {
         materialcraft_nodes::function::graph_ports(graph).map_err(|error| bad(COMMAND, error))?
     } else {
@@ -105,6 +107,7 @@ pub(crate) fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     if outputs.is_empty() {
         return Err(bad(COMMAND, "the source graph needs an output before it can be instanced"));
     }
+
     for ports in [&inputs, &outputs] {
         if ports.iter().map(|port| &port.identifier).collect::<BTreeSet<_>>().len() != ports.len() {
             return Err(bad(COMMAND, "source connector identifiers must be unique"));
@@ -120,6 +123,7 @@ pub(crate) fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
     if reaches(source, &source_file, &graph.sbs_path(), &target_file, &session.graph()?.sbs_path(), &session.pkg.dependencies) {
         return Err(bad(COMMAND, "the instance would create a graph dependency cycle"));
     }
+
     let instance =
         GraphInstance { label: graph.display_name().into(), defaults: Default::default(), package: file.into(), graph: graph.sbs_path(), inputs, outputs };
     let at = crate::graph_grid::snap_position(
@@ -149,6 +153,7 @@ pub(crate) fn add(session: &mut Session, parameters: &Value) -> Result<Value> {
             }
             return Ok(json!({"id": id}));
         }
+
         let graph = session.graph_mut()?;
         let id = graph.add_node("graph_instance", at);
         graph.node_mut(id)?.instance = Some(instance);

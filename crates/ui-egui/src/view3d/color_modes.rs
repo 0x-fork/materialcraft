@@ -1,4 +1,5 @@
-use craft_theme::{Hsb, ModelValues, Srgba};
+use super::area_edit::AreaEdit;
+use craft_theme::{Hsb, Srgba};
 
 #[derive(Clone, Copy)]
 pub(super) struct ColorModes {
@@ -10,13 +11,6 @@ pub(super) struct ColorModes {
     pub(super) saturation: f32,
     /// The exact field coordinates while the host is presenting this drag's original or updated color.
     pub(super) area_edit: Option<AreaEdit>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct AreaEdit {
-    pub(super) values: ModelValues,
-    pub(super) before: Srgba,
-    pub(super) after: Srgba,
 }
 
 impl Default for ColorModes {

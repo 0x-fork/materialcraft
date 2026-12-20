@@ -48,6 +48,7 @@ fn graph_types_load_in_both_spellings_and_survive_a_save() {
 
         // A graph without a type writes no type line
         let xml = String::from_utf8(bytes).unwrap();
+
         assert_eq!(xml.contains("<graphtype"), !id.is_empty(), "{stored} line");
         if !id.is_empty() {
             assert!(xml.contains(&format!(r#"<graphtype v="{id}"/>"#)));
@@ -84,6 +85,7 @@ fn a_list_with_its_own_stored_values_keeps_them_through_a_save() {
     assert_eq!(input.default.as_i32(), Some(10), "the stored value stays the value, not a position");
 
     let bytes = write_sbs(&imported).unwrap();
+
     assert!(std::str::from_utf8(&bytes).unwrap().contains(r#"<value v="2;0;First;1;Second;10;Tenth;1000;Custom"/>"#));
     let saved = read_sbs(&bytes, "saved.sbs", &|_| None).unwrap().pkg;
     let input = &saved.graphs[0].exposed[0];
@@ -173,6 +175,7 @@ fn an_unassigned_and_an_explicit_stroke_font_remain_distinct_after_save() {
     pkg.graphs.push(graph);
     let imported = read_sbs(&write_sbs(&pkg).unwrap(), "labels.sbs", &|_| None).unwrap().pkg;
     let nodes = &imported.graphs[0].nodes;
+
     assert!(!uses_builtin_font(&nodes[0]));
     assert!(uses_builtin_font(&nodes[1]));
 }

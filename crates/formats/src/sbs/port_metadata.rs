@@ -24,6 +24,7 @@ pub(super) fn read(element: XmlNode, dependencies: &std::collections::HashMap<St
                 "treeurl" => MetadataKind::Url,
                 _ => return None,
             };
+
             let key = child_value(entry, "name")?.to_owned();
             let raw = child_value(entry, "value").unwrap_or_default();
             let (value, package) = if kind == MetadataKind::Url
@@ -59,7 +60,7 @@ pub(super) fn write(out: &mut String, node: &Node, writer: &mut super::sbs_write
                 materialcraft_core::MetadataKind::Url => "treeurl",
             };
             let value = if entry.kind == materialcraft_core::MetadataKind::Url && !entry.value.is_empty() && !entry.value.contains("://") {
-                let uid = if entry.package.is_empty() { super::constant::SELF_DEPENDENCY_UID } else { writer.external_package_uid(&entry.package) };
+                let uid = entry.dependency().map_or(super::constant::SELF_DEPENDENCY_UID, |path| writer.external_package_uid(path));
                 format!("pkg:///{}?dependency={uid}", entry.value)
             } else {
                 entry.value.clone()

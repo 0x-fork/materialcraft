@@ -1,3 +1,6 @@
+mod base_section;
+use base_section::base_section;
+
 use super::caption::marked;
 use super::{input::input_editor, parameter::param_row, section};
 use crate::graph::{NodePalette, NodeType};
@@ -24,7 +27,6 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     let definition = materialcraft_engine::nodes::find(&node.def);
 
     if !definition.is_some_and(|definition| definition.atomic) {
-        // Header: label (renamable) and description
         let color = {
             let env = Env::of(ui);
             let cx = StyleCx::of_env(ui.ctx(), &env);
@@ -53,6 +55,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     }
 
     let saved = super::caption::saved_node(app, node.id).cloned();
+
     // A node that makes no image has no image base parameters
     if has_image_base(&node.def) {
         let unsaved = BaseParameter::ALL.map(|p| saved.as_ref().is_some_and(|saved| p.value(&saved.base) != p.value(&node.base)));
@@ -63,6 +66,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         super::graph_port::show(app, ui, node);
         return;
     }
+
     if node.def == "dot" {
         section(ui, "specific", tr("Specific parameters"), |ui| {
             let Ok(graph) = app.session.graph() else { return };
@@ -108,11 +112,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
             },
             |ui| {
                 if node.def == "levels" {
-                    let slot = ui.make_persistent_id((materialcraft_engine::GraphTarget::active(&app.session), node.id, "levels values"));
-                    let mut values = ui.data_mut(|d| d.get_temp::<bool>(slot)).unwrap_or(false);
+                    let mut values = app.controls_for(node.id).levels_values;
                     let modes = [craft_ui::contract::Entry::new(false, tr("Histogram")), craft_ui::contract::Entry::new(true, tr("Values"))];
                     let _ = craft_ui::choice::Segmented::new(tr("Levels view"), Bind::bound(&mut values), &modes).show(ui);
-                    ui.data_mut(|d| d.insert_temp(slot, values));
+                    app.controls_for(node.id).levels_values = values;
                     if values {
                         for key in ["in_low", "in_high", "in_mid", "out_low", "out_high", "clamp_intermediate"] {
                             if let Some(p) = definition.param(key) {
@@ -163,17 +166,16 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
                             g.input_of(node.id, "input").map(|w| materialcraft_engine::nodes::graph_interface::output_type(g, w.from, &w.from_port) == 1)
                         })
                         .unwrap_or(false);
-                    let key = ui.make_persistent_id((materialcraft_engine::GraphTarget::active(&app.session), node.id, "curve channel"));
                     let channels = materialcraft_engine::nodes::atomic::CURVE_CHANNELS;
                     let choices: Vec<_> = if color {
                         channels.iter().enumerate().map(|(i, (_, label))| craft_ui::contract::Entry::new(i, tr(label))).collect()
                     } else {
                         vec![craft_ui::contract::Entry::new(0, tr("Luminance"))]
                     };
-                    let mut selected = if color { ui.data_mut(|d| d.get_temp::<usize>(key)).unwrap_or(0) } else { 0 };
+                    let mut selected = if color { app.controls_for(node.id).curve_channel } else { 0 };
                     let _ = craft_ui::pickers::Select::new(tr("Curve channel"), Bind::bound(&mut selected), &choices).show(ui);
                     if color {
-                        ui.data_mut(|d| d.insert_temp(key, selected));
+                        app.controls_for(node.id).curve_channel = selected;
                     }
                     if let Some(p) = channels.get(selected).and_then(|(key, _)| definition.param(key)) {
                         specific_row(app, ui, node, p, unsaved(p.id));
@@ -206,10 +208,11 @@ fn inspector_parameters(def: &materialcraft_engine::nodes::NodeDefinition) -> Ve
         "svg" => &["color_mode", "background", "resource"],
         "text" => &["color_mode", "text", "fontdata", "fontsize", "alignment", "matrix", "position", "background", "font_color"],
         "transformation" => &["matrix", "offset", "mip_mode", "mip_level", "matte", "filtering"],
-        // The histogram editor already edits and saves the five levels.
+        // The histogram editor already edits and saves the five levels
         "levels" => &[],
         _ => return def.params.iter().collect(),
     };
+
     order.iter().filter_map(|id| def.param(id)).collect()
 }
 
@@ -236,64 +239,6 @@ pub(super) fn specific_row(
 /// Whether the node produces an image of its own to which base parameters apply.
 fn has_image_base(def: &str) -> bool {
     !matches!(def, "input_value" | "output" | "dot")
-}
-
-/// Base controls can be replayed while the pointer edits a node-specific parameter.
-#[derive(craft_ui::contract::MemoProps)]
-struct BaseSection<'a> {
-    target: (u64, usize, u64),
-    authored: u64,
-    unsaved: [bool; 6],
-    linked: Option<bool>,
-    input_size: bool,
-    inherited: Option<(u8, i32, [bool; 2])>,
-    driven: Option<(u64, bool, Option<u64>)>,
-    language: String,
-    live_edit: Option<u64>,
-    #[memo_props(covered_by = "authored", reason = "only the node's base parameters and input-size inheritance are shown")]
-    node: &'a materialcraft_engine::core::Node,
-    #[memo_props(covered_by = "driven", reason = "the other inputs are the saved marks, link, inherited fields, language and scripted requests above")]
-    app: &'a mut MaterialCraftApp,
-}
-
-fn base_section(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node, unsaved: [bool; 6]) {
-    let target = (app.session.document_id, app.session.graph, node.id.0);
-    let key = ui.make_persistent_id(("base values", target));
-    // A function-driven row also reads graph bindings and the latest successful evaluation
-    let result = app.session.cooked.nodes.get(&node.id);
-    let driven = (!node.base.functions.is_empty())
-        .then(|| (app.session.revision(), crate::cook::preview_ready(app), result.filter(|r| r.error.is_none()).map(|r| r.key)));
-    let authored = if let Some((revision, _, _)) = driven {
-        revision
-    } else {
-        ui.data_mut(|data| {
-            let (base, version) = data.get_temp_mut_or_insert_with(key, || (node.base.clone(), 0_u64));
-            if *base != node.base {
-                base.clone_from(&node.base);
-                *version = version.wrapping_add(1);
-            }
-            *version
-        })
-    };
-    let view = BaseSection {
-        target,
-        authored,
-        unsaved,
-        driven,
-        linked: app.size_links.get(&(materialcraft_engine::GraphTarget::active(&app.session), node.id)).copied(),
-        input_size: node.base.size_mode == materialcraft_engine::core::SizeMode::RelativeToInput && inherits_image_size(app, node),
-        inherited: result.map(|r| (r.base.format as u8, r.base.pixel_ratio, r.base.tiling)),
-        language: app.ui.prefs.language.clone(),
-        live_edit: (app.hooks.parameter_menu.is_some() || app.pending_text.is_some()).then(|| ui.ctx().cumulative_pass_nr()),
-        node,
-        app,
-    };
-    craft_ui::contract::MemoView::new("base-properties", view, |view, ui| {
-        let title = marked(tr("Base parameters"), view.unsaved.contains(&true));
-        section(ui, "base", &title, |ui| base_params(view.app, ui, view.node));
-    })
-    .shown_out_of_view()
-    .show(ui);
 }
 
 fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
@@ -350,13 +295,13 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
 
 fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
     let key = (materialcraft_engine::GraphTarget::active(&app.session), node.id);
-    let mut linked = app.size_links.get(&key).copied().unwrap_or(node.base.size[0] == node.base.size[1]);
+    let mut linked = app.node_controls.get(&key).and_then(|state| state.linked).unwrap_or(node.base.size[0] == node.base.size[1]);
     craft_ui::layout_components::Grid::new(super::FIELD_AND_ACTION).fill_width().show(ui, |ui, _| {
         Stack::new().fill_width().show(ui, |ui, _| size_axes(app, ui, node, linked));
         let original = linked;
         let _ = craft_ui::text::link_toggle(tr("Link width and height"), Bind::bound(&mut linked)).tooltip(tr("Link width and height")).show(ui);
         if linked != original {
-            app.size_links.insert(key, linked);
+            app.controls_for(node.id).linked = Some(linked);
         }
     });
 }
@@ -404,6 +349,7 @@ fn inherits_image_size(app: &MaterialCraftApp, node: &materialcraft_engine::core
     if !node.disabled && definition.is_some_and(|def| def.generator) {
         return false;
     }
+
     let Ok(graph) = app.session.graph() else { return false };
     let primary = definition.and_then(|def| if node.disabled { def.bypass_input } else { def.primary_input });
     let (inputs, _) = materialcraft_engine::eval::ports(&app.session.pkg, graph, node);
@@ -433,13 +379,29 @@ fn instance_params(
         return;
     };
 
+    // The shared graph snapshot keeps widget declarations alive while a row edits the instance
+    let subgraph = subgraph.clone();
     let exposes_inputs = !subgraph.exposed.is_empty();
+
+    // Sparse conditions cost less to scan than to index on every redraw
+    const INDEX_AFTER_CONDITIONS: usize = 128;
+    let indexed = subgraph.exposed.iter().filter(|entry| !entry.visible_if.is_empty()).nth(INDEX_AFTER_CONDITIONS).map(|_| {
+        let mut inputs = std::collections::HashMap::with_capacity(subgraph.exposed.len());
+        for entry in &subgraph.exposed {
+            inputs.entry(entry.id.as_str()).or_insert(entry);
+        }
+
+        inputs
+    });
 
     // An input whose visibility condition is false for the current values is not drawn
     let value = |id: &str| {
-        let entry = subgraph.exposed.iter().find(|entry| entry.id == id)?;
+        let entry = match &indexed {
+            Some(inputs) => *inputs.get(id)?,
+            None => subgraph.exposed.iter().find(|entry| entry.id == id)?,
+        };
 
-        // A driven input holds a stale literal: it reads its cooked value, and none while that is not current
+        // A driven input needs a current cook because its literal can be stale
         if node.functions.contains_key(id) || node.bindings.contains_key(id) {
             return super::parameter_control::evaluated(app, node.id, id, None).as_ref().and_then(condition_number);
         }
@@ -465,8 +427,10 @@ fn instance_params(
 
         condition_number(subgraph.inputs.get(id).unwrap_or(&entry.default))
     };
-    let exposed: Vec<ExposedParameter> =
-        subgraph.exposed.iter().filter(|entry| materialcraft_engine::core::visibility::visible(&entry.visible_if, value)).cloned().collect();
+    let exposed: Vec<&ExposedParameter> =
+        subgraph.exposed.iter().filter(|entry| materialcraft_engine::core::visibility::visible(&entry.visible_if, value)).collect();
+    drop(indexed);
+
     if Button::new(tr("Open graph")).icon(IconSpec::svg(IconId::new("open"))).show(ui).clicked() {
         app.run("graph.select", json!({"ids": [node.id.0]}));
         let ctx = ui.ctx().clone();
@@ -531,7 +495,7 @@ fn instance_param(
 /// shown disabled, as the cook functions ignore them.
 fn applies<'a>(def: &str, id: &str, value: impl Fn(&str) -> Option<&'a Value>, connected: impl Fn(&str) -> bool) -> bool {
     match (def, id) {
-        // Stretch covers the whole output. Native-size placement never resamples the source.
+        // Only fitted images can both leave padding and resample the source
         ("bitmap", "alignment" | "padding") => value("resize_mode").is_none_or(|mode| mode.as_i32() != Some(0)),
         ("bitmap", "resize_method") => value("resize_mode").is_none_or(|mode| mode.as_i32() != Some(2)),
         // Combining needs a source image to combine with
@@ -572,6 +536,7 @@ mod tests {
             [(Some(Value::Enum(0)), false, true), (Some(Value::Enum(1)), true, true), (Some(Value::Enum(2)), true, false), (None, true, true)]
         {
             let value = |id: &str| (id == "resize_mode").then_some(mode.as_ref()).flatten();
+
             assert_eq!(applies("bitmap", "padding", value, |_| false), placed);
             assert_eq!(applies("bitmap", "alignment", value, |_| false), placed);
             assert_eq!(applies("bitmap", "resize_method", value, |_| false), resampled);
@@ -925,6 +890,7 @@ mod tests {
             use egui::accesskit::Role;
             for (role, label) in [(Role::ColorWell, "Matte level"), (Role::Slider, "Grayscale"), (Role::SpinButton, "Grayscale")] {
                 let control = harness.get_by_role_and_label(role, label);
+
                 assert_eq!(control.accesskit_node().is_disabled(), disabled, "{label} ({role:?})");
             }
         };
@@ -973,6 +939,7 @@ mod tests {
 
         let width = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Width").rect();
         let scale = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Parent x 8192").rect();
+
         assert!(scale.left() >= width.right() && scale.y_range().intersects(width.y_range()));
 
         let app = harness.state_mut();
@@ -980,6 +947,7 @@ mod tests {
         let source = app.run("graph.node.add", json!({"def":"uniform"})).unwrap()["id"].as_u64().unwrap();
         app.run("graph.connect", json!({"from":source,"fromPort":"output","to":blur.0,"toPort":"input"})).unwrap();
         harness.run();
+
         assert!(harness.query_by_role_and_label(egui::accesskit::Role::Label, "Input x 8192").is_some());
     }
 
@@ -998,6 +966,7 @@ mod tests {
             .filter(|n| matches!(n.accesskit_node().label().as_deref(), Some("Width" | "Height")))
             .map(|n| n.rect())
             .collect();
+
         assert_eq!(tracks.len(), 2);
         assert!(tracks.iter().all(|r| r.right() <= lock.left()));
         assert!(lock.center().y >= tracks[0].top() && lock.center().y <= tracks[1].bottom());
@@ -1060,6 +1029,7 @@ mod tests {
             harness.state_mut().run("graph.node.param", json!({"id": id.0, "param": "intensity", "value": value})).unwrap();
             harness.run();
             let field = harness.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Intensity");
+
             assert_eq!(field.value().as_deref(), Some(value.to_string().as_str()));
             assert_eq!(field.accesskit_node().numeric_value().map(|shown| shown as f32), Some(value));
         }

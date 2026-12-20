@@ -92,6 +92,7 @@ pub(crate) fn default_value(app: &mut MaterialCraftApp, ui: &mut Ui, node: &Node
             if key == "step" && input.editor() == materialcraft_engine::core::ParameterEditor::Angle {
                 continue;
             }
+
             crate::properties::caption::caption(ui, tr(label), false);
             let field = craft_ui::text::NumberField::new(tr(label), Bind::given(Some(f64::from(number)))).round_trip_f32(true).sizing(Sizing::FillWidth);
             let field = match key {

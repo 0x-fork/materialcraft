@@ -88,7 +88,7 @@ fn graph_context(session: &mut Session, parameters: &Json) -> Result<Json> {
     if (graph.physical_size, graph.pixel_ratio, graph.tiling, graph.pixel_ratio_mode, graph.tiling_mode)
         != (physical_size, pixel_ratio, tiling, pixel_ratio_mode, tiling_mode)
     {
-        // A slider drag sends one update per frame; they merge into one undo step until the gesture ends
+        // Merge per-frame updates for a single undo step
         let key = format!("graph.context:{}:{}", target.document, target.graph);
         target.edit_merged(session, &key, "Graph evaluation context", |package| {
             let graph = package.graph_mut(target.graph)?;

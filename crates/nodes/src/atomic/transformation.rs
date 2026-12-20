@@ -91,8 +91,8 @@ fn resize_intermediate_levels(
     let source = [input.width(), input.height()];
     let mut next = target.map(|n| n.clamp(1, craft_texture::MAX_SIDE));
     let mut levels = Vec::new();
-    // Work back from the output so axes with unequal ratios reach their final step together.
-    // For example, 16Ã—16 to 64Ã—32 passes through 32Ã—16.
+
+    // Work backwards so unequal ratios reach the final step together
     while next != source {
         next = std::array::from_fn(|i| if next[i] > source[i] { next[i].div_ceil(2).max(source[i]) } else { next[i].saturating_mul(2).min(source[i]) });
         if next != source {

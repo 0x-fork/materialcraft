@@ -49,6 +49,7 @@ fn background_material(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarg
         background_output(app, ui, graph, node);
         return;
     }
+
     let Ok(package) = graph.package(&app.session) else { return };
     Text::new(crate::graph::node_label(node)).show(ui);
     let definition = materialcraft_engine::nodes::find(&node.def);
