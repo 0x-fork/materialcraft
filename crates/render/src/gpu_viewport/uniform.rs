@@ -1,9 +1,9 @@
-use materialcraft_geom::view::{Background, ColorSpace, DiagnosticMode, Shader, View3d, ViewChannels};
+use materialcraft_geom::view::{Background, ColorSpace, DiagnosticMode, MeshInfo, Shader, View3d, ViewChannels};
 
 use crate::{Lighting, Look, MATERIAL_GROUPS, Scene, Settings, camera};
 
 // Parameter rows shared with the viewport ray and shading shaders
-const SETTINGS_ROWS: usize = 41;
+const SETTINGS_ROWS: usize = 43;
 
 pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 2], maps: u32, nodes: u32) -> [[f32; 4]; SETTINGS_ROWS] {
     let mut p = [[0.0; 4]; SETTINGS_ROWS];
@@ -16,7 +16,7 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     let aces = s.color_space == ColorSpace::Aces;
     let output = crate::preview::Output::of(s);
     let mixed = output == crate::preview::Output::Mixed;
-    let flags = [s.alpha_view, s.backface_culling, s.transparency, s.ortho, s.clip.is_some(), aces, s.env_light, mixed]
+    let flags = [s.alpha_view, s.backface_culling, s.transparency, s.ortho, s.clip.is_some(), aces, s.env_light, mixed, s.wireframe]
         .into_iter()
         .enumerate()
         .fold(0, |flags, (index, flag)| flags | (u32::from(flag) << index));
@@ -36,8 +36,8 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
         Background::Environment => 2.0,
     };
 
-    // Numeric diagnostics bypass display encoding
-    let data = s.diagnostic.shows_data();
+    // Numeric diagnostics and the Mesh Info shader bypass display encoding
+    let data = output == crate::preview::Output::Data;
     let model = model(look, s);
     let lit = output == crate::preview::Output::Lit;
     let background_color = s.background_color.map(|x| {
@@ -89,7 +89,10 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
     p[35] = look.coat_color.extend(look.coat_weight).to_array();
     p[36] = [look.coat_ior, look.coat_roughness, look.coat_darkening, look.fuzz_roughness];
     p[37] = look.transmission_color.extend(look.transmission_weight).to_array();
-    if let Some(ground) = s.ground.filter(|_| lit || mixed) {
+
+    // A mixed frame draws the floor only under a lit material, as the CPU renderer does
+    let lit_look = std::iter::once(&s.look).chain(s.materials.assigned()).any(|look| !matches!(look.shader, Shader::MeshInfo | Shader::Unlit));
+    if let Some(ground) = s.ground.filter(|_| lit || (mixed && lit_look)) {
         p[39] = [1.0, scene.floor + ground.height, ground.shadow_intensity.clamp(0.0, 1.0), scene.center.x];
         p[40] = [scene.center.z, crate::preview::GROUND_ALBEDO, 0.0, 0.0];
     }
@@ -98,6 +101,13 @@ pub(super) fn make(scene: &Scene, light: &Lighting, s: &Settings, [w, h]: [u32; 
         p[40][3] = s.shadow_opacity.clamp(0.0, 1.0);
     }
     p[38] = [look.thin_film_weight, look.thin_film_thickness, look.thin_film_ior, s.ao_opacity.clamp(0.0, 1.0)];
+
+    // The width of a pixel in the scene as the CPU renderer's wireframe measures it: fixed in a parallel projection,
+    // growing with distance otherwise
+    let half_height = (cam.fov.to_radians() * 0.5).tan();
+    let footprint = if cam.ortho { [2.0 * cam.distance * half_height / h as f32, 0.0] } else { [0.0, 2.0 * half_height / h as f32] };
+    p[41] = [s.ao_rays as f32, footprint[0], footprint[1], 0.0];
+    p[42] = scene.center.extend(0.0).to_array();
     p
 }
 
@@ -124,7 +134,7 @@ fn used_maps(look: &Look) -> u32 {
 }
 
 /// The shading model the shader reads: 0 physical, 1 unlit (also a diagnostic mode that shows colors), 2 Lambert,
-/// 3 Blinn, 4 specular-glossiness
+/// 3 Blinn, 4 specular-glossiness, and from 10 the Mesh Info shader with what it shows (MESH_INFO in shade.wgsl)
 fn model(look: &Look, s: &Settings) -> f32 {
     match look.shader {
         _ if s.diagnostic != DiagnosticMode::None && !s.diagnostic.shows_data() => 1.0,
@@ -132,6 +142,15 @@ fn model(look: &Look, s: &Settings) -> f32 {
         Shader::Lambert => 2.0,
         Shader::Blinn => 3.0,
         Shader::SpecularGlossiness => 4.0,
+        Shader::MeshInfo => match look.mesh_info {
+            MeshInfo::Normal => 10.0,
+            MeshInfo::Tangent => 11.0,
+            MeshInfo::Binormal => 12.0,
+            MeshInfo::Uv => 13.0,
+            MeshInfo::UvTile => 14.0,
+            MeshInfo::VertexColor => 15.0,
+            MeshInfo::Position => 16.0,
+        },
         _ => 0.0,
     }
 }

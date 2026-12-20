@@ -5,7 +5,7 @@ struct Hit { distance: f32, triangle: u32, weights: vec3<f32> }
 struct Layers { color: vec3<f32>, through: vec3<f32> }
 struct GroundSurface { color: vec3<f32>, shown: f32 }
 
-@group(0) @binding(0) var<uniform> p: array<vec4<f32>, 41>;
+@group(0) @binding(0) var<uniform> p: array<vec4<f32>, 43>;
 @group(0) @binding(1) var<storage, read> boxes: array<BoxNode>;
 @group(0) @binding(2) var<storage, read> vertices: array<Vertex>;
 @group(0) @binding(3) var<storage, read> triangles: array<vec4<u32>>;
@@ -59,10 +59,27 @@ const LIGHT_SIZE = 0.1;
 /// Rotates the shadow ray pattern per pixel
 var<private> shadow_seed: vec2<f32>;
 
+// Must match the reach and WIRE_HALF_WIDTH of the CPU renderer in preview.rs
+const AO_REACH = 0.3;
+const WIRE_HALF_WIDTH = 0.75;
+
+/// Rotates the ambient occlusion ray pattern per camera ray, from the same seed as the CPU renderer
+var<private> ao_seed: vec2<f32>;
+
+/// Where the camera ray started before clipping and how far it had come there, for the wireframe's line width
+var<private> wire_eye: vec3<f32>;
+var<private> wire_travelled: f32;
+
 fn flag(bit: u32) -> bool { return (u32(p[7].w) & (1u << bit)) != 0u; }
 
 // Mixed shader outputs composite after the lit contributions have been tone mapped
 fn mixed_output() -> bool { return flag(7u); }
+
+/// Draw only the triangles' edges: the rest of each triangle lets the ray through
+fn wireframe() -> bool { return flag(8u); }
+
+/// The material shows its color as it is (unlit) or mesh data, without the scene's exposure
+fn shown_as_is() -> bool { return q[5].w == 1.0 || q[5].w >= MESH_INFO; }
 
 /// A pass of the path tracer: rays add to the frame's running sum, with one diffuse bounce and the ground's reflections
 fn path_mode() -> bool { return p[18].w > 0.5; }
@@ -261,6 +278,39 @@ fn light_open(point: vec3<f32>, face: vec3<f32>, light: vec3<f32>) -> f32 {
     return open / f32(rays);
 }
 
+/// The CPU renderer's integer hash to a pair of 0..1 values (`jitter` in preview.rs)
+fn hash_pair(x: u32, y: u32) -> vec2<f32> {
+    var h = (x * 0x9E3779B1u) ^ (y * 0x85EBCA77u);
+    h ^= h >> 15u;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12u;
+    return vec2(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
+}
+
+/// The share of the hemisphere about `n` at `point` that nothing of the mesh covers within AO_REACH scene radii,
+/// cosine-weighted: the CPU renderer's `ambient_occlusion` ray for ray
+fn ambient_open(point: vec3<f32>, n: vec3<f32>) -> f32 {
+    let rays = u32(p[41].x);
+
+    // The tangent pair of glam's any_orthonormal_pair, which the CPU renderer spreads its rays with; its signum
+    // reads the sign bit, so a negative zero (a flipped axis-aligned face) turns the pair as on the CPU
+    let flip = select(1.0, -1.0, (bitcast<u32>(n.z) >> 31u) != 0u);
+    let a = -1.0 / (flip + n.z);
+    let b = n.x * n.y * a;
+    let side = vec3(1.0 + flip * n.x * n.x * a, flip * b, -flip * n.x);
+    let up = vec3(b, flip + n.y * n.y * a, -n.y);
+    let reach = p[5].w * AO_REACH;
+    var open = 0.0;
+    for (var i = 0u; i < rays; i++) {
+        let u = fract(vec2(f32(i) / f32(rays), f32(reverseBits(i)) * 2.3283064e-10) + ao_seed);
+        let r = sqrt(u.x);
+        let phi = u.y * 2.0 * PI;
+        let direction = side * (r * cos(phi)) + up * (r * sin(phi)) + n * sqrt(max(1.0 - u.x, 0.0));
+        if (!blocked(Ray(point, direction), reach)) { open += 1.0; }
+    }
+    return open / f32(rays);
+}
+
 fn tone(x: vec3<f32>) -> vec3<f32> {
     if (!flag(5u)) { return clamp(x, vec3(0.0), vec3(1.0)); }
     let y = x * 0.6;
@@ -360,7 +410,7 @@ fn trace_layers(start: Ray, limit: f32) -> Layers {
         if (hit.triangle == MISSED) { break; }
         let shaded = shade(hit, ray);
         var color = shaded.color;
-        if (!raw() && q[5].w != 1.0) {
+        if (!raw() && !shown_as_is()) {
             color *= p[4].w;
             if (mixed_output()) { color = tone(color); }
         }
@@ -381,6 +431,8 @@ fn trace_layers(start: Ray, limit: f32) -> Layers {
 fn trace(ndc: vec2<f32>) -> vec3<f32> {
     shadow_seed = fract(ndc * vec2(12.9898, 78.233) * 43.758);
     var ray = camera_ray(ndc);
+    wire_eye = ray.origin;
+    wire_travelled = 0.0;
     let miss = background(ndc, ray);
     var reach = 3.4e38;
     if (flag(4u)) {
@@ -435,6 +487,8 @@ fn trace(ndc: vec2<f32>) -> vec3<f32> {
         }
 
         primary = layers;
+        wire_travelled += dot(floor_point - wire_eye, ray.direction);
+        wire_eye = floor_point;
         ray = mirror_ray(floor_point, shadow_seed, ray.direction);
         reach = 3.4e38;
         reflected = true;
@@ -465,6 +519,12 @@ fn render_viewport(@builtin(global_invocation_id) id: vec3<u32>) {
             let index = done + sample;
             subpixel = vec2((f32(index) + 0.5) / f32(total), f32(reverseBits(index)) * 2.3283064e-10);
         }
+
+        // The ambient occlusion seed of this ray as the CPU renderer numbers it
+        var seed = vec2(id.x * samples + sample, id.y);
+        if (grid) { seed = id.xy * side + vec2(sample % side, sample / side); }
+        if (path) { seed = vec2(id.x * total + done + sample, id.y); }
+        ao_seed = hash_pair(seed.x, seed.y);
         let ndc = ((vec2<f32>(id.xy) + subpixel) / size * 2.0 - 1.0) * vec2(1.0, -1.0);
         accumulated += trace(ndc);
     }

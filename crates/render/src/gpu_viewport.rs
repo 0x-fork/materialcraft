@@ -136,14 +136,9 @@ impl GpuViewport {
         }
     }
 
-    /// Features that still need the exact CPU renderer.
+    /// Features that still need the exact CPU renderer: only the headless key light.
     pub fn supports(settings: &Settings) -> bool {
-        use materialcraft_geom::view::Shader;
-        !settings.wireframe
-            && settings.ao_rays == 0
-            && settings.key_light == 0.0
-            && settings.look.shader != Shader::MeshInfo
-            && settings.materials.assigned().all(|look| look.shader != Shader::MeshInfo)
+        settings.key_light == 0.0
     }
 
     /// Whether the device can bind one path-tracing sum per pixel for this viewport.
@@ -478,6 +473,98 @@ mod tests {
 
         // Edge pixels may round either way
         assert!(differing * 100 < 3 * (side * side) as usize, "{differing} pixels show another surface than on the CPU");
+    }
+
+    /// Pixels whose color differs by more than 8 of 255 in any channel
+    fn differing(first: &[u8], second: &[u8]) -> usize {
+        first.chunks(4).zip(second.chunks(4)).filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > 8)).count()
+    }
+
+    #[test]
+    fn viewport_traces_the_cpu_ambient_occlusion_rays() {
+        use materialcraft_geom::view::{Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        // The ball rests on its base, so the rays find the mesh around where they meet
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("material_ball"));
+        let light = Arc::new(Lighting::new("studio"));
+        let view = View3d { pitch: 20.0, shader: Shader::Lambert, shadows: false, ambient_occlusion: 8, ambient_occlusion_opacity: 1.0, ..Default::default() };
+        let settings = Settings { supersample: 4, ..Settings::for_view(&view) };
+
+        let side = 96;
+        let shown = gpu.render(&scene, [None; CHANNELS], &light, &settings, [side, side]).unwrap().read_rgba8().unwrap();
+        let cpu = crate::render(&scene, &crate::Maps::default(), &light, &settings, side, side);
+        let open = crate::render(&scene, &crate::Maps::default(), &light, &Settings { ao_rays: 0, ..settings }, side, side);
+
+        // Rays that graze an edge may decide either way, but far fewer pixels than the rays darken
+        let pixels = (side * side) as usize;
+        let occluded = differing(&open, &cpu);
+        let off = differing(&shown, &cpu);
+        assert!(occluded * 100 > pixels, "the fixture must have occluded surfaces");
+        assert!(off * 100 < 3 * pixels && off * 4 < occluded, "{off} pixels are occluded otherwise than on the CPU, {occluded} by the rays");
+    }
+
+    #[test]
+    fn viewport_wireframe_matches_the_cpu_lines() {
+        use materialcraft_geom::view::{Projection, Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("cube"));
+        let light = Arc::new(Lighting::new("studio"));
+        let side = 96;
+        let pixels = (side * side) as usize;
+        for projection in [Projection::Perspective, Projection::Orthographic] {
+            let view = View3d { pitch: 30.0, yaw: 30.0, shader: Shader::Lambert, shadows: false, wireframe: true, projection, ..Default::default() };
+            let settings = Settings::for_view(&view);
+
+            let shown = gpu.render(&scene, [None; CHANNELS], &light, &settings, [side, side]).unwrap().read_rgba8().unwrap();
+            let cpu = crate::render(&scene, &crate::Maps::default(), &light, &settings, side, side);
+            let solid = crate::render(&scene, &crate::Maps::default(), &light, &Settings { wireframe: false, ..settings }, side, side);
+
+            assert!(differing(&solid, &cpu) * 10 > pixels, "the wireframe must open the faces");
+
+            // Pixels on the edge of a line may round either way
+            let off = differing(&shown, &cpu);
+            assert!(off * 100 < 3 * pixels, "{projection:?}: {off} pixels differ from the CPU lines");
+        }
+    }
+
+    #[test]
+    fn viewport_mesh_info_matches_the_cpu_alone_and_beside_another_material() {
+        use materialcraft_geom::view::{MeshInfo, SceneMaterial, Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("crate"));
+        let light = Arc::new(Lighting::new("studio"));
+        let side = 64;
+        let pixels = (side * side) as usize;
+        let mut draw = |view: &View3d| {
+            let settings = Settings { materials: crate::MeshMaterials::of(view, &scene.mesh), ..Settings::for_view(view) };
+            let shown = gpu.render(&scene, [None; CHANNELS], &light, &settings, [side, side]).unwrap().read_rgba8().unwrap();
+            (shown, crate::render(&scene, &crate::Maps::default(), &light, &settings, side, side))
+        };
+
+        for &mesh_info in MeshInfo::ALL {
+            let alone = View3d { pitch: 35.0, shader: Shader::MeshInfo, mesh_info, ..Default::default() };
+
+            // An unlit default with Mesh Info on the lid mixes a color with data in one frame
+            let mut beside = View3d { shader: Shader::Unlit, ..alone.clone() };
+            beside.materials.push(SceneMaterial { parts: vec!["Lid".into()], shader: Shader::MeshInfo, ..Default::default() });
+            for (case, view) in [("alone", alone), ("beside unlit", beside)] {
+                let (shown, cpu) = draw(&view);
+                let off = differing(&shown, &cpu);
+                assert!(off * 100 < 3 * pixels, "{mesh_info:?} {case}: {off} pixels differ from the CPU");
+            }
+        }
     }
 
     #[test]
