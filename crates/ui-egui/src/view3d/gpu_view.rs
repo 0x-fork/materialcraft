@@ -31,7 +31,6 @@ pub(super) struct GpuView {
 }
 
 /// Only bypass a finished CPU frame if a retry can actually replace it.
-/// Ambient occlusion, for example, is only restored when the camera rests.
 fn retry_frame(retry: &mut Option<(u64, Instant)>, key: u64, ctx: &egui::Context, view: &materialcraft_engine::View3d, moving: bool) -> bool {
     if retry.is_none_or(|(pose, _)| pose != key) {
         return false;
@@ -308,11 +307,11 @@ impl Drop for GpuView {
 }
 
 #[test]
-fn resting_ao_retires_a_timed_out_moving_frame_retry() {
+fn resting_ao_keeps_a_timed_out_moving_frame_retry() {
     let view = materialcraft_engine::View3d { ambient_occlusion: 1, shadows: false, ..Default::default() };
     let ctx = egui::Context::default();
     let mut retry = Some((1, Instant::now()));
     assert!(retry_frame(&mut retry, 1, &ctx, &view, true));
-    assert!(!retry_frame(&mut retry, 1, &ctx, &view, false));
-    assert!(retry.is_none());
+    assert!(retry_frame(&mut retry, 1, &ctx, &view, false), "the GPU draws the resting ambient occlusion frame");
+    assert!(retry.is_some());
 }
