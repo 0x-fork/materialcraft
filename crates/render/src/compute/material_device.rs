@@ -62,6 +62,8 @@ pub(crate) struct DeviceGray {
     pub encoder: wgpu::CommandEncoder,
     pub texels: wgpu::Buffer,
     pub size: [u32; 2],
+    /// The device's relief pipelines, compiled once per device
+    pub pipelines: Arc<OnceLock<crate::gpu_viewport::relief::Pipelines>>,
 }
 
 /// [`MaterialPlane::reduced_gray`] without the readback: the plane reduced to at most `side`
@@ -74,7 +76,15 @@ pub(crate) fn reduced_gray_on_device(image: &materialcraft_nodes::atomic::Materi
     }
 
     let (encoder, texels, size) = plane.encode_gray_reduction(side, float.is_some())?;
-    Some(DeviceGray { device: plane.device.clone(), queue: plane.queue.clone(), health: plane.health.clone(), encoder, texels, size })
+    Some(DeviceGray {
+        device: plane.device.clone(),
+        queue: plane.queue.clone(),
+        health: plane.health.clone(),
+        encoder,
+        texels,
+        size,
+        pipelines: plane.relief.clone(),
+    })
 }
 
 /// A gray plane holding exactly `values` on `device`, for tests that need stored floats no pass would write (NaN)
@@ -122,6 +132,7 @@ fn test_plane_bytes(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHe
         health,
         thumbnail: Arc::default(),
         histogram: Arc::default(),
+        relief: Arc::default(),
         normalized: None,
         mean_pipeline: Arc::default(),
         mean: OnceLock::new(),
@@ -283,6 +294,7 @@ impl BlurDevice {
             health: self.opened.health.clone(),
             thumbnail: Arc::clone(&self.material_thumbnail),
             histogram: Arc::clone(&self.material_histogram),
+            relief: Arc::clone(&self.relief_pipelines),
             normalized: Some(self.normalized.clone()),
             mean_pipeline: Arc::clone(&self.material_mean),
             mean: OnceLock::new(),

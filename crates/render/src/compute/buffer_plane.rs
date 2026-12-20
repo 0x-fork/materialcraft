@@ -29,6 +29,8 @@ pub(super) struct BufferPlane {
     pub(super) mean_pipeline: Arc<OnceLock<wgpu::ComputePipeline>>,
     pub(super) mean: OnceLock<Option<[f32; 4]>>,
     pub(super) histogram: Arc<OnceLock<wgpu::ComputePipeline>>,
+    /// The device's 3D view relief pipelines, compiled for the first relief raised from one of its planes
+    pub(super) relief: Arc<OnceLock<crate::gpu_viewport::relief::Pipelines>>,
 }
 
 /// Buffer storage and encoding must match the generated function's binding.

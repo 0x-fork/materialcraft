@@ -97,11 +97,9 @@ impl OnDevice {
     }
 }
 
-/// The parts of a relief mesh that do not depend on the height, on one device, and the pipelines
-/// that raise it there
+/// The parts of a relief mesh that do not depend on the height, on one device
 pub(crate) struct Topology {
     device: wgpu::Device,
-    pipelines: Pipelines,
     /// The spot tables, each triangle's corners in mesh order and the inner nodes by level (see `Params` in relief.wgsl)
     tables: wgpu::Buffer,
     /// The unraised vertices as the viewport reads them
@@ -182,10 +180,8 @@ impl Topology {
             first += count;
         }
 
-        let pipelines = Pipelines::new(device);
         Some(Topology {
             device: device.clone(),
-            pipelines,
             tables: buffer(device, "Relief tables", bytemuck::cast_slice(&tables), wgpu::BufferUsages::STORAGE)?,
             base: buffer(device, "Relief unraised vertices", bytemuck::cast_slice(&vertex_rows(mesh)), wgpu::BufferUsages::STORAGE)?,
             triangles: buffer(
@@ -250,8 +246,9 @@ fn inner_levels(nodes: &[[[u32; 4]; 3]]) -> Vec<Vec<u32>> {
     levels
 }
 
-/// The compute pipelines of relief.wgsl, all on one bind group layout
-struct Pipelines {
+/// The compute pipelines of relief.wgsl, all on one bind group layout, compiled once per device
+/// and kept with the device's planes
+pub(crate) struct Pipelines {
     layout: wgpu::BindGroupLayout,
     spot_offsets: wgpu::ComputePipeline,
     raise_vertices: wgpu::ComputePipeline,
@@ -382,9 +379,9 @@ pub(crate) fn raise(relief: &ReliefMesh, height: &MaterialImage, displacement: &
         bounds.as_entire_binding(),
     ];
     let entries: Vec<_> = resources.into_iter().enumerate().map(|(binding, resource)| wgpu::BindGroupEntry { binding: binding as u32, resource }).collect();
-    let binding = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("3D view relief"), layout: &topology.pipelines.layout, entries: &entries });
+    let pipelines = reduced.pipelines.get_or_init(|| Pipelines::new(&device));
+    let binding = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("3D view relief"), layout: &pipelines.layout, entries: &entries });
 
-    let pipelines = &topology.pipelines;
     let mut encoder = reduced.encoder;
     encoder.copy_buffer_to_buffer(&topology.nodes, 0, &nodes, 0, topology.nodes.size());
     {
