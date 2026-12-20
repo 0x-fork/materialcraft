@@ -1276,6 +1276,8 @@ mod tests {
         }
     }
 
+    /// A resident height larger than the relief's side raises it from its device reduction without
+    /// a full read; one within the side is read once at full size, as the host path samples it
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_resident_height_raises_the_relief_from_its_device_reduction() {
@@ -1283,36 +1285,57 @@ mod tests {
         use materialcraft_engine::{core::OutputFormat, image::Kind, nodes::atomic::MaterialImage};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
+        for ([width, height], full_reads) in [([1024, 2048], 0), ([256, 256], 1)] {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+            app.session.view3d.displacement = true;
+            app.session.graph_mut().unwrap().size = [4; 2];
+            app.session.cook();
+            let full = Image::gray(width, height, |x, y| ((x * 7 + y * 13) % 101) as f32 / 100.0);
+            let plane = Arc::new(ReducingPlane { full: full.clone(), downloads: AtomicUsize::new(0) });
+            let image = Arc::new(MaterialImage::new([width, height], Kind::Gray, OutputFormat::F32, plane.clone(), || None));
+            let outputs = app.session.material_outputs();
+            let target = outputs.iter().find(|(usage, _)| *usage == "height").unwrap().1;
+            let (node, port) = app
+                .session
+                .cooked
+                .nodes
+                .iter()
+                .find_map(|(id, result)| result.outputs.iter().position(|output| std::ptr::eq(output, target)).map(|port| (*id, port)))
+                .unwrap();
+            Arc::make_mut(&mut app.session.cooked.nodes.get_mut(&node).unwrap().outputs)[port] = NodeOutput::Device(image.clone());
+            let ctx = egui::Context::default();
+
+            assert_eq!(update_relief(&mut app, &ctx), Ok(None));
+            let job = app.view3d.relief_job.take().expect("the relief waited for a host copy of the height");
+            let raised = job.rx.recv().unwrap().expect("the height did not raise the mesh");
+
+            let case = format!("{width}×{height}");
+            assert_eq!(plane.downloads.load(Ordering::Relaxed), full_reads, "{case}: full height plane reads");
+            assert!(full_reads > 0 || image.ready_host().is_none(), "{case}: the reduction kept a host copy of the full plane");
+            let (_, base) = base_scene(&mut app);
+            let view = super::super::pinned_material::rendered_view(&app);
+            let has_normal = app.session.material_outputs().iter().any(|(usage, _)| *usage == "normal");
+            let expected = materialcraft_render::raised_height(&base, &full, has_normal, &view, relief_triangles(&view)).unwrap();
+            assert_eq!(raised.mesh.positions, expected.mesh.positions, "{case}: the relief differs from the one the full plane raises");
+        }
+    }
+
+    #[test]
+    fn turning_the_relief_off_releases_the_kept_relief_mesh() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
         app.session.view3d.displacement = true;
         app.session.graph_mut().unwrap().size = [4; 2];
         app.session.cook();
-        let full = Image::gray(1024, 2048, |x, y| ((x * 7 + y * 13) % 101) as f32 / 100.0);
-        let plane = Arc::new(ReducingPlane { full: full.clone(), downloads: AtomicUsize::new(0) });
-        let image = Arc::new(MaterialImage::new([1024, 2048], Kind::Gray, OutputFormat::F32, plane.clone(), || None));
-        let outputs = app.session.material_outputs();
-        let target = outputs.iter().find(|(usage, _)| *usage == "height").unwrap().1;
-        let (node, port) = app
-            .session
-            .cooked
-            .nodes
-            .iter()
-            .find_map(|(id, result)| result.outputs.iter().position(|output| std::ptr::eq(output, target)).map(|port| (*id, port)))
-            .unwrap();
-        Arc::make_mut(&mut app.session.cooked.nodes.get_mut(&node).unwrap().outputs)[port] = NodeOutput::Device(image.clone());
-        let ctx = egui::Context::default();
-
-        assert_eq!(update_relief(&mut app, &ctx), Ok(None));
-        let job = app.view3d.relief_job.take().expect("the relief waited for a host copy of the height");
-        let raised = job.rx.recv().unwrap().expect("the reduced height did not raise the mesh");
-
-        assert_eq!(plane.downloads.load(Ordering::Relaxed), 0, "the relief read back the full height plane");
-        assert!(image.ready_host().is_none());
         let (_, base) = base_scene(&mut app);
         let view = super::super::pinned_material::rendered_view(&app);
-        let has_normal = app.session.material_outputs().iter().any(|(usage, _)| *usage == "normal");
-        let expected = materialcraft_render::raised_height(&base, &full, has_normal, &view, relief_triangles(&view)).unwrap();
-        assert_eq!(raised.mesh.positions, expected.mesh.positions, "the reduced height raised the mesh differently from the full plane");
+        let height = Image::gray(64, 64, |x, y| ((x * 7 + y * 13) % 101) as f32 / 100.0);
+        materialcraft_render::raised_height(&base, &height, false, &view, relief_triangles(&view)).unwrap();
+        assert!(base.keeps_relief());
+
+        app.session.view3d.displacement = false;
+        assert_eq!(update_relief(&mut app, &egui::Context::default()), Ok(None));
+
+        assert!(!base.keeps_relief(), "the plain scene kept the subdivided mesh with the relief off");
     }
 
     #[test]

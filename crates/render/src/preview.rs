@@ -165,6 +165,12 @@ impl Scene {
         *self.relief_mesh.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
+    /// Whether this scene keeps a subdivided mesh for the next height edit
+    #[cfg(feature = "test-support")]
+    pub fn keeps_relief(&self) -> bool {
+        self.relief_mesh.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+    }
+
     /// [`Scene::with_changing_height`] raised on the device from a resident height: the height is
     /// reduced, the mesh raised and shaded and its tree refitted there, and only the raised bounds
     /// (32 bytes) come back. `None` where the device cannot (the height is not resident, or its

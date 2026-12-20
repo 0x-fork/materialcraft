@@ -521,7 +521,6 @@ fn render_viewport(@builtin(global_invocation_id) id: vec3<u32>) {
         // The ambient occlusion seed of this ray as the CPU renderer numbers it
         var seed = vec2(id.x * samples + sample, id.y);
         if (grid) { seed = id.xy * side + vec2(sample % side, sample / side); }
-        if (path) { seed = vec2(id.x * total + done + sample, id.y); }
         ao_seed = hash_pair(seed.x, seed.y);
         let ndc = ((vec2<f32>(id.xy) + subpixel) / size * 2.0 - 1.0) * vec2(1.0, -1.0);
         accumulated += trace(ndc);
