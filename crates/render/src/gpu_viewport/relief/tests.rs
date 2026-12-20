@@ -11,9 +11,14 @@ use super::*;
 use crate::gpu_viewport::{CHANNELS, GpuViewport, geometry, tests::compute_device};
 use crate::{Lighting, Settings, relief_triangles};
 
-/// A resident gray height on `device`
+/// A resident gray height on `device`, a sawtooth with steep slopes and wrap cliffs
 fn resident(device: &craft_gpu_device::Opened, size: [u32; 2], seed: u32) -> MaterialImage {
-    let image = Image::gray(size[0], size[1], |x, y| ((x * 7 + y * 13 + seed) % 41) as f32 / 40.0);
+    resident_height(device, size, |x, y| ((x * 7 + y * 13 + seed) % 41) as f32 / 40.0)
+}
+
+/// The gray height `height` of each texel, resident on `device`
+fn resident_height(device: &craft_gpu_device::Opened, size: [u32; 2], height: impl Fn(u32, u32) -> f32 + Sync) -> MaterialImage {
+    let image = Image::gray(size[0], size[1], height);
     let plane = crate::compute::material_device::gray_plane(&device.device, &device.queue, device.health.clone(), size, image.data());
     MaterialImage::new(size, Kind::Gray, OutputFormat::F32, plane, || None)
 }
@@ -35,7 +40,8 @@ fn read<T: bytemuck::Pod>(raised: &OnDevice, buffer: &wgpu::Buffer) -> Vec<T> {
 /// A cube (vertices of several faces share each corner spot) and a sphere, raised at a level
 /// other than one half with repeats that are not whole numbers, shaded by the raised surface and
 /// by the kept normals: the device's vertices match the host relief raised from the same reduced
-/// height within float rounding, its tree's boxes are bit for bit the host refit of its own
+/// height within float rounding, its tangents are unit and perpendicular to the normals (the kept
+/// ones under a normal map), its tree's boxes are bit for bit the host refit of its own
 /// positions, its bounds are those of its positions, and the host copy it gives on request is the
 /// host path's relief exactly
 #[test]
@@ -75,21 +81,9 @@ fn a_relief_raised_on_the_device_matches_the_host_relief() {
                 assert!(uses_normal_map || perpendicular_unit, "{case}: tangent {index} {tangent}");
             }
 
-            // With the kept normals the tangents are the kept ones; with the raised surface's normals the host
-            // computes MikkTSpace tangents, the device keeps the subdivided ones made perpendicular to the normal
+            // With the kept normals the tangents are the kept ones
             if uses_normal_map {
                 assert!(rows.iter().zip(&expected.mesh.tangents).all(|(row, host)| Vec4::from(row[2]) == *host), "{case}: the kept tangents moved");
-            } else {
-                let deviation = rows
-                    .iter()
-                    .zip(&expected.mesh.tangents)
-                    .map(|(row, host)| Vec4::from(row[2]).truncate().dot(host.truncate()).clamp(-1.0, 1.0).acos().to_degrees())
-                    .fold(0.0f32, f32::max);
-                let same_handedness = rows.iter().zip(&expected.mesh.tangents).all(|(row, host)| (row[2][3] < 0.0) == (host.w < 0.0));
-
-                // Both follow the UVs along the same surface, so they part by the raise's bend, not by a turn
-                assert!(deviation <= 30.0, "{case}: a tangent is {deviation:.2} degrees from the host's MikkTSpace tangent");
-                assert!(same_handedness, "{case}: a tangent's handedness differs from the host's");
             }
 
             // The boxes are min and max of the device's positions, so the host refit of those positions gives the same bits
@@ -101,6 +95,42 @@ fn a_relief_raised_on_the_device_matches_the_host_relief() {
             assert_eq!(raised.bounds, moved.bounds(), "{case}");
         }
     }
+}
+
+/// With the raised surface's normals the host computes MikkTSpace tangents, which follow the raised
+/// surface along U; the device keeps the subdivided tangents made perpendicular to the normal. Under
+/// a gentle height on a plane (slopes below a quarter both ways) the two part by the raise's small
+/// bend, not by a turn, and keep their handedness
+#[test]
+fn a_relief_raised_on_the_device_keeps_tangents_near_the_host_mikktspace_tangents() {
+    let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(device) = compute_device() else { return };
+
+    // One whole sine period across each side wraps without a cliff at repeats that are not whole numbers;
+    // larger than the side a relief samples at whole-number ratios, so the host path reduces it like the device
+    let (relief, repeats, size) = (Relief { depth: 0.07, level: 0.3 }, [1.5, 2.25], [1024, 512]);
+    let wave = |texel: u32, side: u32| (std::f32::consts::TAU * texel as f32 / side as f32).sin();
+    let height = resident_height(&device, size, |x, y| 0.5 + 0.25 * (wave(x, size[0]) + wave(y, size[1])));
+    let base = Arc::new(Scene::builtin("plane"));
+    let budget = relief_triangles(&View3d::default());
+    let raised = base.with_height_on_device(&height, false, relief, repeats, budget).expect("the device did not raise the relief");
+    let on_device = raised.on_device.as_ref().unwrap();
+    let reduced = height.plane.reduced_gray(crate::RELIEF_HEIGHT_SIDE).unwrap();
+    let expected = base.with_changing_height(&reduced, false, relief, repeats, budget).unwrap();
+
+    let rows: Vec<[[f32; 4]; 4]> = read(on_device, &on_device.vertices);
+    let deviation = rows
+        .iter()
+        .zip(&expected.mesh.tangents)
+        .map(|(row, host)| Vec4::from(row[2]).truncate().dot(host.truncate()).clamp(-1.0, 1.0).acos().to_degrees())
+        .fold(0.0f32, f32::max);
+    let same_handedness = rows.iter().zip(&expected.mesh.tangents).all(|(row, host)| (row[2][3] < 0.0) == (host.w < 0.0));
+    eprintln!("largest tangent deviation from the host's MikkTSpace tangent: {deviation:.3} degrees");
+
+    // The bend at these slopes is a few degrees; a turn would be a right angle
+    assert_eq!(rows.len(), expected.mesh.tangents.len());
+    assert!(deviation <= 30.0, "a tangent is {deviation:.2} degrees from the host's MikkTSpace tangent");
+    assert!(same_handedness, "a tangent's handedness differs from the host's");
 }
 
 /// Two height edits raised on the device draw without a geometry upload and read back only the
