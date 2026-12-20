@@ -506,17 +506,20 @@ mod tests {
             gpu.render(&scene, maps, &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap()
         };
         let expected = draw(MaterialInput::Host(&luminance));
-        let shown = [
-            ("host color", draw(MaterialInput::Host(&color))),
-            ("device color", draw(MaterialInput::Device(&resident_color))),
-            ("device gray", draw(MaterialInput::Device(&resident_luminance))),
+        let cases = [
+            ("host color", MaterialInput::Host(&color)),
+            ("device color", MaterialInput::Device(&resident_color)),
+            ("device gray", MaterialInput::Device(&resident_luminance)),
         ];
-        let red_only = draw(MaterialInput::Host(&red));
 
-        for (case, frame) in shown {
+        // Each case starts from a texture that holds one channel, so a refill it skips keeps the wrong picture
+        for (case, roughness) in cases {
+            let red_only = draw(MaterialInput::Host(&red));
+            assert!(red_only.iter().zip(&expected).any(|(red, expected)| red.abs_diff(*expected) > 1), "the fixture must tell luminance from one channel");
+
+            let frame = draw(roughness);
             assert!(frame.iter().zip(&expected).all(|(shown, expected)| shown.abs_diff(*expected) <= 1), "{case} roughness differs from its luminance");
         }
-        assert!(red_only.iter().zip(&expected).any(|(red, expected)| red.abs_diff(*expected) > 1), "the fixture must tell luminance from one channel");
     }
 
     #[test]
@@ -605,20 +608,29 @@ mod tests {
         let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
         let scene = Arc::new(Scene::builtin("material_ball"));
         let light = Arc::new(Lighting::new("studio"));
-        let view = View3d { pitch: 20.0, shader: Shader::Lambert, shadows: false, ambient_occlusion: 8, ambient_occlusion_opacity: 1.0, ..Default::default() };
-        let settings = Settings { supersample: 4, ..Settings::for_view(&view) };
-
         let side = 96;
-        let shown = gpu.render(&scene, [None; CHANNELS], &light, &settings, [side, side]).unwrap().read_rgba8().unwrap();
-        let cpu = crate::render(&scene, &crate::Maps::default(), &light, &settings, side, side);
-        let open = crate::render(&scene, &crate::Maps::default(), &light, &Settings { ao_rays: 0, ..settings }, side, side);
+        let pixels = (side * side) as usize;
 
         // Rays that graze an edge may decide either way, but far fewer pixels than the rays darken
-        let pixels = (side * side) as usize;
-        let occluded = differing(&open, &cpu);
-        let off = differing(&shown, &cpu);
-        assert!(occluded * 100 > pixels, "the fixture must have occluded surfaces");
-        assert!(off * 100 < 3 * pixels && off * 4 < occluded, "{off} pixels are occluded otherwise than on the CPU, {occluded} by the rays");
+        // One ray leaves a pixel open or covered, so a seed or tangent unlike the CPU's flips many pixels
+        // Two samples take the Hammersley offsets, four the 2×2 grid
+        for (rays, supersample, slack) in [(8, 4, 4), (1, 1, 10), (1, 2, 10)] {
+            let view =
+                View3d { pitch: 20.0, shader: Shader::Lambert, shadows: false, ambient_occlusion: rays, ambient_occlusion_opacity: 1.0, ..Default::default() };
+            let settings = Settings { supersample, ..Settings::for_view(&view) };
+
+            let shown = gpu.render(&scene, [None; CHANNELS], &light, &settings, [side, side]).unwrap().read_rgba8().unwrap();
+            let cpu = crate::render(&scene, &crate::Maps::default(), &light, &settings, side, side);
+            let open = crate::render(&scene, &crate::Maps::default(), &light, &Settings { ao_rays: 0, ..settings }, side, side);
+
+            let occluded = differing(&open, &cpu);
+            let off = differing(&shown, &cpu);
+            assert!(occluded * 100 > pixels, "{rays} rays at {supersample} samples: the fixture must have occluded surfaces");
+            assert!(
+                off * 100 < 3 * pixels && off * slack < occluded,
+                "{rays} rays at {supersample} samples: {off} pixels are occluded otherwise than on the CPU, {occluded} by the rays"
+            );
+        }
     }
 
     #[test]
@@ -672,7 +684,8 @@ mod tests {
             let alone = View3d { pitch: 35.0, shader: Shader::MeshInfo, mesh_info, ..Default::default() };
 
             // An unlit default with Mesh Info on the lid mixes a color with data in one frame
-            let mut beside = View3d { shader: Shader::Unlit, ..alone.clone() };
+            // With no lit material in it the ground plane stays off
+            let mut beside = View3d { shader: Shader::Unlit, ground_plane: true, ..alone.clone() };
             beside.materials.push(SceneMaterial { parts: vec!["Lid".into()], shader: Shader::MeshInfo, ..Default::default() });
             for (case, view) in [("alone", alone), ("beside unlit", beside)] {
                 let (shown, cpu) = draw(&view);

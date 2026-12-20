@@ -428,8 +428,9 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
 
     // Traced ambient occlusion darkens the reflected light, weakened by the occlusion opacity, from where the CPU
     // renderer starts its rays
+    // The path tracer's bounced light already sees the mesh, so it traces none
     var occluded = 1.0;
-    if (p[41].x > 0.0) { occluded = 1.0 - p[38].w * (1.0 - ambient_open(surface.point + face * p[5].w * 2e-4, face)); }
+    if (p[41].x > 0.0 && !path_mode()) { occluded = 1.0 - p[38].w * (1.0 - ambient_open(surface.point + face * p[5].w * 2e-4, face)); }
     if (q[5].w == 2.0 || q[5].w == 3.0) {
         return Shaded(classic(surface, bounced) * occluded + emission, opacity, vec3(1.0 - opacity));
     }
