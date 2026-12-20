@@ -77,6 +77,10 @@ pub fn raised_height(scene: &Scene, height: &craft_texture::Image, has_normal: b
     scene.with_changing_height(height, has_normal && view.uses("geometryNormal"), relief_of(view)?, uv_repeats(view), triangles)
 }
 
+/// The largest height side a relief samples: a larger height map is reduced to it first,
+/// so detail finer than the mesh (left to the normal map) does not spike the silhouette
+pub const RELIEF_HEIGHT_SIDE: u32 = 512;
+
 /// The triangle budget of the view's displaced mesh
 pub fn relief_triangles(view: &View3d) -> usize {
     let tessellation = if view.tessellation.is_finite() {

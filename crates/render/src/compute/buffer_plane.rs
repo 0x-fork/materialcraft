@@ -125,6 +125,10 @@ impl MaterialPlane for BufferPlane {
         self.thumbnail_bytes(side, false)
     }
 
+    fn reduced_gray(&self, side: u32) -> Option<Image> {
+        self.gray_reduction(side, false)
+    }
+
     fn compact_thumbnail(&self, side: u32) -> Option<Arc<dyn MaterialPlane>> {
         self.thumbnail_plane(side, false)
     }
@@ -193,18 +197,36 @@ impl BufferPlane {
         self.thumbnail_plane(side, true)
     }
 
+    pub(super) fn reduced_float_gray(&self, side: u32) -> Option<Image> {
+        self.gray_reduction(side, true)
+    }
+
     fn thumbnail_bytes(&self, side: u32, float_color: bool) -> Option<Vec<u8>> {
-        let (encoder, output) = self.encode_thumbnail(side, float_color)?;
+        let (encoder, output) = self.encode_thumbnail(side, float_color, false)?;
         self.read(encoder, &output, |bytes| Some(bytes.to_vec()))
     }
 
+    // The thumbnail's area weights equal the host resize's box average only at whole-number ratios
+    fn gray_reduction(&self, side: u32, float_color: bool) -> Option<Image> {
+        let [width, height] = self.size.map(|length| length.min(side));
+        if self.size[0].checked_rem(width) != Some(0) || self.size[1].checked_rem(height) != Some(0) {
+            return None;
+        }
+
+        let (encoder, output) = self.encode_thumbnail(side, float_color, true)?;
+        self.read(encoder, &output, |bytes| {
+            Image::from_data(width, height, Kind::Gray, bytemuck::try_cast_slice::<_, f32>(bytes).ok()?.to_vec(), &Limits::default()).ok()
+        })
+    }
+
     fn thumbnail_plane(&self, side: u32, float_color: bool) -> Option<Arc<dyn MaterialPlane>> {
-        let (encoder, pixels) = self.encode_thumbnail(side, float_color)?;
+        let (encoder, pixels) = self.encode_thumbnail(side, float_color, false)?;
         self.queue.submit([encoder.finish()]);
         Some(Arc::new(ThumbnailPlane { device: self.device.clone(), queue: self.queue.clone(), health: self.health.clone(), pixels, side }))
     }
 
-    fn encode_thumbnail(&self, side: u32, float_color: bool) -> Option<(wgpu::CommandEncoder, wgpu::Buffer)> {
+    /// Four bytes per texel: RGBA8, or with `gray` one unclamped f32 gray value
+    fn encode_thumbnail(&self, side: u32, float_color: bool, gray: bool) -> Option<(wgpu::CommandEncoder, wgpu::Buffer)> {
         let [width, height] = self.size.map(|length| length.min(side));
         let groups = [width, height].map(|length| length.div_ceil(WORKGROUP_SIDE));
         let bytes = u64::from(width) * u64::from(height) * size_of::<[u8; 4]>() as u64;
@@ -232,10 +254,10 @@ impl BufferPlane {
                 cache: None,
             })
         });
-        let settings = [self.size[0], self.size[1], side, self.display_layout(float_color)];
+        let settings = [[self.size[0], self.size[1], side, self.display_layout(float_color)], [u32::from(gray), 0, 0, 0]];
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Material thumbnail settings"),
-            contents: bytemuck::cast_slice(&settings),
+            contents: bytemuck::bytes_of(&settings),
             usage: Usage::UNIFORM,
         });
         let output = buffer(device, "Material thumbnail pixels", bytes, Usage::STORAGE | Usage::COPY_SRC);

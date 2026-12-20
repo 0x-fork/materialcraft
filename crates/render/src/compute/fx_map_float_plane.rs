@@ -34,6 +34,10 @@ impl MaterialPlane for FxMapFloatPlane {
         self.stored.as_any().downcast_ref::<BufferPlane>()?.compact_float_thumbnail(side)
     }
 
+    fn reduced_gray(&self, side: u32) -> Option<Image> {
+        self.stored.as_any().downcast_ref::<BufferPlane>()?.reduced_float_gray(side)
+    }
+
     fn download(&self) -> Option<Image> {
         let plane = self.stored.as_any().downcast_ref::<BufferPlane>()?;
         plane.read(plane.device.create_command_encoder(&Default::default()), &plane.buffer, |mapped| {

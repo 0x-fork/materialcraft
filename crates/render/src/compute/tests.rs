@@ -123,6 +123,36 @@ fn device_thumbnail_splits_boundary_texels_and_keeps_the_short_axis() {
 
 #[test]
 #[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn relief_height_reduces_on_the_device_like_the_host_resize() {
+    use super::fx_map_float_plane::FxMapFloatPlane;
+    use craft_texture::luminance;
+
+    let gpu = BlurDevice::open(true).unwrap().opened;
+    // The device sums in f32, the host resize in f64; heights outside 0..1 stay unclamped
+    let close = |reduced: f32, expected: f32| (reduced - expected).abs() <= 1e-5 * expected.abs().max(1.0);
+
+    let gray = Image::gray(1024, 2048, |x, y| ((x * 7 + y * 13) % 101) as f32 / 25.0 - 1.0);
+    let plane = material_device::gray_plane(&gpu.device, &gpu.queue, gpu.health.clone(), [1024, 2048], gray.data());
+    let reduced = plane.reduced_gray(512).unwrap();
+    let expected = gray.resize(512, 512, true);
+    assert_eq!((reduced.width(), reduced.height()), (512, 512));
+    assert!(reduced.data().iter().zip(expected.data()).all(|(&reduced, &expected)| close(reduced, expected)));
+
+    // A float color FX-Map output reduces to its luminance; a side within the limit keeps its texels
+    let color = Image::generate(256, 1024, Kind::Color, |x, y| [x as f32 / 64.0, y as f32 / 512.0, ((x + y) % 7) as f32, 1.0]);
+    let stored = material_device::test_plane(&gpu.device, &gpu.queue, gpu.health.clone(), [256, 1024], Kind::Color, color.data());
+    let float_color = FxMapFloatPlane { stored, size: [256, 1024], kind: Kind::Color, magnitude_bound: 7.0 };
+    let reduced = float_color.reduced_gray(512).unwrap();
+    let expected = color.resize(256, 512, true);
+    assert!((0..512_i64).all(|y| (0..256_i64).all(|x| close(reduced.get(x, y, false)[0], luminance(expected.get(x, y, false))))));
+
+    // At a ratio that is not a whole number the host's bilinear resize differs, so the full plane is read instead
+    let uneven = material_device::gray_plane(&gpu.device, &gpu.queue, gpu.health.clone(), [768, 512], &vec![0.5; 768 * 512]);
+    assert!(uneven.reduced_gray(512).is_none());
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
 fn interrupted_checked_readback_keeps_a_fence_for_the_next_cook() {
     use std::cell::Cell;
     let mut gpu = BlurDevice::open(true).unwrap();

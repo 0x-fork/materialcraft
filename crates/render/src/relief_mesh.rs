@@ -8,7 +8,7 @@ use materialcraft_geom::Mesh;
 use materialcraft_geom::glam::Vec3;
 use rayon::prelude::*;
 
-use crate::Displacement;
+use crate::{Displacement, RELIEF_HEIGHT_SIDE};
 
 #[cfg(test)]
 thread_local! {
@@ -88,7 +88,7 @@ impl ReliefMesh {
     /// does not depend on the thread count.
     pub(crate) fn raise(&self, height: &Image, displacement: &Displacement) -> Mesh {
         // Pre-filtered so detail finer than the mesh (left to the normal map) does not spike the silhouette
-        let height = height.resize(height.width().min(512), height.height().min(512), true);
+        let height = height.resize(height.width().min(RELIEF_HEIGHT_SIDE), height.height().min(RELIEF_HEIGHT_SIDE), true);
         let level = if displacement.level.is_finite() { displacement.level.clamp(0.0, 1.0) } else { 0.0 };
         let depth = if displacement.depth.is_finite() { displacement.depth } else { 0.0 };
         let repeats = displacement.repeats.map(|repeats| if repeats.is_finite() { repeats.max(0.01) } else { 1.0 });

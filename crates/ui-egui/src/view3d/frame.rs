@@ -7,7 +7,8 @@
 //! no longer wanted is cancelled. The browser has no threads and renders here.
 //!
 //! The height output raises the mesh for real ([`Scene::with_relief`]), built on a worker thread
-//! and cached until its inputs change.
+//! and cached until its inputs change. A height resident on the GPU is reduced there first, so
+//! only the texels the relief samples come back.
 
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
@@ -399,15 +400,13 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
 
     let (Some(wanted), Some(height)) = (wanted, height) else { return Ok(None) };
 
-    if !request_host(height, ctx) {
-        return Ok(None);
+    if app.view3d.displaced.as_ref().is_some_and(|(key, _)| *key == wanted) {
+        return Ok(Some(wanted));
     }
 
     // A failed transfer preserves the displayed frame even during relief work
-    let height = height.ready_image().ok_or(())?;
-
-    if app.view3d.displaced.as_ref().is_some_and(|(key, _)| *key == wanted) {
-        return Ok(Some(wanted));
+    if height_unreadable(height) {
+        return Err(());
     }
 
     if app.view3d.relief_job.is_none() {
@@ -419,15 +418,45 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
     Ok(None)
 }
 
-/// Build the displaced scene on a worker thread.
+/// The height's transfer and any CPU retry have failed, so no relief can be built from it
+fn height_unreadable(height: &NodeOutput) -> bool {
+    match height {
+        NodeOutput::Device(image) => !image.host_pending() && image.ready_host().is_none(),
+        _ => height.ready_image().is_none(),
+    }
+}
+
+/// The height a relief samples. A resident plane without a host copy is reduced on the device to
+/// [`materialcraft_render::RELIEF_HEIGHT_SIDE`], so only that much comes back; the full plane is
+/// read only when the device cannot reduce it.
+fn relief_height(height: &NodeOutput) -> Option<Image> {
+    if let NodeOutput::Device(image) = height
+        && image.host_pending()
+        && let Some(reduced) = image.plane.reduced_gray(materialcraft_render::RELIEF_HEIGHT_SIDE)
+    {
+        return Some(reduced);
+    }
+
+    height.as_image().cloned()
+}
+
+/// Read the height and raise the scene by it; `None` when the height cannot be read or nothing moves
+fn build_relief(base: &Scene, height: NodeOutput, has_normal: bool, view: &View3d) -> Option<Scene> {
+    let image = relief_height(&height);
+
+    // Release the cooked plane before the mesh work
+    drop(height);
+    materialcraft_render::raised_height(base, &image?, has_normal, view, relief_triangles(view))
+}
+
+/// Read the height and build the displaced scene on a worker thread.
 #[cfg(not(target_arch = "wasm32"))]
-fn start_relief(app: &mut MaterialCraftApp, ctx: &egui::Context, key: u64, base: Arc<Scene>, height: Image, has_normal: bool, view: View3d) {
+fn start_relief(app: &mut MaterialCraftApp, ctx: &egui::Context, key: u64, base: Arc<Scene>, height: NodeOutput, has_normal: bool, view: View3d) {
     let (tx, rx) = std::sync::mpsc::channel();
     let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
     let (thread_base, thread_height, thread_view) = (base.clone(), height.clone(), view.clone());
     let spawned = std::thread::Builder::new().name("materialcraft-relief".into()).spawn(move || {
-        let _ =
-            tx.send(materialcraft_render::raised_height(&thread_base, &thread_height, has_normal, &thread_view, relief_triangles(&thread_view)).map(Arc::new));
+        let _ = tx.send(build_relief(&thread_base, thread_height, has_normal, &thread_view).map(Arc::new));
         repaint.request_repaint_of(viewport);
     });
 
@@ -435,16 +464,15 @@ fn start_relief(app: &mut MaterialCraftApp, ctx: &egui::Context, key: u64, base:
         Ok(_) => app.view3d.relief_job = Some(ReliefJob { key, rx }),
         Err(error) => {
             log::warn!("could not start a 3D view relief thread ({error}); building it here");
-            app.view3d.displaced =
-                materialcraft_render::raised_height(&base, &height, has_normal, &view, relief_triangles(&view)).map(|scene| (key, Arc::new(scene)));
+            app.view3d.displaced = build_relief(&base, height, has_normal, &view).map(|scene| (key, Arc::new(scene)));
         }
     }
 }
 
 /// The browser has no threads: the displaced scene builds here (the page pauses).
 #[cfg(target_arch = "wasm32")]
-fn start_relief(app: &mut MaterialCraftApp, _ctx: &egui::Context, key: u64, base: Arc<Scene>, height: Image, has_normal: bool, view: View3d) {
-    app.view3d.displaced = materialcraft_render::raised_height(&base, &height, has_normal, &view, relief_triangles(&view)).map(|scene| (key, Arc::new(scene)));
+fn start_relief(app: &mut MaterialCraftApp, _ctx: &egui::Context, key: u64, base: Arc<Scene>, height: NodeOutput, has_normal: bool, view: View3d) {
+    app.view3d.displaced = build_relief(&base, height, has_normal, &view).map(|scene| (key, Arc::new(scene)));
 }
 
 /// The geometry to render next: current relief when available, otherwise the base mesh
@@ -768,6 +796,9 @@ fn show_frame(app: &mut MaterialCraftApp, ctx: &egui::Context, frame: Frame, key
 }
 
 #[cfg(test)]
+mod reducing_plane;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use egui::pos2;
@@ -878,6 +909,45 @@ mod tests {
             app.session.view3d.height_scale = 0.04;
             assert!(inputs(&mut app, &ctx, 1, true).is_none());
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_resident_height_raises_the_relief_from_its_device_reduction() {
+        use super::reducing_plane::ReducingPlane;
+        use materialcraft_engine::{core::OutputFormat, image::Kind, nodes::atomic::MaterialImage};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.view3d.displacement = true;
+        app.session.graph_mut().unwrap().size = [4; 2];
+        app.session.cook();
+        let full = Image::gray(1024, 2048, |x, y| ((x * 7 + y * 13) % 101) as f32 / 100.0);
+        let plane = Arc::new(ReducingPlane { full: full.clone(), downloads: AtomicUsize::new(0) });
+        let image = Arc::new(MaterialImage::new([1024, 2048], Kind::Gray, OutputFormat::F32, plane.clone(), || None));
+        let outputs = app.session.material_outputs();
+        let target = outputs.iter().find(|(usage, _)| *usage == "height").unwrap().1;
+        let (node, port) = app
+            .session
+            .cooked
+            .nodes
+            .iter()
+            .find_map(|(id, result)| result.outputs.iter().position(|output| std::ptr::eq(output, target)).map(|port| (*id, port)))
+            .unwrap();
+        Arc::make_mut(&mut app.session.cooked.nodes.get_mut(&node).unwrap().outputs)[port] = NodeOutput::Device(image.clone());
+        let ctx = egui::Context::default();
+
+        assert_eq!(update_relief(&mut app, &ctx), Ok(None));
+        let job = app.view3d.relief_job.take().expect("the relief waited for a host copy of the height");
+        let raised = job.rx.recv().unwrap().expect("the reduced height did not raise the mesh");
+
+        assert_eq!(plane.downloads.load(Ordering::Relaxed), 0, "the relief read back the full height plane");
+        assert!(image.ready_host().is_none());
+        let (_, base) = base_scene(&mut app);
+        let view = super::super::pinned_material::rendered_view(&app);
+        let has_normal = app.session.material_outputs().iter().any(|(usage, _)| *usage == "normal");
+        let expected = materialcraft_render::raised_height(&base, &full, has_normal, &view, relief_triangles(&view)).unwrap();
+        assert_eq!(raised.mesh.positions, expected.mesh.positions, "the reduced height raised the mesh differently from the full plane");
     }
 
     #[test]
