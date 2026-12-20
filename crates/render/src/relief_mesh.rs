@@ -92,15 +92,44 @@ impl ReliefMesh {
     /// Sums run in the same order as a vertex-by-vertex, triangle-by-triangle pass, so the result
     /// does not depend on the thread count.
     pub(crate) fn raise(&self, height: &Image, displacement: &Displacement) -> Mesh {
+        let offsets = self.spot_offsets(height, displacement);
+        let mut mesh = self.mesh.clone();
+        move_spots(&mut mesh, &self.spot_of, &offsets);
+        drop(offsets);
+
+        if displacement.shade_relief {
+            shade_spots(&mut mesh, &self.spot_of, &self.corner_starts, &self.corners);
+        }
+        mesh
+    }
+
+    /// [`ReliefMesh::raise`] for a mesh that is not kept: the subdivided mesh is moved instead of
+    /// copied and the sampler arrays are released before the face normals, so a one-off relief
+    /// holds one mesh at a time.
+    pub(crate) fn into_raised(self, height: &Image, displacement: &Displacement) -> Mesh {
+        let offsets = self.spot_offsets(height, displacement);
+        let ReliefMesh { steps: _, mut mesh, spot_of, sampler_starts, samplers, directions, corner_starts, corners, layout } = self;
+        drop((sampler_starts, samplers, directions, layout));
+        move_spots(&mut mesh, &spot_of, &offsets);
+        drop(offsets);
+
+        if displacement.shade_relief {
+            shade_spots(&mut mesh, &spot_of, &corner_starts, &corners);
+        }
+        mesh
+    }
+
+    /// How far each spot moves: along its direction by the mean height of its samplers; a spot
+    /// without samplers stays
+    fn spot_offsets(&self, height: &Image, displacement: &Displacement) -> Vec<Vec3> {
         // Pre-filtered so detail finer than the mesh (left to the normal map) does not spike the silhouette
         let height = height.resize(height.width().min(RELIEF_HEIGHT_SIDE), height.height().min(RELIEF_HEIGHT_SIDE), true);
         let level = if displacement.level.is_finite() { displacement.level.clamp(0.0, 1.0) } else { 0.0 };
         let depth = if displacement.depth.is_finite() { displacement.depth } else { 0.0 };
         let repeats = displacement.repeats.map(|repeats| if repeats.is_finite() { repeats.max(0.01) } else { 1.0 });
 
-        // Each spot moves by the mean height of its samplers; a spot without samplers stays
         let uvs = &self.mesh.uvs;
-        let offsets: Vec<Vec3> = (0..self.directions.len())
+        (0..self.directions.len())
             .into_par_iter()
             .map(|s| {
                 let samplers = group(&self.sampler_starts, &self.samplers, s);
@@ -114,38 +143,7 @@ impl ReliefMesh {
                 });
                 self.directions[s] * depth * (sum / samplers.len() as f32 - level)
             })
-            .collect();
-
-        let mut mesh = self.mesh.clone();
-        mesh.positions.par_iter_mut().zip(self.spot_of.par_iter()).for_each(|(p, &s)| *p += offsets[s as usize]);
-
-        if displacement.shade_relief {
-            // Normals of the displaced surface, shared per spot so seams don't show
-            let positions = &mesh.positions;
-            let faces: Vec<Vec3> = mesh
-                .indices
-                .as_chunks::<3>()
-                .0
-                .par_iter()
-                .map(|t| match (positions.get(t[0] as usize), positions.get(t[1] as usize), positions.get(t[2] as usize)) {
-                    (Some(a), Some(b), Some(c)) => (*b - *a).cross(*c - *a),
-                    _ => Vec3::ZERO,
-                })
-                .collect();
-            let normals: Vec<Option<Vec3>> = (0..self.directions.len())
-                .into_par_iter()
-                .map(|s| group(&self.corner_starts, &self.corners, s).iter().fold(Vec3::ZERO, |sum, &corner| sum + faces[corner as usize / 3]).try_normalize())
-                .collect();
-
-            mesh.normals.par_iter_mut().zip(self.spot_of.par_iter()).for_each(|(n, &s)| {
-                if let Some(normal) = normals[s as usize] {
-                    *n = normal;
-                }
-            });
-            mesh.tangents.clear();
-        }
-
-        mesh
+            .collect()
     }
 
     /// The tree over `raised`, a mesh [`ReliefMesh::raise`] gave: the tree of the unraised mesh,
@@ -168,6 +166,39 @@ pub(crate) fn subdivision_steps(base: &Mesh, max_triangles: usize) -> usize {
     }
 
     steps
+}
+
+/// Move every vertex by its spot's offset
+fn move_spots(mesh: &mut Mesh, spot_of: &[u32], offsets: &[Vec3]) {
+    mesh.positions.par_iter_mut().zip(spot_of.par_iter()).for_each(|(p, &s)| *p += offsets[s as usize]);
+}
+
+/// Give the moved surface its own normals, shared per spot so seams don't show, and clear the tangents
+fn shade_spots(mesh: &mut Mesh, spot_of: &[u32], corner_starts: &[u32], corners: &[u32]) {
+    let positions = &mesh.positions;
+    let faces: Vec<Vec3> = mesh
+        .indices
+        .as_chunks::<3>()
+        .0
+        .par_iter()
+        .map(|t| match (positions.get(t[0] as usize), positions.get(t[1] as usize), positions.get(t[2] as usize)) {
+            (Some(a), Some(b), Some(c)) => (*b - *a).cross(*c - *a),
+            _ => Vec3::ZERO,
+        })
+        .collect();
+    let spots = corner_starts.len().saturating_sub(1);
+    let normals: Vec<Option<Vec3>> = (0..spots)
+        .into_par_iter()
+        .map(|s| group(corner_starts, corners, s).iter().fold(Vec3::ZERO, |sum, &corner| sum + faces[corner as usize / 3]).try_normalize())
+        .collect();
+    drop(faces);
+
+    mesh.normals.par_iter_mut().zip(spot_of.par_iter()).for_each(|(n, &s)| {
+        if let Some(normal) = normals[s as usize] {
+            *n = normal;
+        }
+    });
+    mesh.tangents.clear();
 }
 
 /// A counting sort of `(spot, item)` pairs that keeps each spot's items in the order given: the
@@ -282,6 +313,11 @@ mod tests {
 
                 assert!(raised == raised_with_hash_maps(&base, &height, &displacement), "{id} at {max_triangles} triangles, shade_relief {shade_relief}");
             }
+
+            // The one-off relief, which consumes the subdivided mesh, raises the same
+            let displacement = Displacement { depth: 0.07, level: 0.3, repeats: [1.5, 2.0], max_triangles, shade_relief: true };
+            let shaded = kept.raise(&height, &displacement);
+            assert!(kept.into_raised(&height, &displacement) == shaded, "{id} at {max_triangles} triangles: the consumed mesh raised differently");
         }
     }
 
@@ -336,7 +372,7 @@ mod tests {
 
             let (refitted, fresh) = (kept.tree(&raised), Bvh::new(&raised));
 
-            assert_eq!(refitted.triangle_order(), kept.tree(&kept.mesh).triangle_order(), "{id}: the tree was not refitted from the unraised one");
+            assert_eq!(refitted.triangle_order(), Bvh::new(&kept.mesh).triangle_order(), "{id}: the tree was not refitted from the unraised one");
 
             let (lo, hi) = raised.bounds();
             let (center, size) = ((lo + hi) * 0.5, hi - lo);

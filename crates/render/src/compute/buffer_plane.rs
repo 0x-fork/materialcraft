@@ -206,8 +206,12 @@ impl BufferPlane {
         self.read(encoder, &output, |bytes| Some(bytes.to_vec()))
     }
 
-    // The thumbnail's area weights equal the host resize's box average only at whole-number ratios
+    // The thumbnail's area weights give the host resize's box average, up to f32 rounding, only at whole-number ratios
+    // A plane within the side would come back at full size anyway, so the exact host path reads it
     fn gray_reduction(&self, side: u32, float_color: bool) -> Option<Image> {
+        if self.size[0] <= side && self.size[1] <= side {
+            return None;
+        }
         let [width, height] = self.size.map(|length| length.min(side));
         if self.size[0].checked_rem(width) != Some(0) || self.size[1].checked_rem(height) != Some(0) {
             return None;

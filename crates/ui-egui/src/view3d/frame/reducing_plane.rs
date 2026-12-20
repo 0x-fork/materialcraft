@@ -20,6 +20,9 @@ impl MaterialPlane for ReducingPlane {
     }
 
     fn reduced_gray(&self, side: u32) -> Option<Image> {
+        if self.full.width() <= side && self.full.height() <= side {
+            return None;
+        }
         Some(self.full.resize(self.full.width().min(side), self.full.height().min(side), true))
     }
 

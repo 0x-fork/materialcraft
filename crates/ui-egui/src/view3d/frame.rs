@@ -526,6 +526,11 @@ fn relief_key_for_maps(app: &MaterialCraftApp, scene_key: &str, has_height: bool
 fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Option<u64>, ()> {
     if app.view3d.relief_job.is_none() && materialcraft_render::relief_of(&app.session.view3d).is_none_or(|relief| relief.depth <= 0.0) {
         app.view3d.displaced = None;
+
+        // The plain scene keeps the subdivided mesh only for the next height edit
+        if let Some((_, scene)) = &app.view3d.scene {
+            scene.release_relief();
+        }
         return Ok(None);
     }
 
@@ -583,7 +588,7 @@ fn height_unreadable(height: &NodeOutput) -> bool {
 
 /// The height a relief samples. A resident plane without a host copy is reduced on the device to
 /// [`materialcraft_render::RELIEF_HEIGHT_SIDE`], so only that much comes back; the full plane is
-/// read only when the device cannot reduce it.
+/// read when the device cannot reduce it or it is already within that side.
 fn relief_height(height: &NodeOutput) -> Option<Image> {
     if let NodeOutput::Device(image) = height
         && image.host_pending()

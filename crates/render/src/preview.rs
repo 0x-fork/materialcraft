@@ -121,7 +121,7 @@ impl Scene {
     /// `base` subdivided and moved along its normals by `depth × (height − level)`; vertices at one spot move together so it stays closed.
     pub fn displaced(base: &Mesh, height: &Image, displacement: &Displacement) -> Scene {
         // The subdivision scratch is released before tangent and BVH construction
-        let mesh = ReliefMesh::new(base, subdivision_steps(base, displacement.max_triangles)).raise(height, displacement);
+        let mesh = ReliefMesh::new(base, subdivision_steps(base, displacement.max_triangles)).into_raised(height, displacement);
         Scene::new(mesh)
     }
 
@@ -143,6 +143,11 @@ impl Scene {
         let relief_mesh = self.relief_mesh(max_triangles);
         let raised = relief_mesh.raise(height, &displacement);
         Some(Scene::prepared(Arc::new(raised), |mesh| relief_mesh.tree(mesh)))
+    }
+
+    /// Release the subdivided mesh kept for the next height edit, once the view no longer raises this scene
+    pub fn release_relief(&self) {
+        *self.relief_mesh.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn displacement(&self, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Displacement> {
