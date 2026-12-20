@@ -222,8 +222,8 @@ fn pick(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) {
 
 /// Settle a click that waits for the host copy of the device relief it met the bounds of: once the copy is
 /// built, the click selects the mesh when its ray meets the surface and nothing when it passes through a gap.
-/// A click whose relief left the screen or is no longer the current relief, or gave no host copy, is dropped:
-/// nothing would build the copy it waits for
+/// A click whose relief left the screen or is no longer the current relief, or gave no host copy, is dropped
+/// and clears the selection: nothing would build the copy it waits for
 pub(super) fn settle_click(app: &mut MaterialCraftApp) {
     let Some(click) = &app.view3d.pending_pick else { return };
     if let Some(hit) = click.hit() {
@@ -235,7 +235,9 @@ pub(super) fn settle_click(app: &mut MaterialCraftApp) {
     let scene = click.scene.clone();
     let shown = super::frame::shown_scene(app).is_some_and(|shown| std::sync::Arc::ptr_eq(&shown, &scene));
     if !shown || !waits_on_current_relief(app) || scene.host_copy_failed() {
+        // The click could not be settled, so it does not leave the earlier selection standing
         app.view3d.pending_pick = None;
+        app.view3d.selected = false;
     }
 }
 
