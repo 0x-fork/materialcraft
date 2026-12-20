@@ -242,13 +242,15 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     }
 
     // Unless the GPU draws the full-quality frame within a moving frame's budget, a content change during a drag waits like a camera move
-    // A one-shot change (a click, a pick, a cook result) starts the full frame at once
+    // A one-shot change (a click, a pick, a cook result) starts the full frame at once, also within a released drag's pause
     let quick_full = quick_full_frame(app, ctx, key);
     let content_changed = app.view3d.content.replace(content).is_some_and(|last| last != content);
     let dragging_value = ctx.input(|input| input.pointer.any_down());
     if content_changed && dragging_value && !moving && !resized && !quick_full {
         app.view3d.changed_at = Some(now);
         app.view3d.change = FrameChange::Content;
+    } else if content_changed && !dragging_value && app.view3d.change == FrameChange::Content {
+        app.view3d.changed_at = None;
     }
 
     collect(app, ctx, key);
@@ -1204,6 +1206,21 @@ mod tests {
 
         render_at(&mut app, 2.0 + SETTLE * 2.0, Vec::new());
         assert!(app.view3d.job.as_ref().is_some_and(|job| quick.is_some_and(|(key, _)| key == job.key)), "the full frame did not follow the pause");
+
+        // A one-shot change (a cook result) after the release, within the drag's pause, starts the full frame at once
+        app.session.view3d.exposure += 1.0;
+        render_at(&mut app, 3.0, Vec::new());
+        let release = egui::Event::PointerButton {
+            pos: pos2(8.0, 8.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        render_at(&mut app, 3.0 + SETTLE / 4.0, vec![release]);
+        assert!(app.view3d.job.is_none(), "the drag's full frame started before the view rested");
+        app.session.view3d.exposure += 1.0;
+        render_at(&mut app, 3.0 + SETTLE / 2.0, Vec::new());
+        assert!(app.view3d.job.is_some(), "a one-shot change after the release waited out the drag's pause");
     }
 
     #[test]
