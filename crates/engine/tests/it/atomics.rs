@@ -7,6 +7,34 @@ use materialcraft_engine::{
 use serde_json::json;
 
 #[test]
+fn selecting_any_explicitly_assigns_an_empty_input_usage() {
+    use materialcraft_engine::core::ComponentUsage;
+
+    let xml = br#"<package><content><graph><identifier v="Images"/><paraminputs><paraminput>
+        <identifier v="map"/><uid v="3"/><type v="1"/></paraminput></paraminputs><compNodes><compNode><uid v="4"/>
+        <compImplementation><compInputBridge><entry v="3"/></compInputBridge></compImplementation></compNode></compNodes></graph></content></package>"#;
+    let mut session = Session::new(read_sbs(xml, "unassigned.sbs", &|_| None).unwrap().pkg);
+    let id = session.graph().unwrap().nodes[0].id;
+    let assign = json!({"id": id.0, "param": "usage", "value": ComponentUsage::ANY_INDEX});
+    execute(&mut session, "graph.node.param", &assign).unwrap();
+    let saved = read_sbs(&write_sbs(&session.pkg).unwrap(), "assigned.sbs", &|_| None).unwrap().pkg;
+
+    assert_eq!(saved.graphs[0].nodes[0].port_metadata.as_ref().unwrap().usages[0].name, ComponentUsage::ANY.id);
+}
+
+#[test]
+fn fresh_input_values_keep_their_default_without_changing_legacy_zeroes() {
+    let mut session = materialcraft_engine::new_session();
+    session.graph_mut().unwrap().add_node("input_value", [0.0; 2]);
+    execute(&mut session, "graph.node.add", &json!({"def": "input_value"})).unwrap();
+    execute(&mut session, "graph.node.add", &json!({"def": "input_value", "params": {"default": 0.0}})).unwrap();
+    let loaded = read_sbs(&write_sbs(&session.pkg).unwrap(), "values.sbs", &|_| None).unwrap();
+    let defaults: Vec<_> = loaded.pkg.graphs[0].nodes.iter().filter(|node| node.def == "input_value").map(|node| &node.params["default"]).collect();
+
+    assert_eq!(defaults, [&Value::Float(0.0), &Value::Float(1.0), &Value::Float(0.0)]);
+}
+
+#[test]
 fn new_processors_start_with_empty_functions_and_preserve_them_in_sbs() {
     use materialcraft_engine::{FunctionGraphTarget, core::NodeId};
 

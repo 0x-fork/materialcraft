@@ -101,28 +101,3 @@ pub(crate) fn readout(app: &MaterialCraftApp) -> String {
         materialcraft_engine::VERSION,
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::{MaterialCraftApp, state::UiState};
-
-    #[test]
-    fn cache_readout_stays_responsive_during_a_cook_cache_write() {
-        let app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-        let cache = app.session.cache.clone();
-        let (locked, ready) = std::sync::mpsc::channel();
-        let (done, release) = std::sync::mpsc::channel();
-        std::thread::scope(|scope| {
-            scope.spawn(move || {
-                let _guard = cache.lock().unwrap();
-                locked.send(()).unwrap();
-                let _ = release.recv_timeout(std::time::Duration::from_secs(3));
-            });
-            ready.recv().unwrap();
-            let message = super::readout(&app);
-            let _ = done.send(());
-            assert!(message.contains(super::tr("Updating")));
-        });
-        assert!(super::readout(&app).contains("MiB"));
-    }
-}

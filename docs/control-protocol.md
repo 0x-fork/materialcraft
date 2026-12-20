@@ -220,7 +220,7 @@ the read).
 
 | Command | Params |
 |---|---|
-| `graph.function.variables` | `{id, target?: FunctionGraphTarget}` returns ordered suggestions matching a Get node's type and caller scope; typed custom names remain supported |
+| `graph.function.variables` | `{id, target?: FunctionGraphTarget}` lists names for Get, Set and Is Defined. Get filters by result type and scope. Set offers local names matching its connected value. |
 | `session.environment` | `{timeSeconds?, uvTile?: [int, int], normalFormat?: int}` updates host evaluation values without modifying the package; `{}` reads them; defaults are zero and the normal-format code is passed through |
 | `graph.context` | `{physicalSize?: [x, y, z], pixelRatio?: 0\|1, tiling?: [horizontal, vertical]}` edits material-graph metadata with undo; `{}` reads it; reusable functions receive their caller's context |
 | `file.new` | `{template?, name?, folder?, kind?, size?, height?, document?, newPackage?}`. Use `graph.templates` for the supported material templates. `size` is the width in pixels and `height` defaults to it (powers of two, 1 to 8192). `document` selects an open package. `newPackage: true` creates a new untitled package and cannot be combined with `document` or a nonempty `folder` |
@@ -240,9 +240,13 @@ the read).
 | `graph.wire.insertDot` | `{to, toPort, at?}`: split the wire feeding `to.toPort` with a reroute Dot node at `at` (graph point, default midway), selected |
 | `graph.wire.swap` / `graph.wire.delete` | `{wires: [{to, toPort}, ...]}`: exchange the sources of exactly two wires / delete any listed wires, one undo step each |
 | `graph.node.param` | `{id?, param, value}`: numbers, `[x, y]`, `"#rrggbb"`, enum index, curve `[[x, y], …]`, gradient `[[pos, color], …]`, or a typed value `{"t": "function", "v": {...}}` |
+| `graph.node.input_setting` | `{id?, setting, value}` edits a value input's editor, choices, limits, step, clamp or visibility. A list keeps its selected stored value if present, otherwise it selects the first remaining entry. |
+| `graph.node.fx_map.auto_level` | `{id?}` updates the global opacity of an FX-Map from its cooked luminance, in one undo step. |
+| `graph.node.port_settings` / `graph.node.output_settings` | `{id?, usages?, visibleIf?, metadata?, document?, graph?}` edits a graph port. Each usage has a `name` and optional `components` and `colorSpace`. Metadata entries have a `type` (`string` or `url`), `key` and `value`. A resource URL uses its path within the package and optionally the external `package` file. Passing an empty list clears that list. The output-specific command accepts only outputs. |
+| `graph.node.portal` | `{id?, name?, source?, document?, graph?}` names a Dot or links its input to a named Dot in the same graph. A null source clears the portal connection. Function graphs accept the equivalent `portalName` and `portalInput` edits through `graph.function.edit`. |
 | `graph.node.base` | `{id?, param, value?, inheritance?}` edits one base parameter; legacy `{sizeMode?, size?, format?, seed?, tiling?}` fields remain supported |
 | `graph.exposed.prepare` | `{bind: {node, param}, default?}` returns editable input settings without changing the graph; only Specific Parameters can be exposed |
-| `graph.exposed.add` / `graph.exposed.set` | `{id?, label?, group?, description?, default?, min?, max?, editor?, clamp?, step?, bind?: {node, param}}` (with `bind`, `id` may be omitted: `opacity`, `opacity_1`…) / `{id, value}`; `editor` is `slider`, `input`, `color`, `dropdown`, `toggle` or `text`, subject to the parameter type |
+| `graph.exposed.add` / `graph.exposed.set` | `{id?, label?, group?, description?, userData?, default?, min?, max?, editor?, clamp?, step?, bind?: {node, param}}` (with `bind`, `id` may be omitted: `opacity`, `opacity_1`…) / `{id, value, document?, graph?}`. Authored numeric clamps apply to overrides. The `editor` is `slider`, `input`, `color`, `dropdown`, `toggle` or `text`, subject to the parameter type |
 | `graph.node.function` | `{id?, param, base?, mode?: empty\|constant, value?, function?, remove?}` attaches an owned parameter function; constant creation captures its current value, or uses the supplied `value`; empty creation has no output |
 | `graph.node.bind` | `{id?, param, base?, input}` attaches a typed input function; `input: null` clears the driver |
 | `graph.node.function.edit` | `{id?, param, base?}` resolves the function target and opens it when dispatched by the UI |
@@ -387,13 +391,19 @@ outside those folders. `file.saveAll` lists modified bundled packages in `withou
 Explorer graph drags use that document id and graph name with `graph.instance.add`.
 
 A single click on an Explorer graph inspects its properties without changing the open canvas.
-Regular graphs currently show Identifier and Label in Attributes; function graphs show the full
-attribute form.
+Attributes show the identifier, the descriptive texts and an **Include in Library scans** checkbox
+for every graph. Material graphs also show their Type. Clearing the checkbox sets `hideInLibrary`
+to true. This hides the graph from automatic Library scans. An explicit placement in a Library
+layout takes precedence and keeps the graph listed in the category chosen by the layout.
 `graph.properties`, `graph.attributes`, and `graph.rename` accept optional `document` and `graph`
 targets, including graphs in inactive packages. Attribute edits use `label`, `description`,
-`category`, `author`, `authorUrl`, `tags`, `group`, and `userData`; the identifier uses
+`category`, `author`, `authorUrl`, `tags`, `group`, `userData`, `hideInLibrary` (true or false), and `type`; the identifier uses
 `graph.rename` with `name`. Labels are display text, while identifiers remain the SBS reference
 names. Graph metadata is saved in native SBS attributes for both material and function graphs.
+`type` is one of the ids in `GRAPH_TYPES` (`""` none, `material`, `decal_material`,
+`atlas_material`, `light`, `light_texture`, `filter`, `mesh_based_generator`, `texture_generator`). It labels
+the graph and changes no inputs, outputs or nodes; SBS stores it as `<graphtype>`, and a graph without a type
+writes no line. Other ids read from a file are kept and shown as they are. A function graph has no graph type: `type` on one is refused.
 Edits belong to the target package's undo history. Size, format, and seed commands accept the same
 optional targets.
 
@@ -679,8 +689,8 @@ The named profiles choose their own file names and formats. Use `--format` and `
 | `file.sendToTextureCraft` | `{graph?}`: export into TextureCraft's library folder (`Documents/TextureCraft/library`), where its shelf lists it |
 | `graph.input.bind` / `graph.input.unbind` | `{identifier, resource? \| path?, linear?}` / `{identifier}`: a preview image for an input node (a mesh map exported from TextureCraft), saved in the package |
 | `file.open` | `{path}` opens `.sbs` XML or an independent `.mcraft` ZIP. Also opens a `.mcmat`'s source without a save path. Returns `warnings` for unsupported content; also in `session.inspect` as `package.warnings` |
-| `file.save` / `file.saveAs` / `file.saveCopyAs` | `{path?}` / `{path}` / `{path}`: `.sbs` writes XML and adjacent `resources/`; `.mcraft` writes a ZIP containing `package.sbs` and `resources/`. Unrecognized extensions get `.sbs` appended. Save Copy preserves the active path and modified state |
-| `file.saveAll` | Native only. `{}` saves every modified package with a writable local path and returns `{saved, withoutFile, failed}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, and `failed` lists `{package, error}` entries. The original package stays active |
+| `file.save` / `file.saveAs` / `file.saveCopyAs` | `{path?}` / `{path}` / `{path}`: `.sbs` writes XML and adjacent `resources/`; `.mcraft` writes a ZIP containing `package.sbs` and `resources/`. Unrecognized extensions get `.sbs` appended. Save Copy preserves the active path and modified state. Successful saves return `{path, bytes}` and include `warnings` (strings) when the SBS contains the MaterialCraft-only built-in stroke font |
+| `file.saveAll` | Native only. `{}` saves every modified package with a writable local path and returns `{saved, withoutFile, failed, warnings}`. `saved` lists paths, `withoutFile` lists packages that need `file.saveAs`, `failed` lists `{package, error}` entries, and `warnings` lists `{path, message}` entries for successfully saved packages. The original package stays active |
 | `file.importBitmap` / `file.importVector` | `{path, name?, folder?}` imports a supported bitmap / SVG into Resources or a subfolder without adding a node. Unsaved imports and their original bytes participate in undo. `session.inspect` reports resource name, folder, file, byte count and missing status |
 | `graph.resource.add` | `{resource, document?, at?}` places a resource from the source document on the active material graph. Cross-document drops copy the asset; resource and node creation undo together |
 | `folder.properties` / `folder.attributes` | `{folder, document?}` reads Identifier/Description; add `identifier?` and/or `description?` to edit. Folder attributes persist as native SBS group identifiers and descriptions. The reserved root Resources identifier cannot change |

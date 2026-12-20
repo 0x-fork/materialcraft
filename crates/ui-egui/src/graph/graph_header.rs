@@ -133,9 +133,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut egui::Ui) {
                     .variant(BREADCRUMB_FACE)
                     .show(ui);
                 if let Some(outline) = outline {
-                    let stroke = segment.outline(index.checked_sub(1).and_then(|i| route.get(i)), &app.session, &cx);
                     let rect = button.response.rect.shrink(cx.tokens.stroke.thin);
-                    ui.painter().set(outline, egui::Shape::rect_stroke(rect, egui::CornerRadius::ZERO, stroke, egui::StrokeKind::Inside));
+                    ui.painter().set(outline, segment.outline(rect, index.checked_sub(1).and_then(|i| route.get(i)), &app.session, &cx));
                 }
 
                 if button.clicks > 0 {
@@ -445,6 +444,43 @@ mod tests {
         assert_eq!(labels(h.state()), original);
     }
 
+    fn outlined(shape: &egui::Shape, area: egui::Rect, color: Option<egui::Color32>) -> bool {
+        match shape {
+            egui::Shape::Vec(parts) => parts.iter().any(|part| outlined(part, area, color)),
+            egui::Shape::PaintChunk(parts) => parts.iter().any(|part| outlined(&part.shape, area, color)),
+            egui::Shape::Rect(part) => {
+                part.stroke.width > 0.0
+                    && part.stroke.color.a() > 0
+                    && color.is_none_or(|expected| part.stroke.color == expected)
+                    && part.rect.min.distance(area.min) < 1.0
+                    && part.rect.max.distance(area.max) < 1.0
+            }
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn editing_a_parameter_function_draws_the_function_outline() {
+        for (parameter, base, label) in [("intensity", false, "Intensity [Blur]"), ("randomseed", true, "Random seed [Blur]")] {
+            let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+            let owner = app.run("graph.node.add", json!({"def":"blur"})).unwrap()["id"].clone();
+            let target = json!({"id":owner,"param":parameter,"base":base});
+            app.run("graph.node.function", target.clone()).unwrap();
+            app.run("graph.node.function.edit", target).unwrap();
+            let mut h = harness(app);
+            h.run_steps(3);
+
+            let button = h.get_by_role_and_label(Role::Button, label);
+
+            assert_eq!(button.accesskit_node().data().toggled(), Some(Toggled::True));
+            let env = Env::of_root(&h.ctx);
+            let cx = StyleCx::of_env(&h.ctx, &env);
+            let bounds = button.rect().shrink(cx.tokens.stroke.thin);
+
+            assert!(h.output().shapes.iter().any(|s| outlined(&s.shape, bounds, Some(egui::Color32::WHITE))), "{label}");
+        }
+    }
+
     #[test]
     fn dock_title_actions_follow_the_selected_graph_tab_and_hold_the_properties_target() {
         use crate::docking::Panel;
@@ -469,21 +505,6 @@ mod tests {
             }
         }
 
-        fn outlined(shape: &egui::Shape, area: egui::Rect, color: Option<egui::Color32>) -> bool {
-            match shape {
-                egui::Shape::Vec(parts) => parts.iter().any(|part| outlined(part, area, color)),
-                egui::Shape::PaintChunk(parts) => parts.iter().any(|part| outlined(&part.shape, area, color)),
-                egui::Shape::Rect(part) => {
-                    part.stroke.width > 0.0
-                        && part.stroke.color.a() > 0
-                        && color.is_none_or(|expected| part.stroke.color == expected)
-                        && part.rect.min.distance(area.min) < 1.0
-                        && part.rect.max.distance(area.max) < 1.0
-                }
-                _ => false,
-            }
-        }
-
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
         app.run("graph.rename", json!({"name":"Surface"})).unwrap();
         app.run("file.new", json!({"name":"Detail","template":"empty"})).unwrap();
@@ -497,6 +518,7 @@ mod tests {
             let glyph = h.output().shapes.iter().find_map(|s| icon_in(&s.shape, button.intersect(s.clip_rect))).expect("visible title glyph").calc_bounds();
             let pixels = glyph.min.to_vec2() * h.ctx.pixels_per_point();
             let rounded = egui::vec2(pixels.x.round(), pixels.y.round());
+
             assert!((pixels - rounded).length() < 0.05, "title glyph starts on a device pixel: {glyph:?}");
             (button.size(), glyph.size())
         };
@@ -505,6 +527,7 @@ mod tests {
         for (panel, title) in [(Panel::Graph, "Surface - Graph"), (Panel::Properties, properties.as_str()), (Panel::Explorer, "Explorer")] {
             let body = h.state().ui.dock.body_rect(panel).unwrap();
             let close = h.get(By::new().role(Role::Button).label(&control("Close {title}", title))).rect();
+
             assert!((body.right() - close.right()).abs() < close.width(), "the {title} title controls end at the right panel edge: {close:?} vs {body:?}");
         }
 
@@ -515,6 +538,7 @@ mod tests {
                 .find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with(&format!("{action} ")) && label.ends_with(panel)))
                 .unwrap()
                 .rect();
+
             assert_eq!(sizes(&h, button), graph_sizes, "{panel} {action} uses the graph title's control and glyph sizes");
             h.event(egui::Event::PointerMoved(button.center()));
             h.run_steps(5);
@@ -525,28 +549,34 @@ mod tests {
                 .iter()
                 .find_map(|s| painted(&s.shape, s.clip_rect, &hover))
                 .unwrap_or_else(|| panic!("{action} in {panel} needs a hover fill"));
+
             assert_eq!(*button_hover.get_or_insert(fill), fill, "corresponding title buttons share their hover fill");
             assert!(!h.output().shapes.iter().any(|s| outlined(&s.shape, button, None)), "{action} in {panel} has no hover border");
         }
 
         let ctx = h.ctx.clone();
+
         assert!(open_tab(h.state_mut(), &ctx, None));
         h.state_mut().run("graph.open", json!({"graph":"Detail"})).unwrap();
         h.run_steps(3);
 
         for (current, background) in [("Detail - Graph", "Surface - Graph"), ("Surface - Graph", "Detail - Graph")] {
             let active = h.get(By::new().role(Role::Tab).label_contains(current));
+
             assert_eq!(active.accesskit_node().is_selected(), Some(true));
             let rect = active.rect();
             for action in ["Pin {title}", "Undock {title}", "Maximize {title}", "Close {title}"] {
                 let button = h.get(By::new().role(Role::Button).label(&control(action, current))).rect();
+
                 assert_eq!(sizes(&h, button), graph_sizes, "the graph tab strip uses the single title's sizes");
                 assert!(rect.y_range().contains(button.center().y));
                 let inactive = h.query(By::new().role(Role::Button).label(&control(action, background))).is_some();
+
                 assert_eq!(inactive, action == "Close {title}");
             }
 
             let inactive = h.get(By::new().role(Role::Tab).label_contains(background));
+
             assert_eq!(inactive.accesskit_node().is_selected(), Some(false));
             let other = inactive.rect();
             let active_close = h.get(By::new().role(Role::Button).label(&control("Close {title}", current))).rect();
@@ -556,6 +586,7 @@ mod tests {
             let ink = |color| craft_ui::style::rgba_color(color);
             for (label, area, expected) in [(current, rect, env.tokens.color.text.normal), (background, other, env.tokens.color.text.muted)] {
                 let painted = h.output().shapes.iter().find_map(|part| caption_ink(&part.shape, label, area.intersect(part.clip_rect)));
+
                 assert_eq!(painted, Some(ink(expected)), "{label} uses the panel title foreground for its selection state");
             }
 
@@ -571,13 +602,16 @@ mod tests {
             assert!(h.output().shapes.iter().any(|s| painted(&s.shape, s.clip_rect, &rail).is_some()), "the panel background fills the document tab rail");
             let (first, second) = if rect.left() < other.left() { (current, other) } else { (background, rect) };
             let close = h.get(By::new().role(Role::Button).label(&control("Close {title}", first))).rect();
+
             assert!(close.right() <= second.left(), "each view keeps its actions beside its own title");
             if first == background {
                 let inset = (group.height() - close.height()) / 2.0;
+
                 assert!((second.left() - close.right() - inset).abs() <= 1.0, "the inactive Close keeps the same gap beside and above its hover face");
             }
 
             let close = h.get(By::new().role(Role::Button).label(&control("Close {title}", background))).rect();
+
             assert_eq!(sizes(&h, close), graph_sizes, "the inactive tab's Close uses the same sizes");
             let margin = egui::pos2(close.right() + (group.height() - close.height()) / 4.0, close.center().y);
             for point in [other.center(), close.center(), margin] {
@@ -601,6 +635,7 @@ mod tests {
             }
             h.run_steps(3);
             let tab = h.get(By::new().role(Role::Tab).label_contains(background));
+
             assert_eq!(tab.accesskit_node().is_selected(), Some(true));
             for color in [env.tokens.color.line.focus, env.tokens.color.text.normal] {
                 assert!(
@@ -614,6 +649,7 @@ mod tests {
         h.run_steps(3);
         let first = h.get(By::new().role(Role::Tab).label_contains("Surface - Graph"));
         let neutral = craft_ui::style::rgba_color(Env::of_root(&h.ctx).tokens.color.text.normal);
+
         assert_eq!(first.accesskit_node().is_selected(), Some(true));
         assert!(h.output().shapes.iter().any(|s| outlined(&s.shape, first.rect(), Some(neutral))), "keyboard navigation shows a neutral focus ring");
         h.key_press(egui::Key::End);
@@ -628,6 +664,7 @@ mod tests {
         for action in ["Pin {title}", "Undock {title}", "Maximize {title}", "Close {title}"] {
             let button = h.get(By::new().role(Role::Button).label(&control(action, &title))).rect();
             let caption = h.get(By::new().role(Role::Tab).label_contains(&title)).rect();
+
             assert!(caption.y_range().contains(button.center().y));
         }
         h.get(By::new().role(Role::Button).label(&control("Maximize {title}", &title))).click();

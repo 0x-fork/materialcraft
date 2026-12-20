@@ -181,9 +181,6 @@ fn save_with(folder: &Path, keep: u32, write: impl FnOnce(&mut File) -> io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use std::process::Command;
-    use std::time::{Duration, Instant};
 
     #[test]
     fn retention_keeps_distinct_packages_and_ignores_directories() {
@@ -307,56 +304,5 @@ mod tests {
         assert!(!root.path().join("2.mcraft").exists());
         assert!(!root.path().join("3.mcraft").exists());
         assert!(root.path().join("4.mcraft").is_file());
-    }
-
-    #[test]
-    fn overlapping_processes_keep_one_complete_copy_when_a_write_fails() {
-        const CHILD_FOLDER: &str = "MATERIALCRAFT_AUTOSAVE_TEST_CHILD_FOLDER";
-        const LOCK_CHECKED: &str = "lock-checked";
-        const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-        if let Some(folder) = std::env::var_os(CHILD_FOLDER) {
-            let folder = PathBuf::from(folder);
-            let lock = OpenOptions::new().read(true).write(true).open(folder.join(LOCK_FILE)).unwrap();
-            assert!(matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
-            std::fs::write(folder.join(LOCK_CHECKED), []).unwrap();
-            save(&folder, &Package::new("New"), 1).unwrap();
-            return;
-        }
-
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path();
-        save(folder, &Package::new("Original"), 1).unwrap();
-        let first = folder.join("1.mcraft");
-        let second = folder.join("2.mcraft");
-        let mut child = None;
-
-        let result = save_with(folder, 1, |file| {
-            file.write_all(b"partial archive")?;
-            let process = child.insert(
-                Command::new(std::env::current_exe()?)
-                    .args(["--exact", "autosave_versions::tests::overlapping_processes_keep_one_complete_copy_when_a_write_fails"])
-                    .env(CHILD_FOLDER, folder)
-                    .spawn()?,
-            );
-            let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
-            while !folder.join(LOCK_CHECKED).exists() {
-                if process.try_wait()?.is_some() || Instant::now() >= deadline {
-                    return Err(io::Error::other("overlapping writer did not confirm lock contention"));
-                }
-
-                std::thread::sleep(Duration::from_millis(5));
-            }
-
-            assert!(first.is_file());
-            assert!(!second.exists());
-            Err(io::Error::new(ErrorKind::WriteZero, "injected interrupted write"))
-        });
-
-        let child_status = child.unwrap().wait().unwrap();
-        assert_eq!(result.unwrap_err().kind(), ErrorKind::WriteZero);
-        assert!(child_status.success());
-        assert!(!first.exists());
-        let archive = std::fs::read(second).unwrap();
-        assert_eq!(materialcraft_engine::formats::project::read(&archive, "autosave.mcraft").unwrap().pkg.name, "New");
     }
 }

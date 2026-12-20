@@ -24,15 +24,17 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
             ("A?", false, false, Some(field(Kind::Gray))),
             ("", false, true, Some(field(Kind::Gray))),
             (".", true, true, None),
+            ("/", true, false, None),
         ] {
             let params = resolve_params(
                 definition,
                 &BTreeMap::from([
                     ("text".into(), Value::Text(text.into())),
+                    ("fontdata".into(), Value::Text(materialcraft_nodes::atomic::BUILTIN_STROKE_FONT.into())),
                     ("color_mode".into(), Value::Bool(color)),
                     ("background".into(), Value::Color([0.25, 0.5, 0.75, 0.375])),
                     ("position".into(), Value::Float2(if tile { [0.49, -0.46] } else { [0.0; 2] })),
-                    ("matrix".into(), Value::Float4([0.875, 0.25, -0.375, 1.0])),
+                    ("matrix".into(), Value::Float4(if text == "/" { [0.025, 0.0, 0.0, 0.025] } else { [0.875, 0.25, -0.375, 1.0] })),
                 ]),
             );
             let inputs = [source];
@@ -56,6 +58,7 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
             });
             let sources = [resident.as_ref().map(MaterialInput::Device)];
             let (kind, plane, stats) = MaterialPass::execute("text", &context, &sources, &executor, None).unwrap();
+
             assert_eq!(kind, reference.kind());
             assert_eq!(stats.readback_bytes, 0);
             if !text.is_empty() {
@@ -65,6 +68,7 @@ fn text_draws_capsules_over_constant_and_resident_backgrounds() {
             let actual = plane.download().unwrap();
             let scale = if format == OutputFormat::U8 { 255.0 } else { 65535.0 };
             let delta = actual.data().iter().zip(reference.data()).map(|(a, b)| (a - b).abs() * scale).fold(0.0, f32::max);
+
             assert!(delta <= 1.01, "{text:?} {format:?} differs by {delta} levels");
         }
     }

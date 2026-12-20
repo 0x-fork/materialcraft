@@ -1,6 +1,6 @@
+use crate::view3d::property_colors::{self, Channels};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::{DocKey, value::EditEvents};
-use craft_color_ui::ui::{ColorPopover, PickedColor};
 use craft_theme::Srgba;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, FieldLayout, Props as _, Show as _, ShowContainer as _, Sizing};
@@ -37,15 +37,10 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, frame: &materialcraf
 
         let events = Field::new(tr("Frame Color"))
             .layout(FieldLayout::Above)
-            .show(ui, |ui, _| {
-                ColorPopover::new(tr("Frame Color"), Bind::given(PickedColor::rgb(Srgba::from_array(frame.color))))
-                    .picker(|picker| picker.alpha(true))
-                    .show(ui)
-                    .events
-            })
+            .show(ui, |ui, _| property_colors::display_input(app, ui, ("frame", id), tr("Frame Color"), Srgba::from_array(frame.color), Channels::Rgba))
             .inner
             .unwrap_or_default();
-        let _ = crate::edit_commit::send(app, &events, "graph.frame.edit", |v| json!({"id": id, "color": v.color.to_array()}));
+        let _ = crate::edit_commit::send(app, &events, "graph.frame.edit", |v| json!({"id": id, "color": v.to_array()}));
 
         let events = text_row(ui, tr("Description"), "Frame description", &frame.description, 8, None);
         let _ = crate::edit_commit::send(app, &events, "graph.frame.edit", |v| json!({"id": id, "description": v}));

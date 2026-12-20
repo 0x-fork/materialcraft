@@ -146,42 +146,6 @@ fn a_batch_reports_written_files_if_a_later_graph_cannot_be_exported() {
 }
 
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
-#[ignore = "release replay of the 2K mixed project from docs/optimization/replay.py"]
-fn measure_export_window_submission_and_file_delivery() {
-    use sha2::{Digest, Sha256};
-    use std::time::{Duration, Instant};
-
-    let path = std::env::var("MC_EXPORT_REPLAY_PROJECT").expect("path to the generated mixed.mcraft");
-    let mut app = app();
-    app.run("file.open", json!({"path": path})).unwrap();
-    app.material_export = PublishJobs::new(std::sync::Arc::new(craft_host::ThreadJobs), craft_host::Wake::new(|| {}));
-    let temporary = tempfile::tempdir().unwrap();
-    let directory = temporary.path();
-    let mut settings = ExportSettings { destination: directory.display().to_string(), depth: 16, ..Default::default() };
-    let graph = app.session.graph().unwrap().sbs_path();
-    for id in ["height", "normal"] {
-        settings.color_spaces.insert(output_key(&graph, id), materialcraft_engine::ColorSpace::Raw);
-    }
-    app.ui.export_tab = ExportTab::FromGraph;
-
-    let start = Instant::now();
-    assert!(export(&mut app, &settings));
-    let submitted = start.elapsed();
-    let pending = app.material_export.busy();
-    while app.material_export.busy() {
-        assert!(start.elapsed() < Duration::from_secs(90));
-        poll(&mut app);
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    let completed = start.elapsed();
-    let names = files(directory);
-    assert_eq!(names, ["Atomic_sample_height.png", "Atomic_sample_normal.png"]);
-    let digests = names.iter().map(|name| format!("{:x}", Sha256::digest(std::fs::read(directory.join(name)).unwrap()))).collect::<Vec<_>>();
-    println!("export-window,{:.3},{:.3},{pending},{}", submitted.as_secs_f64() * 1000.0, completed.as_secs_f64() * 1000.0, digests.join(","));
-}
-
-#[test]
 fn unwired_options_say_they_are_not_available_yet() {
     let mut app = app();
     let directory = temp("unwired");

@@ -8,8 +8,11 @@ pub(super) fn definition() -> NodeDefinition {
         .atomic()
         .gray_in("input", "Input")
         .float("intensity", "Intensity", 1.0, 0.0, 10.0)
-        .boolean("opengl", "OpenGL normals", false)
-        .boolean("height_alpha", "Height in alpha", true)
+        .slider_range(0.0, 3.0)
+        .boolean("opengl", "Normal format", false)
+        .modes(["OpenGL", "DirectX"])
+        .boolean("height_alpha", "Alpha channel", true)
+        .modes(["Use input height", "Opaque"])
         .color_out()
         .cook(normal)
 }

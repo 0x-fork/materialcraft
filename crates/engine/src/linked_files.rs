@@ -14,6 +14,10 @@ pub(crate) fn normalize_references(package: &mut Package, path: &str) {
             instance.package = document_path::resolve(path, &instance.package);
         }
     }
+
+    for node in package.graphs.iter_mut().flat_map(|graph| graph.nodes.iter_mut()) {
+        node.remap_metadata_dependencies(|source| Some(document_path::resolve(path, source)));
+    }
 }
 
 impl crate::Session {
@@ -120,7 +124,15 @@ impl crate::Session {
 }
 
 fn references(package: &Package) -> Vec<String> {
-    package.graphs.iter().flat_map(|graph| graph.instances()).filter(|instance| !instance.package.is_empty()).map(|instance| instance.package.clone()).collect()
+    package
+        .graphs
+        .iter()
+        .flat_map(|graph| graph.instances())
+        .map(|instance| instance.package.as_str())
+        .chain(package.metadata_dependencies())
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Seed the registry with already parsed library packages before traversing dependencies. The

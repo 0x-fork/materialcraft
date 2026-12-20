@@ -42,6 +42,9 @@ pub struct GraphData {
     #[serde(default)]
     pub function_type: u32,
     pub nodes: Vec<Node>,
+    /// The image input designated as primary by this graph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_input: Option<NodeId>,
     pub connections: Vec<Connection>,
     #[serde(default)]
     pub frames: Vec<Frame>,
@@ -132,6 +135,7 @@ impl Graph {
             function: None,
             function_type: 0,
             nodes: Vec::new(),
+            primary_input: None,
             connections: Vec::new(),
             frames: Vec::new(),
             comments: Vec::new(),
@@ -246,6 +250,7 @@ impl Graph {
 
     /// Keep matching nodes and links whose two endpoints survive.
     pub fn retain_nodes(&mut self, keep: impl Fn(NodeId) -> bool) {
+        self.primary_input = self.primary_input.filter(|id| keep(*id));
         self.nodes.retain(|node| keep(node.id));
         self.connections.retain(|link| keep(link.from) && keep(link.to));
     }
@@ -256,6 +261,16 @@ impl Graph {
         if from == to || self.reaches(to, from) {
             return Err(CoreError::Cycle);
         }
+
+        if to_port == "input" {
+            let node = self.node_mut(to)?;
+            if let Some(portal) = node.portal.as_deref_mut() {
+                portal.linked = false;
+            }
+            if node.def == "curve" {
+                node.params.insert("expose".into(), crate::Value::Bool(false));
+            }
+        }
         self.connections.retain(|c| !(c.to == to && c.to_port == to_port));
         self.connections.push(Connection { from, from_port: from_port.into(), to, to_port: to_port.into() });
         Ok(())
@@ -264,7 +279,15 @@ impl Graph {
     pub fn disconnect(&mut self, to: NodeId, to_port: &str) -> bool {
         let before = self.connections.len();
         self.connections.retain(|c| !(c.to == to && c.to_port == to_port));
-        before != self.connections.len()
+        let removed = before != self.connections.len();
+        if removed
+            && to_port == "input"
+            && let Ok(node) = self.node_mut(to)
+            && let Some(portal) = node.portal.as_deref_mut()
+        {
+            portal.linked = false;
+        }
+        removed
     }
 
     /// The connection feeding `to.to_port`

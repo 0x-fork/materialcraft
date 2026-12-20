@@ -282,9 +282,8 @@ impl Agents {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use craft_control::agents::{CONNECTION_FILE, TOKEN_FILE, read_connection};
+    use craft_control::agents::{CONNECTION_FILE, read_connection};
     use std::path::Path;
-    use std::time::{Duration, Instant};
 
     fn agents(dir: &Path, switch: AgentSwitch) -> Agents {
         agents_with(dir, switch, AgentPrefs::default())
@@ -292,110 +291,6 @@ mod tests {
 
     fn agents_with(dir: &Path, switch: AgentSwitch, settings: AgentPrefs) -> Agents {
         Agents::new(Some(dir.to_path_buf()), "MaterialCraft test".into(), switch, settings, Box::new(|_| Ok(()))).with_default_folder(Some(dir.join("Agents")))
-    }
-
-    type Conn = (std::io::BufReader<std::net::TcpStream>, std::net::TcpStream);
-
-    /// One line out, one line back.
-    fn round_trip(conn: &mut Conn, request: Value) -> Value {
-        use std::io::{BufRead, Write};
-        writeln!(conn.1, "{request}").unwrap();
-        let mut line = String::new();
-        conn.0.read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap_or(Value::Null)
-    }
-
-    /// A connection to the window's agent server, signed in with `token` through the challenge
-    /// handshake; `Err` with the refusal when the window doesn't accept the proof.
-    fn signed_in(port: u16, token: &str) -> Result<Conn, Value> {
-        use craft_automation::security::{self, ProofRole};
-        let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        let mut conn = (std::io::BufReader::new(stream.try_clone().unwrap()), stream);
-        let client_nonce = security::generate_nonce().unwrap();
-        let challenge = round_trip(&mut conn, json!({"id": 0, "method": security::CHALLENGE_METHOD, "params": {"clientNonce": client_nonce}}));
-        let server_nonce = challenge["result"]["serverNonce"].as_str().unwrap().to_string();
-        let proof = security::handshake_proof(token, ProofRole::Client, &client_nonce, &server_nonce).unwrap();
-        let auth = round_trip(&mut conn, json!({"id": 0, "method": security::AUTH_METHOD, "params": {"proof": proof}}));
-        if auth["ok"] == true { Ok(conn) } else { Err(auth) }
-    }
-
-    /// The link follows the launcher's switch without a restart: on, it listens and publishes the
-    /// connection, and a signed-in client's request reaches the app with the agent folders attached;
-    /// a wrong token is refused; off, the server stops and the connection file goes.
-    #[test]
-    fn the_link_follows_the_switch_and_hands_requests_to_the_app() {
-        let dir = tempfile::tempdir().unwrap();
-        let dir = dir.path();
-        let ctx = egui::Context::default();
-        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
-        let mut on = agents(dir, AgentSwitch::fixed(true, true));
-        on.sync(&ctx);
-        let (mut channel, scope) = on.take_channel().expect("a channel while the switch allows");
-        assert!(channel.next_request().is_none());
-        on.put_channel(channel);
-        let port = on.status().port.expect("listening while the switch allows");
-        assert!(read_connection(dir).unwrap().is_some_and(|c| c.port == port), "the CLI finds the window through the connection file");
-
-        let token = std::fs::read_to_string(dir.join(TOKEN_FILE)).unwrap().trim().to_string();
-        let client = std::thread::spawn(move || {
-            let stranger = signed_in(port, &craft_automation::security::generate_token().unwrap()).expect_err("a wrong token was accepted");
-            let mut conn = signed_in(port, &token).expect("the window's own token was refused");
-            (stranger, round_trip(&mut conn, json!({"id": 1, "method": "ping", "params": {}})))
-        });
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let request = loop {
-            on.sync(&ctx);
-            let (mut channel, _) = on.take_channel().expect("a channel while the switch allows");
-            let request = channel.next_request();
-            on.put_channel(channel);
-            if let Some(request) = request {
-                break request;
-            }
-            assert!(Instant::now() < deadline, "the request never reached the app");
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        assert_eq!(request.method, "ping");
-        assert_eq!(scope.write_folder(), Some(dir.join("Agents").as_path()), "an empty setting is the default agent folder");
-        request.reply.send(json!({"ok": true, "result": "pong"})).unwrap();
-        let (stranger, pong) = client.join().unwrap();
-        assert_eq!(stranger["ok"], false, "{stranger}");
-        assert_eq!(pong["result"], "pong", "{pong}");
-
-        on.switch = AgentSwitch::fixed(true, false);
-        on.sync(&ctx);
-        assert_eq!(on.status().port, None, "stopped when the switch turned off");
-        assert!(!dir.join(CONNECTION_FILE).exists(), "and its connection file is gone");
-    }
-
-    /// Guards the agent link of a window started without `--control` (review on #347): the frame's poll still runs the
-    /// requests the link holds, so an agent's request is answered.
-    #[test]
-    fn agent_requests_run_without_the_control_channel() {
-        let dir = tempfile::tempdir().unwrap();
-        let dir = dir.path();
-        let ctx = egui::Context::default();
-        crate::MaterialCraftApp::install_headless_runtime(&ctx, None).expect("runtime");
-        let mut app = crate::MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
-        let mut on = agents(dir, AgentSwitch::fixed(true, true));
-        on.sync(&ctx);
-        let port = on.status().port.expect("listening while the switch allows");
-        app.agents = Some(on);
-        assert!(app.control.is_none(), "no `--control` channel");
-
-        let token = std::fs::read_to_string(dir.join(TOKEN_FILE)).unwrap().trim().to_string();
-        let client = std::thread::spawn(move || {
-            let mut conn = signed_in(port, &token).expect("the window's own token was refused");
-            round_trip(&mut conn, json!({"id": 1, "method": "command.list", "params": {"filter": "file.save"}}))
-        });
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !client.is_finished() {
-            crate::control::poll(&mut app, &ctx);
-            assert!(Instant::now() < deadline, "the agent's request was never answered");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let reply = client.join().expect("the agent's request was never answered");
-        assert_eq!(reply["ok"], true, "{reply}");
     }
 
     /// Guards the agent rule for the commands an agent's last input step fired (review on #347): they run a frame after

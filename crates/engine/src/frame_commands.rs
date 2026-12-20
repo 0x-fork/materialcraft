@@ -36,7 +36,10 @@ fn color_of(parameters: &J) -> Option<[f32; 4]> {
 /// The colour of a new frame without one given: a light, translucent colour whose hue follows the frame's id, so
 /// neighbouring frames differ. Ids step the hue by the golden ratio, which spreads consecutive frames apart.
 fn frame_color(id: u64) -> [f32; 4] {
-    let hue = ((id as f64 * 0.618_033_988_75).fract() * 6.0) as f32;
+    const GOLDEN_RATIO_FRACTION: f64 = 0.618_033_988_75;
+    const FRAME_OPACITY: f32 = 0.251;
+
+    let hue = ((id as f64 * GOLDEN_RATIO_FRACTION).fract() * 6.0) as f32;
     let (saturation, value) = (0.9_f32, 1.0_f32);
     let chroma = value * saturation;
     let x = chroma * (1.0 - (hue % 2.0 - 1.0).abs());
@@ -49,7 +52,8 @@ fn frame_color(id: u64) -> [f32; 4] {
         _ => [chroma, 0.0, x],
     }
     .map(|channel| materialcraft_core::srgb_to_linear(channel + value - chroma));
-    [r, g, b, 0.251]
+
+    [r, g, b, FRAME_OPACITY]
 }
 
 fn frame_add(session: &mut Session, parameters: &J) -> Result<J> {

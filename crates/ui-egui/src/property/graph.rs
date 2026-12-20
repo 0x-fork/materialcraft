@@ -85,32 +85,41 @@ impl Snapshot {
 /// The inspector of a graph: attributes, and for a material graph its base parameters, and for the active one its
 /// inputs, input previews and outputs.
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
-    super::graph_attributes::show(app, ui, target);
     let Ok(graph) = target.get(&app.session) else {
         let _ = Text::new(tr("No graph is open")).show(ui);
         return;
     };
+
     if graph.function.is_some() {
+        super::graph_attributes::show(app, ui, target);
         return;
     }
 
     let snapshot = Snapshot::of(graph);
     let name = graph.name.clone();
     base_parameters(app, ui, target, &snapshot);
+
+    // Attributes follow the base parameters, as on a node
+    super::graph_attributes::show(app, ui, target);
+    physical_size(app, ui, target);
     if target != GraphTarget::active(&app.session) {
         return;
     }
 
-    // An input has unsaved changes while its value differs from the one the saved package's graph holds.
-    let saved: Vec<(String, Value)> = app
-        .session
-        .saved_package()
-        .and_then(|saved| saved.graphs.get(app.session.graph))
-        .filter(|saved| saved.name == name)
-        .map(|saved| Snapshot::of(saved).exposed.into_iter().map(|(exposed, value)| (exposed.id, value)).collect())
-        .unwrap_or_default();
-    let unsaved = |exposed: &ExposedParameter, current: &Value| saved.iter().any(|(id, value)| *id == exposed.id && value != current);
-    let any = snapshot.exposed.iter().any(|(exposed, current)| unsaved(exposed, current));
+    // Compare only exposed values before the controls borrow the app mutably
+    let unsaved: Vec<bool> = {
+        let saved = app.session.saved_package().and_then(|saved| saved.graphs.get(app.session.graph)).filter(|saved| saved.name == name);
+
+        // As in Graph::input_value, the first declaration supplies the default
+        let values: std::collections::HashMap<_, _> = saved
+            .into_iter()
+            .flat_map(|graph| graph.exposed.iter().rev().map(|entry| (&entry.id, graph.inputs.get(&entry.id).unwrap_or(&entry.default))))
+            .collect();
+
+        snapshot.exposed.iter().map(|(entry, current)| values.get(&entry.id).is_some_and(|value| *value != current)).collect()
+    };
+    let any = unsaved.contains(&true);
+
     section(ui, "graph-inputs", &super::caption::marked(tr("Input parameters"), any), |ui| {
         if snapshot.exposed.is_empty() {
             let _ = Text::new(tr("Right-click a node parameter > Expose as graph input")).shade(Shade::Muted).show(ui);
@@ -118,18 +127,21 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
             presets_bar(app, ui, target, &snapshot);
         }
         let mut last_group: Option<&str> = None;
-        for (exposed, current) in &snapshot.exposed {
+        for ((exposed, current), changed) in snapshot.exposed.iter().zip(unsaved.iter().copied()) {
             if last_group != Some(exposed.group.as_str()) && !exposed.group.is_empty() {
                 let _ = Text::new(exposed.group.clone()).role(TypeRole::SectionCaption).shade(Shade::Muted).show(ui);
             }
             last_group = Some(exposed.group.as_str());
-            // Delete ends the caption line, so the control takes the panel's width as every other row's does.
+
+            // Delete ends the caption line, so the control takes the panel's width as every other row's does
             let mut delete = false;
             let mut actions = |ui: &mut Ui| delete |= IconButton::new(IconId::new("close")).label(tr("Delete input")).show(ui).clicked();
-            input_editor(app, ui, exposed, current, unsaved(exposed, current), &mut actions, |app, events| {
-                let _ = edit_commit::send(app, events, "graph.exposed.set", |value| {
-                    params(target, json!({"id": exposed.id, "value": serde_json::to_value(value).unwrap_or(JsonValue::Null)}))
-                });
+            ui.push_id(target, |ui| {
+                input_editor(app, ui, exposed, current, changed, &mut actions, |app, events| {
+                    let _ = edit_commit::send(app, events, "graph.exposed.set", |value| {
+                        params(target, json!({"id": exposed.id, "value": serde_json::to_value(value).unwrap_or(JsonValue::Null)}))
+                    });
+                })
             });
             if delete {
                 app.run("graph.exposed.delete", params(target, json!({"id": exposed.id})));
@@ -145,7 +157,8 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
         let selection = snapshot.outputs.iter().position(|(node, _)| Some(*node) == shown).map_or_else(Selection::default, Selection::single);
         let mut item =
             |index: &usize, _cx: &mut ItemCx<'_, '_, usize>| ListRow::new(snapshot.outputs[*index].1.clone()).icon(IconSpec::svg(IconId::new("sign-out")));
-        // The Properties panel scrolls, so the list takes its rows' height (16.3).
+
+        // The outer panel handles scrolling
         let response = List::new(tr("Outputs"))
             .natural_height(true)
             .select(SelectMode::Single)
@@ -158,6 +171,36 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget)
             {
                 app.run("view.2d", json!({"node": node.0}));
             }
+        }
+    });
+}
+
+/// The open material graph's physical size in centimetres: three sliders, x, y and z. Zero means none.
+fn physical_size(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget) {
+    const TRACK_LENGTH_CM: f64 = 100.0;
+
+    section(ui, "graph-physical-size", tr("Physical size (cm)"), |ui| {
+        for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+            // Read for each axis, so an edit committed by an earlier axis in this frame is kept
+            let Ok(size) = target.get(&app.session).map(|graph| graph.physical_size) else { return };
+            let value = f64::from(size[axis]);
+
+            // Typed physical sizes may exceed the one-metre track
+            super::caption::caption(ui, label, false);
+            let name = format!("{label} {}", tr("physical size"));
+
+            // Preserve typed precision even for values below the track step
+            let field = super::parameter::slider(&name, value, 0.0..=value.max(TRACK_LENGTH_CM), 2)
+                .typed_range(0.0..=f64::from(f32::MAX))
+                .typed_decimals(6)
+                // The number shows what typing kept, up to those six decimals, not the track step's two
+                .field_decimals(craft_ui::form::FieldDecimals::Look);
+            let events = field.show(ui).edit.events;
+            let _ = edit_commit::send(app, &events, "graph.context", |shown| {
+                let mut edited = size;
+                edited[axis] = *shown as f32;
+                params(target, json!({"physicalSize": edited}))
+            });
         }
     });
 }
@@ -209,31 +252,36 @@ fn input_previews(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, 
     if graph.images.is_empty() {
         return;
     }
+
+    section(ui, "graph-input-images", tr("Input previews"), |ui| {
+        for (id, bound) in &graph.images {
+            input_preview(app, ui, target, id, bound.as_ref(), id);
+        }
+    });
+}
+
+pub(super) fn input_preview(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, id: &str, bound: Option<&String>, label: &str) {
     let resources: Vec<String> = app.session.pkg.resources.iter().map(|resource| resource.name.clone()).collect();
     let mut entries: Vec<Entry<Option<String>>> = vec![Entry::new(None, tr("None").to_owned())];
     entries.extend(resources.iter().map(|name| Entry::new(Some(name.clone()), name.clone())));
-    section(ui, "graph-input-images", tr("Input previews"), |ui| {
-        for (id, bound) in &graph.images {
-            let _ = Field::new(id.clone()).layout(FieldLayout::Above).id_salt(id).show(ui, |ui, _| {
-                Row::new().show(ui, |ui, _| {
-                    let events = Select::new(id.clone(), Bind::given(bound.clone()), &entries).sizing(Sizing::FillWidth).show(ui).events;
-                    for event in events.iter() {
-                        if let EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } = event {
-                            match after {
-                                Some(resource) => app.run("graph.input.bind", params(target, json!({"identifier": id, "resource": resource}))),
-                                None => app.run("graph.input.unbind", params(target, json!({"identifier": id}))),
-                            };
-                        }
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if IconButton::new(IconId::new("folder_open")).label(tr("Pick an image file (a mesh map baked in TextureCraft)")).show(ui).clicked() {
-                        let request = craft_host::PickRequest::open("import").filter("Images", materialcraft_engine::formats::IMAGE_EXTENSIONS);
-                        let then = crate::native_dialogs::Then::BindInput(json!({"identifier": id}), crate::native_dialogs::GraphRef::active(app));
-                        crate::native_dialogs::ask(app, request, then);
-                    }
-                });
-            });
-        }
+    let _ = Field::new(label.to_owned()).layout(FieldLayout::Above).id_salt(id).show(ui, |ui, _| {
+        Row::new().show(ui, |ui, _| {
+            let events = Select::new(label.to_owned(), Bind::given(bound.cloned()), &entries).sizing(Sizing::FillWidth).show(ui).events;
+            for event in events.iter() {
+                if let EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } = event {
+                    match after {
+                        Some(resource) => app.run("graph.input.bind", params(target, json!({"identifier": id, "resource": resource}))),
+                        None => app.run("graph.input.unbind", params(target, json!({"identifier": id}))),
+                    };
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if IconButton::new(IconId::new("folder_open")).label(tr("Pick an image file (a mesh map baked in TextureCraft)")).show(ui).clicked() {
+                let request = craft_host::PickRequest::open("import").filter("Images", materialcraft_engine::formats::IMAGE_EXTENSIONS);
+                let then = crate::native_dialogs::Then::BindInput(json!({"identifier": id}), crate::native_dialogs::GraphRef::active(app));
+                crate::native_dialogs::ask(app, request, then);
+            }
+        });
     });
 }
 
@@ -259,4 +307,57 @@ fn presets_bar(app: &mut MaterialCraftApp, ui: &mut Ui, target: GraphTarget, gra
             app.run("graph.preset.delete", params(target, json!({"name": app.preset_name})));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{MaterialCraftApp, UiState};
+    use egui::{Event, Modifiers, PointerButton, accesskit::Role};
+    use egui_kittest::{
+        Harness,
+        kittest::{By, Queryable},
+    };
+    use serde_json::json;
+
+    #[test]
+    fn one_physical_width_drag_undoes_in_one_step_without_changing_height_or_depth() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
+        let initial = [10.0, 25.0, 50.0];
+        app.session.graph_mut().unwrap().physical_size = initial;
+        app.session.reset_history();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 600.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(|ui, app: &mut MaterialCraftApp| super::physical_size(app, ui, materialcraft_engine::GraphTarget::active(&app.session)), app);
+
+        harness.run();
+        let track = harness.get(By::new().role(Role::Slider).label("X physical size")).rect();
+        let at = |fraction: f32| egui::pos2(track.left() + track.width() * fraction, track.center().y);
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+
+        harness.event(Event::PointerMoved(at(0.1)));
+        harness.step();
+        harness.event(button(at(0.1), true));
+        harness.step();
+        harness.event(Event::PointerMoved(at(0.4)));
+        harness.step();
+        let during = harness.state().session.graph().unwrap().physical_size;
+        harness.event(Event::PointerMoved(at(0.8)));
+        harness.step();
+        harness.event(button(at(0.8), false));
+        harness.run();
+
+        let after = harness.state().session.graph().unwrap().physical_size;
+
+        assert!(initial[0] < during[0] && during[0] < after[0], "the drag sends multiple width edits");
+        assert_eq!(during[1..], initial[1..]);
+        assert_eq!(after[1..], initial[1..]);
+
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+
+        assert_eq!(harness.state().session.graph().unwrap().physical_size, initial);
+        assert!(!harness.state().session.can_undo());
+    }
 }

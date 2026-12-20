@@ -24,12 +24,9 @@ impl ProjectFiles {
         Self::build_with_links(package, filename, false, true)
     }
 
-    fn build_with_links(package: &Package, filename: &str, archive: bool, preserve_links: bool) -> Result<Self> {
-        let filename = crate::safe_file_name(filename);
-        let stem = filename.rsplit_once('.').map_or(filename.as_str(), |(stem, _)| stem);
-        let entry = if archive { SBS_ENTRY.to_string() } else { format!("{stem}.sbs") };
-
-        let mut names = BTreeMap::new();
+    /// Dependency packages written alongside the entry SBS or inside an archive.
+    pub fn bundled_dependency_paths(package: &Package, archive: bool) -> Result<BTreeSet<String>> {
+        let mut paths = BTreeSet::new();
         let mut pending = references(package);
         let mut visited = BTreeSet::new();
         while let Some(path) = pending.pop() {
@@ -46,21 +43,29 @@ impl ProjectFiles {
                 return Err(bad(format!("Cannot package missing dependency `{path}`")));
             };
 
-            names.insert(path, format!("resources/packages/{}.sbs", names.len() + 1));
+            paths.insert(path);
             pending.extend(references(source));
         }
 
+        Ok(paths)
+    }
+
+    fn build_with_links(package: &Package, filename: &str, archive: bool, preserve_links: bool) -> Result<Self> {
+        let filename = crate::safe_file_name(filename);
+        let stem = filename.rsplit_once('.').map_or(filename.as_str(), |(stem, _)| stem);
+        let entry = if archive { SBS_ENTRY.to_string() } else { format!("{stem}.sbs") };
+        let paths = Self::bundled_dependency_paths(package, archive)?;
+
         // Dependency edits need a new directory so saved inter-package references remain intact
         let mut digest = std::collections::hash_map::DefaultHasher::new();
-        for source in names.keys() {
+        for source in &paths {
             source.hash(&mut digest);
             let source = package.dependencies.get(source).ok_or_else(|| bad("Missing package dependency"))?;
             sbs::write_sbs(source)?.hash(&mut digest);
         }
+
         let directory = format!("resources/packages/{:016x}", digest.finish());
-        for (index, file) in names.values_mut().enumerate() {
-            *file = format!("{directory}/{}.sbs", index + 1);
-        }
+        let names = paths.into_iter().enumerate().map(|(index, source)| (source, format!("{directory}/{}.sbs", index + 1))).collect();
 
         let mut result = Self { entry: entry.clone(), files: BTreeMap::new() };
         result.add_package(package, &entry, &names, preserve_links)?;
@@ -75,14 +80,7 @@ impl ProjectFiles {
     fn add_package(&mut self, package: &Package, file: &str, names: &BTreeMap<String, String>, preserve_links: bool) -> Result<()> {
         let mut package = package.clone();
         let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let local_names = names
-            .iter()
-            .map(|(old, new)| {
-                let new = if folder.is_empty() { new.clone() } else { new.strip_prefix(&format!("{folder}/")).unwrap_or(new).to_string() };
-                (old.clone(), new)
-            })
-            .collect();
-        remap(&mut package, &local_names);
+        remap(&mut package, names, folder);
 
         for resource in &mut package.resources {
             if resource.bytes.is_empty() {

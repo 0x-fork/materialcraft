@@ -245,7 +245,7 @@ impl Headless {
         };
         self.session.path = Some(path.clone());
         self.session.modified = false;
-        Ok(json!({"path": path, "bytes": bytes}))
+        Ok(file_cmds::save_result(&mut self.session, &path, bytes))
     }
 
     /// Embed an image file as a bitmap resource

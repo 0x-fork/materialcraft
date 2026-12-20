@@ -141,6 +141,11 @@ impl PackageSave {
     /// unsaved changes unless it differs from `saved`, the package the bytes were made from (its resolved linked packages
     /// aside). The package itself is compared, so edits to other packages meanwhile do not count and edits to this one, typed text included, do.
     pub(crate) fn downloaded(app: &mut MaterialCraftApp, document: u64, copy: bool, path: &str, saved: &materialcraft_engine::core::Package) {
+        if let Some(warning) = materialcraft_engine::file_cmds::save_warning(saved, path) {
+            app.session.warn(warning);
+            app.toast_only(tr(warning).to_owned(), false);
+        }
+
         if copy {
             return;
         }

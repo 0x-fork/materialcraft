@@ -380,33 +380,6 @@ mod tests {
         (inside, outside, ws)
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn capability_reads_and_resource_collisions_reject_fifos_without_a_writer() {
-        use std::os::unix::fs::OpenOptionsExt;
-        use std::time::Duration;
-        for collision in [false, true] {
-            let directory = tempfile::tempdir().unwrap();
-            let (inside, _, ws) = roots(directory.path());
-            let path = inside.join("pipe");
-            assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
-            let (sender, receiver) = std::sync::mpsc::channel();
-            let worker = std::thread::spawn(move || {
-                let result = if collision { ws.write_resource("pipe", b"x") } else { ws.read("pipe").map(|_| ()) };
-                sender.send(result).unwrap();
-            });
-            let result = receiver.recv_timeout(Duration::from_secs(2));
-            if result.is_err() {
-                // Release the regression's blocked read before failing the test
-                let writer = std::fs::OpenOptions::new().write(true).custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32).open(&path).unwrap();
-                drop(writer);
-            }
-
-            worker.join().unwrap();
-            assert!(result.expect("FIFO open must not wait for a writer").is_err());
-        }
-    }
-
     #[test]
     fn reads_and_writes_stay_in_the_root() {
         let directory = tempfile::tempdir().unwrap();

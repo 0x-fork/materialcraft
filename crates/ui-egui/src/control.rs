@@ -707,6 +707,7 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             }) {
                 Ok(Ok(v)) => {
                     app.after_command(id, &params, previous_document, view_before_edit);
+                    app.show_pattern_selection(id, &params, &v);
                     ok(v)
                 }
                 Ok(Err(e)) => err(e),
@@ -867,6 +868,7 @@ fn inspect(app: &mut MaterialCraftApp, ctx: &egui::Context, p: &Value) -> Value 
         "selection": shown.session.selection,
         "inspectedNode": shown.graph.inspected_node,
         "inspectedGraph": shown.inspected_graph.map(|target| json!({"document": target.document, "graph": target.graph})),
+        "inspectedPackage": shown.inspected_package,
         "inspectedFolder": shown.inspected_folder.as_ref().map(|(document, path)| json!({"document": document, "folder": path})),
         "subgraph": match target {
             crate::graph::editor_target::EditorTarget::Function => shown.function_editor.as_ref()

@@ -138,8 +138,10 @@ pub(crate) async fn cook_node<'a>(
         if !matches!(node.def.as_str(), "input_color" | "input_grayscale") {
             return None;
         }
+
         let source = options.input_bases.get(&identifier(node))?;
-        // Relative-to-input size follows this wire. The bridge still resolves its own storage precision.
+
+        // This wire controls the size but the bridge sets its own storage precision
         Some(crate::ResolvedBaseParameters {
             size: source.size,
             size_underflow: source.size_underflow,
@@ -237,6 +239,7 @@ pub(crate) async fn cook_node<'a>(
             Ok(parameters) => parameters,
             Err(error) => return fail(error, 0),
         };
+
     let bound_image = if node.disabled {
         base.bound_image
     } else {
@@ -271,13 +274,15 @@ pub(crate) async fn cook_node<'a>(
         let kind = if node.def == "input_grayscale" { Kind::Gray } else { Kind::Color };
         image.kind == kind && image.size == [w, h] && *format == base.format && image.format == base.format
     });
-    // Reuse the graph's decoded input while retaining its storage and binding metadata.
+
+    // Reuse the graph's decoded input while retaining its storage and binding metadata
     let input_image = input_image.map(|image| {
         let name = identifier(node);
         if options.inputs.contains_key(&name) {
             let format = options.input_formats.get(&name).copied();
             return (image.clone(), format, options.bitmap_formats.get(&name).copied(), options.base_level_inputs.contains(&name));
         }
+
         let bitmap = if image.integer_sampling() {
             package
                 .graphs
@@ -304,7 +309,7 @@ pub(crate) async fn cook_node<'a>(
     let mut static_instance = false;
     let subgraph_hash = if node.def == "graph_instance" {
         crate::graph_instance::resolve(registry, package, node).map_or(0, |(source, index, _)| {
-            // SBS call sites can expose different names, types and orders for the same source.
+            // SBS call sites can expose different names, types and orders for the same source
             let interface = node.instance.as_ref().map(|instance| (&instance.inputs, &instance.outputs));
             let mut digests = calls.digests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let digest = digests.get_cached(registry, source, index, Some(cache));
@@ -343,7 +348,7 @@ pub(crate) async fn cook_node<'a>(
         &input_keys,
         resource_hash,
         subgraph_hash,
-        // Child outputs can exceed the instance size, so their cap is independent of w/h.
+        // Child outputs can exceed the instance size, so their cap is independent of w/h
         (node.def == "graph_instance").then(|| {
             let env = options.environment;
             (options.max_size, (!static_instance).then_some((env.time_seconds.to_bits(), env.uv_tile, env.normal_format)))
@@ -516,6 +521,7 @@ pub(crate) async fn cook_node<'a>(
             let format = base.format;
             let mut fallback_variables: BTreeMap<String, Value> =
                 ["$pixelsize", "$pixelratio", "$tiling"].into_iter().filter_map(|name| variables.get(name).map(|value| (name.into(), value.clone()))).collect();
+
             // Keep each deferred program's getters for a late readback retry
             for graph in fallback_programs.keys().filter(|_| executor.retain_host_fallback()).filter_map(|name| node.functions.get(name)) {
                 let getters = graph.nodes.iter().filter_map(|op| match &op.value {
@@ -574,6 +580,7 @@ pub(crate) async fn cook_node<'a>(
     if cancelled() {
         return fail("cook cancelled".into(), key);
     }
+
     if matches!(node.def.as_str(), "dot" | "output")
         && let Some(Some((NodeOutput::Device(source), _))) = incoming.first()
         && source.size == [w, h]
@@ -585,6 +592,7 @@ pub(crate) async fn cook_node<'a>(
         } else {
             return fail("material output could not be read".into(), key);
         };
+
         inspection_parameters(node, &mut parameters);
         let result = NodeResult {
             base,
@@ -661,6 +669,7 @@ pub(crate) async fn cook_node<'a>(
             if options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
                 return Err("material evaluation cancelled".into());
             }
+
             let Some(source) = sources.get(index).copied().flatten() else { return Ok(None) };
             let format = input_formats[index];
             let host = match source {
@@ -676,9 +685,11 @@ pub(crate) async fn cook_node<'a>(
                         record_readback(bytes, options);
                         return Ok(Some((pixel, image.kind)));
                     }
+
                     if options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
                         return Err("material evaluation cancelled".into());
                     }
+
                     materialize(image, options).ok_or("material input could not be read")?
                 }
             };
@@ -725,6 +736,7 @@ pub(crate) async fn cook_node<'a>(
     if !node.disabled && image_sources.iter().zip(&inputs).enumerate().any(|(index, (source, host))| !deferred(index) && source.is_some() && host.is_none()) {
         return fail("material input could not be read".into(), key);
     }
+
     let mut output_bases: Option<Arc<[_]>> = None;
     let mut gpu = None;
     let result: Result<Vec<NodeOutput>, String> = if node.disabled {
@@ -836,8 +848,8 @@ pub(crate) async fn cook_node<'a>(
             _ => false,
         };
         if store_inputs {
-            // When exactly one size is parameter-controlled, these filters store normalized inputs at their working precision.
-            // Images stamped by a pattern keep their sampling precision.
+            // A single parameter-controlled size requires normalized inputs at working precision
+            // Images stamped by a pattern keep their sampling precision
             for ((image, format), port) in inputs.iter_mut().zip(&mut input_formats).zip(input_ports) {
                 if (node.def != "fx_map" || port.id == "background")
                     && matches!(format, OutputFormat::U8 | OutputFormat::U16 | OutputFormat::Inherit)
@@ -847,7 +859,7 @@ pub(crate) async fn cook_node<'a>(
                 {
                     *image = crate::output_precision::apply(image.clone(), base.format);
                     if node.def == "blur" {
-                        // Fractional blur taps use the working texture's sampler.
+                        // Fractional blur taps use the working texture's sampler
                         *format = base.format;
                     }
                 }
@@ -932,6 +944,7 @@ pub(crate) async fn cook_node<'a>(
                             if device_only {
                                 return None;
                             }
+
                             let bindings = BoundVariables { values: &variables, fixed: &fixed, assigned_integers: &assigned_integers };
                             let context = CookContext {
                                 input_formats: &input_formats,
@@ -972,6 +985,7 @@ pub(crate) async fn cook_node<'a>(
                 materialcraft_nodes::atomic::directional_warp_sliced(&context, proceed).await
             } else if node.def == "text"
                 && !context.text("fontdata").is_empty()
+                && context.text("fontdata") != materialcraft_nodes::atomic::BUILTIN_STROKE_FONT
                 && let Some(font) = package.resource(context.text("fontdata"))
             {
                 materialcraft_nodes::atomic::text_with_font(&context, font.bytes.as_slice())
@@ -990,6 +1004,7 @@ pub(crate) async fn cook_node<'a>(
                     if options.cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
                         return Err("cook cancelled".into());
                     }
+
                     Ok(result.map(|(image, adapter)| {
                         gpu = Some(Arc::new(adapter));
                         image
@@ -1026,7 +1041,8 @@ pub(crate) async fn cook_node<'a>(
                         } else {
                             crate::output_precision::apply(image, base.format)
                         };
-                        // A Blend that selects a compatible texture retains its available sampling levels.
+
+                        // A Blend that selects a compatible texture retains its available sampling levels
                         if let Some((NodeOutput::BaseLevel(source), source_base)) = selected
                             && source_base.format == base.format
                             && source.kind() == image.kind()
@@ -1034,6 +1050,7 @@ pub(crate) async fn cook_node<'a>(
                         {
                             return NodeOutput::BaseLevel(image);
                         }
+
                         NodeOutput::Image(image)
                     })
                     .collect()

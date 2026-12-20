@@ -425,6 +425,10 @@ fn cached_instances_distinguish_fixed_and_bound_integer_arguments() {
     let (parent, instance) = instancing("Parent", "Selector");
     let mut child = Graph::new("Selector");
     child.exposed.push(ExposedParameter {
+        user_data: String::new(),
+        widget: None,
+        visible_if: String::new(),
+        option_values: Vec::new(),
         connectable: false,
         id: "index".into(),
         label: "Index".into(),
@@ -459,6 +463,7 @@ fn cached_instances_distinguish_fixed_and_bound_integer_arguments() {
             node.bindings.remove("index");
         }
         let result = cook(&package, 0, &options, &cache);
+
         assert_eq!(result.nodes[&instance].error, None);
         assert_eq!(result.nodes[&instance].outputs[0].as_value(), Some(&Value::Float(if bound { -5.0 } else { 4_294_967_296.0 })));
     }
@@ -481,6 +486,10 @@ fn assert_instance_angle_precision(argument: Value) {
     let (parent, instance) = instancing("Parent", "Angle");
     let mut child = Graph::new("Angle");
     child.exposed.push(ExposedParameter {
+        user_data: String::new(),
+        widget: None,
+        visible_if: String::new(),
+        option_values: Vec::new(),
         id: "turn".into(),
         label: "Turn".into(),
         default: argument.clone(),
@@ -537,8 +546,10 @@ fn assert_instance_angle_precision(argument: Value) {
             node.bindings.remove("turn");
         }
         let result = cook(&package, 0, &options, &cache);
+
         assert_eq!(result.nodes[&instance].error, None);
         let red = result.image(instance, 0).unwrap().get(0, 0, false)[0];
+
         assert_eq!(red.to_bits(), if bound { (-0.0_f32).to_bits() } else { 0x343b_bd2e }, "{argument:?}, explicit {explicit}, bound {bound}");
     }
 }
@@ -1818,6 +1829,7 @@ fn input_change_recooks_only_readers() {
     let (mut p, noise, blur, out) = sample();
     let reader = p.graphs[0].add_node("pixel_processor", [0.0, 100.0]);
     let get_a = FunctionNode {
+        portal: None,
         missing: None,
         missing_data: String::new(),
         instance: None,
@@ -1838,6 +1850,7 @@ fn input_change_recooks_only_readers() {
     let mut opts = Options::new(&no_res);
     opts.overrides.insert("a".into(), Value::Float(0.25));
     let first = cook(&p, 0, &opts, cache);
+
     assert!(first.nodes.values().all(|r| r.error.is_none() && !r.cached));
     opts.overrides.insert("a".into(), Value::Float(0.75));
     let second = cook(&p, 0, &opts, cache);
@@ -2434,6 +2447,10 @@ fn graph_seed_functions_use_the_child_argument_before_cooking_its_nodes() {
     use materialcraft_core::{ExposedParameter, FunctionGraph, ParameterInheritance, ValueType};
     let (mut package, instance, output) = instanced_seed_field();
     let input = ExposedParameter {
+        user_data: String::new(),
+        widget: None,
+        visible_if: String::new(),
+        option_values: Vec::new(),
         id: "offset".into(),
         label: "Offset".into(),
         default: Value::Int(5),
@@ -2468,6 +2485,7 @@ fn graph_seed_functions_use_the_child_argument_before_cooking_its_nodes() {
         reference.graphs[1].seed = expected;
         let direct = cook(&reference, 1, &options, &cache);
         let nested = cook(&package, 0, &options, &cache);
+
         assert_eq!(nested.nodes[&instance].error, None);
         assert_eq!(nested.image(instance, 0).unwrap().data(), direct.image(output, 0).unwrap().data(), "{mode:?} {input:?}");
     }
@@ -2476,6 +2494,7 @@ fn graph_seed_functions_use_the_child_argument_before_cooking_its_nodes() {
     wrong_type.output = Some(wrong_type.add_constant(Value::Text("invalid".into())));
     package.graphs[1].seed_function = Some(wrong_type);
     let invalid = cook(&package, 0, &options, &cache);
+
     assert!(invalid.nodes[&instance].error.as_deref().unwrap().contains("graph random seed"));
 }
 
@@ -2579,6 +2598,10 @@ fn computed_graph_output_sizes_read_instance_arguments_and_parent_axes() {
     package.graphs[0].size = [5, 4];
     let child = &mut package.graphs[1];
     let input = ExposedParameter {
+        user_data: String::new(),
+        widget: None,
+        visible_if: String::new(),
+        option_values: Vec::new(),
         id: "axes".into(),
         label: "Axes".into(),
         default: Value::Int2([-1, 1]),
@@ -2605,8 +2628,10 @@ fn computed_graph_output_sizes_read_instance_arguments_and_parent_axes() {
         package.graphs[1].relative_output_size = mode;
         package.graphs[0].node_mut(instance).unwrap().params.insert("axes".into(), Value::Int2(axes));
         let result = cook(&package, 0, &options, &cache);
+
         assert_eq!(result.nodes[&instance].error, None);
         let image = result.image(instance, 0).unwrap();
+
         assert_eq!([image.width(), image.height()], expected);
     }
 }
@@ -2898,4 +2923,20 @@ fn packed_and_expanded_input_keys_match_including_the_final_odd_texel() {
     *codes.last_mut().unwrap() ^= 1;
 
     assert_ne!(original, crate::cache_key::image_key(&make(codes), &cache));
+}
+
+#[test]
+fn inherited_root_format_preserves_word_precision() {
+    let mut graph = Graph::new("Inherited format");
+    graph.size = [2; 2];
+    graph.format = materialcraft_core::OutputFormat::Inherit;
+    let uniform = graph.add_node("uniform", [0.0; 2]);
+    graph.node_mut(uniform).unwrap().params.insert("color".into(), Value::Color([1.0 / 65535.0; 4]));
+    let mut package = Package::new("Inherited format");
+    package.graphs.push(graph);
+
+    let cooked = cook(&package, 0, &Options::new(&no_res), &Mutex::new(Cache::default()));
+
+    assert_eq!(cooked.nodes[&uniform].base.format, materialcraft_core::OutputFormat::U16);
+    assert!(cooked.image(uniform, 0).unwrap().get(0, 0, false)[0] > 0.0);
 }

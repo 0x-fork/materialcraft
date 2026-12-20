@@ -4,7 +4,11 @@ use serde_json::json;
 
 /// Activate the target package before dispatching its Explorer action.
 pub(super) fn activate(app: &mut MaterialCraftApp, document: u64) -> bool {
-    document == app.session.document_id || app.run("package.activate", json!({"document": document})).is_some()
+    if document == app.session.document_id {
+        return true;
+    }
+
+    app.run("package.activate", json!({"document": document})).is_some()
 }
 
 /// Dispatch an Explorer action using the selected item and its owning package.
@@ -13,8 +17,7 @@ pub(super) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command
         let mut parameters = target.parameters();
         parameters["document"] = json!(target.document());
         if app.run(command, parameters).is_some() {
-            app.inspected_folder = None;
-            app.inspected_graph = None;
+            app.clear_inspection();
         }
         return;
     }
@@ -40,8 +43,7 @@ pub(super) fn invoke(app: &mut MaterialCraftApp, target: ExplorerTarget, command
                 .run(command, json!({"parent": folder, "name": "Untitled_Folder_1"}))
                 .and_then(|result| result.get("folder").and_then(|path| path.as_str()).map(str::to_string))
             {
-                app.inspected_folder = Some((target.document(), path.clone()));
-                app.inspected_graph = None;
+                super::inspect_folder(app, (target.document(), path.clone()));
                 app.ui.explorer.selected = Some(ExplorerTarget::Folder { document: target.document(), path });
             }
         }

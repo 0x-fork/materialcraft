@@ -160,7 +160,8 @@ pub(super) fn quadrant_mode(kind: PatternNodeKind, name: &str) -> bool {
     kind == PatternNodeKind::Quadrant && matches!(name, "patterntype" | "blendingmode" | "imagefiltering" | "imagepremul" | "randominherited")
 }
 
-fn image_pattern(pattern: i32) -> bool {
+/// Whether a Quadrant with pattern type `pattern` draws an image input, so its image settings apply.
+pub fn image_pattern(pattern: i32) -> bool {
     pattern == 1 || (256..256 + crate::MAX_IMAGE_INPUTS as i32).contains(&pattern)
 }
 

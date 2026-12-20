@@ -1,3 +1,4 @@
+use super::bitmap_placement::BitmapPlacement;
 use super::{ATOMIC, BlurExecution, BlurExecutor, MaterialImage, MaterialInput, MaterialPass, MaterialPlane};
 use crate::{CookContext, CookResult, NodeDefinition, node};
 use craft_texture::{Image, Kind};
@@ -12,13 +13,25 @@ pub(super) fn definition() -> NodeDefinition {
         .resource("resource", "Bitmap resource")
         .choice("colour_space", "Color space", &["sRGB", "Linear", "From file"], 2)
         .boolean("color_mode", "Color output", true)
+        .choice("resize_mode", "Resize mode", &["Stretch", "Keep aspect ratio", "No resize"], 0)
+        .choice("resize_method", "Resize method", &["Smooth", "Nearest"], 0)
+        .choice("alignment", "Alignment", &["Centered", "Top left"], 0)
+        .color("padding", "Padding color", [0.0, 0.0, 0.0, 0.0])
         .any_out()
         .cook(bitmap)
 }
 
 fn bitmap(context: &CookContext) -> CookResult {
     let name = context.text("resource");
-    let image = bitmap_image(context.bitmap_resource(name), name, [context.w, context.h], context.b("color_mode"), context.tile, context.format)?;
+    let source = context.bitmap_resource(name);
+    if let Some(placement) = BitmapPlacement::of(context)
+        && let Some(source) = source.as_ref()
+    {
+        return Ok(vec![placement.image(source, [context.w, context.h], context.b("color_mode"), OutputFormat::F32, context.format, None)?]);
+    }
+
+    let image = bitmap_image(source, name, [context.w, context.h], context.b("color_mode"), context.tile, context.format)?;
+
     Ok(vec![image])
 }
 

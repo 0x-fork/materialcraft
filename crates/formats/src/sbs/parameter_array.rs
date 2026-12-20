@@ -8,19 +8,28 @@ use super::sbs_value::{sbs_constant, to_natural_value};
 use super::sbs_writer::SbsWriter;
 use super::xml::{child_element, child_value, children_named};
 
+const CURVE_ARRAYS: [(&str, &str); 5] =
+    [("curve", "curveluminance"), ("curve_red", "curvered"), ("curve_green", "curvegreen"), ("curve_blue", "curveblue"), ("curve_alpha", "curvealpha")];
+
 pub(super) fn read(node: &mut Node, implementation: XmlNode<'_, '_>) {
+    // Bound the work per imported curve or gradient
+    const MAX_ARRAY_CELLS: usize = 4096;
+
     for array in child_element(implementation, "paramsArrays").into_iter().flat_map(|arrays| children_named(arrays, "paramsArray")) {
+        let array_name = child_value(array, "name");
+        let key = CURVE_ARRAYS.iter().find(|(_, name)| Some(*name) == array_name).map(|(key, _)| *key);
         let mut curve = Curve { points: Vec::new() };
         let mut gradient = Gradient { keys: Vec::new() };
-        for cell in child_element(array, "paramsArrayCells").into_iter().flat_map(|cells| children_named(cells, "paramsArrayCell")).take(4096) {
+
+        for cell in child_element(array, "paramsArrayCells").into_iter().flat_map(|cells| children_named(cells, "paramsArrayCell")).take(MAX_ARRAY_CELLS) {
             let parameters: BTreeMap<_, _> = child_element(cell, "parameters")
                 .into_iter()
                 .flat_map(|parameters| children_named(parameters, "parameter"))
                 .filter_map(|parameter| Some((child_value(parameter, "name")?, to_natural_value(&sbs_constant(child_element(parameter, "paramValue")?)?))))
                 .collect();
             let vector = |name| parameters.get(name).and_then(Value::as_vec4).map(|value| [value[0], value[1]]);
-            match child_value(array, "name") {
-                Some("curveluminance") => {
+            match array_name {
+                _ if key.is_some() => {
                     let position = vector("position").unwrap_or([0.0; 2]);
                     let flag = |name| parameters.get(name).and_then(Value::as_bool).unwrap_or(false);
                     curve.points.push(CurvePoint {
@@ -40,7 +49,8 @@ pub(super) fn read(node: &mut Node, implementation: XmlNode<'_, '_>) {
                         Some(value) => value.as_vec4().unwrap_or([0.0; 4]),
                         None => [0.0; 4],
                     };
-                    // SBS stores a signed bias. The document uses a centered 0..1 control.
+
+                    // Map the signed SBS bias to the centered document control
                     let bias = parameters.get("midpoint").and_then(Value::as_f32).unwrap_or(0.0);
                     let midpoint = 0.5 + 0.5 * bias.clamp(-1.0, 1.0);
                     gradient.keys.push(GradientKey { pos: position, color, midpoint });
@@ -49,9 +59,11 @@ pub(super) fn read(node: &mut Node, implementation: XmlNode<'_, '_>) {
             }
         }
 
-        if !curve.points.is_empty() {
+        if let Some(key) = key
+            && !curve.points.is_empty()
+        {
             curve.points.sort_by(|left, right| left.x.total_cmp(&right.x));
-            node.params.insert("curve".into(), Value::Curve(curve));
+            node.params.insert(key.into(), Value::Curve(curve));
         }
         if !gradient.keys.is_empty() {
             gradient.sort();
@@ -60,14 +72,25 @@ pub(super) fn read(node: &mut Node, implementation: XmlNode<'_, '_>) {
     }
 }
 
-pub(super) fn write(value: &Value, writer: &mut SbsWriter) -> String {
-    let name = match value {
-        Value::Curve(_) => "curveluminance",
-        Value::Gradient(_) => "gradientrgba",
-        _ => return String::new(),
-    };
+pub(super) fn write<'a>(node: &Node, stored: impl Fn(&str) -> Option<&'a Value>, writer: &mut SbsWriter) -> String {
+    let mut output = String::new();
+    for (key, name) in CURVE_ARRAYS.into_iter().chain([("gradient", "gradientrgba")]) {
+        let value = if matches!(key, "curve" | "gradient") { stored(key) } else { node.params.get(key) };
+        if let Some(value @ (Value::Curve(_) | Value::Gradient(_))) = value {
+            if output.is_empty() {
+                output.push_str("<paramsArrays>");
+            }
+            write_array(&mut output, name, value, writer);
+        }
+    }
+    if !output.is_empty() {
+        output.push_str("</paramsArrays>");
+    }
+    output
+}
 
-    let mut output = format!("<paramsArrays><paramsArray><name v=\"{name}\"/><uid v=\"{}\"/><paramsArrayCells>", writer.next_uid());
+fn write_array(output: &mut String, name: &str, value: &Value, writer: &mut SbsWriter) {
+    let _ = write!(output, "<paramsArray><name v=\"{name}\"/><uid v=\"{}\"/><paramsArrayCells>", writer.next_uid());
     let mut cell = |parameters: Vec<(&str, Value)>| {
         let _ = write!(output, "<paramsArrayCell><uid v=\"{}\"/><parameters>", writer.next_uid());
         for (name, value) in parameters {
@@ -99,6 +122,5 @@ pub(super) fn write(value: &Value, writer: &mut SbsWriter) -> String {
         }
         _ => {}
     }
-    output.push_str("</paramsArrayCells></paramsArray></paramsArrays>");
-    output
+    output.push_str("</paramsArrayCells></paramsArray>");
 }

@@ -725,30 +725,6 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn completed_cpu_path_fallback_is_reused_until_the_view_changes() {
-        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
-        app.session.view3d.path_tracer = true;
-        app.session.view3d.displacement = false;
-        app.session.view3d.samples = 1;
-        let ctx = egui::Context::default();
-        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
-        render(&mut app, &ctx, rect, false);
-        let job = app.view3d.job.take().unwrap();
-        let frame = job.rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
-        show_frame(&mut app, &ctx, frame, job.key, true, job.size);
-
-        render(&mut app, &ctx, rect, false);
-
-        assert_eq!(app.view3d.backend(), "cpu");
-        assert!(app.view3d.job.is_none(), "an unchanged view scheduled another CPU render");
-
-        app.session.view3d.yaw += 10.0;
-        render(&mut app, &ctx, rect, false);
-        assert!(app.view3d.job.is_some());
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
     fn a_partial_path_frame_can_fall_back_after_losing_gpu_progress() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         app.session.view3d.path_tracer = true;

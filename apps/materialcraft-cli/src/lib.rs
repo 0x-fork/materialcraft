@@ -101,8 +101,8 @@ fn dispatch(command: Command, out: &mut dyn Write, err: &mut dyn Write) -> Resul
         Command::Publish(a) => publish(&a, out),
         Command::Commands(a) => commands(&a, out),
         Command::Nodes(a) => nodes(&a, out),
-        Command::Run(a) => run_command(&a, out),
-        Command::Batch(a) => batch(&a, out),
+        Command::Run(a) => run_command(&a, out, err),
+        Command::Batch(a) => batch(&a, out, err),
         Command::New(a) => new(&a, out),
         Command::Cook(a) => cook(&a, out),
         Command::Export(a) => export(&a, out),
@@ -170,37 +170,47 @@ fn nodes(a: &NodesArgs, out: &mut dyn Write) -> Result<(), CliError> {
     Ok(())
 }
 
-fn run_command(a: &RunArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let mut h = open(&a.input, false)?;
-    print(out, &h.command_run(&a.id, a.params.clone().unwrap_or(Value::Null))?)?;
-    if let Some(path) = &a.output {
-        h.save(Some(unicode(path)?))?;
+fn save_warnings(reply: &Value, err: &mut dyn Write) {
+    for warning in reply["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        outln!(err, "warning: {warning}");
     }
+}
+
+fn run_command(args: &RunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
+    let mut headless = open(&args.input, false)?;
+
+    print(out, &headless.command_run(&args.id, args.params.clone().unwrap_or(Value::Null))?)?;
+
+    if let Some(path) = &args.output {
+        save_warnings(&headless.save(Some(unicode(path)?))?, err);
+    }
+
     Ok(())
 }
 
-fn batch(a: &BatchArgs, out: &mut dyn Write) -> Result<(), CliError> {
-    let text = std::fs::read_to_string(&a.script).map_err(|source| CliError::File { path: a.script.clone(), source })?;
+fn batch(args: &BatchArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
+    let text = std::fs::read_to_string(&args.script).map_err(|source| CliError::File { path: args.script.clone(), source })?;
     let script: Value = serde_json::from_str(&text).map_err(CliError::Script)?;
     let (input, steps, save) = match &script {
-        Value::Array(s) => ("sample", s.clone(), None),
+        Value::Array(steps) => ("sample", steps.as_slice(), None),
         obj => (
             obj.get("open").and_then(Value::as_str).unwrap_or("sample"),
-            obj.get("steps").and_then(Value::as_array).cloned().unwrap_or_default(),
+            obj.get("steps").and_then(Value::as_array).map_or(&[][..], Vec::as_slice),
             obj.get("save").and_then(Value::as_str),
         ),
     };
 
-    let mut h = open(Path::new(input), true)?;
-    let report = h.batch(&steps);
+    let mut headless = open(Path::new(input), true)?;
+    let report = headless.batch(steps);
     print(out, &report)?;
     if !report["failed"].is_null() {
         return Err(CliError::BatchStopped);
     }
 
     if let Some(path) = save {
-        h.save(Some(path))?;
+        save_warnings(&headless.save(Some(path))?, err);
     }
+
     Ok(())
 }
 

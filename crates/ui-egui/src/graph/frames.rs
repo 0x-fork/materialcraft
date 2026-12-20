@@ -10,7 +10,7 @@ pub(super) struct Frames {
     pub(super) time: f64,
     pub(super) canvas_text: Vec<String>,
     /// Each text painted over the canvas last frame, with its rect on screen and its ink.
-    pub(super) canvas_runs: Vec<(String, Rect, egui::Color32)>,
+    pub(super) canvas_runs: Vec<(String, Rect, egui::Color32, egui::FontFamily)>,
     pub(super) access: Option<AccessTree>,
     /// The bounds of each textured shape (an icon or a picture) painted last frame, in every layer.
     pub(super) textured: Vec<Rect>,
@@ -70,9 +70,10 @@ impl Frames {
             .iter()
             .filter_map(|shape| match shape {
                 egui::Shape::Text(text) => {
-                    let section = text.galley.job.sections.first().map(|section| section.format.color);
-                    let ink = section.filter(|color| *color != egui::Color32::PLACEHOLDER).unwrap_or(text.fallback_color);
-                    Some((text.galley.text().to_owned(), Rect::from_min_size(text.pos, text.galley.size()), ink))
+                    let format = &text.galley.job.sections.first()?.format;
+                    let ink = if format.color == egui::Color32::PLACEHOLDER { text.fallback_color } else { format.color };
+                    (ink.a() != 0)
+                        .then(|| (text.galley.text().to_owned(), Rect::from_min_size(text.pos, text.galley.size()), ink, format.font_id.family.clone()))
                 }
                 _ => None,
             })
@@ -86,9 +87,22 @@ impl Frames {
                 _ => None,
             })
             .collect();
+
         // These interaction tests inspect shapes without uploading textures
         output.textures_delta.clear();
         output.shapes
+    }
+
+    /// Whether the inspected-node indicator is painted inside the given node's card
+    pub(super) fn paints_inspected_marker(&mut self, node: NodeId) -> bool {
+        let shapes = self.draw_frame(Vec::new(), egui::Modifiers::NONE);
+        let tokens = crate::theme::Tokens::get(&self.ctx);
+        let (_, rect) = self.app.graph.rects.iter().find(|(id, _)| *id == node).unwrap();
+
+        shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Circle(circle)
+            if rect.contains(circle.center) && circle.fill == tokens.accent && circle.stroke.color == tokens.text_strong)
+        })
     }
 
     /// Looks for the theme's node colour in the actual paint output for one control or card.

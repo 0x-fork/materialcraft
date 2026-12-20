@@ -303,6 +303,25 @@ fn package_for_save(session: &Session, path: Option<&str>) -> Package {
                 .or_insert_with_key(|source| if in_place { crate::document_path::relative(path, source) } else { package_reference(session, path, source) });
             instance.package.clone_from(reference);
         }
+
+        for node in package.graphs.iter_mut().flat_map(|graph| graph.nodes.iter_mut()) {
+            node.remap_metadata_dependencies(|source| {
+                if in_place && source.starts_with("sbs://") {
+                    return None;
+                }
+
+                Some(
+                    packages
+                        .entry(source.to_owned())
+                        .or_insert_with_key(
+                            |source| {
+                                if in_place { crate::document_path::relative(path, source) } else { package_reference(session, path, source) }
+                            },
+                        )
+                        .clone(),
+                )
+            });
+        }
     }
 
     package
@@ -475,7 +494,32 @@ pub(crate) fn save_to_path(s: &mut Session, path: &str) -> Result<J> {
     s.refresh_saved_links(&path);
     s.modified = false;
 
-    Ok(json!({"path": path, "bytes": bytes}))
+    Ok(save_result(s, &path, bytes))
+}
+
+/// Compatibility notice for SBS sharing; a MaterialCraft project retains the built-in font.
+pub fn save_warning(package: &Package, path: &str) -> Option<&'static str> {
+    if is_mcraft(path) {
+        return None;
+    }
+
+    let uses_builtin_font = |package: &Package| package.graphs.iter().flat_map(|graph| &graph.nodes).any(materialcraft_nodes::atomic::uses_builtin_font);
+    let uses_font = uses_builtin_font(package)
+        || materialcraft_formats::project::ProjectFiles::bundled_dependency_paths(package, false)
+            .is_ok_and(|paths| paths.iter().filter_map(|path| package.dependencies.get(path)).any(|source| uses_builtin_font(source)));
+
+    uses_font.then_some("The built-in stroke font renders only in MaterialCraft. Assign a package font to share this Text node with other applications.")
+}
+
+/// Report the result of a successful package save, including compatibility notices.
+pub fn save_result(session: &mut Session, path: &str, bytes: usize) -> J {
+    let mut reply = json!({"path": path, "bytes": bytes});
+    if let Some(message) = save_warning(&session.pkg, path) {
+        session.warn(message);
+        reply["warnings"] = json!([message]);
+    }
+
+    reply
 }
 
 #[cfg(target_arch = "wasm32")]

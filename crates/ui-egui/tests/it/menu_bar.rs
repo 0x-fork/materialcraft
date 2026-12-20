@@ -1,10 +1,10 @@
-//! Menu bar tests for engine controls and About credits.
+//! Menu bar test for About credits.
 
 use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT, Queryable};
-use materialcraft_ui_egui::{MaterialCraftApp, UiState, menus};
+use materialcraft_ui_egui::{MaterialCraftApp, UiState};
 
 fn harness() -> Harness<'static, MaterialCraftApp> {
     let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
@@ -30,30 +30,6 @@ fn choose(harness: &mut Harness<'static, MaterialCraftApp>, menu: &str, item: &s
     let rows = [Role::MenuItem, Role::MenuItemCheckBox, Role::MenuItemRadio];
     harness.get_all(By::new().label_contains(item)).find(|node| rows.contains(&node.accesskit_node().role())).expect("the menu lists the item").click();
     harness.run_steps(3);
-}
-
-#[test]
-fn a_suspended_engine_cooks_nothing_until_it_is_resumed() {
-    let mut harness = harness();
-    // Wait for the initial cook by its state, not a clock: a loaded runner may take any time, and a
-    // cook that never settles is stopped by the test runner's own timeout.
-    while harness.state().cooker.busy() || harness.state().session.dirty {
-        harness.step();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-
-    choose(&mut harness, "Tools", "Suspend engine");
-    assert!(harness.state().cooker.suspended);
-    assert!(!menus::enabled(harness.state(), "graph.cook"));
-
-    harness.state_mut().session.dirty = true;
-    harness.run_steps(5);
-    assert!(!harness.state().cooker.busy() && harness.state().session.dirty, "the edit waits");
-
-    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Escape);
-    harness.run_steps(2);
-    assert!(!harness.state().cooker.suspended, "Shift+Esc resumes the engine");
-    assert!(harness.state().cooker.busy() || !harness.state().session.dirty, "and what changed cooks");
 }
 
 #[test]

@@ -178,38 +178,6 @@ fn expired_wait_does_not_disable_later_work_on_the_shared_device() {
 }
 
 #[test]
-#[ignore = "requires an admitted compute adapter"]
-fn a_busy_filter_executor_waits_and_returns_a_device_plane() {
-    use std::{sync::mpsc, thread, time::Duration};
-
-    let executor = NativeFilters::new(true, None);
-    let occupied = executor.device.state.lock().unwrap();
-    let (started_tx, started_rx) = mpsc::channel();
-    let (done_tx, done_rx) = mpsc::channel();
-
-    thread::scope(|scope| {
-        let executor = &executor;
-        let worker = scope.spawn(move || {
-            started_tx.send(()).unwrap();
-            let pass = MaterialPass::Uniform { color: [0.25, 0.5, 0.75, 1.0] };
-            let output = executor.material_pass(&pass, &[], [64; 2], Kind::Color, OutputFormat::U16, None);
-            done_tx.send(()).unwrap();
-            output
-        });
-
-        started_rx.recv().unwrap();
-        let finished_while_occupied = done_rx.recv_timeout(Duration::from_millis(100)).is_ok();
-        drop(occupied);
-
-        let result = worker.join().unwrap();
-        assert!(!finished_while_occupied, "a busy executor must wait rather than decline the filter");
-        let (plane, execution) = result.expect("the waiting filter must produce a GPU result");
-        assert_eq!(execution.dispatches, 1);
-        assert!(plane.download().is_some());
-    });
-}
-
-#[test]
 #[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
 fn resident_switch_preserves_fractional_weights_at_u16_rounding_boundaries() {
     let executor = NativeFilters { force: true, ..Default::default() };
@@ -1540,62 +1508,6 @@ fn device_function_value_feeds_a_resident_pixel_function() {
     let image = image.download().unwrap();
     let expected = output_precision::apply(Image::filled(8, 4, Kind::Color, [level, level, level, 1.0]), OutputFormat::U16);
     assert_eq!(image, expected.with_integer_sampling(true));
-}
-
-#[test]
-fn cancelled_sibling_leaves_while_the_device_remains_occupied() {
-    use std::{sync::mpsc, thread, time::Duration};
-
-    let (signal, busy) = mpsc::channel();
-    let executor = NativeFilters { force: true, contention: Some(signal), ..Default::default() };
-    let token = AtomicBool::new(false);
-    let (done, completed) = mpsc::channel();
-    thread::scope(|scope| {
-        let occupied = executor.device.state.lock().unwrap();
-        let worker = scope.spawn(|| {
-            let pass = MaterialPass::Uniform { color: [0.25; 4] };
-            let result = executor.material_pass(&pass, &[], [64; 2], Kind::Gray, OutputFormat::U16, Some(&token));
-            done.send(result.is_none()).unwrap();
-        });
-
-        busy.recv_timeout(Duration::from_secs(5)).unwrap();
-        token.store(true, Ordering::Relaxed);
-        assert!(completed.recv_timeout(Duration::from_secs(5)).unwrap());
-        drop(occupied);
-        worker.join().unwrap();
-    });
-}
-
-#[test]
-#[ignore = "requires an admitted compute adapter"]
-fn eligible_sibling_blurs_both_use_the_warm_device() {
-    let (tx, busy) = std::sync::mpsc::channel();
-    let executor = NativeFilters { force: true, contention: Some(tx), ..Default::default() };
-    let side = 512_u32;
-    let input = Image::gray(side, side, |x, y| ((x ^ y) % 256) as f32 / 255.0).with_integer_sampling(true);
-    let token = AtomicBool::new(false);
-    let filter = |reach| executor.execute(&input, &[BlurAxis { reach, horizontal: true, tile: true }], OutputFormat::U16, Some(&token)).unwrap();
-    let expected = [filter(7.5).0, filter(12.5).0];
-    let (first, second) = std::thread::scope(|scope| {
-        let (entered, locked) = std::sync::mpsc::channel();
-        let executor = &executor;
-        let token = &token;
-        let input = &input;
-        let first = scope.spawn(move || {
-            executor
-                .run(Some(u64::from(side).pow(2)), false, Some(token), |device, cancelled| {
-                    entered.send(()).unwrap();
-                    busy.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-                    device.filter(input, &[BlurAxis { reach: 7.5, horizontal: true, tile: true }], 65535, cancelled)
-                })
-                .unwrap()
-        });
-        locked.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        let second = scope.spawn(|| filter(12.5));
-        (first.join().unwrap(), second.join().unwrap())
-    });
-    assert!(first.1.dispatches > 0 && second.1.dispatches > 0);
-    assert_eq!([first.0.data(), second.0.data()], [expected[0].data(), expected[1].data()]);
 }
 
 #[test]

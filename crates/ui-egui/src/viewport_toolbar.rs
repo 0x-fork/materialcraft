@@ -54,9 +54,13 @@ pub(crate) fn grip(ui: &mut Ui, label: &'static str, across: bool, mut positions
     true
 }
 
+/// Six-dot grip shared by toolbars and reorderable Properties rows.
+pub(crate) fn grip_icon() -> IconSpec<'static> {
+    IconSpec::svg(craft_behavior::IconId::new("grip")).data_color(DataColor::new(rgba_color(craft_theme::Rgba::BLACK)))
+}
+
 fn paint_grip(ui: &Ui, bounds: Rect, across: bool) {
     let env = Env::of(ui);
-    let icon = IconSpec::svg(craft_behavior::IconId::new("grip")).data_color(DataColor::new(rgba_color(env.tokens.color.text.normal)));
 
     // Snap to pixels so the dots have consistent coverage across toolbar origins
     let layer = ui.layer_id();
@@ -64,7 +68,7 @@ fn paint_grip(ui: &Ui, bounds: Rect, across: bool) {
     let corner = (screen * bounds.min).round_to_pixels(ui.ctx().pixels_per_point());
     let rect = Rect::from_min_size(screen.inverse() * corner, bounds.size());
     let first = across.then(|| ui.ctx().graphics(|graphics| graphics.get(layer).map_or(0, |list| list.next_idx().0)));
-    paint_icon(ui.painter(), &env.tokens, env.direction, rect, &icon);
+    paint_icon(ui.painter(), &env.tokens, env.direction, rect, &grip_icon());
 
     // Rotate only the grip's textured meshes in a vertical strip
     if let Some(first) = first {

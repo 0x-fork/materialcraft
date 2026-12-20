@@ -192,8 +192,7 @@ fn select(app: &mut MaterialCraftApp, key: Option<AnnotationKey>) {
         Some(AnnotationKey::Backdrop(id)) => json!({"kind": "frame", "id": id}),
         Some(AnnotationKey::Note(id)) => json!({"kind": "comment", "id": id}),
         Some(AnnotationKey::Marker(id)) => {
-            app.inspected_folder = None;
-            app.inspected_graph = None;
+            app.clear_inspection();
             json!({"kind": "pin", "id": id})
         }
         Some(_) => return,

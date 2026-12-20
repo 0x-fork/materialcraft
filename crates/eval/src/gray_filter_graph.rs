@@ -46,6 +46,7 @@ impl GrayFilterGraph {
         if options.depth == 0 || options.observer.is_some() || options.blur_executor.is_none() || graph.index.node(*output)?.def != "output" {
             return None;
         }
+
         let result = properties.nodes.get(output)?;
         let size = crate::node_size::limit(result.base.size, options.max_size);
         let inputs: Vec<_> = graph.order.iter().copied().filter(|&id| graph.index.node(id).is_some_and(|n| n.def == "input_grayscale")).collect();
@@ -64,6 +65,7 @@ impl GrayFilterGraph {
             {
                 return None;
             }
+
             let input = |port| {
                 let edge = graph.image_edge(id, port)?;
                 (graph.ports(edge.from).1.first()?.id == edge.from_port).then(|| slots.get(&edge.from).copied()).flatten()
@@ -71,11 +73,17 @@ impl GrayFilterGraph {
             let scalar = |name: &str| properties.parameters.get(name)?.as_f32().filter(|v| v.is_finite());
             let step = match node.def.as_str() {
                 "input_grayscale" => continue,
-                "directional_warp" => GrayFilter::DirectionalWarp {
-                    source: input("input")?,
-                    map: input("intensity_input")?,
-                    sampling: WarpSampling::new(size.0, size.1, scalar("intensity")?, scalar("angle")?, base.tiling, base.format),
-                },
+                // The chained warp samples bilinearly without a map offset
+                "directional_warp"
+                    if !properties.parameters.get("nearest").and_then(Value::as_bool).unwrap_or(false)
+                        && properties.parameters.get("map_offset").and_then(Value::as_f32).unwrap_or(0.0) == 0.0 =>
+                {
+                    GrayFilter::DirectionalWarp {
+                        source: input("input")?,
+                        map: input("intensity_input")?,
+                        sampling: WarpSampling::new(size.0, size.1, scalar("intensity")?, scalar("angle")?, base.tiling, base.format),
+                    }
+                }
                 "blend"
                     if properties.parameters.get("mode").and_then(Value::as_i32) == Some(SWITCH_BLEND_MODE)
                         && graph.index.input_of(id, "mask").is_none()
@@ -84,6 +92,7 @@ impl GrayFilterGraph {
                     let opacity = scalar("opacity")?.clamp(0.0, 1.0);
                     let fg = input("foreground");
                     let bg = input("background");
+
                     // Only an already stored intermediate can pass an endpoint without another conversion
                     let selected = if opacity == 1.0 {
                         fg
@@ -96,6 +105,7 @@ impl GrayFilterGraph {
                         slots.insert(id, slot);
                         continue;
                     }
+
                     GrayFilter::Switch { foreground: fg.or(selected)?, background: bg.or(selected)?, opacity, destination: base.format }
                 }
                 "output" if id == *output => {
@@ -103,10 +113,13 @@ impl GrayFilterGraph {
                     if filters.is_empty() || source + 1 != inputs.len() + filters.len() {
                         return None;
                     }
+
                     continue;
                 }
+
                 _ => return None,
             };
+
             slots.insert(id, inputs.len() + filters.len());
             filters.push(step);
             formats.push(base.format);

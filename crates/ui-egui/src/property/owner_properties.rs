@@ -45,6 +45,11 @@ impl OwnerProperties {
 
 /// Active-canvas node commands require an active graph. Read the background owner's values from its own package.
 fn background_material(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarget, node: &Node) {
+    if node.def == "output" {
+        background_output(app, ui, graph, node);
+        return;
+    }
+
     let Ok(package) = graph.package(&app.session) else { return };
     Text::new(crate::graph::node_label(node)).show(ui);
     let definition = materialcraft_engine::nodes::find(&node.def);
@@ -74,6 +79,47 @@ fn background_material(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarg
             }
         });
     }
+}
+
+fn background_output(app: &mut MaterialCraftApp, ui: &mut Ui, graph: GraphTarget, node: &Node) {
+    use craft_ui::contract::{Bind, Props as _, Sizing};
+    use craft_ui::text::TextField;
+    use serde_json::json;
+
+    let label = crate::graph::node_label(node);
+    let events = TextField::new(tr("Node label"), Bind::given(label)).sizing(Sizing::FillWidth).show(ui).events;
+    let target = |mut params: serde_json::Value| {
+        params["document"] = json!(graph.document);
+        params["graph"] = json!(graph.graph);
+        params["id"] = json!(node.id);
+        params
+    };
+    let _ = crate::edit_commit::send(app, &events, "graph.node.rename", |label| target(json!({"label": label})));
+    let Some(definition) = materialcraft_engine::nodes::find("output") else { return };
+    Text::new(tr(definition.description)).show(ui);
+    super::section(ui, "base", tr("Base parameters"), |ui| {
+        for parameter in BaseParameter::ALL {
+            display_value(ui, parameter.label(), &parameter.value(&node.base));
+        }
+    });
+    super::section(ui, "specific", tr("Specific parameters"), |ui| {
+        for parameter in &definition.params {
+            let value = node.params.get(parameter.id).unwrap_or(&parameter.default).clone();
+            super::parameter::param_row_with(
+                app,
+                ui,
+                node.id,
+                parameter,
+                value,
+                false,
+                materialcraft_engine::nodes::numeric_limits(&node.def, parameter).unwrap_or((f32::MIN, f32::MAX)),
+                &mut |app, events| {
+                    let _ = crate::edit_commit::send(app, events, "graph.node.param", |value| target(json!({"param": parameter.id, "value": value})));
+                },
+                &mut |_| {},
+            );
+        }
+    });
 }
 
 pub(crate) fn display_value(ui: &mut Ui, label: &str, value: &Value) {

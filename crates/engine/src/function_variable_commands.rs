@@ -10,7 +10,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
         "List function variables",
         [],
         None,
-        "{id, target?: FunctionGraphTarget} lists variable suggestions matching the selected Get node's type and caller context",
+        "{id, target?: FunctionGraphTarget} lists variable suggestions for a Get, Set or Is Defined node in its caller context",
         has_graph,
         variables
     )]

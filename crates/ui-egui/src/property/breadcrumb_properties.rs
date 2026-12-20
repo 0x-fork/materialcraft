@@ -36,7 +36,7 @@ fn inspect(app: &mut MaterialCraftApp, graph: GraphTarget, owner: Option<OwnerPr
     }
 
     crate::view3d::uninspect(app);
-    app.inspected_folder = None;
+    app.begin_inspection();
     app.inspected_graph = Some(graph);
     app.breadcrumb_properties = Some(BreadcrumbProperties { graph, owner, context: super::panel_context(app) });
     app.ui.dock.focus(Panel::Properties);
@@ -81,9 +81,12 @@ mod tests {
         let parent = GraphTarget::active(&app.session);
         app.run("graph.duplicate", json!({"graph":parent.graph})).unwrap();
         let child = GraphTarget::active(&app.session);
+
         assert_ne!(child, parent);
         app.run("graph.select", json!({"ids":[id]})).unwrap();
         app.run("graph.node.rename", json!({"id":id,"label":"Child processor"})).unwrap();
+        app.inspected_package = Some(child.document);
+
         inspect_owner(&mut app, parent, OwnerProperties::Material(id));
         let mut h = Harness::builder()
             .with_size(egui::vec2(440.0, 900.0))
@@ -93,6 +96,7 @@ mod tests {
 
         assert_eq!(GraphTarget::active(&h.state().session), child);
         assert_eq!(h.state().session.selection, [id]);
+        assert!(h.state().inspected_package.is_none());
         assert_eq!(super::super::title(h.state()), "Parent processor - Properties");
         assert!(h.query(By::new().role(Role::Label).label("Parent processor")).is_some());
         assert!(h.query(By::new().role(Role::Label).label("Child processor")).is_none());

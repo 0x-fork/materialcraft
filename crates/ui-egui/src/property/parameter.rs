@@ -2,21 +2,23 @@
 //! `edit_commit::send`, so one gesture is one undo step.
 
 use super::caption::{caption, line, marked};
+use crate::view3d::property_colors::{self, Channels};
 use crate::{MaterialCraftApp, i18n::tr};
 use craft_behavior::IconId;
 use craft_behavior::value::{EditEvent, EditEvents, GestureId};
-use craft_color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRows, StopRules};
-use craft_color_ui::ui::{ColorPopover, PickedColor};
+use craft_color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopRef, StopRows, StopRules};
 use craft_imaging::ui::histogram::ChannelColor;
 use craft_imaging::ui::{Curve as CurveShape, CurveChannel, CurveEditor, PointHandles};
 use craft_theme::Srgba;
 use craft_ui::buttons::Button;
-use craft_ui::choice::Checkbox;
+use craft_ui::choice::{Checkbox, Segmented};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, Sizing};
 use craft_ui::display::Text;
 use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::pickers::Select;
+use craft_ui::runtime::env::UnitKind;
 use craft_ui::text::TextField;
+use craft_ui::value_drag::{AngleDial, AngleOrientation};
 use egui::Ui;
 use materialcraft_engine::core::{Curve, CurvePoint, Gradient, GradientKey, NodeId, Value};
 use materialcraft_engine::image::{linear_to_srgb, srgb_to_linear};
@@ -46,26 +48,41 @@ fn send<T: Clone>(app: &mut MaterialCraftApp, out: Sender<'_>, events: &EditEven
 /// position, or, when the edit kept the count (a drag), a saved point no shown point sits on, in order, so a point
 /// dragged past its neighbours keeps its own. An added point gets none.
 fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
+    let position = |point: &CurvePoint| [point.x * level, point.y * level];
+    if saved.points.iter().map(position).eq(shown.iter().copied()) {
+        return saved.clone();
+    }
+
+    // Take identical positions first, in their original order even when a file has duplicates
+    let key = |xy: [f32; 2]| xy.map(|v| if v == 0.0 { 0 } else { v.to_bits() });
+    let mut positions = std::collections::HashMap::<_, Vec<usize>>::new();
+    for (i, point) in saved.points.iter().enumerate().rev() {
+        positions.entry(key(position(point))).or_default().push(i);
+    }
+    let mut used = vec![false; saved.points.len()];
+    let placed: Vec<_> = shown
+        .iter()
+        .map(|&xy| {
+            let index = positions.get_mut(&key(xy))?.pop()?;
+            used[index] = true;
+            Some(&saved.points[index])
+        })
+        .collect();
+    let mut remaining = saved.points.iter().zip(used).filter_map(|(p, used)| (!used).then_some(p));
     let same_count = saved.points.len() == shown.len();
-    let all: &[CurvePoint] = &saved.points;
-    let mut free = vec![true; all.len()];
-    let mut take = move |matches: &dyn Fn(&CurvePoint) -> bool| {
-        let index = all.iter().zip(&free).position(|(point, free)| *free && matches(point))?;
-        if let Some(slot) = free.get_mut(index) {
-            *slot = false;
-        }
-        all.get(index)
-    };
-    // The points the edit left in place first, so the moved ones take only what is left
-    let placed: Vec<Option<&CurvePoint>> = shown.iter().map(|&[x, y]| take(&|point: &CurvePoint| point.x * level == x && point.y * level == y)).collect();
-    let sources: Vec<Option<&CurvePoint>> =
-        placed.into_iter().map(|source| source.or_else(|| if same_count { take(&|_: &CurvePoint| true) } else { None })).collect();
     let points = shown
         .iter()
-        .zip(sources)
-        .map(|(&[x, y], source)| {
-            let (x, y) = (x / level, y / level);
-            source.map_or_else(|| CurvePoint::new(x, y), |point| CurvePoint { x, y, ..*point })
+        .zip(placed)
+        .map(|(&[x, y], placed)| {
+            let source = placed.or_else(|| if same_count { remaining.next() } else { None });
+            match source {
+                Some(point) => CurvePoint {
+                    x: if point.x * level == x { point.x } else { x / level },
+                    y: if point.y * level == y { point.y } else { y / level },
+                    ..*point
+                },
+                None => CurvePoint::new(x / level, y / level),
+            }
         })
         .collect();
     Curve { points }
@@ -76,39 +93,137 @@ fn with_saved_handles(saved: &Curve, shown: &[[f32; 2]], level: f32) -> Curve {
 fn preview_samples(saved: &Curve, shown: &[[f32; 2]], levels: u32) -> Vec<f32> {
     let level = levels.max(1) as f32;
     let curve = with_saved_handles(saved, shown, level);
-    (0..=levels).map(|input| curve.eval(input as f32 / level) * level).collect()
+    let mut sample = curve.sampler();
+
+    (0..=levels).map(|input| sample(input as f32 / level) * level).collect()
 }
 
-/// The curve whose point metadata an edit of `current` keeps: the one the running gesture began on, kept under `key`.
-/// Updates reach the engine as they come, so a point dragged off the plot is gone from `current` mid-gesture; reading
-/// the start gives it back its handles, broken-handle flags and lock when the same drag brings it back.
-fn gesture_start(ctx: &egui::Context, key: egui::Id, current: &Curve, events: &EditEvents<CurveShape>) -> Curve {
+/// The original value supplies point and stop metadata throughout a gesture, even after a removal or reorder.
+fn gesture_start<T: Clone + Send + Sync + 'static, E>(state: &mut egui::util::IdTypeMap, key: egui::Id, current: &T, events: &EditEvents<E>) -> T {
     let gesture = events.iter().find_map(EditEvent::id);
-    let stored = ctx.data(|data| data.get_temp::<(GestureId, Curve)>(key));
+
+    // A disappearing editor may never receive its final event
+    if events.began() {
+        state.clear();
+    }
+
+    let stored = state.get_temp::<(GestureId, T)>(key);
     let start = match stored {
         Some((id, start)) if !events.began() && Some(id) == gesture => start,
         _ => current.clone(),
     };
-    ctx.data_mut(|data| match gesture {
+
+    match gesture {
         _ if events.ended().is_some() => {
-            data.remove::<(GestureId, Curve)>(key);
+            state.clear();
         }
         Some(id) if events.began() => {
-            data.insert_temp(key, (id, start.clone()));
+            state.insert_temp(key, (id, start.clone()));
         }
         _ => {}
-    });
+    }
+
     start
 }
 
-/// A colour of the engine (linear RGBA) as the picker shows it (encoded sRGB).
-pub(super) fn to_picked(color: [f32; 4]) -> PickedColor {
-    PickedColor::rgb(Srgba::new(linear_to_srgb(color[0]), linear_to_srgb(color[1]), linear_to_srgb(color[2]), color[3]))
+/// Recover a whole-degree dial stop after the engine stores turns as f32.
+fn dial_reading(degrees: f64) -> f64 {
+    let reading = degrees.rem_euclid(360.0);
+    let reading = if reading > 180.0 { reading - 360.0 } else { reading };
+
+    // Only snap if the rounded direction encodes the exact stored turns
+    let turns = degrees / 360.0;
+    if turns_after_dial(turns, reading.round()) as f32 == turns as f32 { reading.round() } else { reading }
 }
 
-/// The linear RGB of a colour the picker made; the alpha is the caller's, since the picker here edits colour only.
-pub(super) fn from_picked(picked: &PickedColor) -> [f32; 3] {
-    [srgb_to_linear(picked.color.r), srgb_to_linear(picked.color.g), srgb_to_linear(picked.color.b)]
+/// The angle in turns after the dial was pointed at `reading`: the direction the dial shows, reached from `turns` by
+/// the shorter way, so the whole turns already stored stay.
+fn turns_after_dial(turns: f64, reading: f64) -> f64 {
+    let degrees = turns * 360.0;
+    let change = (reading - degrees + 180.0).rem_euclid(360.0) - 180.0;
+    (degrees + change) / 360.0
+}
+
+/// An angle row: a dial for its direction (0 left, clockwise) above two sliders, turns and degrees, of the same value. The value is
+/// stored in turns and never wrapped, so more than one turn stays as it was typed, up to the parameter's hard limits.
+fn angle_row(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    out: Sender<'_>,
+    node: NodeId,
+    parameter: &ParameterDefinition,
+    turns: f64,
+    (lowest, highest): (f32, f32),
+) {
+    let key = (app.session.document_id, app.session.graph, node, parameter.id);
+    let reset = app.session.graph().ok().and_then(|g| g.node(node).ok()).is_some_and(|n| !n.params.contains_key(parameter.id));
+    let events = angle_control(ui, key, tr(parameter.label), turns, 0.0..=1.0, f64::from(lowest)..=f64::from(highest), reset);
+    send(app, out, &events, |v| json!(v));
+}
+
+pub(crate) fn angle_control(
+    ui: &mut Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    turns: f64,
+    nominal: std::ops::RangeInclusive<f64>,
+    typed: std::ops::RangeInclusive<f64>,
+    reset: bool,
+) -> EditEvents<f32> {
+    let degrees = turns * 360.0;
+    let dial = AngleDial::new(Bind::given(dial_reading(degrees - 90.0)))
+        .label(format!("{label} {}", tr("direction")))
+        .range(-180.0..=180.0)
+        .orientation(AngleOrientation::Clockwise)
+        .value_text(craft_ui::runtime::env::Env::of(ui).units().text(UnitKind::Degrees, degrees, 0..=3))
+        .show(ui);
+
+    let (low, high) = (*typed.start(), *typed.end());
+    let id = dial.response.id;
+
+    // Only update an attached dial because the sizing pass may omit it
+    if ui.ctx().has_accesskit_node(id) {
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_numeric_value(degrees);
+            node.set_min_numeric_value(low * 360.0);
+            node.set_max_numeric_value(high * 360.0);
+        });
+    }
+
+    // Assistive SetValue is absolute in the document's coordinate system
+    let absolute = ui.input(|input| {
+        input.raw.events.iter().rev().find_map(|event| {
+            let egui::Event::AccessKitActionRequest(request) = event else { return None };
+            if request.target_node == id.accesskit_id()
+                && request.action == egui::accesskit::Action::SetValue
+                && let Some(egui::accesskit::ActionData::NumericValue(value)) = request.data
+                && value.is_finite()
+            {
+                Some(value)
+            } else {
+                None
+            }
+        })
+    });
+    let mut edits = EditEvents::new();
+    if let Some(value) = absolute {
+        let mut events = EditEvents::new();
+        events.push(EditEvent::set(craft_behavior::value::Mixed::Same(turns), (value / 360.0).clamp(low, high), label.into(), None));
+        edits.extend(events.map(|v| v as f32));
+    } else {
+        edits.extend(dial.events.map(|reading| turns_after_dial(turns, reading + 90.0).clamp(low, high) as f32));
+    }
+
+    // Typing can extend either track up to the engine limits
+    let turns_label = format!("{label} {}", tr("in turns"));
+    let range = soft_track(ui, key, nominal, turns, &typed, reset);
+    let degree_range = range.start() * 360.0..=range.end() * 360.0;
+    let events = slider(&turns_label, turns, range, 3).typed_range(typed.clone()).unit(tr("turns")).show(ui).edit.events;
+    edits.extend(events.map(|shown| shown as f32));
+    let events =
+        slider(label, degrees, degree_range, 1).typed_range(typed.start() * 360.0..=typed.end() * 360.0).unit_kind(UnitKind::Degrees).show(ui).edit.events;
+    edits.extend(events.map(|shown| (shown / 360.0) as f32));
+    edits
 }
 
 /// A slider field over `range` showing `decimals` places: the track, then the number on the same line, under the
@@ -132,12 +247,48 @@ pub(super) fn slider_row(ui: &mut Ui, caption: &str, value: f64, range: std::ops
     slider(caption, value, range, decimals).show(ui).edit.events
 }
 
+/// Keep a soft track stable during dragging. An out-of-track value moves to the midpoint,
+/// leaving the opposite endpoint fixed. Editing the declared range starts a fresh track.
+pub(crate) fn soft_track(
+    ui: &Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    nominal: std::ops::RangeInclusive<f64>,
+    value: f64,
+    limits: &std::ops::RangeInclusive<f64>,
+    reset: bool,
+) -> std::ops::RangeInclusive<f64> {
+    let id = ui.make_persistent_id(("slider track", key));
+    let bounds = egui::Id::unique((nominal.start().to_bits(), nominal.end().to_bits(), limits.start().to_bits(), limits.end().to_bits()));
+    ui.data_mut(|data| {
+        let stored = data.get_temp::<(egui::Id, f64, f64)>(id);
+        let (mut low, mut high) = match stored {
+            Some((previous, low, high)) if !reset && previous == bounds => (low, high),
+            _ => (*nominal.start(), *nominal.end()),
+        };
+
+        if value < low {
+            low = (2.0 * value - high).max(*limits.start());
+        }
+        if value > high {
+            high = (2.0 * value - low).min(*limits.end());
+        }
+        if low != *nominal.start() || high != *nominal.end() {
+            data.insert_temp(id, (bounds, low, high));
+        } else if stored.is_some() {
+            data.remove::<(egui::Id, f64, f64)>(id);
+        }
+
+        low..=high
+    })
+}
+
 /// The literal editor of a parameter as the parameter's row shows it: its caption above its control, italic with a
 /// trailing " *" while `unsaved`, and `actions` at the caption line's end.
 pub(super) fn param_row(
     app: &mut MaterialCraftApp,
     ui: &mut Ui,
     node: NodeId,
+    definition: &str,
     parameter: &ParameterDefinition,
     current: Value,
     unsaved: bool,
@@ -146,7 +297,47 @@ pub(super) fn param_row(
     let mut out = |app: &mut MaterialCraftApp, events: &EditEvents<JsonValue>| {
         let _ = crate::edit_commit::send(app, events, "graph.node.param", |shown| json!({"id": node.0, "param": parameter.id, "value": shown}));
     };
-    param_row_with(app, ui, node, parameter, current, unsaved, &mut out, actions);
+    if let Some(owner) = app.session.graph().ok().and_then(|graph| graph.node(node).ok()) {
+        let label = tr(parameter.label);
+        if let Some(choices) = parameter.modes.or_else(|| (parameter.id == "color_mode").then_some(["Color", "Grayscale"]))
+            && let Value::Bool(color) = current
+        {
+            let name = if parameter.id == "color_mode" { tr("Color Mode") } else { label };
+            line(ui, |ui| caption(ui, name, unsaved), actions);
+            let modes = [Entry::new(true, tr(choices[0])), Entry::new(false, tr(choices[1]))];
+            let events = Segmented::new(name, Bind::given(color), &modes).sizing(Sizing::FillWidth).show(ui).events;
+            send(app, &mut out, &events, |value| json!(value));
+            return;
+        }
+
+        let grayscale = !owner
+            .params
+            .get("color_mode")
+            .or_else(|| materialcraft_engine::nodes::find(&owner.def)?.param("color_mode").map(|p| &p.default))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let gray = match (owner.def.as_str(), parameter.id) {
+            ("input_grayscale", "default") => current.as_vec4().map(|rgba| rgba[0]),
+            ("uniform", "color") | ("text", "background" | "font_color") | ("svg" | "fx_map", "background") if grayscale => {
+                current.as_vec4().map(|[r, g, b, _]| (r + g + b) / 3.0)
+            }
+            ("bitmap", "padding") if grayscale => current.as_vec4().map(materialcraft_engine::image::luminance),
+            ("grayscale_conversion", "matte") => current.as_f32(),
+            _ => None,
+        };
+        if let Some(level) = gray {
+            line(ui, |ui| caption(ui, label, unsaved), actions);
+            let events = property_colors::grayscale(app, ui, (node, parameter.id), label, level);
+            send(app, &mut out, &events, |v| match current {
+                Value::Float(_) => json!(v),
+                _ if *v == level => json!(current.as_vec4()),
+                _ => json!([v, v, v, 1.0]),
+            });
+            return;
+        }
+    }
+    let numeric_limits = materialcraft_engine::nodes::numeric_limits(definition, parameter).unwrap_or((f32::MIN, f32::MAX));
+    param_row_with(app, ui, node, parameter, current, unsaved, numeric_limits, &mut out, actions);
 }
 
 /// `param_row` with the edits handed to `out`: the FX-Map's node parameters share the material node's rows.
@@ -157,6 +348,7 @@ pub(crate) fn param_row_with(
     parameter: &ParameterDefinition,
     current: Value,
     unsaved: bool,
+    numeric_limits: (f32, f32),
     out: Sender<'_>,
     actions: Actions<'_>,
 ) {
@@ -169,6 +361,7 @@ pub(crate) fn param_row_with(
             send(app, out, &events, |shown| json!(shown));
             return;
         }
+
         Value::PatternGraph(graph) => {
             let count = graph.nodes.len();
             line(
@@ -181,68 +374,67 @@ pub(crate) fn param_row_with(
             );
             return;
         }
+
         _ => {
             line(ui, |ui| caption(ui, label, unsaved), &mut *actions);
         }
     }
 
     match current {
+        Value::Float(value) if parameter.angle => angle_row(app, ui, out, node, parameter, f64::from(value), numeric_limits),
         Value::Float(value) => {
-            const DEGREES_PER_TURN: f64 = 360.0;
-
-            // Display angles in degrees and store them in turns
-            let (display_scale, range) = if parameter.angle {
-                (DEGREES_PER_TURN, -DEGREES_PER_TURN..=DEGREES_PER_TURN)
-            } else {
-                (1.0, f64::from(parameter.min.min(value))..=f64::from(parameter.max.max(value)))
-            };
-            let decimals = if range.end() - range.start() > COARSE_SPAN { 1 } else { 3 };
-
-            let events = slider(label, f64::from(value) * display_scale, range, decimals).show(ui).edit.events;
-            send(app, out, &events, |shown| json!((shown / display_scale) as f32));
+            let nominal = f64::from(parameter.min)..=f64::from(parameter.max);
+            let key = (app.session.document_id, app.session.graph, node, parameter.id);
+            let owner = app.session.graph().ok().and_then(|g| g.node(node).ok());
+            let fixed = owner.is_some_and(|n| matches!((n.def.as_str(), parameter.id), ("hsl", _) | ("blend", "opacity") | ("gradient_dynamic", "position")));
+            let decimals = if f64::from(parameter.max) - f64::from(parameter.min) > COARSE_SPAN { 1 } else { 3 };
+            let limits = f64::from(numeric_limits.0)..=f64::from(numeric_limits.1);
+            let limits = if fixed { nominal.clone() } else { limits };
+            let reset = owner.is_some_and(|n| !n.params.contains_key(parameter.id));
+            let range = soft_track(ui, key, nominal, f64::from(value), &limits, reset);
+            let step = 10f64.powi(-decimals);
+            let events = SliderField::new(label.to_owned(), Bind::given(f64::from(value)), range)
+                .layout(SliderFieldLayout::Inline)
+                .step(if parameter.id == "intensity" { 0.01 } else { step })
+                .pointer_model_step(step)
+                .round_trip_f32(true)
+                .typed_range(limits)
+                .show(ui)
+                .edit
+                .events;
+            send(app, out, &events, |shown| json!(*shown as f32));
         }
         Value::Int(integer) => {
             let range = f64::from(parameter.min).min(f64::from(integer))..=f64::from(parameter.max).max(f64::from(integer));
-            let events = slider(label, f64::from(integer), range, 0).show(ui).edit.events;
+            let limits = f64::from(numeric_limits.0).max(f64::from(i32::MIN))..=f64::from(numeric_limits.1).min(f64::from(i32::MAX));
+            let events = slider(label, f64::from(integer), range, 0).typed_range(limits).show(ui).edit.events;
 
             // Send Begin to close the previous undo step even when the value has not changed
             send(app, out, &events, |shown| json!(shown.round() as i32));
         }
-        Value::Float2(value) => {
-            for (index, axis) in ["X", "Y"].into_iter().enumerate() {
-                let range = f64::from(parameter.min.min(value[index]))..=f64::from(parameter.max.max(value[index]));
-                let events = slider(axis, f64::from(value[index]), range, 3).show(ui).edit.events;
-                send(app, out, &events, |shown| {
-                    let mut components = value;
-                    components[index] = *shown as f32;
-                    json!(components)
-                });
-            }
-        }
-        Value::Int2(value) => {
-            for (index, axis) in ["X", "Y"].into_iter().enumerate() {
-                let range = f64::from(parameter.min)..=f64::from(parameter.max);
-                let events = slider(axis, f64::from(value[index]), range.clone(), 0).show(ui).edit.events;
-                send(app, out, &events, |shown| {
-                    let mut components = value;
-                    components[index] = shown.round() as i32;
-                    json!(components)
-                });
-            }
-        }
         Value::Bool(_) | Value::PatternGraph(_) => {}
-        Value::Float3(_) | Value::Float4(_) | Value::Int3(_) | Value::Int4(_) => {
-            let events = crate::value_editor::show(ui, &current);
-            send(app, out, &events, |shown| serde_json::to_value(shown).unwrap_or_default());
+        Value::Float2(_) | Value::Float3(_) | Value::Float4(_) | Value::Int2(_) | Value::Int3(_) | Value::Int4(_) => {
+            let names: Option<&[&str]> = match parameter.id {
+                "crop" | "render_region" | "tiling_region" => Some(&["Left", "Right", "Top", "Bottom"]),
+                "patternsize" => Some(&["Width", "Height"]),
+                _ => None,
+            };
+            let events = if names.is_some() || matches!(current, Value::Float2(_) | Value::Int2(_)) {
+                let track = if names.is_some() || matches!(parameter.id, "branchoffset" | "frameoffset") {
+                    0.0..=1.0
+                } else {
+                    f64::from(parameter.min)..=f64::from(parameter.max)
+                };
+                let limits = f64::from(numeric_limits.0)..=f64::from(numeric_limits.1);
+                crate::value_editor::component_sliders(ui, &current, names, track, limits)
+            } else {
+                crate::value_editor::show(ui, &current)
+            };
+            send(app, out, &events, |shown| json!(shown));
         }
         Value::Color(color) => {
-            let events = ColorPopover::new(label, Bind::given(to_picked(color))).wide().show(ui).events;
-
-            // Keep the parameter's alpha when the picker edits its colour
-            send(app, out, &events, |picked| {
-                let [r, g, b] = from_picked(picked);
-                json!([r, g, b, color[3]])
-            });
+            let events = property_colors::graph_input(app, ui, (node, parameter.id), label, color, Channels::Rgba);
+            send(app, out, &events, |value| json!(value));
         }
         Value::Enum(selected) => {
             let entries: Vec<Entry<u32>> = parameter.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, tr(option))).collect();
@@ -262,13 +454,44 @@ pub(crate) fn param_row_with(
                 crate::menus::invoke(app, ui.ctx(), import_command);
             }
         }
+        Value::Text(mut text) if parameter.id == "fontdata" => {
+            let mut entries = vec![
+                Entry::new(String::new(), tr("None").to_string()),
+                Entry::new(materialcraft_engine::nodes::atomic::BUILTIN_STROKE_FONT.to_owned(), tr("Built-in stroke font (MaterialCraft only)").to_string()),
+            ];
+            entries.extend(
+                app.session
+                    .pkg
+                    .resources
+                    .iter()
+                    .filter(|resource| {
+                        resource
+                            .file
+                            .rsplit_once('.')
+                            .is_some_and(|(_, extension)| ["ttf", "otf", "ttc", "otc"].iter().any(|known| extension.eq_ignore_ascii_case(known)))
+                    })
+                    .map(|resource| Entry::new(resource.name.clone(), resource.name.clone())),
+            );
+            let events = craft_ui::pickers::ComboBox::new(label, Bind::bound(&mut text), &entries).sizing(Sizing::FillWidth).show(ui).edit.events;
+            send(app, out, &events, |shown| json!(shown));
+        }
         Value::Text(text) => {
-            let events = TextField::new(label, Bind::given(text)).sizing(Sizing::FillWidth).show(ui).events;
+            let field = TextField::new(label, Bind::given(text)).sizing(Sizing::FillWidth);
+            let field = if matches!(parameter.id, "description" | "text") { field.lines(3) } else { field };
+            let events = field.show(ui).events;
             send(app, out, &events, |shown| json!(shown));
         }
         Value::Curve(curve) => {
             let level = CURVE_LEVELS as f32;
-            let shape = CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect());
+            let key = ui.make_persistent_id(("curve gesture", app.session.document_id, app.session.graph, node, parameter.id));
+            let revision = app.session.revision();
+
+            // Replay the exact proposal so f32 scaling cannot cancel the drag
+            let previous = app.parameter_gesture.get_temp::<(u64, CurveShape)>(key);
+            let shape = match previous {
+                Some((accepted, shape)) if accepted == revision => shape,
+                _ => CurveShape::smooth(curve.points.iter().map(|point| [point.x * level, point.y * level]).collect()),
+            };
             let channels = [CurveChannel::new(label, ChannelColor::Accent)];
 
             let events = CurveEditor::new(label, Bind::given(shape))
@@ -283,42 +506,94 @@ pub(crate) fn param_row_with(
                 .edit
                 .events;
 
-            let saved = gesture_start(ui.ctx(), egui::Id::unique(("curve gesture", node.0, parameter.id)), &curve, &events);
-            send(app, out, &events, |shown| {
-                serde_json::to_value(Value::Curve(with_saved_handles(&saved, shown.points().unwrap_or_default(), level))).unwrap_or_default()
-            });
+            if !events.is_empty() {
+                let saved = gesture_start(&mut app.parameter_gesture, key, &curve, &events);
+                send(app, out, &events, |shown| {
+                    serde_json::to_value(Value::Curve(with_saved_handles(&saved, shown.points().unwrap_or_default(), level))).unwrap_or_default()
+                });
+                if events.ended().is_none()
+                    && app.session.revision() != revision
+                    && let Some(shown) = events.landed()
+                {
+                    app.parameter_gesture.insert_temp(key, (app.session.revision(), shown.clone()));
+                }
+            }
         }
         Value::Gradient(gradient) => {
-            let stops = GradientStops::new(
-                gradient
-                    .keys
-                    .iter()
-                    .map(|key| {
-                        let [r, g, b, a] = key.color;
-                        ColorStop::new(key.pos, Srgba::new(linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b), a)).with_midpoint(key.midpoint)
-                    })
-                    .collect(),
-            );
+            let key = ui.make_persistent_id(("gradient gesture", app.session.document_id, app.session.graph, node, parameter.id));
+            let revision = app.session.revision();
+            let gray =
+                app.session.graph().ok().and_then(|g| g.node(node).ok()).and_then(|n| n.params.get("color_mode")).and_then(Value::as_bool) == Some(false);
+            let preview = |[r, g, b, a]: [f32; 4]| {
+                let rgb = if gray { [(r + g + b) / 3.0; 3] } else { [r, g, b] };
+                Srgba::from_rgb_array(rgb.map(linear_to_srgb)).with_alpha(a)
+            };
+            let previous = app.parameter_gesture.get_temp::<(u64, GradientStops)>(key);
+            let stops = match previous {
+                Some((accepted, stops)) if accepted == revision => stops,
+                _ => GradientStops::new(
+                    gradient
+                        .keys
+                        .iter()
+                        .enumerate()
+                        .map(|(index, stop)| ColorStop::new(stop.pos, preview(stop.color)).with_midpoint(stop.midpoint).with_tag(index as u64 + 1))
+                        .collect(),
+                ),
+            };
 
-            let events = GradientEditor::new(label, Bind::given(stops))
-                .rules(StopRules::new(StopRows::Combined))
-                .midpoints(false)
-                .opacity_midpoints(false)
-                .show(ui)
-                .edit
-                .events;
-            send(app, out, &events, |shown| {
-                let keys = shown
-                    .color
-                    .iter()
-                    .map(|stop| GradientKey {
-                        pos: stop.location,
-                        color: [srgb_to_linear(stop.color.r), srgb_to_linear(stop.color.g), srgb_to_linear(stop.color.b), stop.color.a],
-                        midpoint: stop.midpoint,
-                    })
-                    .collect();
-                serde_json::to_value(Value::Gradient(Gradient { keys })).unwrap_or_default()
-            });
+            let output =
+                GradientEditor::new(label, Bind::given(stops)).rules(StopRules::new(StopRows::Combined)).midpoints(false).opacity_midpoints(false).show(ui);
+            let events = &output.edit.events;
+            if !events.is_empty() {
+                let saved = gesture_start(&mut app.parameter_gesture, key, &gradient, events);
+                send(app, out, events, |shown| {
+                    let keys = shown
+                        .color
+                        .iter()
+                        .map(|stop| {
+                            let source = stop.tag.checked_sub(1).and_then(|tag| saved.keys.get(tag as usize));
+                            let rgb = if let Some(source) = source
+                                && preview(source.color).to_rgb_array() == stop.color.to_rgb_array()
+                            {
+                                [source.color[0], source.color[1], source.color[2]]
+                            } else {
+                                stop.color.to_rgb_array().map(srgb_to_linear)
+                            };
+                            GradientKey { pos: stop.location, color: [rgb[0], rgb[1], rgb[2], stop.color.a], midpoint: stop.midpoint }
+                        })
+                        .collect();
+                    serde_json::to_value(Value::Gradient(Gradient { keys })).unwrap_or_default()
+                });
+
+                // Present the accepted tags in their new order for the rest of the gesture
+                if events.ended().is_none()
+                    && app.session.revision() != revision
+                    && let Some(shown) = events.landed()
+                {
+                    app.parameter_gesture.insert_temp(key, (app.session.revision(), shown.clone()));
+                }
+            }
+            if let Some(StopRef::Color(index)) = output.selected
+                && let Some(stop) = gradient.keys.get(index)
+            {
+                // The stop's own well and keyboard activation open the same picker as a color parameter
+                let owner = (node, parameter.id, index);
+                if output.color_requested.is_some() {
+                    property_colors::open(app, ui, owner);
+                }
+                let edits = if gray {
+                    let [r, g, b, alpha] = stop.color;
+                    let level = (r + g + b) / 3.0;
+                    property_colors::grayscale(app, ui, owner, tr("Stop color"), level).map(|v| if v == level { stop.color } else { [v, v, v, alpha] })
+                } else {
+                    property_colors::graph_input(app, ui, owner, tr("Stop color"), stop.color, Channels::Rgba)
+                };
+                send(app, out, &edits, |color| {
+                    let mut updated = gradient.clone();
+                    updated.keys[index].color = *color;
+                    serde_json::to_value(Value::Gradient(updated)).unwrap_or_default()
+                });
+            }
         }
         Value::Function(function) => {
             super::function_card::show(app, ui, node, parameter.id, &function);
@@ -329,6 +604,221 @@ pub(crate) fn param_row_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_slider_bounds_does_not_restore_a_stale_expansion() {
+        let context = egui::Context::default();
+        let mut output = context.run_ui(Default::default(), |ui| {
+            let track = |max, value| soft_track(ui, "intensity", 0.0..=max, value, &(-100.0..=100.0), false);
+            let expanded = track(1.0, 5.0);
+
+            assert!(expanded.contains(&5.0));
+            assert_eq!(track(1.0, 0.5), expanded);
+
+            let changed = track(2.0, 0.5);
+            let restored = track(1.0, 0.5);
+
+            assert!(!changed.contains(&5.0));
+            assert!(!restored.contains(&5.0));
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_new_gesture_releases_an_abandoned_snapshot() {
+        use std::sync::Arc;
+
+        let mut state = egui::util::IdTypeMap::default();
+        let first = Arc::new(Curve::default());
+        let previous = Arc::downgrade(&first);
+        let mut begin = |key, curve: &Arc<Curve>| {
+            let mut events = EditEvents::new();
+            events.push(EditEvent::begin(GestureId::new(key), craft_behavior::value::Mixed::Same(()), "Curve".into(), None));
+            gesture_start(&mut state, egui::Id::unique(key), curve, &events);
+        };
+
+        begin(1, &first);
+        drop(first);
+
+        assert!(previous.upgrade().is_some());
+
+        begin(2, &Arc::new(Curve::default()));
+
+        assert!(previous.upgrade().is_none());
+    }
+
+    fn gray_gradient_harness() -> (egui_kittest::Harness<'static, MaterialCraftApp>, NodeId, Gradient) {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let added = app.run("graph.node.add", json!({"def": "gradient_map", "params": {"color_mode": false}})).unwrap();
+        let node = NodeId(added["id"].as_u64().unwrap());
+        let gradient = Gradient {
+            keys: vec![
+                GradientKey::new(0.15, [0.75, 0.0, 0.0, 0.25]),
+                GradientKey::new(0.55, [0.0, 0.75, 0.0, 0.6]),
+                GradientKey::new(0.9, [0.0, 0.0, 0.75, 1.0]),
+            ],
+        };
+        app.session.graph_mut().unwrap().node_mut(node).unwrap().params.insert("gradient".into(), Value::Gradient(gradient.clone()));
+        app.session.reset_history();
+        let parameter = materialcraft_engine::nodes::find("gradient_map").unwrap().param("gradient").unwrap();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(480.0, 600.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let value = app.session.graph().unwrap().node(node).unwrap().params["gradient"].clone();
+                    param_row(app, ui, node, "gradient_map", parameter, value, false, &mut |_| {});
+                },
+                app,
+            );
+        harness.run();
+        (harness, node, gradient)
+    }
+
+    fn stored_gradient(app: &MaterialCraftApp, node: NodeId) -> Gradient {
+        let Value::Gradient(gradient) = &app.session.graph().unwrap().node(node).unwrap().params["gradient"] else { panic!("gradient parameter") };
+        gradient.clone()
+    }
+
+    #[test]
+    fn crossing_gray_gradient_stops_keeps_their_original_colors() {
+        use egui::{Event, Modifiers, PointerButton};
+        use egui_kittest::kittest::Queryable;
+
+        let (mut harness, node, original) = gray_gradient_harness();
+        let first = harness.get_by_label("Color stop 1 of 3").rect().center();
+        let second = harness.get_by_label("Color stop 2 of 3").rect().center();
+        let third = harness.get_by_label("Color stop 3 of 3").rect().center();
+        let position = |fraction| second.lerp(third, fraction);
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+
+        harness.event(Event::PointerMoved(first));
+        harness.step();
+        harness.event(button(first, true));
+        harness.step();
+        harness.event(Event::PointerMoved(first.lerp(second, 0.25)));
+        harness.run_steps(2);
+        let mut previous = original.keys[1].pos;
+        for fraction in [0.25, 0.6] {
+            harness.event(Event::PointerMoved(position(fraction)));
+            harness.run_steps(2);
+            let live = stored_gradient(harness.state(), node);
+
+            assert!(live.keys[1].pos > previous, "the drag must continue after crossing: {live:?}");
+            previous = live.keys[1].pos;
+        }
+        harness.event(button(position(0.6), false));
+        harness.run();
+
+        let gradient = stored_gradient(harness.state(), node);
+
+        assert_eq!(gradient.keys.iter().map(|key| key.color).collect::<Vec<_>>(), [original.keys[1].color, original.keys[0].color, original.keys[2].color]);
+        assert!(gradient.keys[1].pos > original.keys[1].pos);
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+
+        assert_eq!(stored_gradient(harness.state(), node), original);
+    }
+
+    #[test]
+    fn gray_gradient_intensity_edits_keep_stop_opacity() {
+        use egui::{Event, Key, Modifiers, accesskit::Role};
+        use egui_kittest::kittest::Queryable;
+
+        let (mut harness, node, original) = gray_gradient_harness();
+        harness.get_by_role_and_label(Role::SpinButton, "Grayscale").click();
+        harness.run();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.event(Event::Text("0.5".into()));
+        harness.key_press(Key::Enter);
+        harness.run();
+
+        let gradient = stored_gradient(harness.state(), node);
+
+        assert_eq!(gradient.keys[0].color, [0.5, 0.5, 0.5, original.keys[0].color[3]]);
+        assert_eq!(gradient.keys[1..], original.keys[1..]);
+    }
+
+    #[test]
+    fn a_multi_turn_dial_drag_crosses_the_seam_in_one_edit() {
+        drag_angle_across_seam("directional_warp", "Warp angle direction", 10.0);
+    }
+
+    #[test]
+    fn a_directional_blur_dial_keeps_angles_above_the_slider_limits() {
+        drag_angle_across_seam("directional_blur", "Angle direction", 40.0);
+    }
+
+    fn drag_angle_across_seam(definition: &'static str, label: &str, initial: f32) {
+        use egui::{Event, Modifiers, PointerButton, accesskit::Role};
+        use egui_kittest::{
+            Harness,
+            kittest::{By, Queryable},
+        };
+
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let added = app.run("graph.node.add", json!({"def": definition, "params": {"angle": initial}})).unwrap();
+        let node = NodeId(added["id"].as_u64().unwrap());
+        app.session.reset_history();
+        let parameter = materialcraft_engine::nodes::find(definition).unwrap().param("angle").unwrap();
+        let angle = move |app: &MaterialCraftApp| app.session.graph().unwrap().node(node).unwrap().params["angle"].as_f32().unwrap();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).unwrap();
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    param_row(app, ui, node, definition, parameter, Value::Float(angle(app)), false, &mut |_| {});
+                },
+                app,
+            );
+
+        harness.run();
+        let face = harness.get(By::new().role(Role::Slider).label(label)).rect();
+        let point = |degrees| face.center() + AngleOrientation::Clockwise.direction(degrees) * (face.height() * 0.4);
+        let button = |degrees, pressed| Event::PointerButton { pos: point(degrees), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+
+        harness.event(Event::PointerMoved(point(-45.0)));
+        harness.step();
+        harness.event(button(-45.0, true));
+        harness.step();
+        for degrees in [1.0, 90.0, 170.0, -170.0] {
+            harness.event(Event::PointerMoved(point(degrees)));
+            harness.step();
+        }
+        harness.event(button(-170.0, false));
+        harness.run();
+
+        assert!(angle(harness.state()) > initial + 0.5, "the drag continues past the half turn");
+        harness.state_mut().run("edit.undo", json!({})).unwrap();
+
+        assert_eq!(angle(harness.state()), initial);
+        assert!(!harness.state().session.can_undo());
+    }
+
+    /// Guards the dial against losing whole turns or turning the wrong way: pointing it where it already points keeps
+    /// the stored value, and pointing it a quarter turn clockwise adds a quarter turn.
+    #[test]
+    fn the_dial_keeps_whole_turns_and_turns_clockwise() {
+        for turns in [0.0, 0.4, 1.5, -0.25, 400.0] {
+            let kept = turns_after_dial(turns, dial_reading(turns * 360.0));
+
+            assert!((kept - turns).abs() < 1e-6, "{turns} turns became {kept}");
+        }
+        let right = turns_after_dial(0.0, 90.0);
+
+        assert!(right > 0.0 && right < 0.5, "a quarter turn clockwise is positive, not {right}");
+        assert!(turns_after_dial(0.0, -90.0) < 0.0, "counter-clockwise is negative");
+
+        // A dragged reading written back as f32 turns reads as the same reading
+        for turns in [0.0, -10.0, 10.0, 32.0] {
+            let stored = turns_after_dial(turns, 1.0) as f32;
+
+            assert_eq!(dial_reading(f64::from(stored) * 360.0), 1.0);
+        }
+    }
 
     /// Guards against an edit sending bare positions: the file's handles and broken-handle flags would be lost on
     /// every point, changing the curve's shape on save.
@@ -356,30 +846,32 @@ mod tests {
         let handled = |x: f32, y: f32| CurvePoint { left: Some([x - 0.05, y]), right: Some([x + 0.05, y]), left_broken: true, ..CurvePoint::new(x, y) };
         let saved = Curve { points: vec![handled(0.0, 0.25), handled(0.5, 0.5), handled(1.0, 0.75)] };
         let shape = |points: &[[f32; 2]]| CurveShape::smooth(points.iter().map(|[x, y]| [x * level, y * level]).collect());
-        let (ctx, key, gesture) = (egui::Context::default(), egui::Id::unique("curve"), GestureId::new(7));
+        let (mut state, key, gesture) = (egui::util::IdTypeMap::default(), egui::Id::unique("curve"), GestureId::new(7));
 
         // The drag leaves the plot: the engine's curve loses the middle point
         let mut off = EditEvents::new();
         off.push(EditEvent::begin(gesture, craft_behavior::value::Mixed::Same(shape(&[[0.0, 0.25], [0.5, 0.5], [1.0, 0.75]])), "Curve".into(), None));
         off.push(EditEvent::update(gesture, shape(&[[0.0, 0.25], [1.0, 0.75]])));
-        let start = gesture_start(&ctx, key, &saved, &off);
+        let start = gesture_start(&mut state, key, &saved, &off);
         let removed = with_saved_handles(&start, off.landed().and_then(CurveShape::points).unwrap_or_default(), level);
+
         assert_eq!(removed.points.len(), 2);
 
-        // ...and comes back before release
+        // The same drag returns to the plot before release
         let mut back = EditEvents::new();
         back.push(EditEvent::commit(
             gesture,
             craft_behavior::value::Mixed::Same(shape(&[[0.0, 0.25], [0.5, 0.5], [1.0, 0.75]])),
             shape(&[[0.0, 0.25], [0.6, 0.4], [1.0, 0.75]]),
         ));
-        let start = gesture_start(&ctx, key, &removed, &back);
+        let start = gesture_start(&mut state, key, &removed, &back);
         let returned = with_saved_handles(&start, back.landed().and_then(CurveShape::points).unwrap_or_default(), level);
+
         assert_eq!(returned.points[1].left, saved.points[1].left, "the returned point keeps its handles");
         assert!(returned.points[1].left_broken);
 
         // The gesture's end forgets its start
-        assert!(ctx.data(|data| data.get_temp::<(GestureId, Curve)>(key)).is_none());
+        assert!(state.get_temp::<(GestureId, Curve)>(key).is_none());
     }
 
     /// Guards against restoring metadata by index: a point dragged past its neighbour keeps its own handles, and the

@@ -40,7 +40,10 @@ fn harness(render: bool) -> Harness<'static, MaterialCraftApp> {
     function.attributes.description = "A reusable function.\nAnother line.".into();
     function.attributes.label = "Readable helper".into();
     function.attributes.author_url = "https://example.org".into();
-    package.graphs = vec![Graph::new("Material"), function];
+    let mut material = Graph::new("Material");
+    let output = material.add_node("output", [0.0; 2]);
+    material.node_mut(output).unwrap().label = "Albedo_out".into();
+    package.graphs = vec![material, function];
     let mut app = MaterialCraftApp::headless(Session::new(package), UiState::default());
     app.run("file.newPackage", json!({"name": "Canvas"})).unwrap();
     app.run("file.new", json!({"template": "empty", "name": "Open_graph"})).unwrap();
@@ -100,17 +103,21 @@ fn explorer_inspects_unopened_graphs_and_edits_the_selected_package() {
     select(&mut harness, "Material");
 
     let source = materialcraft_engine::GraphTarget { document: 0, graph: 0 }.package(&harness.state().session).unwrap();
+
     assert_eq!(source.graphs[1].attributes.description, "First edited line\nSecond edited line");
     assert_eq!(harness.get(field("Identifier")).value().as_deref(), Some("Material"));
     assert!(harness.query(field("Label")).is_some());
+
+    // Material graphs show the same descriptive attributes as function graphs (#457)
     for label in ["Description", "Category", "Author", "Author URL", "Tags", "Group", "User Data"] {
-        assert!(harness.query(field(label)).is_none(), "unexpected regular graph attribute {label}");
+        assert!(harness.query(field(label)).is_some(), "missing material graph attribute {label}");
     }
     assert!(harness.state().session.graph().unwrap().attributes.description.is_empty());
 
     type_field(&mut harness, "Label", "Surface label");
     harness.key_press(Key::Enter);
     harness.run_steps(4);
+
     assert_eq!(materialcraft_engine::GraphTarget { document: 0, graph: 0 }.get(&harness.state().session).unwrap().attributes.label, "Surface label");
     assert_eq!(materialcraft_engine::GraphTarget { document: 0, graph: 0 }.get(&harness.state().session).unwrap().name, "Material");
     assert_eq!((harness.state().session.document_id, harness.state().session.graph), active);
@@ -338,6 +345,69 @@ fn bundled_package_import_menu_explains_why_both_actions_are_disabled() {
         assert!(action.accesskit_node().is_disabled());
         assert!(action.accesskit_node().description().is_some_and(|reason| reason.contains("Read-only")));
     }
+}
+
+#[test]
+fn explorer_package_and_output_rows_show_their_own_properties() {
+    let mut harness = harness(false);
+
+    assert_ne!(harness.state().session.document_id, 0, "the Canvas package is open, not Source");
+
+    select(&mut harness, "Source");
+
+    let package_name =
+        |harness: &Harness<'_, MaterialCraftApp>| harness.query_all(field("Name")).filter(|field| field.value().as_deref() == Some("Source")).count();
+
+    assert_eq!(package_name(&harness), 1, "the inspected package's name is shown");
+    for label in ["Identifier", "Label", "Author"] {
+        assert!(harness.query(field(label)).is_none(), "the package panel shows the graph attribute {label}");
+    }
+
+    let active = harness.state().session.document_id;
+    let selection = harness.state().session.selection.clone();
+    select(&mut harness, "Albedo_out");
+
+    let state = harness.state();
+
+    assert_eq!(state.session.document_id, active);
+    assert_eq!(state.session.selection, selection);
+    assert_eq!(package_name(&harness), 0, "the inspected package's name is no longer shown");
+    assert_eq!(harness.get(field("Node label")).value().as_deref(), Some("Albedo_out"));
+}
+
+#[test]
+fn pin_keeps_the_inspected_package_until_it_closes() {
+    use egui_kittest::kittest::NodeT;
+
+    let mut harness = harness(false);
+    let package_name =
+        |harness: &Harness<'_, MaterialCraftApp>| harness.query_all(field("Name")).filter(|field| field.value().as_deref() == Some("Source")).count();
+    let node = harness.state_mut().run("graph.node.add", json!({"def": "uniform"})).unwrap()["id"].clone();
+    harness.state_mut().run("graph.select", json!({"ids": [node]})).unwrap();
+    harness.run_steps(5);
+
+    select(&mut harness, "Source");
+
+    assert!(!harness.state().session.selection.is_empty());
+    assert_eq!(package_name(&harness), 1);
+    harness.get_by_role_and_label(egui::Role::Button, "Pin Source - Properties").click();
+    harness.run_steps(5);
+
+    assert_eq!(package_name(&harness), 1);
+    assert_eq!(
+        harness.get_by_role_and_label(egui::Role::Button, "Unpin Source - Properties").accesskit_node().data().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+
+    select(&mut harness, "Material");
+
+    assert_eq!(package_name(&harness), 1);
+    harness.state_mut().run("package.close", json!({"document": 0, "discard": true})).unwrap();
+    harness.run_steps(5);
+
+    assert!(harness.query_by_role_and_label(egui::Role::Button, "Pin Uniform color - Properties").is_some());
+    assert_eq!(package_name(&harness), 0);
+    assert!(harness.query_by_role_and_label(egui::Role::ColorWell, "Color").is_some());
 }
 
 #[test]
