@@ -112,8 +112,6 @@ fn norm(value: vec3<f32>) -> vec3<f32> {
 
 fn max_channel(c: vec3<f32>) -> f32 { return max(c.r, max(c.g, c.b)); }
 
-fn gray(c: vec4<f32>) -> f32 { return dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); }
-
 fn camera_ray(ndc: vec2<f32>) -> Ray {
     let inverse = mat4x4(p[0], p[1], p[2], p[3]);
     let a = inverse * vec4(ndc, 0.0, 1.0);

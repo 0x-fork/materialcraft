@@ -1,6 +1,7 @@
 //! Native ray-traced viewport. The cook and the window share one wgpu device.
 mod geometry;
 mod map_texture;
+mod missing_map;
 mod path_accumulation;
 mod render_error;
 mod source;
@@ -21,6 +22,8 @@ pub use render_error::RenderError;
 pub use viewport_frame::ViewportFrame;
 
 const CHANNELS: usize = 10;
+// Roughness, metallic, occlusion, opacity, height and scattering: the shader reads one value from each
+const SCALAR_CHANNELS: [usize; 6] = [2, 3, 4, 6, 7, 8];
 const WORKGROUP_SIDE: u32 = 8;
 const FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 // Software drivers can spend over a minute compiling a cold viewport dispatch
@@ -35,6 +38,7 @@ pub struct GpuViewport {
     next_frame_wait: std::time::Duration,
     pipeline: wgpu::ComputePipeline,
     unpack: wgpu::ComputePipeline,
+    unpack_scalar: wgpu::ComputePipeline,
     geometry: Option<Geometry>,
     maps: [Option<MapTexture>; CHANNELS],
     empty: wgpu::TextureView,
@@ -118,6 +122,7 @@ impl GpuViewport {
                 traversal,
             ),
             unpack: pipeline("Viewport resident plane to texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_map", &[]),
+            unpack_scalar: pipeline("Viewport resident plane to scalar texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_scalar_map", &[]),
             geometry: None,
             maps: std::array::from_fn(|_| None),
             empty: map_texture::texture(device, [1; 2], 1).create_view(&Default::default()),
@@ -208,16 +213,23 @@ impl GpuViewport {
             .ok_or(RenderError::Timeout)?;
 
         // Displayed frames own their output, so release obsolete maps before allocating replacements
-        for (old, input) in self.maps.iter_mut().zip(maps) {
+        // A replacement of the same size refills the old texture instead of allocating and clearing a new one
+        let mut reusable: [Option<wgpu::Texture>; CHANNELS] = std::array::from_fn(|_| None);
+        for ((old, input), reuse) in self.maps.iter_mut().zip(maps).zip(&mut reusable) {
             if !input.is_some_and(|input| old.as_ref().is_some_and(|map| map.matches(input))) {
-                *old = None;
+                *reuse = old.take().zip(input).and_then(|(map, input)| map.reusable_for(input));
             }
         }
 
         // Account for every missing channel before queuing the first texture write
-        let missing = self.maps.iter().zip(maps).filter_map(|(old, input)| {
+        let missing = self.maps.iter().zip(maps).zip(&reusable).enumerate().filter_map(|(index, ((old, input), reuse))| {
             let input = input?;
-            old.is_none().then(|| (input.size(), matches!(input, MaterialInput::Host(_))))
+            old.is_none().then(|| missing_map::MissingMap {
+                size: input.size(),
+                scalar: SCALAR_CHANNELS.contains(&index),
+                allocate: reuse.is_none(),
+                host: matches!(input, MaterialInput::Host(_)),
+            })
         });
         let reserved = || self.device.generate_allocator_report().map(|report| report.total_reserved_bytes);
         if let Err(error) = map_texture::admit(missing, memory, reserved) {
@@ -239,7 +251,10 @@ impl GpuViewport {
             if let Some(input) = input {
                 map_flags |= 1 << index;
                 if self.maps[index].is_none() {
-                    converted[index] = Some(MapTexture::new(&self.device, &self.queue, &mut encoder, &self.unpack, input).ok_or(RenderError::Unsupported)?);
+                    let scalar = SCALAR_CHANNELS.contains(&index);
+                    let unpack = if scalar { &self.unpack_scalar } else { &self.unpack };
+                    let map = MapTexture::new(&self.device, &self.queue, &mut encoder, unpack, input, scalar, reusable[index].take());
+                    converted[index] = Some(map.ok_or(RenderError::Unsupported)?);
                 }
             }
         }
@@ -451,6 +466,105 @@ mod tests {
         assert!(second[center + 2] > second[center], "the new material did not reach the viewport");
         let cpu = crate::render(&scene, &crate::Maps { base_color: Some(red), ..Default::default() }, &light, &settings, 64, 64);
         assert!(first[center..center + 3].iter().zip(&cpu[center..center + 3]).all(|(gpu, cpu)| gpu.abs_diff(*cpu) <= 8));
+    }
+
+    #[test]
+    fn a_color_map_on_a_scalar_channel_shades_as_its_luminance_from_the_host_and_the_device() {
+        use materialcraft_core::OutputFormat;
+        use materialcraft_nodes::atomic::MaterialImage;
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        // An odd width leaves a padded staging row and a half-filled last word in the scalar unpack
+        // Fifteenths and thirds divide 65535, so the resident U16 codes hold the same samples as the host image
+        let size = [13, 7];
+        let rgb = |x: u32, y: u32| [x as f32 / 15.0, y as f32 / 15.0, ((x + y) % 4) as f32 / 3.0];
+        let color = Image::generate(size[0], size[1], Kind::Color, |x, y| {
+            let [r, g, b] = rgb(x, y);
+            [r, g, b, 1.0]
+        });
+        let luminance = Image::gray(size[0], size[1], |x, y| {
+            let [r, g, b] = rgb(x, y);
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        });
+        let red = Image::gray(size[0], size[1], |x, y| rgb(x, y)[0]);
+        let resident = |image: &Image| {
+            let plane = crate::compute::material_device::resident_test_plane(&device.device, &device.queue, device.health.clone(), image);
+            MaterialImage::new(size, image.kind(), OutputFormat::U16, plane, || None)
+        };
+        let resident_color = resident(&color);
+        let resident_luminance = resident(&luminance);
+
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let settings = Settings::default();
+        let mut draw = |roughness: MaterialInput<'_>| {
+            let mut maps = [None; CHANNELS];
+            maps[2] = Some(roughness);
+            gpu.render(&scene, maps, &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap()
+        };
+        let expected = draw(MaterialInput::Host(&luminance));
+        let shown = [
+            ("host color", draw(MaterialInput::Host(&color))),
+            ("device color", draw(MaterialInput::Device(&resident_color))),
+            ("device gray", draw(MaterialInput::Device(&resident_luminance))),
+        ];
+        let red_only = draw(MaterialInput::Host(&red));
+
+        for (case, frame) in shown {
+            assert!(frame.iter().zip(&expected).all(|(shown, expected)| shown.abs_diff(*expected) <= 1), "{case} roughness differs from its luminance");
+        }
+        assert!(red_only.iter().zip(&expected).any(|(red, expected)| red.abs_diff(*expected) > 1), "the fixture must tell luminance from one channel");
+    }
+
+    #[test]
+    fn a_recooked_scalar_map_refills_its_half_float_texture() {
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let settings = Settings::default();
+        let side = 512;
+        let smooth = Image::filled(side, side, Kind::Gray, [0.1; 4]);
+        let rough = Image::filled(side, side, Kind::Gray, [0.9; 4]);
+        let source_allocations = || {
+            device.device.generate_allocator_report().map(|report| {
+                report
+                    .allocations
+                    .into_iter()
+                    .filter(|allocation| allocation.name == "Viewport source texture")
+                    .map(|allocation| allocation.size)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let roughness = |image| {
+            let mut maps = [None; CHANNELS];
+            maps[2] = Some(MaterialInput::Host(image));
+            maps
+        };
+
+        gpu.render(&scene, [None; CHANNELS], &light, &settings, [64, 64]).unwrap();
+        let without_map = source_allocations();
+        let first = gpu.render(&scene, roughness(&smooth), &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
+        let texture = gpu.maps[2].as_ref().unwrap().texture.clone();
+        let with_map = source_allocations();
+        let second = gpu.render(&scene, roughness(&rough), &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
+        let after_recook = source_allocations();
+
+        assert!(first != second, "the refilled texture kept the old map");
+        assert!(gpu.maps[2].as_ref().unwrap().texture == texture, "the same-size recook allocated another texture");
+        if let (Some(without_map), Some(with_map), Some(after_recook)) = (without_map, with_map, after_recook) {
+            let added: u64 = with_map.iter().sum::<u64>() - without_map.iter().sum::<u64>();
+            let texels = u64::from(side) * u64::from(side);
+
+            // Drivers may pad an optimally tiled image, but far less than the four halves per texel of a color map
+            assert!((2 * texels..4 * texels).contains(&added), "a scalar map took {added} bytes for {texels} texels");
+            assert_eq!(after_recook, with_map, "the recook changed the source texture allocations");
+        }
     }
 
     #[test]

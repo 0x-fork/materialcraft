@@ -157,7 +157,7 @@ fn parallax(uv: vec2<f32>, view: vec3<f32>) -> vec2<f32> {
     let across = vec2(-view.x, view.y) / view.z * p[31].x * p[6].xy;
     var shifted = uv - across * (1.0 - clamp(p[31].y, 0.0, 1.0));
     for (var step = 0u; step < 24u; step++) {
-        if (gray(textureSampleLevel(height_map, map_sampler, shifted, 0.0)) >= 1.0 - f32(step) / 24.0) { break; }
+        if (textureSampleLevel(height_map, map_sampler, shifted, 0.0).r >= 1.0 - f32(step) / 24.0) { break; }
         shifted += across / 24.0;
     }
     return shifted;
@@ -225,7 +225,7 @@ fn bounce(point: vec3<f32>, face: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 
 fn surface_alpha(base: vec4<f32>, uv: vec2<f32>) -> f32 {
     var alpha = base.a * q[1].z;
-    if (has_map(6u)) { alpha = gray(textureSampleLevel(opacity_map, map_sampler, uv, 0.0)); }
+    if (has_map(6u)) { alpha = textureSampleLevel(opacity_map, map_sampler, uv, 0.0).r; }
     return clamp(alpha, 0.0, 1.0);
 }
 
@@ -259,7 +259,7 @@ fn bounce_layer(ray: Ray, hit: Hit) -> Shaded {
     if (opacity == 0.0) { return Shaded(vec3(0.0), 0.0, vec3(1.0)); }
 
     var metalness = q[1].y;
-    if (has_map(3u)) { metalness = gray(textureSampleLevel(metal_map, map_sampler, uv, 0.0)); }
+    if (has_map(3u)) { metalness = textureSampleLevel(metal_map, map_sampler, uv, 0.0).r; }
     var emission = q[4].rgb * q[4].w;
     if (has_map(5u)) { emission = textureSampleLevel(emissive_map, map_sampler, uv, 0.0).rgb * select(1.0, q[4].w, q[4].w > 0.0); }
     let dielectric = 1.0 - clamp(metalness, 0.0, 1.0);
@@ -406,9 +406,9 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     var roughness = select(q[1].x, 1.0 - q[5].z, q[5].w == 3.0 || q[5].w == 4.0);
     var metalness = q[1].y;
     var ao = q[1].w;
-    if (has_map(2u)) { roughness = gray(textureSampleLevel(rough_map, map_sampler, uv, 0.0)); }
-    if (has_map(3u)) { metalness = gray(textureSampleLevel(metal_map, map_sampler, uv, 0.0)); }
-    if (has_map(4u)) { ao = gray(textureSampleLevel(ao_map, map_sampler, uv, 0.0)); }
+    if (has_map(2u)) { roughness = textureSampleLevel(rough_map, map_sampler, uv, 0.0).r; }
+    if (has_map(3u)) { metalness = textureSampleLevel(metal_map, map_sampler, uv, 0.0).r; }
+    if (has_map(4u)) { ao = textureSampleLevel(ao_map, map_sampler, uv, 0.0).r; }
 
     // The renderer's occlusion opacity weakens the darkening
     ao = 1.0 - p[38].w * (1.0 - clamp(ao, 0.0, 1.0));
@@ -417,7 +417,7 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     if (dot(face, nrm) < 0.0) { face = -face; }
     var scattering = q[7].w;
     var scattering_color = q[7].rgb;
-    if (has_map(8u)) { scattering = gray(textureSampleLevel(scattering_map, map_sampler, uv, 0.0)); }
+    if (has_map(8u)) { scattering = textureSampleLevel(scattering_map, map_sampler, uv, 0.0).r; }
     if (has_map(9u)) { scattering_color = textureSampleLevel(scattering_color_map, map_sampler, uv, 0.0).rgb; }
     let surface = Surface(n, v, bit, ray.origin + ray.direction * hit.distance, face, base_weighted,
         clamp(roughness, 0.02, 1.0), clamp(metalness, 0.0, 1.0), clamp(ao, 0.0, 1.0), clamp(scattering, 0.0, 1.0), scattering_color);

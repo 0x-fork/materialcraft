@@ -72,7 +72,7 @@ pub(super) fn test_plane(
 }
 
 /// Uploads a display fixture in the same buffer layout as a resident U16 cook.
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub fn resident_test_plane(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHealth, image: &Image) -> Arc<dyn MaterialPlane> {
     let size = [image.width(), image.height()];
     let kind = image.kind();
