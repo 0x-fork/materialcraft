@@ -47,7 +47,8 @@ fn a_relief_raised_on_the_device_matches_the_host_relief() {
     let (relief, repeats) = (Relief { depth: 0.07, level: 0.3 }, [1.5, 2.25]);
     for id in ["cube", "sphere"] {
         let base = Arc::new(Scene::builtin(id));
-        let height = resident(&device, [96, 64], 0);
+        // Larger than the side a relief samples at whole-number ratios, so the host path reduces it like the device
+        let height = resident(&device, [1024, 512], 0);
         for uses_normal_map in [false, true] {
             let case = format!("{id}, normal map {uses_normal_map}");
             let raised = Arc::new(base.with_height_on_device(&height, uses_normal_map, relief, repeats, budget).expect("the device did not raise the relief"));
@@ -113,12 +114,12 @@ fn a_height_edit_on_the_device_uploads_no_geometry_and_reads_back_only_the_bound
     let budget = relief_triangles(&View3d::default());
 
     // The first edit uploads the relief's topology once
-    let first = base.with_height_on_device(&resident(&device, [128, 128], 0), false, relief, [1.0; 2], budget).unwrap();
+    let first = base.with_height_on_device(&resident(&device, [1024, 1024], 0), false, relief, [1.0; 2], budget).unwrap();
     gpu.render(&Arc::new(first), [None; CHANNELS], &light, &settings, [64, 64]).unwrap();
 
     for seed in [5, 11] {
         let (uploaded, read_back) = (geometry::UPLOADED.with(std::cell::Cell::get), READ_BACK.with(std::cell::Cell::get));
-        let raised = Arc::new(base.with_height_on_device(&resident(&device, [128, 128], seed), false, relief, [1.0; 2], budget).unwrap());
+        let raised = Arc::new(base.with_height_on_device(&resident(&device, [1024, 1024], seed), false, relief, [1.0; 2], budget).unwrap());
         let frame = gpu.render(&raised, [None; CHANNELS], &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
 
         assert_eq!(geometry::UPLOADED.with(std::cell::Cell::get) - uploaded, 0, "the height edit uploaded geometry");
