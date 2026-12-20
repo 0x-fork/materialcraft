@@ -82,7 +82,7 @@ pub struct Scene {
     pub center: Vec3,
     /// Height of the mesh's lowest point, where a ground plane goes.
     pub floor: f32,
-    /// The subdivided mesh and spots of this scene's last relief, kept while only the height changes
+    /// The subdivided mesh, spots and tree layout of this scene's last relief, kept while only the height changes
     relief_mesh: Mutex<Option<Arc<ReliefMesh>>>,
 }
 
@@ -92,7 +92,12 @@ impl Scene {
     }
 
     /// Share the imported mesh unless missing vertex attributes need to be generated.
-    pub fn from_shared(mut mesh: Arc<Mesh>) -> Scene {
+    pub fn from_shared(mesh: Arc<Mesh>) -> Scene {
+        Self::prepared(mesh, Bvh::new)
+    }
+
+    /// [`Scene::from_shared`] with the tree `tree` gives for the mesh
+    fn prepared(mut mesh: Arc<Mesh>, tree: impl FnOnce(&Mesh) -> Bvh) -> Scene {
         if mesh.normals.len() != mesh.positions.len() {
             Arc::make_mut(&mut mesh).compute_normals();
         }
@@ -100,7 +105,7 @@ impl Scene {
             Arc::make_mut(&mut mesh).compute_tangents();
         }
 
-        let bvh = Bvh::new(&mesh);
+        let bvh = tree(&mesh);
         let (lo, hi) = mesh.bounds();
         let center = (lo + hi) * 0.5;
         let radius = ((hi - lo).length() * 0.5).max(1e-3);
@@ -131,10 +136,13 @@ impl Scene {
     }
 
     /// [`Scene::with_height`] for a height that keeps changing (the interactive view): the
-    /// subdivided mesh and its spots are built for the first height and kept for the next ones
+    /// subdivided mesh, its spots and its tree's layout are built for the first height and kept
+    /// for the next ones, whose trees are refitted instead of built
     pub(crate) fn with_changing_height(&self, height: &Image, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Scene> {
         let displacement = self.displacement(uses_normal_map, relief, repeats, max_triangles)?;
-        Some(Scene::new(self.relief_mesh(max_triangles).raise(height, &displacement)))
+        let relief_mesh = self.relief_mesh(max_triangles);
+        let raised = relief_mesh.raise(height, &displacement);
+        Some(Scene::prepared(Arc::new(raised), |mesh| relief_mesh.tree(mesh)))
     }
 
     fn displacement(&self, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Displacement> {

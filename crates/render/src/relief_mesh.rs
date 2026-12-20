@@ -1,11 +1,14 @@
-//! The subdivided mesh a relief raises and which of its vertices share a spot. None of it depends
-//! on the height, so a height edit only samples, offsets and sums over kept arrays.
+//! The subdivided mesh a relief raises, which of its vertices share a spot and the layout of its
+//! tree. None of it depends on the height, so a height edit only samples, offsets and sums over
+//! kept arrays and refits the kept tree.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use craft_texture::Image;
-use materialcraft_geom::Mesh;
+use materialcraft_geom::bvh::BvhLayout;
 use materialcraft_geom::glam::Vec3;
+use materialcraft_geom::{Bvh, Mesh};
 use rayon::prelude::*;
 
 use crate::{Displacement, RELIEF_HEIGHT_SIDE};
@@ -34,6 +37,8 @@ pub(crate) struct ReliefMesh {
     corner_starts: Vec<u32>,
     /// Corners of complete triangles (`3 × triangle + corner`) by spot, each spot's in triangle order
     corners: Vec<u32>,
+    /// Nodes and triangle order of the tree over `mesh`, built when the first raised mesh needs a tree
+    layout: OnceLock<BvhLayout>,
 }
 
 impl ReliefMesh {
@@ -79,7 +84,7 @@ impl ReliefMesh {
             complete.flat_map(move |(t, corners)| (0..3).map(move |k| (spot[corners[k] as usize], (3 * t + k) as u32)))
         });
 
-        ReliefMesh { steps, mesh, spot_of, sampler_starts, samplers, directions, corner_starts, corners }
+        ReliefMesh { steps, mesh, spot_of, sampler_starts, samplers, directions, corner_starts, corners, layout: OnceLock::new() }
     }
 
     /// The mesh moved along its spots' normals by `depth × (height − level)`. With `shade_relief`
@@ -142,6 +147,14 @@ impl ReliefMesh {
 
         mesh
     }
+
+    /// The tree over `raised`, a mesh [`ReliefMesh::raise`] gave: the tree of the unraised mesh,
+    /// built once, with its boxes refitted to the raised positions. Its splits do not depend on
+    /// the height, so the same height gives the same tree whichever heights came before.
+    pub(crate) fn tree(&self, raised: &Mesh) -> Bvh {
+        let layout = self.layout.get_or_init(|| Bvh::new(&self.mesh).into_layout());
+        layout.refit(raised).unwrap_or_else(|| Bvh::new(raised))
+    }
 }
 
 /// How often a relief subdivides `base`: while one more step stays within `max_triangles`
@@ -190,6 +203,7 @@ fn group<'a>(starts: &[u32], items: &'a [u32], s: usize) -> &'a [u32] {
 mod tests {
     use super::*;
     use crate::{Relief, Scene, builtin_mesh, relief_triangles};
+    use materialcraft_geom::Hit;
     use materialcraft_geom::primitives::BUILTINS;
     use materialcraft_geom::view::View3d;
 
@@ -287,5 +301,74 @@ mod tests {
         let displacement =
             Displacement { depth: relief.depth * scene.radius, level: relief.level, repeats: [1.0; 2], max_triangles: budget, shade_relief: false };
         assert!(raised.mesh.positions == raised_with_hash_maps(&scene.mesh, &second, &displacement).positions);
+    }
+
+    /// A number in [0, 1) from `seed`: an integer hash, so rays can be made in any order
+    fn unit(seed: u32) -> f32 {
+        let mut x = seed.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+        x ^= x >> 16;
+        x = x.wrapping_mul(0x7FEB_352D);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x846C_A68B);
+        x ^= x >> 16;
+        (x >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// Every built-in mesh's relief, raised by the largest height scale the view allows, from the
+    /// unraised mesh its tree layout was built on: on 100k rays from all sides into the bounds
+    /// (a quarter beyond them on each side, so rays also miss), the refitted tree gives the closest
+    /// hit and the occlusion of a tree built fresh on the raised mesh. Closest hits match bit for
+    /// bit, except that next to a shared edge either triangle may be reported at nearly the same
+    /// distance (a hit in the edge slack can lie just outside its leaf's box, as in the tree's own
+    /// brute-force test); exact ties fall under that too
+    #[test]
+    fn refitted_tree_hits_like_a_fresh_build() {
+        const RAYS: u32 = 100_000;
+        let height = height();
+        let budget = relief_triangles(&View3d::default());
+
+        for (id, _) in BUILTINS {
+            let base = builtin_mesh(id);
+            let (lo, hi) = base.bounds();
+            let depth = *View3d::HEIGHT_SCALE.end() * (hi - lo).length() * 0.5;
+            let kept = ReliefMesh::new(&base, subdivision_steps(&base, budget));
+            let raised = kept.raise(&height, &Displacement { depth, level: 0.0, repeats: [1.0; 2], max_triangles: budget, shade_relief: false });
+
+            let (refitted, fresh) = (kept.tree(&raised), Bvh::new(&raised));
+
+            assert_eq!(refitted.triangle_order(), kept.tree(&kept.mesh).triangle_order(), "{id}: the tree was not refitted from the unraised one");
+
+            let (lo, hi) = raised.bounds();
+            let (center, size) = ((lo + hi) * 0.5, hi - lo);
+            let outcomes: Vec<(bool, bool, Option<String>)> = (0..RAYS)
+                .into_par_iter()
+                .map(|i| {
+                    let r = |k: u32| unit(6 * i + k);
+                    let (z, angle) = (2.0 * r(0) - 1.0, std::f32::consts::TAU * r(1));
+                    let around = Vec3::new((1.0 - z * z).sqrt() * angle.cos(), (1.0 - z * z).sqrt() * angle.sin(), z);
+                    let origin = center + around * size.length();
+                    let target = center + (Vec3::new(r(2), r(3), r(4)) - 0.5) * size * 1.5;
+                    let direction = (target - origin).normalize();
+                    let reach = (target - origin).length() * (0.5 + r(5));
+
+                    let closest = (refitted.closest(origin, direction, f32::MAX), fresh.closest(origin, direction, f32::MAX));
+                    let occluded = (refitted.occluded(origin, direction, reach), fresh.occluded(origin, direction, reach));
+
+                    let bits = |hit: Option<Hit>| hit.map(|h| (h.t.to_bits(), h.tri, h.u.to_bits(), h.v.to_bits()));
+                    let same = match closest {
+                        (Some(a), Some(b)) if a.tri != b.tri => (a.t - b.t).abs() < 1e-4,
+                        (a, b) => bits(a) == bits(b),
+                    };
+                    let mismatch =
+                        (!same || occluded.0 != occluded.1).then(|| format!("ray {i} from {origin} along {direction}: {closest:?}, occluded {occluded:?}"));
+                    (closest.1.is_some(), occluded.1, mismatch)
+                })
+                .collect();
+
+            let mismatches: Vec<&String> = outcomes.iter().filter_map(|(_, _, mismatch)| mismatch.as_ref()).collect();
+            assert!(mismatches.is_empty(), "{id}: {} of {RAYS} rays differ, first {:?}", mismatches.len(), &mismatches[..mismatches.len().min(5)]);
+            let (hits, occluded) = (outcomes.iter().filter(|o| o.0).count(), outcomes.iter().filter(|o| o.1).count());
+            assert!(0 < hits && hits < RAYS as usize && 0 < occluded && occluded < RAYS as usize, "{id}: {hits} hits, {occluded} occluded");
+        }
     }
 }

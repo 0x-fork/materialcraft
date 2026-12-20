@@ -6,6 +6,10 @@ use rayon::prelude::*;
 
 use crate::Mesh;
 
+mod bvh_layout;
+
+pub use bvh_layout::BvhLayout;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Node {
     lo: Vec3,
@@ -84,6 +88,16 @@ const BINS: usize = 12;
 fn grow(lo: &mut Vec3, hi: &mut Vec3, p: Vec3) {
     *lo = lo.min(p);
     *hi = hi.max(p);
+}
+
+/// A triangle's corners; a missing vertex counts as the origin.
+fn corners(mesh: &Mesh, t: &[u32; 3]) -> [Vec3; 3] {
+    t.map(|i| mesh.positions.get(i as usize).copied().unwrap_or(Vec3::ZERO))
+}
+
+/// Vertex 0 and the edges to vertices 1 and 2: what the ray test reads.
+fn edges_of(t: &[Vec3; 3]) -> [Vec3; 3] {
+    [t[0], t[1] - t[0], t[2] - t[0]]
 }
 
 fn area(lo: Vec3, hi: Vec3) -> f32 {
@@ -317,8 +331,7 @@ impl Bvh {
     /// The tree is the same for every `parallel_min`: only how much of it is built in parallel
     /// changes.
     fn build(mesh: &Mesh, parallel_min: usize) -> Bvh {
-        let p = |i: u32| mesh.positions.get(i as usize).copied().unwrap_or(Vec3::ZERO);
-        let tris: Vec<[Vec3; 3]> = mesh.indices.as_chunks::<3>().0.par_iter().map(|t| t.map(p)).collect();
+        let tris: Vec<[Vec3; 3]> = mesh.indices.as_chunks::<3>().0.par_iter().map(|t| corners(mesh, t)).collect();
         let bounds = tris
             .par_iter()
             .map(|t| {
@@ -345,7 +358,7 @@ impl Bvh {
         drop(builder);
 
         let tris: Vec<[Vec3; 3]> = order.par_iter().map(|t| tris[*t as usize]).collect();
-        let edges = tris.par_iter().map(|t| [t[0], t[1] - t[0], t[2] - t[0]]).collect();
+        let edges = tris.par_iter().map(edges_of).collect();
         Bvh { nodes, tris, edges, order }
     }
 
