@@ -16,6 +16,7 @@ use materialcraft_render::Settings;
 use serde_json::json;
 
 use super::Tool;
+use super::pending_pick::PendingPick;
 use super::sight::Sight;
 use crate::MaterialCraftApp;
 use crate::gesture::{Button, Gesture, Pointer};
@@ -120,7 +121,7 @@ impl CanvasTool for ViewTool<'_> {
         if self.app.view3d.selection_tool && pointer.button == PointerButton::Primary
             || Gesture::SelectMesh.matches(&self.app.ui.prefs, craft_ui::runtime::windows::os_of(&self.ctx), input)
         {
-            self.app.view3d.selected = hits_mesh(self.app, pointer.pos, self.area);
+            pick(self.app, pointer.pos, self.area);
         } else if pointer.button == PointerButton::Primary && pointer.clicks == 2 {
             self.app.run("view.3d.resetCamera", json!({}));
         }
@@ -130,11 +131,13 @@ impl CanvasTool for ViewTool<'_> {
         self.app.view3d.press = Press::default();
     }
 
-    /// Escape on the focused picture clears the mesh selection; with none it stays the scopes' around the canvas.
+    /// Escape on the focused picture clears the mesh selection and a click still waiting to select; with neither it
+    /// stays the scopes' around the canvas.
     fn key(&mut self, key: &ToolKey, _cx: &mut ToolContext<'_>) -> bool {
-        let deselects = matches!(key, ToolKey::Cancel) && self.app.view3d.selected;
+        let deselects = matches!(key, ToolKey::Cancel) && (self.app.view3d.selected || self.app.view3d.pending_pick.is_some());
         if deselects {
             self.app.view3d.selected = false;
+            self.app.view3d.pending_pick = None;
         }
         deselects
     }
@@ -193,20 +196,42 @@ fn move_light(app: &mut MaterialCraftApp, delta: Vec2) {
     }
 }
 
-/// The ray from the camera through the pointer meets the mesh
-fn hits_mesh(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) -> bool {
+/// Select the mesh when the ray from the camera through the pointer meets it. A relief raised on the device is
+/// tested on its host copy; while the relief worker builds that, a ray that misses the raised bounds selects
+/// nothing and one that meets them waits for the copy ([`settle_click`])
+fn pick(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) {
+    app.view3d.pending_pick = None;
+    app.view3d.selected = false;
     if area.width() <= 0.0 || area.height() <= 0.0 {
-        return false;
+        return;
     }
 
-    let Some(shown) = super::frame::shown_scene(app) else { return false };
+    let Some(shown) = super::frame::shown_scene(app) else { return };
     let sight = Sight::of(&shown, super::frame::shown_view(app), area.width() / area.height());
     let ray = sight.ray([(pointer.x - area.left()) / area.width(), (pointer.y - area.top()) / area.height()]);
+    let click = PendingPick { scene: shown, ray };
+    match click.hit() {
+        Some(hit) => app.view3d.selected = hit,
+        None if meets_box(ray.origin, ray.dir, click.scene.bounds) => app.view3d.pending_pick = Some(click),
+        None => {}
+    }
+}
 
-    // A relief raised on the device is picked on its host copy, or on its raised bounds while the worker builds that
-    match shown.on_host_if_built() {
-        Some(scene) => scene.bvh.closest(ray.origin, ray.dir, f32::MAX).is_some(),
-        None => meets_box(ray.origin, ray.dir, shown.bounds),
+/// Settle a click that waits for the host copy of the device relief it met the bounds of: once the copy is
+/// built, the click selects the mesh when its ray meets the surface and nothing when it passes through a gap.
+/// A click whose relief left the screen, or gave no host copy, is dropped
+pub(super) fn settle_click(app: &mut MaterialCraftApp) {
+    let Some(click) = &app.view3d.pending_pick else { return };
+    if let Some(hit) = click.hit() {
+        app.view3d.selected = hit;
+        app.view3d.pending_pick = None;
+        return;
+    }
+
+    let scene = click.scene.clone();
+    let shown = super::frame::shown_scene(app).is_some_and(|shown| std::sync::Arc::ptr_eq(&shown, &scene));
+    if !shown || scene.host_copy_failed() {
+        app.view3d.pending_pick = None;
     }
 }
 
@@ -246,5 +271,41 @@ pub(super) fn reset_selected(app: &mut MaterialCraftApp) {
         app.run("view.3d", json!({key: {"yaw": home.yaw, "pitch": home.pitch, "distance": home.distance}}));
     } else {
         app.run("view.3d.resetCamera", json!({"properties": true}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use materialcraft_engine::geom::Ray;
+    use materialcraft_render::Scene;
+
+    use super::*;
+
+    /// A click that met a relief's raised bounds selects the mesh only when its ray meets the surface
+    /// of the host copy: through the torus's hole it selects nothing, on the ring it selects the mesh
+    #[test]
+    fn a_click_waiting_on_the_bounds_selects_only_when_the_host_copy_is_hit() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let torus = Arc::new(Scene::builtin("torus"));
+        let (low, high) = torus.bounds;
+        let middle = (low + high) / 2.0;
+        // Off the vertex column at the middle's depth, so the ray does not run along a triangle edge
+        let depth = middle.z + (high.z - middle.z) * 0.01;
+        let above = |x: f32| Ray { origin: Vec3::new(x, high.y + 1.0, depth), dir: Vec3::NEG_Y };
+        // The hole spans about half the torus's width, so three quarters out from the middle lies on the ring
+        let (hole, ring) = (above(middle.x), above(middle.x + (high.x - middle.x) * 0.75));
+
+        for (ray, hits) in [(hole, false), (ring, true)] {
+            assert!(meets_box(ray.origin, ray.dir, torus.bounds), "the ray misses the bounds");
+            app.view3d.selected = !hits;
+            app.view3d.pending_pick = Some(PendingPick { scene: torus.clone(), ray });
+
+            settle_click(&mut app);
+
+            assert_eq!(app.view3d.selected, hits, "the click at {:?} settled wrongly", ray.origin);
+            assert!(app.view3d.pending_pick.is_none(), "the settled click kept waiting");
+        }
     }
 }

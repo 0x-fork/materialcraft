@@ -530,8 +530,9 @@ fn relief_key_for_maps(app: &MaterialCraftApp, scene_key: &str, has_height: bool
 
 /// Whether a new relief is raised on the device ([`materialcraft_render::raised_height_on_device`]):
 /// while the GPU draws the view and no helper reads the raised mesh on the host. A relief raised
-/// there keeps showing when that changes: helpers and CPU frames get its host copy from the relief
-/// worker ([`start_host_copy`]), and exporting it raises the copy on request ([`Scene::on_host`])
+/// there keeps showing when that changes: helpers, CPU frames and a click that met its raised bounds
+/// get its host copy from the relief worker ([`start_host_copy`]), and exporting it raises the copy
+/// on request ([`Scene::on_host`])
 fn relief_on_device(app: &MaterialCraftApp) -> bool {
     !cfg!(target_arch = "wasm32") && app.viewport_gpu_available() && !super::overlays::helpers_shown(app)
 }
@@ -583,8 +584,8 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
     }
 
     if app.view3d.displaced.as_ref().is_some_and(|(key, _)| *key == wanted) {
-        // Helpers and CPU frames read the raised mesh on the host
-        if !relief_on_device(app) {
+        // Helpers, CPU frames and a click waiting to select read the raised mesh on the host
+        if !relief_on_device(app) || app.view3d.pending_pick.is_some() {
             start_host_copy(app, ctx);
         }
         return Ok(Some(wanted));

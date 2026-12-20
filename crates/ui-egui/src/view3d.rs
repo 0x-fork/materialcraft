@@ -37,6 +37,7 @@ mod overlay;
 mod overlay_line;
 mod overlay_mark;
 mod overlays;
+mod pending_pick;
 pub(crate) mod properties;
 mod relief_job;
 mod scene_browser;
@@ -227,6 +228,7 @@ fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_en
                 let rect = body.rect;
                 app.view3d.viewport = Some(rect);
 
+                navigation::settle_click(app);
                 let mut tool = navigation::tool_for(app, &ctx, rect);
                 let reply = ToolHost::new().run(ui, &pass, &mut tool);
                 let wheeled = tool.wheeled;

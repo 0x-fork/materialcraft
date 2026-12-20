@@ -90,6 +90,8 @@ pub struct View3dState {
     pub display_tools_hidden: bool,
     /// The mesh is selected
     pub selected: bool,
+    /// A selecting click that waits for the host copy of the device relief it met the bounds of
+    pub(super) pending_pick: Option<super::pending_pick::PendingPick>,
     /// The lines drawn over the frame, with the key of what they were made for
     pub(super) overlay: Option<(u64, Arc<Overlay>)>,
     /// The 3D tool's running press (b2-8: gesture state lives in app state)
