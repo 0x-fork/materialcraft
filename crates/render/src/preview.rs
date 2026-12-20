@@ -245,6 +245,15 @@ impl Scene {
         false
     }
 
+    /// Whether this is a relief raised on the device whose host copy could not be read back:
+    /// [`Scene::on_host`] gives `None` for good, so it has to be raised again on the host
+    pub fn host_copy_failed(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.on_device.as_ref().is_some_and(|on_device| matches!(on_device.built_host(), Some(None)));
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     fn displacement(&self, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Displacement> {
         if !(relief.depth.is_finite() && relief.depth > 0.0) {
             return None;

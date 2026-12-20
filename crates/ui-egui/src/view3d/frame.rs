@@ -569,6 +569,16 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
 
     let (Some(wanted), Some(height)) = (wanted, height) else { return Ok(None) };
 
+    // A device relief that gave no host copy would leave helpers off and CPU frames retrying for good,
+    // so it is raised again on the host; on the device it could fail the same way
+    if app.view3d.displaced.as_ref().is_some_and(|(key, scene)| *key == wanted && scene.host_copy_failed()) {
+        app.view3d.relief_on_host = Some(wanted);
+        app.view3d.displaced = None;
+
+        // The host relief comes back under the same content key, so the frame of the failed one must not count as shown
+        app.view3d.key = None;
+    }
+
     if app.view3d.displaced.as_ref().is_some_and(|(key, _)| *key == wanted) {
         // Helpers and CPU frames read the raised mesh on the host
         if !relief_on_device(app) {
@@ -588,7 +598,7 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
         // A new mesh's relief starts once its plain scene is built
         let Some(base) = current_base(app) else { return Ok(None) };
         let view = super::pinned_material::rendered_view(app);
-        let on_device = relief_on_device(app);
+        let on_device = relief_on_device(app) && app.view3d.relief_on_host != Some(wanted);
         start_relief(app, ctx, wanted, base, height, has_normal, view, on_device);
     }
 
@@ -682,6 +692,7 @@ fn start_host_copy(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     }
     let Some((key, scene)) = app.view3d.displaced.clone().filter(|(_, scene)| scene.host_copy_pending()) else { return };
 
+    // The copy holds the one relief worker: a relief wanted meanwhile starts after it, once per helper toggle
     if let Err(error) = spawn_relief(app, ctx, key, move || scene.on_host()) {
         log::warn!("could not start a 3D view relief thread ({error}); the relief stays on the GPU");
     }

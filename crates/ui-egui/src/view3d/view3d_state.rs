@@ -27,6 +27,8 @@ pub struct View3dState {
     pub(super) displaced: Option<(u64, Arc<Scene>)>,
     /// The displaced scene building on a worker thread
     pub(super) relief_job: Option<ReliefJob>,
+    /// The relief key whose device relief gave no host copy: it is raised on the host instead
+    pub(super) relief_on_host: Option<u64>,
     /// The lighting of each environment shown so far, so switching back does not prefilter it again
     pub(super) lights: HashMap<String, Arc<Lighting>>,
     /// The lighting building on a worker thread
