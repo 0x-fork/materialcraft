@@ -518,7 +518,7 @@ fn relief_key_for_maps(app: &MaterialCraftApp, scene_key: &str, has_height: bool
     let [repeats_u, repeats_v] = materialcraft_render::uv_repeats(view);
 
     let mut hasher = DefaultHasher::new();
-    (scene_key, height_cook, shaded_by_normal_map, relief_triangles(view), relief_on_device(app)).hash(&mut hasher);
+    (scene_key, height_cook, shaded_by_normal_map, relief_triangles(view)).hash(&mut hasher);
     for number in [relief.depth, relief.level, repeats_u, repeats_v] {
         number.to_bits().hash(&mut hasher);
     }
@@ -526,9 +526,10 @@ fn relief_key_for_maps(app: &MaterialCraftApp, scene_key: &str, has_height: bool
     Some(hasher.finish())
 }
 
-/// Whether the relief is raised on the device ([`materialcraft_render::raised_height_on_device`]):
-/// while the GPU draws the view and no helper reads the raised mesh on the host. Exporting it,
-/// picking on it or drawing it on the CPU raises a host copy on request ([`Scene::on_host`])
+/// Whether a new relief is raised on the device ([`materialcraft_render::raised_height_on_device`]):
+/// while the GPU draws the view and no helper reads the raised mesh on the host. A relief raised
+/// there keeps showing when that changes: helpers and CPU frames get its host copy from the relief
+/// worker ([`start_host_copy`]), and exporting it raises the copy on request ([`Scene::on_host`])
 fn relief_on_device(app: &MaterialCraftApp) -> bool {
     !cfg!(target_arch = "wasm32") && app.viewport_gpu_available() && !super::overlays::helpers_shown(app)
 }
@@ -569,6 +570,10 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
     let (Some(wanted), Some(height)) = (wanted, height) else { return Ok(None) };
 
     if app.view3d.displaced.as_ref().is_some_and(|(key, _)| *key == wanted) {
+        // Helpers and CPU frames read the raised mesh on the host
+        if !relief_on_device(app) {
+            start_host_copy(app, ctx);
+        }
         return Ok(Some(wanted));
     }
 
@@ -632,6 +637,20 @@ fn build_relief(base: &Arc<Scene>, height: NodeOutput, has_normal: bool, view: &
     materialcraft_render::raised_height(base, &image?, has_normal, view, relief_triangles(view))
 }
 
+/// Run `build` on the relief worker; the scene it gives becomes the displaced scene of `key` while that is still wanted
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_relief(app: &mut MaterialCraftApp, ctx: &egui::Context, key: u64, build: impl FnOnce() -> Option<Arc<Scene>> + Send + 'static) -> std::io::Result<()> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
+    std::thread::Builder::new().name("materialcraft-relief".into()).spawn(move || {
+        let _ = tx.send(build());
+        repaint.request_repaint_of(viewport);
+    })?;
+
+    app.view3d.relief_job = Some(ReliefJob { key, rx });
+    Ok(())
+}
+
 /// Read the height and build the displaced scene on a worker thread.
 #[cfg(not(target_arch = "wasm32"))]
 fn start_relief(
@@ -644,22 +663,33 @@ fn start_relief(
     view: View3d,
     on_device: bool,
 ) {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
     let (thread_base, thread_height, thread_view) = (base.clone(), height.clone(), view.clone());
-    let spawned = std::thread::Builder::new().name("materialcraft-relief".into()).spawn(move || {
-        let _ = tx.send(build_relief(&thread_base, thread_height, has_normal, &thread_view, on_device).map(Arc::new));
-        repaint.request_repaint_of(viewport);
-    });
+    let spawned = spawn_relief(app, ctx, key, move || build_relief(&thread_base, thread_height, has_normal, &thread_view, on_device).map(Arc::new));
 
-    match spawned {
-        Ok(_) => app.view3d.relief_job = Some(ReliefJob { key, rx }),
-        Err(error) => {
-            log::warn!("could not start a 3D view relief thread ({error}); building it here");
-            app.view3d.displaced = build_relief(&base, height, has_normal, &view, on_device).map(|scene| (key, Arc::new(scene)));
-        }
+    if let Err(error) = spawned {
+        log::warn!("could not start a 3D view relief thread ({error}); building it here");
+        app.view3d.displaced = build_relief(&base, height, has_normal, &view, on_device).map(|scene| (key, Arc::new(scene)));
     }
 }
+
+/// Raise the host copy of a displaced scene raised on the device on the relief worker, never here.
+/// It replaces the displaced scene under the same key, so the relief does not flash, and the
+/// frame that shows the device scene finds it there too ([`Scene::on_host_if_built`])
+#[cfg(not(target_arch = "wasm32"))]
+fn start_host_copy(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+    if app.view3d.relief_job.is_some() {
+        return;
+    }
+    let Some((key, scene)) = app.view3d.displaced.clone().filter(|(_, scene)| scene.host_copy_pending()) else { return };
+
+    if let Err(error) = spawn_relief(app, ctx, key, move || scene.on_host()) {
+        log::warn!("could not start a 3D view relief thread ({error}); the relief stays on the GPU");
+    }
+}
+
+/// The browser raises no relief on the device
+#[cfg(target_arch = "wasm32")]
+fn start_host_copy(_app: &mut MaterialCraftApp, _ctx: &egui::Context) {}
 
 /// The browser has no threads: the displaced scene builds here (the page pauses).
 #[cfg(target_arch = "wasm32")]

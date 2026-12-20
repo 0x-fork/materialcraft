@@ -60,7 +60,12 @@ pub(super) fn prepare(app: &mut MaterialCraftApp, area: Rect, view_rect: Rect, p
     }
 
     // Nothing is drawn over a view whose first scene still builds
-    let scene = super::frame::shown_scene(app)?;
+    let shown = super::frame::shown_scene(app)?;
+
+    // Only the host copy of a relief raised on the device has the raised mesh and tree: the helpers wait for it
+    let raised = shown.on_host_if_built();
+    let helpers = helpers && raised.is_some();
+    let scene = raised.unwrap_or(shown);
     let view = &app.session.view3d;
     let shown_view = super::frame::shown_view(app);
     let aspect = area.width() / area.height().max(1.0);

@@ -219,6 +219,26 @@ impl Scene {
         Some(self.clone())
     }
 
+    /// [`Scene::on_host`] without waiting: `None` while the host copy of a relief raised on the
+    /// device is not built yet, or could not be read
+    pub fn on_host_if_built(self: &Arc<Self>) -> Option<Arc<Scene>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(on_device) = &self.on_device {
+            return on_device.built_host().flatten();
+        }
+
+        Some(self.clone())
+    }
+
+    /// Whether this is a relief raised on the device whose host copy was never built:
+    /// [`Scene::on_host`] would read the height back and raise it
+    pub fn host_copy_pending(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.on_device.as_ref().is_some_and(|on_device| on_device.built_host().is_none());
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     fn displacement(&self, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Displacement> {
         if !(relief.depth.is_finite() && relief.depth > 0.0) {
             return None;

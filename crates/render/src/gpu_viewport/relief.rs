@@ -71,6 +71,11 @@ impl OnDevice {
             .clone()
     }
 
+    /// [`OnDevice::host`] without waiting: `None` until the first call has finished, then what it gave
+    pub(crate) fn built_host(&self) -> Option<Option<Arc<Scene>>> {
+        self.host.get().cloned()
+    }
+
     fn read_height(&self) -> Option<Image> {
         let bytes = self.height.size();
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
