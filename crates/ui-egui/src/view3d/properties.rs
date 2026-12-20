@@ -373,7 +373,7 @@ fn renderer(app: &mut MaterialCraftApp, ui: &mut Ui) {
         set(app, "shadowSamples", &shadow_rays.map(|rays| rays as u32));
         set(app, "shadowOpacity", &slider(ui, "Shadow opacity", shadow_opacity, 0.0..=1.0, None, 2, shadows));
         set(app, "sss", &checkbox(ui, "Enable SSS", sss, true));
-        let rays = slider(ui, "Ambient occlusion rays (CPU)", ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true);
+        let rays = slider(ui, "Ambient occlusion rays", ambient_occlusion as f32, 0.0..=View3d::MAX_AMBIENT_OCCLUSION as f32, None, 0, true);
         set(app, "ambientOcclusion", &rays.map(|rays| rays as u32));
         set(app, "transparency", &checkbox(ui, "Transparency (alpha)", transparency, true));
     });

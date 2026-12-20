@@ -152,7 +152,7 @@ fn renderer_properties_expose_shared_settings_on_cpu_and_only_offer_gpu_path_set
     h.run_steps(4);
 
     assert!(h.query_by_role_and_label(Role::Slider, "Samples per pixel").is_some());
-    assert!(h.query_by_role_and_label(Role::Slider, "Ambient occlusion rays (CPU)").is_some());
+    assert!(h.query_by_role_and_label(Role::Slider, "Ambient occlusion rays").is_some());
     let culling = view(&h).backface_culling;
     click(&mut h, Role::CheckBox, "Enable backface culling");
     assert_ne!(view(&h).backface_culling, culling);
