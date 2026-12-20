@@ -538,13 +538,8 @@ fn relief_on_device(app: &MaterialCraftApp) -> bool {
 
 /// Collect or start relief. A failed height read leaves the existing frame visible.
 fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Option<u64>, ()> {
-    if app.view3d.relief_job.is_none() && materialcraft_render::relief_of(&app.session.view3d).is_none_or(|relief| relief.depth <= 0.0) {
-        app.view3d.displaced = None;
-
-        // The plain scene keeps the subdivided mesh only for the next height edit
-        if let Some((_, scene)) = &app.view3d.scene {
-            scene.release_relief();
-        }
+    if app.view3d.relief_job.is_none() && relief_off(app) {
+        release_relief(app);
         return Ok(None);
     }
 
@@ -566,6 +561,12 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
 
             // Keep one worker until it finishes; dropping the receiver cannot cancel it
             Err(TryRecvError::Empty) => app.view3d.relief_job = Some(job),
+        }
+
+        // The relief was turned off while the worker ran
+        if app.view3d.relief_job.is_none() && relief_off(app) {
+            release_relief(app);
+            return Ok(None);
         }
     }
 
@@ -605,6 +606,18 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
     }
 
     Ok(None)
+}
+
+fn relief_off(app: &MaterialCraftApp) -> bool {
+    materialcraft_render::relief_of(&app.session.view3d).is_none_or(|relief| relief.depth <= 0.0)
+}
+
+/// Drop the displaced scene; the plain scene keeps the subdivided mesh only for the next height edit
+fn release_relief(app: &mut MaterialCraftApp) {
+    app.view3d.displaced = None;
+    if let Some((_, scene)) = &app.view3d.scene {
+        scene.release_relief();
+    }
 }
 
 /// The height's transfer and any CPU retry have failed, so no relief can be built from it
@@ -1363,6 +1376,19 @@ mod tests {
         assert_eq!(update_relief(&mut app, &egui::Context::default()), Ok(None));
 
         assert!(!base.keeps_relief(), "the plain scene kept the subdivided mesh with the relief off");
+
+        // Turned off while the worker runs: the call that collects the worker releases it
+        app.session.view3d.displacement = true;
+        materialcraft_render::raised_height(&base, &height, false, &view, relief_triangles(&view)).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.view3d.relief_job = Some(ReliefJob { key: 0, rx: receiver });
+        app.session.view3d.displacement = false;
+        assert_eq!(update_relief(&mut app, &egui::Context::default()), Ok(None));
+        assert!(app.view3d.relief_job.is_some(), "the running worker was dropped");
+        sender.send(Some(Arc::new(Scene::builtin("sphere")))).unwrap();
+        assert_eq!(update_relief(&mut app, &egui::Context::default()), Ok(None));
+
+        assert!(app.view3d.relief_job.is_none() && !base.keeps_relief(), "collecting the worker kept the subdivided mesh with the relief off");
     }
 
     #[test]
