@@ -1,0 +1,156 @@
+use std::sync::Arc;
+
+use craft_texture::{Image, Kind};
+use materialcraft_core::OutputFormat;
+use materialcraft_geom::Mesh;
+use materialcraft_geom::glam::Vec4;
+use materialcraft_geom::view::View3d;
+use materialcraft_nodes::atomic::{MaterialImage, MaterialPlane};
+
+use super::*;
+use crate::gpu_viewport::{CHANNELS, GpuViewport, geometry, tests::compute_device};
+use crate::{Lighting, Settings, relief_triangles};
+
+/// A resident gray height on `device`
+fn resident(device: &craft_gpu_device::Opened, size: [u32; 2], seed: u32) -> MaterialImage {
+    let image = Image::gray(size[0], size[1], |x, y| ((x * 7 + y * 13 + seed) % 41) as f32 / 40.0);
+    let plane = crate::compute::material_device::gray_plane(&device.device, &device.queue, device.health.clone(), size, image.data());
+    MaterialImage::new(size, Kind::Gray, OutputFormat::F32, plane, || None)
+}
+
+/// The bytes of `buffer` as `T`s
+fn read<T: bytemuck::Pod>(raised: &OnDevice, buffer: &wgpu::Buffer) -> Vec<T> {
+    let readback = raised.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Relief test readback"),
+        size: buffer.size(),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = raised.device.create_command_encoder(&Default::default());
+    encoder.copy_buffer_to_buffer(buffer, 0, &readback, 0, buffer.size());
+    let submission = raised.queue.submit([encoder.finish()]);
+    read_submitted(&raised.device, &raised.health, submission, &readback, || false, |bytes| Some(bytemuck::pod_collect_to_vec(bytes))).unwrap()
+}
+
+/// A cube (vertices of several faces share each corner spot) and a sphere, raised at a level
+/// other than one half with repeats that are not whole numbers, shaded by the raised surface and
+/// by the kept normals: the device's vertices match the host relief raised from the same reduced
+/// height within float rounding, its tree's boxes are bit for bit the host refit of its own
+/// positions, its bounds are those of its positions, and the host copy it gives on request is the
+/// host path's relief exactly
+#[test]
+fn a_relief_raised_on_the_device_matches_the_host_relief() {
+    let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(device) = compute_device() else { return };
+
+    let budget = relief_triangles(&View3d::default());
+    let (relief, repeats) = (Relief { depth: 0.07, level: 0.3 }, [1.5, 2.25]);
+    for id in ["cube", "sphere"] {
+        let base = Arc::new(Scene::builtin(id));
+        let height = resident(&device, [96, 64], 0);
+        for uses_normal_map in [false, true] {
+            let case = format!("{id}, normal map {uses_normal_map}");
+            let raised = Arc::new(base.with_height_on_device(&height, uses_normal_map, relief, repeats, budget).expect("the device did not raise the relief"));
+            let on_device = raised.on_device.as_ref().unwrap();
+
+            // The host path reads the same reduction back and raises the mesh from it
+            let reduced = height.plane.reduced_gray(crate::RELIEF_HEIGHT_SIDE).unwrap();
+            let expected = base.with_changing_height(&reduced, uses_normal_map, relief, repeats, budget).unwrap();
+            let host = raised.on_host().unwrap();
+            assert!(host.mesh == expected.mesh, "{case}: the host copy differs from the host path's relief");
+
+            let rows: Vec<[[f32; 4]; 4]> = read(on_device, &on_device.vertices);
+            assert_eq!(rows.len(), expected.mesh.positions.len(), "{case}");
+            let tolerance = 1e-5 * base.radius;
+            for (index, row) in rows.iter().enumerate() {
+                let position = Vec4::from(row[0]).truncate();
+                assert!((position - expected.mesh.positions[index]).abs().max_element() <= tolerance, "{case}: vertex {index} at {position}");
+
+                // Face normals of nearly equal corners: the rounding grows by the corners' distance over the edge length
+                let normal = Vec4::from(row[1]).truncate();
+                assert!((normal - expected.mesh.normals[index]).abs().max_element() <= 1e-3, "{case}: normal {index} {normal}");
+                let tangent = Vec4::from(row[2]).truncate();
+                let perpendicular_unit = tangent.dot(normal).abs() <= 1e-5 && (tangent.length() - 1.0).abs() <= 1e-5;
+                assert!(uses_normal_map || perpendicular_unit, "{case}: tangent {index} {tangent}");
+            }
+
+            // With the kept normals the tangents are the kept ones; with the raised surface's normals the host
+            // computes MikkTSpace tangents, the device keeps the subdivided ones made perpendicular to the normal
+            if uses_normal_map {
+                assert!(rows.iter().zip(&expected.mesh.tangents).all(|(row, host)| Vec4::from(row[2]) == *host), "{case}: the kept tangents moved");
+            } else {
+                let deviation = rows
+                    .iter()
+                    .zip(&expected.mesh.tangents)
+                    .map(|(row, host)| Vec4::from(row[2]).truncate().dot(host.truncate()).clamp(-1.0, 1.0).acos().to_degrees())
+                    .fold(0.0f32, f32::max);
+                eprintln!("{case}: largest tangent deviation from the host's MikkTSpace tangents {deviation:.2} degrees");
+            }
+
+            // The boxes are min and max of the device's positions, so the host refit of those positions gives the same bits
+            let mut moved = Mesh::clone(&raised.mesh);
+            moved.positions = rows.iter().map(|row| Vec4::from(row[0]).truncate()).collect();
+            let refitted = Bvh::clone(&raised.bvh).into_layout().refit(&moved).unwrap();
+            let nodes: Vec<[[u32; 4]; 3]> = read(on_device, &on_device.nodes);
+            assert!(nodes == geometry::node_rows(&refitted), "{case}: the device tree differs from the host refit");
+            assert_eq!(raised.bounds, moved.bounds(), "{case}");
+        }
+    }
+}
+
+/// Two height edits raised on the device draw without a geometry upload and read back only the
+/// raised bounds; the frames match frames of the host copies
+#[test]
+fn a_height_edit_on_the_device_uploads_no_geometry_and_reads_back_only_the_bounds() {
+    let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(device) = compute_device() else { return };
+
+    let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+    let base = Arc::new(Scene::builtin("sphere"));
+    let light = Arc::new(Lighting::new("studio"));
+    let settings = Settings::default();
+    let relief = Relief { depth: 0.07, level: 0.5 };
+    let budget = relief_triangles(&View3d::default());
+
+    // The first edit uploads the relief's topology once
+    let first = base.with_height_on_device(&resident(&device, [128, 128], 0), false, relief, [1.0; 2], budget).unwrap();
+    gpu.render(&Arc::new(first), [None; CHANNELS], &light, &settings, [64, 64]).unwrap();
+
+    for seed in [5, 11] {
+        let (uploaded, read_back) = (geometry::UPLOADED.with(std::cell::Cell::get), READ_BACK.with(std::cell::Cell::get));
+        let raised = Arc::new(base.with_height_on_device(&resident(&device, [128, 128], seed), false, relief, [1.0; 2], budget).unwrap());
+        let frame = gpu.render(&raised, [None; CHANNELS], &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
+
+        assert_eq!(geometry::UPLOADED.with(std::cell::Cell::get) - uploaded, 0, "the height edit uploaded geometry");
+        assert_eq!(READ_BACK.with(std::cell::Cell::get) - read_back, BOUNDS_BYTES, "the height edit read back more than the bounds");
+
+        let host = gpu.render(&raised.on_host().unwrap(), [None; CHANNELS], &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
+        let apart = frame.iter().zip(&host).filter(|(device, host)| device.abs_diff(**host) > 2).count();
+        assert!(apart * 100 <= frame.len(), "{apart} of {} channel values differ from the host copy's frame", frame.len());
+    }
+}
+
+/// The inner nodes come deepest first and every child of a level's node lies in a level fitted before it
+#[test]
+fn inner_levels_fit_every_child_before_its_parent() {
+    let base = Scene::builtin("sphere");
+    let nodes = geometry::node_rows(&base.bvh);
+    let levels = inner_levels(&nodes);
+
+    let mut fitted = vec![false; nodes.len()];
+    for (index, node) in nodes.iter().enumerate() {
+        fitted[index] = node[2][0] < node[2][1];
+    }
+    for level in &levels {
+        for &node in level {
+            let first = node as usize + 1;
+            let second = nodes[first][2][2] as usize;
+            assert!(fitted[first] && fitted[second], "node {node} is fitted before its children");
+        }
+        for &node in level {
+            fitted[node as usize] = true;
+        }
+    }
+    assert!(fitted.iter().all(|&done| done), "a node was left out");
+    assert!(levels.len() > 1);
+}

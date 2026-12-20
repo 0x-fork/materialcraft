@@ -44,10 +44,16 @@ pub(super) struct Prepared {
     render: Vec<String>,
 }
 
+/// Whether a helper is drawn over the frame: the helpers read the shown mesh and its tree on the host
+pub(super) fn helpers_shown(app: &MaterialCraftApp) -> bool {
+    let view = &app.session.view3d;
+    view.show_grid || view.show_axis || view.bounding_box || view.light_helpers || view.vertex_tangent_space || app.view3d.selected
+}
+
 /// Resolves the overlays for the frame shown in `area` and keeps the overlay cache; `None` when no helper is on.
 pub(super) fn prepare(app: &mut MaterialCraftApp, area: Rect, view_rect: Rect, pixels_per_point: f32) -> Option<Prepared> {
     let view = &app.session.view3d;
-    let helpers = view.show_grid || view.show_axis || view.bounding_box || view.light_helpers || view.vertex_tangent_space || app.view3d.selected;
+    let helpers = helpers_shown(app);
     if !(helpers || view.scene_stats || view.show_resolution || view.fps || view.render_time || view.show_samples) {
         app.view3d.overlay = None;
         return None;

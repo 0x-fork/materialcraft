@@ -3,7 +3,7 @@
 //! kept arrays and refits the kept tree.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use craft_texture::Image;
 use materialcraft_geom::bvh::BvhLayout;
@@ -24,21 +24,24 @@ pub(crate) struct ReliefMesh {
     /// Subdivision steps from the base mesh
     pub(crate) steps: usize,
     /// The subdivided mesh, with a normal per vertex
-    mesh: Mesh,
+    pub(crate) mesh: Arc<Mesh>,
     /// Spot of each vertex: vertices at the same spot (to 0.1 mm) are one point of the surface
-    spot_of: Vec<u32>,
+    pub(crate) spot_of: Vec<u32>,
     /// Where each spot's samplers start in `samplers`, plus the end
-    sampler_starts: Vec<u32>,
+    pub(crate) sampler_starts: Vec<u32>,
     /// Vertices that sample the height (those with a normal and a UV) by spot, each spot's in vertex order
-    samplers: Vec<u32>,
+    pub(crate) samplers: Vec<u32>,
     /// Unit sum of each spot's sampler normals: the direction the spot moves
-    directions: Vec<Vec3>,
+    pub(crate) directions: Vec<Vec3>,
     /// Where each spot's corners start in `corners`, plus the end
-    corner_starts: Vec<u32>,
+    pub(crate) corner_starts: Vec<u32>,
     /// Corners of complete triangles (`3 × triangle + corner`) by spot, each spot's in triangle order
-    corners: Vec<u32>,
+    pub(crate) corners: Vec<u32>,
     /// Nodes and triangle order of the tree over `mesh`, built when the first raised mesh needs a tree
     layout: OnceLock<BvhLayout>,
+    /// All of the above on the device of the last relief raised there
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) on_device: std::sync::Mutex<Option<Arc<crate::gpu_viewport::relief::Topology>>>,
 }
 
 impl ReliefMesh {
@@ -84,7 +87,19 @@ impl ReliefMesh {
             complete.flat_map(move |(t, corners)| (0..3).map(move |k| (spot[corners[k] as usize], (3 * t + k) as u32)))
         });
 
-        ReliefMesh { steps, mesh, spot_of, sampler_starts, samplers, directions, corner_starts, corners, layout: OnceLock::new() }
+        ReliefMesh {
+            steps,
+            mesh: Arc::new(mesh),
+            spot_of,
+            sampler_starts,
+            samplers,
+            directions,
+            corner_starts,
+            corners,
+            layout: OnceLock::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            on_device: std::sync::Mutex::default(),
+        }
     }
 
     /// The mesh moved along its spots' normals by `depth × (height − level)`. With `shade_relief`
@@ -93,7 +108,7 @@ impl ReliefMesh {
     /// does not depend on the thread count.
     pub(crate) fn raise(&self, height: &Image, displacement: &Displacement) -> Mesh {
         let offsets = self.spot_offsets(height, displacement);
-        let mut mesh = self.mesh.clone();
+        let mut mesh = Mesh::clone(&self.mesh);
         move_spots(&mut mesh, &self.spot_of, &offsets);
         drop(offsets);
 
@@ -108,8 +123,10 @@ impl ReliefMesh {
     /// holds one mesh at a time.
     pub(crate) fn into_raised(self, height: &Image, displacement: &Displacement) -> Mesh {
         let offsets = self.spot_offsets(height, displacement);
-        let ReliefMesh { steps: _, mut mesh, spot_of, sampler_starts, samplers, directions, corner_starts, corners, layout } = self;
+        let ReliefMesh { mesh, spot_of, sampler_starts, samplers, directions, corner_starts, corners, layout, .. } = self;
         drop((sampler_starts, samplers, directions, layout));
+        // Only a kept relief shares its mesh, so a one-off one takes it without a copy
+        let mut mesh = Arc::unwrap_or_clone(mesh);
         move_spots(&mut mesh, &spot_of, &offsets);
         drop(offsets);
 
@@ -150,8 +167,12 @@ impl ReliefMesh {
     /// built once, with its boxes refitted to the raised positions. Its splits do not depend on
     /// the height, so the same height gives the same tree whichever heights came before.
     pub(crate) fn tree(&self, raised: &Mesh) -> Bvh {
-        let layout = self.layout.get_or_init(|| Bvh::new(&self.mesh).into_layout());
-        layout.refit(raised).unwrap_or_else(|| Bvh::new(raised))
+        self.layout().refit(raised).unwrap_or_else(|| Bvh::new(raised))
+    }
+
+    /// Nodes and triangle order of the tree over the unraised mesh, built on the first call
+    pub(crate) fn layout(&self) -> &BvhLayout {
+        self.layout.get_or_init(|| Bvh::new(&self.mesh).into_layout())
     }
 }
 

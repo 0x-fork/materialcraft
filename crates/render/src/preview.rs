@@ -84,6 +84,11 @@ pub struct Scene {
     pub floor: f32,
     /// The subdivided mesh, spots and tree layout of this scene's last relief, kept while only the height changes
     relief_mesh: Mutex<Option<Arc<ReliefMesh>>>,
+    /// A relief raised on the device ([`Scene::with_height_on_device`]): its vertices and tree live
+    /// there, while `mesh` and `bvh` are the unraised subdivided mesh and its tree, and `bounds`
+    /// are those of the raised mesh. [`Scene::on_host`] gives the raised mesh and tree.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) on_device: Option<crate::gpu_viewport::relief::OnDevice>,
 }
 
 impl Scene {
@@ -110,7 +115,17 @@ impl Scene {
         let center = (lo + hi) * 0.5;
         let radius = ((hi - lo).length() * 0.5).max(1e-3);
 
-        Scene { mesh, bvh: Arc::new(bvh), bounds: (lo, hi), radius, center, floor: lo.y, relief_mesh: Mutex::default() }
+        Scene {
+            mesh,
+            bvh: Arc::new(bvh),
+            bounds: (lo, hi),
+            radius,
+            center,
+            floor: lo.y,
+            relief_mesh: Mutex::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            on_device: None,
+        }
     }
 
     /// A built-in scene (`rounded_cube`, `sphere`, …); unknown ids give the rounded cube.
@@ -148,6 +163,60 @@ impl Scene {
     /// Release the subdivided mesh kept for the next height edit, once the view no longer raises this scene
     pub fn release_relief(&self) {
         *self.relief_mesh.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// [`Scene::with_changing_height`] raised on the device from a resident height: the height is
+    /// reduced, the mesh raised and shaded and its tree refitted there, and only the raised bounds
+    /// (32 bytes) come back. `None` where the device cannot (the height is not resident, or its
+    /// reduction would differ from the host's); the caller then raises it on the host
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_height_on_device(
+        self: &Arc<Self>,
+        height: &materialcraft_nodes::atomic::MaterialImage,
+        uses_normal_map: bool,
+        relief: Relief,
+        repeats: [f32; 2],
+        max_triangles: usize,
+    ) -> Option<Scene> {
+        let displacement = self.displacement(uses_normal_map, relief, repeats, max_triangles)?;
+        let relief_mesh = self.relief_mesh(max_triangles);
+        let recipe = crate::gpu_viewport::relief::Recipe { base: self.clone(), uses_normal_map, relief, repeats, max_triangles };
+        let (on_device, (lo, hi), unraised) = crate::gpu_viewport::relief::raise(&relief_mesh, height, &displacement, recipe)?;
+        let center = (lo + hi) * 0.5;
+        let radius = ((hi - lo).length() * 0.5).max(1e-3);
+
+        Some(Scene {
+            mesh: relief_mesh.mesh.clone(),
+            bvh: unraised,
+            bounds: (lo, hi),
+            radius,
+            center,
+            floor: lo.y,
+            relief_mesh: Mutex::default(),
+            on_device: Some(on_device),
+        })
+    }
+
+    /// Whether this is a relief raised on the device, whose `mesh` and `bvh` are unraised;
+    /// [`Scene::on_host`] gives the raised ones
+    pub fn raised_on_device(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.on_device.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
+    /// This scene with its raised mesh and tree on the host: the scene itself, or for a relief
+    /// raised on the device (`Scene::with_height_on_device`) the same relief raised on the host
+    /// from the same reduced height, built on the first call (it reads the reduced height back and
+    /// waits for the device). `None` when that read fails
+    pub fn on_host(self: &Arc<Self>) -> Option<Arc<Scene>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(on_device) = &self.on_device {
+            return on_device.host();
+        }
+
+        Some(self.clone())
     }
 
     fn displacement(&self, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Displacement> {

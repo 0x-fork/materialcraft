@@ -206,21 +206,28 @@ impl BufferPlane {
         self.read(encoder, &output, |bytes| Some(bytes.to_vec()))
     }
 
-    // The thumbnail's area weights give the host resize's box average, up to f32 rounding, only at whole-number ratios
     // A plane within the side would come back at full size anyway, so the exact host path reads it
     fn gray_reduction(&self, side: u32, float_color: bool) -> Option<Image> {
         if self.size[0] <= side && self.size[1] <= side {
             return None;
         }
-        let [width, height] = self.size.map(|length| length.min(side));
-        if self.size[0].checked_rem(width) != Some(0) || self.size[1].checked_rem(height) != Some(0) {
+        let (encoder, output, [width, height]) = self.encode_gray_reduction(side, float_color)?;
+        self.read(encoder, &output, |bytes| {
+            Image::from_data(width, height, Kind::Gray, bytemuck::try_cast_slice::<_, f32>(bytes).ok()?.to_vec(), &Limits::default()).ok()
+        })
+    }
+
+    /// The plane reduced to at most `side` texels a side as one f32 gray value per texel, encoded
+    /// but not submitted, with its size. The thumbnail's area weights give the host resize's box
+    /// average, up to f32 rounding, only at whole-number ratios, so other sizes give `None`
+    pub(super) fn encode_gray_reduction(&self, side: u32, float_color: bool) -> Option<(wgpu::CommandEncoder, wgpu::Buffer, [u32; 2])> {
+        let size = self.size.map(|length| length.min(side));
+        if self.size[0].checked_rem(size[0]) != Some(0) || self.size[1].checked_rem(size[1]) != Some(0) {
             return None;
         }
 
         let (encoder, output) = self.encode_thumbnail(side, float_color, true)?;
-        self.read(encoder, &output, |bytes| {
-            Image::from_data(width, height, Kind::Gray, bytemuck::try_cast_slice::<_, f32>(bytes).ok()?.to_vec(), &Limits::default()).ok()
-        })
+        Some((encoder, output, size))
     }
 
     fn thumbnail_plane(&self, side: u32, float_color: bool) -> Option<Arc<dyn MaterialPlane>> {

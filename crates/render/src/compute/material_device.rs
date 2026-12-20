@@ -53,6 +53,30 @@ pub(crate) fn resident_plane<'a>(image: &'a materialcraft_nodes::atomic::Materia
     (&plane.device == device && plane.health.is_ok() && image.size == plane.size && image.kind == plane.kind).then_some((&plane.buffer, layout))
 }
 
+/// A resident plane reduced on its own device to the f32 gray texels a relief samples, kept there
+pub(crate) struct DeviceGray {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pub health: DeviceHealth,
+    /// Holds the reduction; not yet submitted
+    pub encoder: wgpu::CommandEncoder,
+    pub texels: wgpu::Buffer,
+    pub size: [u32; 2],
+}
+
+/// [`MaterialPlane::reduced_gray`] without the readback: the plane reduced to at most `side`
+/// texels a side, left on the device. `None` where that read would also decline
+pub(crate) fn reduced_gray_on_device(image: &materialcraft_nodes::atomic::MaterialImage, side: u32) -> Option<DeviceGray> {
+    let float = image.plane.as_any().downcast_ref::<super::fx_map_float_plane::FxMapFloatPlane>();
+    let plane = float.map_or(&image.plane, |fx| &fx.stored).as_any().downcast_ref::<BufferPlane>()?;
+    if !(plane.health.is_ok() && image.size == plane.size && image.kind == plane.kind) {
+        return None;
+    }
+
+    let (encoder, texels, size) = plane.encode_gray_reduction(side, float.is_some())?;
+    Some(DeviceGray { device: plane.device.clone(), queue: plane.queue.clone(), health: plane.health.clone(), encoder, texels, size })
+}
+
 /// A gray plane holding exactly `values` on `device`, for tests that need stored floats no pass would write (NaN)
 #[cfg(test)]
 pub(crate) fn gray_plane(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHealth, size: [u32; 2], values: &[f32]) -> Arc<dyn MaterialPlane> {
@@ -121,7 +145,7 @@ pub(super) fn map_readback<T>(
     read_submitted(device, health, submission, readback, cancelled, decode)
 }
 
-pub(super) fn read_submitted<T>(
+pub(crate) fn read_submitted<T>(
     device: &wgpu::Device,
     health: &DeviceHealth,
     submission: wgpu::SubmissionIndex,

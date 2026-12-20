@@ -152,7 +152,8 @@ pub(super) fn export_layers(app: &mut MaterialCraftApp) {
 pub(crate) fn displayed_layers(app: &MaterialCraftApp) -> Option<materialcraft_engine::DisplaySnapshot> {
     let frame = app.view3d.shown_scene.as_ref()?;
 
-    Some(materialcraft_engine::DisplaySnapshot::Layers { mesh: frame.scene.mesh.clone(), materials: frame.view.materials.clone(), path: None })
+    // A relief raised on the device is raised on the host for the file
+    Some(materialcraft_engine::DisplaySnapshot::Layers { mesh: frame.scene.on_host()?.mesh.clone(), materials: frame.view.materials.clone(), path: None })
 }
 
 /// Keep the mesh the view shows, raised by the height output when it is, as an OBJ resource of the open package
@@ -171,7 +172,7 @@ pub(super) fn create_resource(app: &mut MaterialCraftApp) {
 }
 
 pub(crate) fn displayed_mesh(app: &MaterialCraftApp) -> Option<std::sync::Arc<materialcraft_engine::geom::Mesh>> {
-    app.view3d.shown_scene.as_ref().map(|frame| frame.scene.mesh.clone())
+    app.view3d.shown_scene.as_ref().and_then(|frame| frame.scene.on_host()).map(|scene| scene.mesh.clone())
 }
 
 /// Ask where to save the view's state

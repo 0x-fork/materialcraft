@@ -3,6 +3,7 @@ mod geometry;
 mod map_texture;
 mod missing_map;
 mod path_accumulation;
+pub(crate) mod relief;
 mod render_error;
 mod source;
 mod uniform;
@@ -399,7 +400,7 @@ mod tests {
     use craft_gpu_device::{Preference, Request};
     use craft_texture::{Image, Kind};
 
-    fn compute_device() -> Option<craft_gpu_device::Opened> {
+    pub(super) fn compute_device() -> Option<craft_gpu_device::Opened> {
         let required = std::env::var_os("MC_VIEWPORT_GPU_REQUIRED").filter(|value| !value.is_empty());
         assert!(required.as_ref().is_none_or(|value| value == "1"), "set MC_VIEWPORT_GPU_REQUIRED to 1 or leave it empty");
         let required = required.is_some();
