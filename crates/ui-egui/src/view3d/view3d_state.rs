@@ -31,6 +31,12 @@ pub struct View3dState {
     pub(super) size: Option<(u32, u32)>,
     /// When the view's size or the camera last changed (app seconds)
     pub(super) changed_at: Option<f64>,
+    /// What that change was
+    pub(super) change: super::frame_change::FrameChange,
+    /// The content key of the view on the last frame (everything but the camera pose)
+    pub(super) content: Option<u64>,
+    /// Milliseconds the last full-quality frame took (per pass for the path tracer)
+    pub(super) full_ms: Option<f32>,
     /// The full-quality frame rendering on a worker thread
     pub(super) job: Option<FrameJob>,
     pub render_ms: f32,

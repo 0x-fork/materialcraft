@@ -1,8 +1,10 @@
 //! The 3D view's frames: a quick one right away while the camera moves (2×2 rays per pixel at
 //! half resolution, less on a slow machine), the full-quality one on a worker thread once the
 //! view's size and the camera have rested for [`SETTLE`]; until it lands the last frame stays up,
-//! kept in proportion. A frame that is no longer wanted is cancelled. The browser has no threads
-//! and renders here.
+//! kept in proportion. A full-quality frame the GPU draws within a moving frame's budget needs no
+//! such pause: it starts when the gesture ends, and a resize redraws as it goes. Otherwise a
+//! content change at rest shows a quick frame first and waits like a camera move. A frame that is
+//! no longer wanted is cancelled. The browser has no threads and renders here.
 //!
 //! The height output raises the mesh for real ([`Scene::with_relief`]), built on a worker thread
 //! and cached until its inputs change.
@@ -15,6 +17,7 @@ use egui::{ColorImage, Rect, TextureOptions, vec2};
 use materialcraft_engine::{View3d, eval::NodeOutput, image::Image};
 use materialcraft_render::{Lighting, Maps, Scene, Settings};
 
+use super::frame_change::FrameChange;
 #[cfg(not(target_arch = "wasm32"))]
 use super::frame_job::FrameJob;
 use super::frame_scene::FrameScene;
@@ -30,6 +33,32 @@ pub const SETTLE: f64 = 0.15;
 const MOVE_LEVELS: [(f32, u32); 4] = [(0.5, 1), (0.5, 4), (0.75, 4), (1.0, 4)];
 /// Milliseconds a moving frame may take before it is drawn smaller
 const MOVE_BUDGET_MS: f32 = 32.0;
+/// UI frames between wheel steps before a quick full-quality frame starts
+const WHEEL_PAUSE_FRAMES: f64 = 2.0;
+
+/// Seconds the view rests after its last change before the full-quality frame starts. A frame the
+/// GPU draws within a moving frame's budget starts at once, or after a few UI frames between wheel steps
+fn rest_pause(quick_full: bool, change: FrameChange, frame_seconds: f32) -> f64 {
+    match (quick_full, change) {
+        (false, _) => SETTLE,
+        (true, FrameChange::Wheel) => (WHEEL_PAUSE_FRAMES * f64::from(frame_seconds)).min(SETTLE),
+        (true, _) => 0.0,
+    }
+}
+
+/// Whether the view's full-quality frame draws on the GPU within a moving frame's budget
+#[cfg(not(target_arch = "wasm32"))]
+fn quick_full_frame(app: &MaterialCraftApp, ctx: &egui::Context, key: u64) -> bool {
+    app.view3d.full_ms.is_some_and(|ms| ms <= MOVE_BUDGET_MS)
+        && app.viewport_gpu_available()
+        && app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.can_draw(key, ctx))
+        && materialcraft_render::gpu_viewport::GpuViewport::supports(&frame_settings(&super::pinned_material::rendered_view(app), 1, true))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn quick_full_frame(_app: &MaterialCraftApp, _ctx: &egui::Context, _key: u64) -> bool {
+    false
+}
 
 /// Rays per pixel times the pixel count, relative to the view: what a level costs
 fn move_cost(level: usize) -> f32 {
@@ -165,17 +194,24 @@ fn content_key(app: &MaterialCraftApp, size: (u32, u32), pixels: (u32, u32), rel
     (hasher.finish(), content)
 }
 
-/// Keep the 3D view's texture up to date: a quick frame right away while the camera moves, the
-/// full-quality one once the view's size and the camera have rested for [`SETTLE`].
-pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, moving: bool) {
+/// Keep the 3D view's texture up to date: a quick frame right away while the camera moves (`wheeled`
+/// when a wheel step moved it), the full-quality one once the view's size and the camera have rested
+/// (see [`rest_pause`]).
+pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect, moving: bool, wheeled: bool) {
     if let Some(pin) = &mut app.view3d.pinned {
         pin.update(&app.session);
     }
 
     let now = ctx.input(|input| input.time);
     let size = view_size(rect);
-    if moving || app.view3d.size.is_some_and(|last| last != size) {
+    let resized = app.view3d.size.is_some_and(|last| last != size);
+    if moving || resized {
         app.view3d.changed_at = Some(now);
+        app.view3d.change = match (moving, wheeled) {
+            (true, true) => FrameChange::Wheel,
+            (true, false) => FrameChange::Camera,
+            (false, _) => FrameChange::Resize,
+        };
     }
 
     app.view3d.size = Some(size);
@@ -186,11 +222,18 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     };
 
     let (key, content) = content_key(app, size, frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point()), relief_shown);
+
+    // Unless the GPU draws the full-quality frame within a moving frame's budget, a content change at rest waits like a camera move
+    let quick_full = quick_full_frame(app, ctx, key);
+    let content_changed = app.view3d.content.replace(content).is_some_and(|last| last != content);
+    if content_changed && !moving && !resized && !quick_full {
+        app.view3d.changed_at = Some(now);
+        app.view3d.change = FrameChange::Content;
+    }
+
     collect(app, ctx, key);
     #[cfg(not(target_arch = "wasm32"))]
     super::gpu_view::GpuView::collect(app, ctx, key, moving.then_some(content));
-    #[cfg(target_arch = "wasm32")]
-    let _ = content;
     #[cfg(not(target_arch = "wasm32"))]
     let retry = app.viewport_gpu_available() && {
         // A CPU frame of this view still running reports back first and repaints when it does
@@ -211,7 +254,14 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
         return;
     }
 
-    if moving {
+    let pause = rest_pause(quick_full, app.view3d.change, ctx.input(|input| input.predicted_dt));
+    let wait = app.view3d.changed_at.map_or(0.0, |changed| pause - (now - changed));
+
+    // A content change that waits shows a quick frame first; a resize draws them on the GPU only
+    let unshown = app.view3d.key.is_none_or(|(shown, _)| shown != key);
+    let quick = moving || unshown && wait > 0.0 && app.view3d.change == FrameChange::Content;
+    let resizing = unshown && wait > 0.0 && app.view3d.change == FrameChange::Resize;
+    if quick || resizing {
         // As large as keeps the camera following the pointer, with 2×2 rays so edges are not stair-stepped
         let level = app.view3d.move_level.min(MOVE_LEVELS.len() - 1);
         let (scale, rays) = MOVE_LEVELS[level];
@@ -222,18 +272,19 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
             return;
         }
 
-        if let Some(frame) = render_now(app, ctx, pixels, rays, false) {
-            app.view3d.move_level = next_move_level(level, frame.milliseconds);
-            show_frame(app, ctx, frame, key, false, size);
-        }
+        if quick {
+            if let Some(frame) = render_now(app, ctx, pixels, rays, false) {
+                app.view3d.move_level = next_move_level(level, frame.milliseconds);
+                show_frame(app, ctx, frame, key, false, size);
+            }
 
-        ctx.request_repaint_after(Duration::from_secs_f64(SETTLE));
-        return;
+            ctx.request_repaint_after(Duration::from_secs_f64(SETTLE));
+            return;
+        }
     }
 
-    let wait = app.view3d.changed_at.map_or(0.0, |changed| SETTLE - (now - changed));
     if wait > 0.0 {
-        // Mid-resize or the camera just stopped: the last frame stays up (see `frame_rect`)
+        // Mid-resize, the camera just stopped or the content is still changing: the last frame stays up (see `frame_rect`)
         ctx.request_repaint_after(Duration::from_secs_f64(wait.min(SETTLE)));
         return;
     }
@@ -567,25 +618,18 @@ fn start_gpu(
         return false;
     }
 
-    // The path tracer adds at most one batch of rays per pixel on each resting pass
-    let mut summed = None;
+    // Each path tracer pass adds at most one batch of rays per pixel; the worker reports the rays summed
     let view = &app.session.view3d;
     let pixels = [pixels.0, pixels.1];
     scene.view.path_tracer = false;
     if full && view.path_tracer && app.view3d.gpu.as_ref().is_some_and(|gpu| gpu.supports_path_size(pixels)) {
         let done = app.view3d.path_progress.filter(|(shown, ..)| *shown == key).map_or(0, |(_, summed, _)| summed);
-        let pass = materialcraft_render::PathPass {
+        settings.path = Some(materialcraft_render::PathPass {
             done,
             target: view.path_samples,
             reflections: if view.ground_reflections { view.reflections_opacity } else { 0.0 },
             roughness: view.reflections_roughness,
-        };
-        settings.path = Some(pass);
-        let completed_samples = done + pass.sample_count(samples);
-        summed = Some(completed_samples);
-
-        // The Samples overlay counts the rays summed so far
-        scene.view.samples = completed_samples;
+        });
         scene.view.path_tracer = true;
     }
 
@@ -598,8 +642,10 @@ fn start_gpu(
         outputs.iter().find(|(usage, _)| *usage == channel).map(|(_, output)| (*output).clone())
     });
     let executor = app.session.blur_executor.clone();
-    let job = super::viewport_job::ViewportJob { key, content, full, area, summed, pixels, scene, light, settings, maps, executor };
-    let started = app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.start(ctx, job));
+    let budget = Duration::from_secs_f32(ctx.input(|input| input.predicted_dt));
+    let job = super::viewport_job::ViewportJob { key, content, full, area, budget, pixels, scene, light, settings, maps, executor };
+    let renders = app.view3d.renders;
+    let started = app.view3d.gpu.as_mut().is_some_and(|gpu| gpu.start(ctx, job, renders));
     if started {
         app.view3d.map_error = false;
     }
@@ -706,6 +752,9 @@ fn show_frame(app: &mut MaterialCraftApp, ctx: &egui::Context, frame: Frame, key
     }
 
     state.render_ms = frame.milliseconds;
+    if full {
+        state.full_ms = Some(frame.milliseconds);
+    }
     state.renders += 1;
     state.shown = Some((frame.width, frame.height, Arc::new(frame.pixels)));
     state.shown_scene = Some(frame.scene);
@@ -725,6 +774,44 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn a_content_change_at_rest_on_the_cpu_renderer_shows_a_quick_frame_and_waits_for_the_full_one() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.view3d.displacement = false;
+        app.session.view3d.samples = 1;
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0));
+        let render_at = |app: &mut MaterialCraftApp, time: f64| {
+            ctx.begin_pass(egui::RawInput { time: Some(time), ..Default::default() });
+            render(app, &ctx, rect, false, false);
+            let _ = ctx.end_pass();
+        };
+        render_at(&mut app, 0.0);
+
+        app.session.view3d.exposure += 1.0;
+        render_at(&mut app, 1.0);
+        let quick = app.view3d.key;
+        assert!(quick.is_some_and(|(_, full)| !full), "the edit showed no quick frame");
+        assert!(app.view3d.job.is_none(), "a full frame started while the edit may still continue");
+
+        render_at(&mut app, 1.0 + SETTLE / 2.0);
+        assert!(app.view3d.job.is_none(), "the full frame started before the view rested");
+
+        render_at(&mut app, 1.0 + SETTLE * 2.0);
+        assert!(app.view3d.job.as_ref().is_some_and(|job| quick.is_some_and(|(key, _)| key == job.key)), "the full frame did not follow the pause");
+    }
+
+    #[test]
+    fn a_quick_device_frame_starts_on_release_and_pauses_only_briefly_between_wheel_steps() {
+        let frame = 1.0 / 60.0;
+        assert_eq!(rest_pause(true, FrameChange::Camera, frame), 0.0, "a released gesture waited");
+        assert_eq!(rest_pause(true, FrameChange::Resize, frame), 0.0, "a finished resize waited");
+        let wheel = rest_pause(true, FrameChange::Wheel, frame);
+        assert!(wheel > f64::from(frame) && wheel < SETTLE, "wheel steps pause {wheel} s");
+        assert_eq!(rest_pause(false, FrameChange::Camera, frame), SETTLE, "a slow or CPU full frame lost its pause");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn a_partial_path_frame_can_fall_back_after_losing_gpu_progress() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         app.session.view3d.path_tracer = true;
@@ -738,7 +825,7 @@ mod tests {
         // A failed GPU pass can leave its prior path frame visible after clearing the sample count
         app.view3d.shown_scene = Some(scene);
         app.view3d.key = Some((key, true));
-        render(&mut app, &ctx, rect, false);
+        render(&mut app, &ctx, rect, false, false);
 
         assert!(app.view3d.job.is_some(), "the partial frame must still qualify for CPU fallback");
     }
@@ -770,7 +857,7 @@ mod tests {
             if height {
                 assert_eq!(update_relief(&mut app, &ctx), Err(()));
                 app.view3d.key = Some((0, true));
-                render(&mut app, &ctx, Rect::from_min_size(pos2(0.0, 0.0), vec2(64.0, 64.0)), true);
+                render(&mut app, &ctx, Rect::from_min_size(pos2(0.0, 0.0), vec2(64.0, 64.0)), true, false);
                 assert!(app.view3d.map_error, "the frame dispatcher must report the failed relief input");
                 assert_eq!(app.view3d.key, Some((0, true)), "the earlier frame must stay visible");
             }

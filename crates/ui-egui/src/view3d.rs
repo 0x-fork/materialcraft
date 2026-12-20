@@ -13,6 +13,7 @@ mod color_target;
 mod display_bar;
 mod environment_drag;
 mod frame;
+mod frame_change;
 mod frame_job;
 mod frame_scene;
 #[cfg(not(target_arch = "wasm32"))]
@@ -228,7 +229,7 @@ fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_en
                 let reply = ToolHost::new().run(ui, &pass, &mut tool);
                 let wheeled = tool.wheeled;
                 let moving = wheeled || reply.gesture.is_some_and(|phase| matches!(phase, GesturePhase::Begin | GesturePhase::Update));
-                frame::render(app, &ctx, rect, moving);
+                frame::render(app, &ctx, rect, moving, wheeled);
 
                 let env = Env::of(ui);
                 let style_cx = StyleCx::of_env(&ctx, &env);

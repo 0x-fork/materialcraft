@@ -353,6 +353,34 @@ impl GpuViewport {
         }
         Ok(frame.clone())
     }
+
+    /// After a path tracer pass drew `frame`, run more passes back to back on this thread, each
+    /// adding at most `settings.supersample` rays per pixel, until the frame sums the pass's target
+    /// or `more` declines another pass. Returns the last frame and the rays per pixel it sums;
+    /// settings without a path pass keep `frame` as it is
+    pub fn add_path_passes(
+        &mut self,
+        mut frame: ViewportFrame,
+        scene: &Arc<Scene>,
+        maps: [Option<MaterialInput<'_>>; CHANNELS],
+        light: &Arc<Lighting>,
+        settings: &Settings,
+        mut more: impl FnMut() -> bool,
+    ) -> Result<(ViewportFrame, Option<u32>), RenderError> {
+        let Some(mut pass) = settings.path else { return Ok((frame, None)) };
+        let size = frame.size;
+        loop {
+            let summed = self.accumulation.as_ref().map_or(0, |sum| sum.samples);
+            if summed >= pass.target || !more() {
+                return Ok((frame, Some(summed)));
+            }
+
+            // The next pass draws into this frame's slot once it is released; the other slot is on screen
+            drop(frame);
+            pass.done = summed;
+            frame = self.render_with_memory(scene, maps, light, &Settings { path: Some(pass), ..*settings }, size, || None)?;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -694,6 +722,28 @@ mod tests {
         let split = gpu.render(&scene, [None; CHANNELS], &light, &settings, size).unwrap().read_rgba8().unwrap();
 
         assert!(single.iter().zip(&split).all(|(single, split)| single.abs_diff(*split) <= 1), "the last pass added rays beyond the target");
+
+        // One job that runs its passes back to back sums the same rays as a single pass
+        let batch = 3;
+        let path = crate::PathPass { done: 0, ..path };
+        let settings = Settings { supersample: batch, path: Some(path), ..settings };
+        let first = gpu.render(&scene, [None; CHANNELS], &light, &settings, size).unwrap();
+        let (one, one_summed) = gpu.add_path_passes(first, &scene, [None; CHANNELS], &light, &settings, || false).unwrap();
+        assert_eq!(one_summed, Some(batch), "a declined pass still ran");
+        drop(one);
+
+        let first = gpu.render(&scene, [None; CHANNELS], &light, &settings, size).unwrap();
+        let mut passes = 1;
+        let (job, summed) = gpu
+            .add_path_passes(first, &scene, [None; CHANNELS], &light, &settings, || {
+                passes += 1;
+                true
+            })
+            .unwrap();
+        let job = job.read_rgba8().unwrap();
+
+        assert_eq!((summed, passes), (Some(target), target.div_ceil(batch)), "the job stopped before the target or passed it");
+        assert!(single.iter().zip(&job).all(|(single, job)| single.abs_diff(*job) <= 1), "back-to-back passes differ from one pass");
     }
 
     #[test]

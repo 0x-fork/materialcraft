@@ -164,8 +164,11 @@ impl GpuView {
 
         match pending.result.try_recv() {
             Ok(mut finished) => {
-                let allowed = pending.key == wanted || !pending.full && moving_content == Some(pending.content);
-                let allowed = allowed && gpu.available() && app.session.cook_resources.gpu_filters;
+                let current = pending.key == wanted || !pending.full && moving_content == Some(pending.content);
+
+                // A frame of another view still replaces an older picture when nothing was shown since it started
+                let newer = finished.frame.is_ok() && app.view3d.renders == pending.renders;
+                let allowed = (current || newer) && gpu.available() && app.session.cook_resources.gpu_filters;
                 if !allowed || finished.frame.is_err() {
                     finished.viewport.clear_path();
                     app.view3d.path_progress = None;
@@ -187,8 +190,11 @@ impl GpuView {
                             return;
                         }
                     };
-                    gpu.retry = None;
-                    gpu.declined = None;
+                    // A frame of another view leaves the wanted view's refusal and retry in place
+                    if current {
+                        gpu.retry = None;
+                        gpu.declined = None;
+                    }
                     let mut renderer = gpu.display.renderer.write();
                     if let Some(texture) = gpu.texture {
                         renderer.update_egui_texture_from_wgpu_texture(&gpu.display.device, &frame.view, wgpu::FilterMode::Linear, texture);
@@ -201,13 +207,16 @@ impl GpuView {
                     app.view3d.tex = None;
                     app.view3d.shown = None;
                     app.view3d.render_ms = finished.milliseconds;
+                    if pending.full {
+                        app.view3d.full_ms = Some(finished.milliseconds / finished.passes.max(1) as f32);
+                    }
 
-                    // A path tracer pass adds to the frame its view has so far: the time counts all its passes
+                    // A path tracer job adds to the frame its view has so far: the time counts all its passes
                     let before = app.view3d.path_progress.filter(|(key, ..)| *key == pending.key).map_or(0.0, |(.., milliseconds)| milliseconds);
-                    if pending.summed.is_some() {
+                    if finished.summed.is_some() {
                         app.view3d.render_ms += before;
                     }
-                    app.view3d.path_progress = pending.summed.map(|summed| (pending.key, summed, app.view3d.render_ms));
+                    app.view3d.path_progress = finished.summed.map(|summed| (pending.key, summed, app.view3d.render_ms));
                     app.view3d.renders += 1;
                     app.view3d.gpu_renders += 1;
                     app.view3d.shown_scene = Some(finished.scene);
@@ -231,7 +240,8 @@ impl GpuView {
         }
     }
 
-    pub fn start(&mut self, ctx: &egui::Context, job: ViewportJob) -> bool {
+    /// Start `job` on a worker thread unless one is running; `renders` counts the frames shown so far
+    pub fn start(&mut self, ctx: &egui::Context, job: ViewportJob, renders: u64) -> bool {
         if self.pending.is_some() {
             return true;
         }
@@ -242,7 +252,7 @@ impl GpuView {
         let health = self.health.clone();
         let viewport = self.viewport.take();
         let (repaint, viewport_id) = (ctx.clone(), ctx.viewport_id());
-        let (key, area, full, content, summed) = (job.key, job.area, job.full, job.content, job.summed);
+        let (key, area, full, content) = (job.key, job.area, job.full, job.content);
         let worker = std::thread::Builder::new().name("materialcraft-view3d-gpu".into()).spawn(move || {
             let start = std::time::Instant::now();
             let mut viewport = viewport.unwrap_or_else(|| GpuViewport::new(&device, &queue, health));
@@ -252,9 +262,31 @@ impl GpuView {
                 None => None,
             });
             let memory = || job.executor.as_ref().and_then(|executor| executor.preview_memory());
-            let frame = viewport.render_with_memory(&job.scene.scene, maps, &job.light, &job.settings, job.pixels, memory);
+
+            // Path tracer passes follow back to back while the next one, as long as the last, ends within the budget
+            let (mut passes, mut pass_start) = (1, start);
+            let more = || {
+                let now = Instant::now();
+                let fits = now.duration_since(start) + now.duration_since(pass_start) <= job.budget;
+                pass_start = now;
+                passes += u32::from(fits);
+                fits
+            };
+            let rendered = viewport
+                .render_with_memory(&job.scene.scene, maps, &job.light, &job.settings, job.pixels, memory)
+                .and_then(|frame| viewport.add_path_passes(frame, &job.scene.scene, maps, &job.light, &job.settings, more));
             let milliseconds = start.elapsed().as_secs_f32() * 1_000.0;
-            let _ = sender.send(Finished { viewport, frame, scene: job.scene, milliseconds });
+            let (frame, summed) = match rendered {
+                Ok((frame, summed)) => (Ok(frame), summed),
+                Err(error) => (Err(error), None),
+            };
+
+            // The Samples overlay counts the rays summed so far
+            let mut scene = job.scene;
+            if let Some(summed) = summed {
+                scene.view.samples = summed;
+            }
+            let _ = sender.send(Finished { viewport, frame, scene, milliseconds, summed, passes });
             repaint.request_repaint_of(viewport_id);
         });
         if worker.is_err() {
@@ -262,7 +294,7 @@ impl GpuView {
             return false;
         }
 
-        self.pending = Some(Pending { key, full, area, content, summed, result });
+        self.pending = Some(Pending { key, full, area, content, renders, result });
         true
     }
 }

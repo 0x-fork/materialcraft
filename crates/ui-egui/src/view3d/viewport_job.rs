@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use materialcraft_engine::{eval::NodeOutput, nodes::atomic::BlurExecutor};
 use materialcraft_render::{Lighting, Settings};
@@ -10,8 +11,8 @@ pub(super) struct ViewportJob {
     pub full: bool,
     pub area: (u32, u32),
     pub content: u64,
-    /// The path tracer's rays per pixel once this pass is summed; `None` for a whole frame
-    pub summed: Option<u32>,
+    /// How long the path tracer keeps adding passes to this job: about one UI frame
+    pub budget: Duration,
     pub pixels: [u32; 2],
     pub scene: FrameScene,
     pub light: Arc<Lighting>,

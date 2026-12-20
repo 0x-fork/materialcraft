@@ -7,7 +7,7 @@ pub(super) struct Pending {
     pub(super) full: bool,
     pub(super) area: (u32, u32),
     pub(super) content: u64,
-    /// The path tracer's rays per pixel once this pass is summed
-    pub(super) summed: Option<u32>,
+    /// Frames the view had shown when this one started: a frame of another view still replaces an older picture
+    pub(super) renders: u64,
     pub(super) result: Receiver<Finished>,
 }
