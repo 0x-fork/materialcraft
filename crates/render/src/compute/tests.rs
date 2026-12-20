@@ -149,6 +149,12 @@ fn relief_height_reduces_on_the_device_like_the_host_resize() {
     // At a ratio that is not a whole number the host's bilinear resize differs, so the full plane is read instead
     let uneven = material_device::gray_plane(&gpu.device, &gpu.queue, gpu.health.clone(), [768, 512], &vec![0.5; 768 * 512]);
     assert!(uneven.reduced_gray(512).is_none());
+
+    // A plane within the side is read whole by the exact host path; on the device it stays at its size (ratio one)
+    let within = material_device::gray_plane(&gpu.device, &gpu.queue, gpu.health.clone(), [256, 256], &vec![0.5; 256 * 256]);
+    assert!(within.reduced_gray(512).is_none());
+    let resident = materialcraft_nodes::atomic::MaterialImage::new([256, 256], Kind::Gray, OutputFormat::F32, within, || None);
+    assert!(material_device::reduced_gray_on_device(&resident, 512).is_some_and(|gray| gray.size == [256, 256]));
 }
 
 #[test]
