@@ -948,11 +948,15 @@ fn moving_pixels(view: &View3d, rect: Rect, pixels_per_point: f32, scale: f32) -
 
 /// Render a frame on this thread.
 fn render_now(app: &mut MaterialCraftApp, ctx: &egui::Context, (width, height): (u32, u32), supersample: u32, resting: bool) -> Option<Frame> {
-    let (scene, light, maps, settings) = inputs(app, ctx, supersample, resting)?;
+    let (mut scene, light, maps, settings) = inputs(app, ctx, supersample, resting)?;
 
-    // A relief raised on the device is drawn on the CPU from its host copy, which the full frame's worker raises
+    // A relief raised on the device is drawn on the CPU from its host copy, raised on the relief worker
     if scene.scene.raised_on_device() {
-        return None;
+        let Some(host) = scene.scene.on_host_if_built() else {
+            start_host_copy(app, ctx);
+            return None;
+        };
+        scene.scene = host;
     }
 
     let started = crate::now_ms();
