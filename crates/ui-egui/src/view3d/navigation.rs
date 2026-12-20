@@ -222,6 +222,13 @@ fn pick(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) {
 
 /// Settle a click that waits for the host copy of the device relief it met the bounds of: once the copy is
 /// built, the click selects the mesh when its ray meets the surface and nothing when it passes through a gap.
+/// Select the mesh from outside the viewport (the scene browser); a click still waiting for its host copy is
+/// older than this choice, so it is dropped instead of settling over it
+pub(super) fn select_mesh(app: &mut MaterialCraftApp) {
+    app.view3d.pending_pick = None;
+    app.view3d.selected = true;
+}
+
 /// A click whose relief left the screen or is no longer the current relief, or gave no host copy, is dropped
 /// and clears the selection: nothing would build the copy it waits for
 pub(super) fn settle_click(app: &mut MaterialCraftApp) {
@@ -319,5 +326,21 @@ mod tests {
             assert_eq!(app.view3d.selected, hits, "the click at {:?} settled wrongly", ray.origin);
             assert!(app.view3d.pending_pick.is_none(), "the settled click kept waiting");
         }
+    }
+
+    /// Choosing the mesh in the scene browser drops a click that still waits, so its miss cannot clear the choice
+    #[test]
+    fn selecting_the_mesh_in_the_browser_drops_a_waiting_click() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let torus = Arc::new(Scene::builtin("torus"));
+        // Through the hole, so the click would settle as a miss
+        let middle = (torus.bounds.0 + torus.bounds.1) / 2.0;
+        let ray = Ray { origin: Vec3::new(middle.x, torus.bounds.1.y + 1.0, middle.z), dir: Vec3::NEG_Y };
+        app.view3d.pending_pick = Some(PendingPick { scene: torus, ray });
+
+        select_mesh(&mut app);
+        settle_click(&mut app);
+
+        assert!(app.view3d.selected && app.view3d.pending_pick.is_none(), "the waiting click outlived the browser's choice");
     }
 }
