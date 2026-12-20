@@ -1,6 +1,7 @@
 //! The internal triangle mesh.
 
 use glam::{Vec2, Vec3, Vec4};
+use rayon::prelude::*;
 
 use crate::{GeomError, Result};
 
@@ -300,48 +301,87 @@ impl Mesh {
     /// Each triangle split into four at its edge midpoints (shared edges share their midpoint);
     /// attributes are interpolated and submesh ranges keep their triangles.
     pub fn subdivided(&self) -> Mesh {
-        let mut m = Mesh { indices: Vec::with_capacity(self.indices.len() * 4), ..self.clone() };
-        let has = |len: usize| len == self.positions.len();
-        let (has_n, has_t, has_uv, has_c) = (has(self.normals.len()), has(self.tangents.len()), has(self.uvs.len()), has(self.colors.len()));
-        let mut mids = std::collections::HashMap::new();
-        let mut mid = |m: &mut Mesh, a: u32, b: u32| -> u32 {
-            *mids.entry((a.min(b), a.max(b))).or_insert_with(|| {
-                let (i, j) = (a as usize, b as usize);
-                m.positions.push((self.positions[i] + self.positions[j]) * 0.5);
-                if has_n {
-                    m.normals.push((self.normals[i] + self.normals[j]).normalize_or_zero());
-                }
-                if has_t {
-                    let (ti, tj) = (self.tangents[i], self.tangents[j]);
-                    m.tangents.push((ti.truncate() + tj.truncate()).normalize_or_zero().extend(ti.w));
-                }
-                if has_uv {
-                    m.uvs.push((self.uvs[i] + self.uvs[j]) * 0.5);
-                }
-                if has_c {
-                    m.colors.push((self.colors[i] + self.colors[j]) * 0.5);
-                }
+        let n = self.positions.len();
+        let tris: Vec<[u32; 3]> = self.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|&i| (i as usize) < n)).copied().collect();
 
-                (m.positions.len() - 1) as u32
-            })
+        // Edge slot 3t + k is (a, b), (b, c), (c, a) of triangle t, as the triangle names it
+        let edge = |slot: usize| {
+            let t = tris[slot / 3];
+            (t[slot % 3], t[(slot + 1) % 3])
         };
+        let slots = tris.len() * 3;
 
-        for t in self.indices.as_chunks::<3>().0 {
-            if t.iter().any(|&i| i as usize >= self.positions.len()) {
-                continue;
+        // Counting sort of the slots by their lower vertex, each bucket in slot order
+        let mut starts = vec![0u32; n + 1];
+        for slot in 0..slots {
+            let (a, b) = edge(slot);
+            starts[a.min(b) as usize + 1] += 1;
+        }
+        let mut sum = 0;
+        for start in &mut starts {
+            sum += *start;
+            *start = sum;
+        }
+        let mut fill = starts.clone();
+        let mut sorted = vec![(0u32, 0u32); slots];
+        for slot in 0..slots {
+            let (a, b) = edge(slot);
+            let at = &mut fill[a.min(b) as usize];
+            sorted[*at as usize] = (a.max(b), slot as u32);
+            *at += 1;
+        }
+
+        // Within each lower-vertex bucket, reuse `fill` to look up the first slot by upper
+        // vertex. Scan in reverse so the first slot wins, then read only entries just filled.
+        let mut mid = vec![0u32; slots];
+        for range in starts.windows(2) {
+            let bucket = &sorted[range[0] as usize..range[1] as usize];
+            for &(hi, slot) in bucket.iter().rev() {
+                fill[hi as usize] = slot;
+            }
+            for &(hi, slot) in bucket {
+                mid[slot as usize] = fill[hi as usize];
+            }
+        }
+        drop(sorted);
+
+        // New vertices in the order their edge is first named, after the old ones
+        let mut firsts = Vec::with_capacity(slots / 2);
+        for slot in 0..slots {
+            let first = mid[slot] as usize;
+            mid[slot] = if first == slot {
+                firsts.push(edge(slot));
+                (n + firsts.len() - 1) as u32
+            } else {
+                mid[first]
+            };
+        }
+
+        // An attribute array with one entry per vertex gets the midpoints appended; others are copied as they are
+        fn with_midpoints<T: Copy + Send + Sync>(old: &[T], n: usize, firsts: &[(u32, u32)], mid: impl Fn(T, T) -> T + Sync + Send) -> Vec<T> {
+            if old.len() != n {
+                return old.to_vec();
             }
 
-            let (a, b, c) = (t[0], t[1], t[2]);
-            let (ab, bc, ca) = (mid(&mut m, a, b), mid(&mut m, b, c), mid(&mut m, c, a));
-            m.indices.extend_from_slice(&[a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]);
+            let mut out = Vec::with_capacity(n + firsts.len());
+            out.extend_from_slice(old);
+            out.par_extend(firsts.par_iter().map(|&(a, b)| mid(old[a as usize], old[b as usize])));
+            out
         }
+        let positions = with_midpoints(&self.positions, n, &firsts, |a, b| (a + b) * 0.5);
+        let normals = with_midpoints(&self.normals, n, &firsts, |a, b| (a + b).normalize_or_zero());
+        let tangents = with_midpoints(&self.tangents, n, &firsts, |a, b| (a.truncate() + b.truncate()).normalize_or_zero().extend(a.w));
+        let uvs = with_midpoints(&self.uvs, n, &firsts, |a, b| (a + b) * 0.5);
+        let colors = with_midpoints(&self.colors, n, &firsts, |a, b| (a + b) * 0.5);
 
-        for s in &mut m.submeshes {
-            s.start *= 4;
-            s.count *= 4;
-        }
+        let mut indices = vec![0u32; tris.len() * 12];
+        indices.par_chunks_mut(12).zip(tris.par_iter().zip(mid.par_chunks(3))).for_each(|(out, (&[a, b, c], m))| {
+            let (ab, bc, ca) = (m[0], m[1], m[2]);
+            out.copy_from_slice(&[a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]);
+        });
 
-        m
+        let submeshes = self.submeshes.iter().map(|s| SubMesh { start: s.start * 4, count: s.count * 4, ..s.clone() }).collect();
+        Mesh { positions, normals, tangents, uvs, colors, indices, submeshes, materials: self.materials.clone() }
     }
 
     /// Uniformly scale and translate so the mesh is centered with the given bounding radius.
@@ -455,6 +495,83 @@ mod tests {
         assert_eq!((m.submeshes[0].start, m.submeshes[0].count), (0, 24));
 
         m.validate().unwrap();
+    }
+
+    /// Subdivision with a hash map from edge to midpoint, numbered at first use: the reference
+    /// for the vertex order and attributes.
+    fn subdivided_by_hash_map(mesh: &Mesh) -> Mesh {
+        let mut m = Mesh { indices: Vec::new(), ..mesh.clone() };
+        let has = |len: usize| len == mesh.positions.len();
+        let mut mids = std::collections::HashMap::new();
+        for t in mesh.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|&i| (i as usize) < mesh.positions.len())) {
+            let mut mid = |a: u32, b: u32| {
+                *mids.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                    let (i, j) = (a as usize, b as usize);
+                    m.positions.push((mesh.positions[i] + mesh.positions[j]) * 0.5);
+                    if has(mesh.normals.len()) {
+                        m.normals.push((mesh.normals[i] + mesh.normals[j]).normalize_or_zero());
+                    }
+                    if has(mesh.tangents.len()) {
+                        let (ti, tj) = (mesh.tangents[i], mesh.tangents[j]);
+                        m.tangents.push((ti.truncate() + tj.truncate()).normalize_or_zero().extend(ti.w));
+                    }
+                    if has(mesh.uvs.len()) {
+                        m.uvs.push((mesh.uvs[i] + mesh.uvs[j]) * 0.5);
+                    }
+                    if has(mesh.colors.len()) {
+                        m.colors.push((mesh.colors[i] + mesh.colors[j]) * 0.5);
+                    }
+                    (m.positions.len() - 1) as u32
+                })
+            };
+            let [a, b, c] = *t;
+            let (ab, bc, ca) = (mid(a, b), mid(b, c), mid(c, a));
+            m.indices.extend_from_slice(&[a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]);
+        }
+        for s in &mut m.submeshes {
+            s.start *= 4;
+            s.count *= 4;
+        }
+        m
+    }
+
+    #[test]
+    fn subdivision_matches_first_use_reference() {
+        let mut colored = quad();
+        colored.colors = (0..4).map(|i| Vec4::splat(i as f32 / 3.0)).collect();
+        // A mirrored tangent shows which end of an edge the midpoint takes its sign from
+        colored.tangents[2].w = -1.0;
+        // Normals not one per vertex are kept as they are
+        colored.normals.pop();
+        colored.indices.extend_from_slice(&[0, 2, 99]);
+        let meshes = crate::primitives::BUILTINS.iter().map(|(id, _)| crate::primitives::builtin(id).unwrap()).chain([colored]);
+
+        for mut m in meshes {
+            // The second level only where it stays small (not the high-resolution plane)
+            for _ in 0..2 {
+                if m.triangle_count() > 200_000 {
+                    break;
+                }
+                let expected = subdivided_by_hash_map(&m);
+                m = m.subdivided();
+
+                assert_eq!(m, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn subdivision_keeps_first_use_order_and_orientation_around_a_fan() {
+        let rim = 2048;
+        let mut mesh = Mesh { positions: vec![Vec3::ZERO], tangents: vec![Vec3::X.extend(1.0)], ..Mesh::default() };
+        for i in 0..rim {
+            let (y, x) = (std::f32::consts::TAU * i as f32 / rim as f32).sin_cos();
+            mesh.positions.push(Vec3::new(x, y, 0.0));
+            mesh.tangents.push(Vec3::X.extend(-1.0));
+            mesh.indices.extend([0, i + 1, (i + 1) % rim + 1]);
+        }
+
+        assert_eq!(mesh.subdivided(), subdivided_by_hash_map(&mesh));
     }
 
     #[test]
