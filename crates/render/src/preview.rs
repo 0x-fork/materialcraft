@@ -3,9 +3,8 @@
 //! under image-based light (SH diffuse, prefiltered specular, an analytic environment BRDF),
 //! exposure and ACES tone mapping. The height output displaces real geometry ([`Scene::with_relief`]).
 
-use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 mod ground;
 mod path_pass;
@@ -21,6 +20,7 @@ use materialcraft_geom::{Bvh, Mesh, OrbitCamera};
 use rayon::prelude::*;
 
 use crate::ibl::{self, EnvImage};
+use crate::relief_mesh::{ReliefMesh, subdivision_steps};
 
 mod output;
 mod surface;
@@ -82,6 +82,8 @@ pub struct Scene {
     pub center: Vec3,
     /// Height of the mesh's lowest point, where a ground plane goes.
     pub floor: f32,
+    /// The subdivided mesh and spots of this scene's last relief, kept while only the height changes
+    relief_mesh: Mutex<Option<Arc<ReliefMesh>>>,
 }
 
 impl Scene {
@@ -103,7 +105,7 @@ impl Scene {
         let center = (lo + hi) * 0.5;
         let radius = ((hi - lo).length() * 0.5).max(1e-3);
 
-        Scene { mesh, bvh: Arc::new(bvh), bounds: (lo, hi), radius, center, floor: lo.y }
+        Scene { mesh, bvh: Arc::new(bvh), bounds: (lo, hi), radius, center, floor: lo.y, relief_mesh: Mutex::default() }
     }
 
     /// A built-in scene (`rounded_cube`, `sphere`, …); unknown ids give the rounded cube.
@@ -113,65 +115,8 @@ impl Scene {
 
     /// `base` subdivided and moved along its normals by `depth × (height − level)`; vertices at one spot move together so it stays closed.
     pub fn displaced(base: &Mesh, height: &Image, displacement: &Displacement) -> Scene {
-        let mut mesh = base.clone();
-        if mesh.normals.len() != mesh.positions.len() {
-            mesh.compute_normals();
-        }
-
-        while mesh.triangle_count() > 0 && mesh.triangle_count() * 4 <= displacement.max_triangles {
-            mesh = mesh.subdivided();
-        }
-
-        // Pre-filtered so detail finer than the mesh (left to the normal map) does not spike the silhouette
-        let height = height.resize(height.width().min(512), height.height().min(512), true);
-        let level = if displacement.level.is_finite() { displacement.level.clamp(0.0, 1.0) } else { 0.0 };
-        let depth = if displacement.depth.is_finite() { displacement.depth } else { 0.0 };
-        let repeats = displacement.repeats.map(|repeats| if repeats.is_finite() { repeats.max(0.01) } else { 1.0 });
-
-        // Vertices at the same spot (to 0.1 mm) are one point of the surface
-        let spots: Vec<[i32; 3]> = mesh.positions.iter().map(|p| (*p * 1e4).round().as_ivec3().to_array()).collect();
-        let mut spot_sums: HashMap<[i32; 3], (Vec3, f32, f32)> = HashMap::new();
-        for ((spot, n), uv) in spots.iter().zip(&mesh.normals).zip(&mesh.uvs) {
-            let (normal_sum, height_sum, count) = spot_sums.entry(*spot).or_default();
-            *normal_sum += *n;
-            *height_sum += height.sample_gray(uv.x * repeats[0], uv.y * repeats[1], true);
-            *count += 1.0;
-        }
-
-        let offsets: Vec<Vec3> =
-            spots.iter().map(|spot| spot_sums.get(spot).map_or(Vec3::ZERO, |(n, h, count)| n.normalize_or_zero() * depth * (h / count - level))).collect();
-
-        // The normal accumulation needs a separate map, so release the height sums first
-        drop(spot_sums);
-
-        if displacement.shade_relief {
-            // Normals of the displaced surface, shared per spot so seams don't show
-            let moved = |i: u32| mesh.positions.get(i as usize).zip(offsets.get(i as usize)).map(|(p, o)| *p + *o);
-            let mut face_sums: HashMap<[i32; 3], Vec3> = HashMap::new();
-            for triangle in mesh.indices.as_chunks::<3>().0 {
-                let (Some(a), Some(b), Some(c)) = (moved(triangle[0]), moved(triangle[1]), moved(triangle[2])) else { continue };
-                let face = (b - a).cross(c - a);
-                for spot in triangle.iter().filter_map(|&i| spots.get(i as usize)) {
-                    *face_sums.entry(*spot).or_default() += face;
-                }
-            }
-
-            for (spot, n) in spots.iter().zip(mesh.normals.iter_mut()) {
-                if let Some(sum) = face_sums.get(spot).and_then(|s| s.try_normalize()) {
-                    *n = sum;
-                }
-            }
-
-            mesh.tangents.clear();
-        }
-
-        for (p, offset) in mesh.positions.iter_mut().zip(&offsets) {
-            *p += *offset;
-        }
-
-        // Subdivision scratch must not overlap tangent and BVH construction
-        drop(spots);
-        drop(offsets);
+        // The subdivision scratch is released before tangent and BVH construction
+        let mesh = ReliefMesh::new(base, subdivision_steps(base, displacement.max_triangles)).raise(height, displacement);
         Scene::new(mesh)
     }
 
@@ -181,13 +126,40 @@ impl Scene {
     }
 
     pub(crate) fn with_height(&self, height: &Image, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Scene> {
+        let displacement = self.displacement(uses_normal_map, relief, repeats, max_triangles)?;
+        Some(Scene::displaced(&self.mesh, height, &displacement))
+    }
+
+    /// [`Scene::with_height`] for a height that keeps changing (the interactive view): the
+    /// subdivided mesh and its spots are built for the first height and kept for the next ones
+    pub(crate) fn with_changing_height(&self, height: &Image, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Scene> {
+        let displacement = self.displacement(uses_normal_map, relief, repeats, max_triangles)?;
+        Some(Scene::new(self.relief_mesh(max_triangles).raise(height, &displacement)))
+    }
+
+    fn displacement(&self, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Displacement> {
         if !(relief.depth.is_finite() && relief.depth > 0.0) {
             return None;
         }
 
         // Without a normal map the displaced surface's own normals show the relief
-        let displacement = Displacement { depth: relief.depth * self.radius, level: relief.level, repeats, max_triangles, shade_relief: !uses_normal_map };
-        Some(Scene::displaced(&self.mesh, height, &displacement))
+        Some(Displacement { depth: relief.depth * self.radius, level: relief.level, repeats, max_triangles, shade_relief: !uses_normal_map })
+    }
+
+    /// The subdivided mesh and spots of this scene's relief within `max_triangles`, built on the
+    /// first height and kept for the next ones until the subdivision level changes
+    fn relief_mesh(&self, max_triangles: usize) -> Arc<ReliefMesh> {
+        let steps = subdivision_steps(&self.mesh, max_triangles);
+        let mut kept = self.relief_mesh.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(relief_mesh) = kept.as_ref().filter(|relief_mesh| relief_mesh.steps == steps) {
+            return relief_mesh.clone();
+        }
+
+        // Release the other level before building this one
+        *kept = None;
+        let relief_mesh = Arc::new(ReliefMesh::new(&self.mesh, steps));
+        *kept = Some(relief_mesh.clone());
+        relief_mesh
     }
 }
 
@@ -1156,6 +1128,7 @@ fn quantized(value: f32) -> u8 {
 mod tests {
     use super::*;
     use craft_texture::Kind;
+    use std::collections::HashMap;
 
     #[test]
     fn the_studio_panorama_is_visible_with_lighting_off_and_rotates_behind_the_mesh() {

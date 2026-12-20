@@ -66,14 +66,15 @@ pub fn uv_repeats(view: &View3d) -> [f32; 2] {
 }
 
 /// `scene` raised by the view's height output and subdivided to at most `triangles`, or `None`
-/// while nothing moves
+/// while nothing moves. Built once: nothing is kept for a later height.
 pub fn raised(scene: &Scene, maps: &Maps, view: &View3d, triangles: usize) -> Option<Scene> {
-    raised_height(scene, maps.height.as_ref()?, maps.normal.is_some(), view, triangles)
+    scene.with_height(maps.height.as_ref()?, maps.normal.is_some() && view.uses("geometryNormal"), relief_of(view)?, uv_repeats(view), triangles)
 }
 
-/// The height plane is the only texture the host geometry builder needs.
+/// The height plane is the only texture the host geometry builder needs. The scene keeps the
+/// subdivided mesh, so the next height for the same scene and level skips the subdivision.
 pub fn raised_height(scene: &Scene, height: &craft_texture::Image, has_normal: bool, view: &View3d, triangles: usize) -> Option<Scene> {
-    scene.with_height(height, has_normal && view.uses("geometryNormal"), relief_of(view)?, uv_repeats(view), triangles)
+    scene.with_changing_height(height, has_normal && view.uses("geometryNormal"), relief_of(view)?, uv_repeats(view), triangles)
 }
 
 /// The triangle budget of the view's displaced mesh

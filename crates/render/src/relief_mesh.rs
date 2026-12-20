@@ -1,0 +1,291 @@
+//! The subdivided mesh a relief raises and which of its vertices share a spot. None of it depends
+//! on the height, so a height edit only samples, offsets and sums over kept arrays.
+
+use std::collections::HashMap;
+
+use craft_texture::Image;
+use materialcraft_geom::Mesh;
+use materialcraft_geom::glam::Vec3;
+use rayon::prelude::*;
+
+use crate::Displacement;
+
+#[cfg(test)]
+thread_local! {
+    /// Relief meshes built on this thread
+    static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A base mesh subdivided for a relief, with its vertices grouped by spot
+pub(crate) struct ReliefMesh {
+    /// Subdivision steps from the base mesh
+    pub(crate) steps: usize,
+    /// The subdivided mesh, with a normal per vertex
+    mesh: Mesh,
+    /// Spot of each vertex: vertices at the same spot (to 0.1 mm) are one point of the surface
+    spot_of: Vec<u32>,
+    /// Where each spot's samplers start in `samplers`, plus the end
+    sampler_starts: Vec<u32>,
+    /// Vertices that sample the height (those with a normal and a UV) by spot, each spot's in vertex order
+    samplers: Vec<u32>,
+    /// Unit sum of each spot's sampler normals: the direction the spot moves
+    directions: Vec<Vec3>,
+    /// Where each spot's corners start in `corners`, plus the end
+    corner_starts: Vec<u32>,
+    /// Corners of complete triangles (`3 × triangle + corner`) by spot, each spot's in triangle order
+    corners: Vec<u32>,
+}
+
+impl ReliefMesh {
+    /// `base` with a normal per vertex, subdivided `steps` times, its vertices grouped by spot
+    pub(crate) fn new(base: &Mesh, steps: usize) -> ReliefMesh {
+        #[cfg(test)]
+        BUILDS.with(|builds| builds.set(builds.get() + 1));
+
+        let mut mesh = base.clone();
+        if mesh.normals.len() != mesh.positions.len() {
+            mesh.compute_normals();
+        }
+        for _ in 0..steps {
+            mesh = mesh.subdivided();
+        }
+
+        // Spots are numbered in the order their first vertex comes
+        let mut numbers: HashMap<[i32; 3], u32> = HashMap::with_capacity(mesh.positions.len());
+        let spot_of: Vec<u32> = mesh
+            .positions
+            .iter()
+            .map(|p| {
+                let next = numbers.len() as u32;
+                *numbers.entry((*p * 1e4).round().as_ivec3().to_array()).or_insert(next)
+            })
+            .collect();
+        let spots = numbers.len();
+        drop(numbers);
+
+        // Only vertices with a normal and a UV sample the height
+        let spot = spot_of.as_slice();
+        let sampling = mesh.positions.len().min(mesh.normals.len()).min(mesh.uvs.len()) as u32;
+        let (sampler_starts, samplers) = grouped(spots, move || (0..sampling).map(move |v| (spot[v as usize], v)));
+        let directions: Vec<Vec3> = (0..spots)
+            .into_par_iter()
+            .map(|s| group(&sampler_starts, &samplers, s).iter().fold(Vec3::ZERO, |sum, &v| sum + mesh.normals[v as usize]).normalize_or_zero())
+            .collect();
+
+        // Triangles with a missing corner have no face
+        let (vertices, triangles) = (mesh.positions.len(), mesh.indices.as_chunks::<3>().0);
+        let (corner_starts, corners) = grouped(spots, move || {
+            let complete = triangles.iter().enumerate().filter(move |(_, t)| t.iter().all(|&i| (i as usize) < vertices));
+            complete.flat_map(move |(t, corners)| (0..3).map(move |k| (spot[corners[k] as usize], (3 * t + k) as u32)))
+        });
+
+        ReliefMesh { steps, mesh, spot_of, sampler_starts, samplers, directions, corner_starts, corners }
+    }
+
+    /// The mesh moved along its spots' normals by `depth × (height − level)`. With `shade_relief`
+    /// the normals are those of the moved surface, shared per spot, and the tangents are cleared.
+    /// Sums run in the same order as a vertex-by-vertex, triangle-by-triangle pass, so the result
+    /// does not depend on the thread count.
+    pub(crate) fn raise(&self, height: &Image, displacement: &Displacement) -> Mesh {
+        // Pre-filtered so detail finer than the mesh (left to the normal map) does not spike the silhouette
+        let height = height.resize(height.width().min(512), height.height().min(512), true);
+        let level = if displacement.level.is_finite() { displacement.level.clamp(0.0, 1.0) } else { 0.0 };
+        let depth = if displacement.depth.is_finite() { displacement.depth } else { 0.0 };
+        let repeats = displacement.repeats.map(|repeats| if repeats.is_finite() { repeats.max(0.01) } else { 1.0 });
+
+        // Each spot moves by the mean height of its samplers; a spot without samplers stays
+        let uvs = &self.mesh.uvs;
+        let offsets: Vec<Vec3> = (0..self.directions.len())
+            .into_par_iter()
+            .map(|s| {
+                let samplers = group(&self.sampler_starts, &self.samplers, s);
+                if samplers.is_empty() {
+                    return Vec3::ZERO;
+                }
+
+                let sum = samplers.iter().fold(0.0f32, |sum, &v| {
+                    let uv = uvs[v as usize];
+                    sum + height.sample_gray(uv.x * repeats[0], uv.y * repeats[1], true)
+                });
+                self.directions[s] * depth * (sum / samplers.len() as f32 - level)
+            })
+            .collect();
+
+        let mut mesh = self.mesh.clone();
+        mesh.positions.par_iter_mut().zip(self.spot_of.par_iter()).for_each(|(p, &s)| *p += offsets[s as usize]);
+
+        if displacement.shade_relief {
+            // Normals of the displaced surface, shared per spot so seams don't show
+            let positions = &mesh.positions;
+            let faces: Vec<Vec3> = mesh
+                .indices
+                .as_chunks::<3>()
+                .0
+                .par_iter()
+                .map(|t| match (positions.get(t[0] as usize), positions.get(t[1] as usize), positions.get(t[2] as usize)) {
+                    (Some(a), Some(b), Some(c)) => (*b - *a).cross(*c - *a),
+                    _ => Vec3::ZERO,
+                })
+                .collect();
+            let normals: Vec<Option<Vec3>> = (0..self.directions.len())
+                .into_par_iter()
+                .map(|s| group(&self.corner_starts, &self.corners, s).iter().fold(Vec3::ZERO, |sum, &corner| sum + faces[corner as usize / 3]).try_normalize())
+                .collect();
+
+            mesh.normals.par_iter_mut().zip(self.spot_of.par_iter()).for_each(|(n, &s)| {
+                if let Some(normal) = normals[s as usize] {
+                    *n = normal;
+                }
+            });
+            mesh.tangents.clear();
+        }
+
+        mesh
+    }
+}
+
+/// How often a relief subdivides `base`: while one more step stays within `max_triangles`
+pub(crate) fn subdivision_steps(base: &Mesh, max_triangles: usize) -> usize {
+    // The first step drops triangles with a missing corner; every step splits each triangle into four
+    let complete = base.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|&i| (i as usize) < base.positions.len())).count();
+    let (mut triangles, mut steps) = (base.triangle_count(), 0);
+    while triangles > 0 && triangles * 4 <= max_triangles {
+        triangles = 4 * if steps == 0 { complete } else { triangles };
+        steps += 1;
+    }
+
+    steps
+}
+
+/// A counting sort of `(spot, item)` pairs that keeps each spot's items in the order given: the
+/// start of each spot's items (plus the end) and the items
+fn grouped<I: Iterator<Item = (u32, u32)>>(spots: usize, pairs: impl Fn() -> I) -> (Vec<u32>, Vec<u32>) {
+    let mut starts = vec![0u32; spots + 1];
+    for (spot, _) in pairs() {
+        starts[spot as usize + 1] += 1;
+    }
+    let mut sum = 0;
+    for start in &mut starts {
+        sum += *start;
+        *start = sum;
+    }
+
+    let mut fill = starts.clone();
+    let mut items = vec![0u32; sum as usize];
+    for (spot, item) in pairs() {
+        let at = &mut fill[spot as usize];
+        items[*at as usize] = item;
+        *at += 1;
+    }
+
+    (starts, items)
+}
+
+/// The items of spot `s`
+fn group<'a>(starts: &[u32], items: &'a [u32], s: usize) -> &'a [u32] {
+    &items[starts[s] as usize..starts[s + 1] as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Relief, Scene, builtin_mesh, relief_triangles};
+    use materialcraft_geom::primitives::BUILTINS;
+    use materialcraft_geom::view::View3d;
+
+    /// The relief as it was built before its spots were kept: a subdivision and two hash maps per height edit
+    fn raised_with_hash_maps(base: &Mesh, height: &Image, displacement: &Displacement) -> Mesh {
+        let mut mesh = base.clone();
+        if mesh.normals.len() != mesh.positions.len() {
+            mesh.compute_normals();
+        }
+        while mesh.triangle_count() > 0 && mesh.triangle_count() * 4 <= displacement.max_triangles {
+            mesh = mesh.subdivided();
+        }
+
+        let height = height.resize(height.width().min(512), height.height().min(512), true);
+        let level = if displacement.level.is_finite() { displacement.level.clamp(0.0, 1.0) } else { 0.0 };
+        let depth = if displacement.depth.is_finite() { displacement.depth } else { 0.0 };
+        let repeats = displacement.repeats.map(|repeats| if repeats.is_finite() { repeats.max(0.01) } else { 1.0 });
+
+        let spots: Vec<[i32; 3]> = mesh.positions.iter().map(|p| (*p * 1e4).round().as_ivec3().to_array()).collect();
+        let mut spot_sums: HashMap<[i32; 3], (Vec3, f32, f32)> = HashMap::new();
+        for ((spot, n), uv) in spots.iter().zip(&mesh.normals).zip(&mesh.uvs) {
+            let (normal_sum, height_sum, count) = spot_sums.entry(*spot).or_default();
+            *normal_sum += *n;
+            *height_sum += height.sample_gray(uv.x * repeats[0], uv.y * repeats[1], true);
+            *count += 1.0;
+        }
+        let offsets: Vec<Vec3> =
+            spots.iter().map(|spot| spot_sums.get(spot).map_or(Vec3::ZERO, |(n, h, count)| n.normalize_or_zero() * depth * (h / count - level))).collect();
+
+        if displacement.shade_relief {
+            let moved = |i: u32| mesh.positions.get(i as usize).zip(offsets.get(i as usize)).map(|(p, o)| *p + *o);
+            let mut face_sums: HashMap<[i32; 3], Vec3> = HashMap::new();
+            for triangle in mesh.indices.as_chunks::<3>().0 {
+                let (Some(a), Some(b), Some(c)) = (moved(triangle[0]), moved(triangle[1]), moved(triangle[2])) else { continue };
+                let face = (b - a).cross(c - a);
+                for spot in triangle.iter().filter_map(|&i| spots.get(i as usize)) {
+                    *face_sums.entry(*spot).or_default() += face;
+                }
+            }
+            for (spot, n) in spots.iter().zip(mesh.normals.iter_mut()) {
+                if let Some(sum) = face_sums.get(spot).and_then(|s| s.try_normalize()) {
+                    *n = sum;
+                }
+            }
+            mesh.tangents.clear();
+        }
+
+        for (p, offset) in mesh.positions.iter_mut().zip(&offsets) {
+            *p += *offset;
+        }
+        mesh
+    }
+
+    fn height() -> Image {
+        Image::gray(96, 64, |x, y| ((x * 7 + y * 13) % 41) as f32 / 40.0)
+    }
+
+    /// Every built-in mesh at the view's default budget, and a mesh with a broken triangle and UVs
+    /// on only some vertices, raise to exactly the hash-map result, with the moved surface's
+    /// normals and with the original ones
+    #[test]
+    fn kept_spots_raise_exactly_like_the_hash_map_build() {
+        let height = height();
+        let budget = relief_triangles(&View3d::default());
+        let mut partial = builtin_mesh("cube");
+        partial.uvs.truncate(partial.uvs.len() / 2);
+        partial.indices.extend([0, 1, 9999]);
+        let cases = BUILTINS.iter().map(|(id, _)| (*id, builtin_mesh(id), budget)).chain([("partial", partial.clone(), 0), ("partial", partial, budget)]);
+
+        for (id, base, max_triangles) in cases {
+            let kept = ReliefMesh::new(&base, subdivision_steps(&base, max_triangles));
+            for shade_relief in [false, true] {
+                let displacement = Displacement { depth: 0.07, level: 0.3, repeats: [1.5, 2.0], max_triangles, shade_relief };
+
+                let raised = kept.raise(&height, &displacement);
+
+                assert!(raised == raised_with_hash_maps(&base, &height, &displacement), "{id} at {max_triangles} triangles, shade_relief {shade_relief}");
+            }
+        }
+    }
+
+    /// A second height edit on the same scene and budget does not subdivide again and gives the fresh result
+    #[test]
+    fn a_second_height_edit_reuses_the_subdivided_mesh() {
+        let scene = Scene::builtin("sphere");
+        let relief = Relief { depth: 0.05, level: 0.5 };
+        let budget = relief_triangles(&View3d::default());
+        let second = Image::gray(32, 32, |x, _| x as f32 / 31.0);
+        let before = BUILDS.with(std::cell::Cell::get);
+
+        scene.with_changing_height(&height(), true, relief, [1.0; 2], budget).unwrap();
+        let raised = scene.with_changing_height(&second, true, relief, [1.0; 2], budget).unwrap();
+
+        assert_eq!(BUILDS.with(std::cell::Cell::get) - before, 1, "the second edit subdivided again");
+        let displacement =
+            Displacement { depth: relief.depth * scene.radius, level: relief.level, repeats: [1.0; 2], max_triangles: budget, shade_relief: false };
+        assert!(raised.mesh.positions == raised_with_hash_maps(&scene.mesh, &second, &displacement).positions);
+    }
+}

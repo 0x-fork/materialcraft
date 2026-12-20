@@ -14,6 +14,7 @@ mod light;
 mod look;
 mod mesh_materials;
 mod relief;
+mod relief_mesh;
 mod view_settings;
 pub use displacement::Displacement;
 pub use light::Light;
