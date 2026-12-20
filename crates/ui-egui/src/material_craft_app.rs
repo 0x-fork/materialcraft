@@ -169,6 +169,8 @@ pub struct MaterialCraftApp {
     pub(crate) function_json: std::collections::HashMap<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId, String), String>,
     /// Attribute text typed and not committed yet
     pub(crate) pending_text: Option<crate::edit_commit::PendingText>,
+    /// The command the open gesture last ran, so its release does not run it again
+    pub(crate) gesture_run: Option<crate::edit_commit::GestureRun>,
     /// The Levels editor's histograms, per cook result and output port
     pub(crate) levels_histograms:
         std::collections::HashMap<(u64, usize, materialcraft_engine::HistogramChannel), Arc<craft_imaging::ui::histogram::HistogramData>>,
@@ -399,6 +401,7 @@ impl MaterialCraftApp {
             preset_name: String::new(),
             function_json: Default::default(),
             pending_text: None,
+            gesture_run: None,
             levels_histograms: Default::default(),
             system_clipboard: None,
             build_version: materialcraft_engine::VERSION.to_owned(),
