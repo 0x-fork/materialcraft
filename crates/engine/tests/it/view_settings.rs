@@ -259,6 +259,7 @@ fn the_2d_view_starts_showing_srgb_values_of_all_channels_with_the_zoom_kept() {
     assert_eq!(view["maintainZoom"], true);
     assert_eq!(view["histogramChannel"], "luminance");
     assert_eq!(view["histogramBits"], 0);
+    assert_eq!(view["backgroundMix"], 0.5);
     for off in ["tiled", "histogram", "information", "checkerboard", "premultiplied", "physicalSize", "uv", "histogramSqrt"] {
         assert_eq!(view[off], false, "{off}");
     }
@@ -286,6 +287,7 @@ fn every_2d_display_setting_applies_and_shows_in_inspect() {
         "histogramSqrt": true,
         "histogramSelection": [0.75, 0.25],
         "background": "backdrop.png",
+        "backgroundMix": 0.25,
     });
 
     let result = execute(&mut session, "view.2d", &settings).unwrap();
@@ -315,6 +317,8 @@ fn a_rejected_2d_display_setting_changes_nothing() {
         json!({"checkerboard": true, "histogramSelection": [0.1, 0.2, 0.3]}),
         json!({"checkerboard": true, "background": ""}),
         json!({"checkerboard": true, "background": 7}),
+        json!({"checkerboard": true, "backgroundMix": "half"}),
+        json!({"checkerboard": true, "backgroundMix": null}),
     ] {
         assert!(execute(&mut session, "view.2d", &rejected).is_err(), "{rejected}");
         assert_eq!(session.view2d, before, "{rejected}");
@@ -331,6 +335,10 @@ fn the_sampler_and_the_histogram_selection_stay_inside_the_image_and_null_remove
 
     let result = execute(&mut session, "view.2d", &json!({"sampler": null, "histogramSelection": null, "background": null})).unwrap();
     assert!(result["sampler"].is_null() && result["histogramSelection"].is_null() && result["background"].is_null());
+
+    for (requested, expected) in [(-1.0, 0.0), (2.0, 1.0)] {
+        assert_eq!(execute(&mut session, "view.2d", &json!({"backgroundMix": requested})).unwrap()["backgroundMix"], expected);
+    }
 
     // Histogram bits of 0 go back to following the image
     execute(&mut session, "view.2d", &json!({"histogramBits": 32})).unwrap();

@@ -556,7 +556,7 @@ impl MaterialCraftApp {
 
         let view_before_edit = graph::view_tabs::before_edit(self, id);
         let previous_document = self.session.has_package().then_some(self.session.document_id);
-        match cook::execute_guarded(&mut self.session, id, &params) {
+        match view2d::with_background(self, id, &params, |session| cook::execute_guarded(session, id, &params)) {
             Ok(v) => {
                 // A system clipboard entry enables desktop Paste events
                 if matches!(id, "edit.copy" | "edit.cut")

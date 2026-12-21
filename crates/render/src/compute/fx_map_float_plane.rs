@@ -46,8 +46,9 @@ impl MaterialPlane for FxMapFloatPlane {
 #[test]
 #[ignore = "requires an admitted compute adapter"]
 fn float_color_displays_and_compacts_without_a_host_image() {
-    use crate::image_display::{DisplaySettings, ImageDisplay};
+    use crate::image_display::{DisplaySettings, ImageDisplay, MIX_ONE};
     use materialcraft_nodes::atomic::MaterialImage;
+
     let instance = craft_gpu_device::native_instance().unwrap();
     let gpu = craft_gpu_device::open(&instance, None, &craft_gpu_device::Preference::Auto, &craft_gpu_device::Request::default()).unwrap();
     let mut display = ImageDisplay::new(&gpu.device, &gpu.queue, gpu.health.clone()).unwrap();
@@ -57,11 +58,14 @@ fn float_color_displays_and_compacts_without_a_host_image() {
     let stored = super::material_device::test_plane(&gpu.device, &gpu.queue, gpu.health.clone(), size, kind, pixels.as_flattened());
     let plane = Arc::new(FxMapFloatPlane { stored, size, kind, magnitude_bound: 1.0 });
     let image = MaterialImage::new(size, kind, materialcraft_core::OutputFormat::F16, plane.clone(), || None);
-    let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, factor: 1 };
+    let settings = DisplaySettings { channel: None, srgb: true, premultiplied: false, black_backdrop: false, background_mix: 0, factor: 1 };
+
     display.draw(&image, settings, None).unwrap();
+
     let expected = [255, 0, 64, 255, 0, 128, 255, 255];
     assert_eq!(display.read_rgba8().unwrap().0, expected);
     assert_eq!(plane.compact_thumbnail(2).unwrap().thumbnail(2).unwrap(), expected);
+
     let mut sampled = [[0.0; 4]];
     plane.read_texels(&[[1, 0]], &mut sampled, None).unwrap();
     assert_eq!(sampled[0], pixels[1]);
@@ -71,9 +75,11 @@ fn float_color_displays_and_compacts_without_a_host_image() {
     let transparent = Arc::new(FxMapFloatPlane { stored, size, kind, magnitude_bound: 0.0 });
     let image = MaterialImage::new(size, kind, materialcraft_core::OutputFormat::F32, transparent, || None);
     let background = Image::generate(4, 1, kind, |x, _| [0.0, (x % 2) as f32, 0.0, 1.0]);
-    let settings = DisplaySettings { black_backdrop: true, ..settings };
+    let settings = DisplaySettings { black_backdrop: true, background_mix: MIX_ONE, ..settings };
+
     display.draw(&image, settings, Some(&background)).unwrap();
     display.draw_resized(&image, [4, 1], settings, Some(&background)).unwrap();
+
     assert_eq!(display.read_rgba8().unwrap().0, background.to_rgba8_display());
     assert!(image.ready_host().is_none());
 }

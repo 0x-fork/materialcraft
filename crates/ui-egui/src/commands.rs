@@ -535,7 +535,7 @@ fn press_only(id: &str) -> bool {
 /// still edits (a linked graph instance with that preference off).
 pub(crate) fn run_fired(app: &mut MaterialCraftApp, ctx: &egui::Context, fired: &[Fired]) {
     for fire in fired {
-        // The runtime already requested a window close. Passing Quit to the engine reports an unknown command.
+        // The runtime handles Quit before dispatch reaches the engine
         if QuitCommand::from_ref(&fire.command).is_some() {
             continue;
         }
@@ -549,6 +549,7 @@ pub(crate) fn run_fired(app: &mut MaterialCraftApp, ctx: &egui::Context, fired: 
         if !runs || (fire.source == FireSource::Key && !crate::graph::editor_actions::shortcut_enabled(app, id)) {
             continue;
         }
+
         run(app, ctx, &fire.command);
     }
 }

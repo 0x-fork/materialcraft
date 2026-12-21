@@ -484,6 +484,7 @@ mod tests {
     #[test]
     fn dock_title_actions_follow_the_selected_graph_tab_and_hold_the_properties_target() {
         use crate::docking::Panel;
+
         fn painted(shape: &egui::Shape, clip: egui::Rect, matches: &impl Fn(egui::Rect, egui::Color32) -> bool) -> Option<egui::Color32> {
             match shape {
                 egui::Shape::Vec(parts) => parts.iter().find_map(|part| painted(part, clip, matches)),
@@ -524,6 +525,7 @@ mod tests {
         };
         let graph_close = h.get(By::new().role(Role::Button).label("Close Surface - Graph")).rect();
         let graph_sizes = sizes(&h, graph_close);
+
         for (panel, title) in [(Panel::Graph, "Surface - Graph"), (Panel::Properties, properties.as_str()), (Panel::Explorer, "Explorer")] {
             let body = h.state().ui.dock.body_rect(panel).unwrap();
             let close = h.get(By::new().role(Role::Button).label(&control("Close {title}", title))).rect();
@@ -532,7 +534,7 @@ mod tests {
         }
 
         let mut button_hover = None;
-        for (action, panel) in [("Pin", "Surface - Graph"), ("Pin", "Properties"), ("Undock", "2D View"), ("Pin", "3D View"), ("Close", "Explorer")] {
+        for (action, panel) in [("Pin", "Surface - Graph"), ("Pin", "Properties"), ("Undock", "2D VIEW"), ("Pin", "3D View"), ("Close", "Explorer")] {
             let button = h
                 .get_all(By::new().role(Role::Button).label_contains(panel))
                 .find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with(&format!("{action} ")) && label.ends_with(panel)))
@@ -540,6 +542,7 @@ mod tests {
                 .rect();
 
             assert_eq!(sizes(&h, button), graph_sizes, "{panel} {action} uses the graph title's control and glyph sizes");
+
             h.event(egui::Event::PointerMoved(button.center()));
             h.run_steps(5);
             let hover = |rect: egui::Rect, ink: egui::Color32| rect.min.distance(button.min) < 1.0 && rect.max.distance(button.max) < 1.0 && ink.a() > 0;
@@ -564,6 +567,7 @@ mod tests {
             let active = h.get(By::new().role(Role::Tab).label_contains(current));
 
             assert_eq!(active.accesskit_node().is_selected(), Some(true));
+
             let rect = active.rect();
             for action in ["Pin {title}", "Undock {title}", "Maximize {title}", "Close {title}"] {
                 let button = h.get(By::new().role(Role::Button).label(&control(action, current))).rect();
@@ -628,6 +632,7 @@ mod tests {
                     "hovering {point:?} fills the entire inactive tab"
                 );
             }
+
             h.event(egui::Event::PointerMoved(other.center()));
             for pressed in [true, false] {
                 h.event(egui::Event::PointerButton { pos: other.center(), button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
@@ -644,6 +649,7 @@ mod tests {
                 );
             }
         }
+
         h.get(By::new().role(Role::Tab).label_contains("Detail - Graph")).focus();
         h.key_press(egui::Key::Home);
         h.run_steps(3);
@@ -652,14 +658,17 @@ mod tests {
 
         assert_eq!(first.accesskit_node().is_selected(), Some(true));
         assert!(h.output().shapes.iter().any(|s| outlined(&s.shape, first.rect(), Some(neutral))), "keyboard navigation shows a neutral focus ring");
+
         h.key_press(egui::Key::End);
         h.run_steps(3);
 
         assert_eq!(h.get(By::new().role(Role::Tab).label_contains("Detail - Graph")).accesskit_node().is_selected(), Some(true));
+
         h.get(By::new().role(Role::Button).label(&control("Close {title}", "Surface - Graph"))).click();
         h.run_steps(3);
 
         assert_eq!(labels(h.state()), ["Detail"]);
+
         let title = crate::properties::title(h.state());
         for action in ["Pin {title}", "Undock {title}", "Maximize {title}", "Close {title}"] {
             let button = h.get(By::new().role(Role::Button).label(&control(action, &title))).rect();
@@ -667,10 +676,12 @@ mod tests {
 
             assert!(caption.y_range().contains(button.center().y));
         }
+
         h.get(By::new().role(Role::Button).label(&control("Maximize {title}", &title))).click();
         h.run_steps(3);
 
         assert!(h.state().ui.dock.is_maximized());
+
         h.get(By::new().role(Role::Button).label(&control("Restore {title}", &title))).click();
         h.run_steps(3);
 
@@ -683,6 +694,7 @@ mod tests {
 
         assert_eq!(h.state().session.graph, detail);
         assert_eq!(crate::properties::title(h.state()), title);
+
         h.get(By::new().role(Role::Button).label(&control("Unpin {title}", &title))).click();
         h.run_steps(3);
 

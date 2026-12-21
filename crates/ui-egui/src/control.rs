@@ -703,7 +703,9 @@ fn handle_inner(app: &mut MaterialCraftApp, ctx: &egui::Context, method: &str, p
             let view_before_edit = crate::graph::view_tabs::before_edit(app, id);
             let previous_document = app.session.has_package().then_some(app.session.document_id);
             match crate::cook::guard("command request", || {
-                Ok(materialcraft_engine::commands::execute_request(&mut app.session, id, &params).map_err(|error| error.to_string()))
+                Ok(crate::view2d::with_background(app, id, &params, |session| {
+                    materialcraft_engine::commands::execute_request(session, id, &params).map_err(|error| error.to_string())
+                }))
             }) {
                 Ok(Ok(v)) => {
                     app.after_command(id, &params, previous_document, view_before_edit);
