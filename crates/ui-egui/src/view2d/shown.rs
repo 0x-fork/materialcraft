@@ -54,7 +54,7 @@ impl Shown {
         let Some((node, port)) = super::pinned_image::target(app) else { return };
         let Some((result, _)) = Self::picture(app, node, port) else { return };
         if let Some(output @ NodeOutput::Device(image)) = result.outputs.get(Self::image_port(&result.outputs, port))
-            && !app.view2d.device_shows(image)
+            && !app.view2d.device_shows(image, &app.session.view2d)
             && image.host_pending()
         {
             if output.is_thumbnail() {
@@ -63,6 +63,7 @@ impl Shown {
                     let image = image.clone();
                     SuspendedPreview::request(app, ctx, image);
                 }
+
                 return;
             }
 
@@ -81,7 +82,7 @@ impl Shown {
         // Draw a resident image without waiting for a host copy
         let port = Self::image_port(&result.outputs, port);
         let (image, thumbnail) = match result.outputs.get(port)? {
-            NodeOutput::Device(image) if app.view2d.device_shows(image) => (ShownImage::Device(Arc::clone(image)), false),
+            NodeOutput::Device(image) if app.view2d.device_shows(image, &app.session.view2d) => (ShownImage::Device(Arc::clone(image)), false),
             #[cfg(not(target_arch = "wasm32"))]
             NodeOutput::Device(image) if app.cooker.suspended && image.ready_host().is_none() => {
                 let held = app.view2d.suspended_preview.as_ref().filter(|held| held.source.ptr_eq(&Arc::downgrade(image)))?;

@@ -16,6 +16,10 @@ pub use displayed_picture::DisplayedPicture;
 use picture::Picture;
 
 const PICTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// The background's full share in thousandths
+pub const MIX_ONE: u32 = 1000;
+/// The low byte of the shader flags holds display options
+const MIX_SHIFT: u32 = 8;
 /// The shader's workgroup side
 const WORKGROUP_SIDE: u32 = 8;
 /// The widest block one picture texel averages: a farther zoom lets the window's sampler shrink the picture instead,
@@ -70,7 +74,7 @@ impl ImageDisplay {
         self.health.is_ok() && resident_plane(image, &self.device).is_some()
     }
 
-    /// Draws `image` as `settings` show it, over `background` with a black backdrop, unless the held picture already
+    /// Draws `image` as `settings` show it, mixed with `background` as `settings.background_mix` says, unless the held picture already
     /// shows exactly that. The work is submitted on the device's queue and nothing waits for it: the window's frame,
     /// submitted later on the same queue, samples the finished picture. `None` when the image is not resident on this
     /// device, the device failed, or the background does not fit a storage buffer.
@@ -99,7 +103,14 @@ impl ImageDisplay {
             return None;
         }
 
-        let background = background.filter(|_| settings.black_backdrop);
+        let settings = DisplaySettings { background_mix: background.map_or(0, |_| settings.background_mix.min(MIX_ONE)), ..settings };
+
+        // At zero mix keep only an upload the slider can reuse
+        if settings.background_mix == 0 && self.background.as_ref().is_some_and(|(held, ..)| background.is_none_or(|image| !held.matches(image))) {
+            self.background = None;
+        }
+
+        let background = background.filter(|_| settings.background_mix > 0);
         if self.picture.as_ref().is_some_and(|picture| picture.extent == extent && picture.shows(image, &settings, background)) {
             let picture = self.picture.as_ref()?;
             return Some(DisplayedPicture { view: &picture.view, size: picture.size, factor: picture.factor, reallocated: false });
@@ -112,7 +123,11 @@ impl ImageDisplay {
             }
             None => ([0; 2], self.empty.clone()),
         };
-        let flags = u32::from(settings.srgb) | (u32::from(settings.premultiplied) << 1) | (u32::from(settings.black_backdrop) << 2);
+
+        let flags = u32::from(settings.srgb)
+            | (u32::from(settings.premultiplied) << 1)
+            | (u32::from(settings.black_backdrop) << 2)
+            | (settings.background_mix << MIX_SHIFT);
         let channel = settings.channel.filter(|channel| *channel < 4 && image.kind == craft_texture::Kind::Color).unwrap_or(4);
         let uniforms = [
             [image.size[0], image.size[1], layout, channel],
@@ -144,6 +159,7 @@ impl ImageDisplay {
                 (texture, view)
             }
         };
+
         let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("2D view picture inputs"),
             layout: &self.pipeline.get_bind_group_layout(0),
@@ -161,6 +177,7 @@ impl ImageDisplay {
             compute.set_bind_group(0, &bindings, &[]);
             compute.dispatch_workgroups(size[0].div_ceil(WORKGROUP_SIDE), size[1].div_ceil(WORKGROUP_SIDE), 1);
         }
+
         self.queue.submit([encoder.finish()]);
 
         let picture = self.picture.insert(Picture {
@@ -194,6 +211,7 @@ impl ImageDisplay {
             });
             self.background = Some((background.backing(), [background.width(), background.height()], buffer));
         }
+
         self.background.as_ref().map(|(_, size, buffer)| (*size, buffer))
     }
 
@@ -226,8 +244,10 @@ impl ImageDisplay {
             wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: None } },
             wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
         );
+
         let submission = self.queue.submit([encoder.finish()]);
         crate::gpu_wait::map_read(&self.health, &self.device, submission, &buffer, EXPORT_WAIT, || false)?;
+
         let mapped = buffer.slice(..).get_mapped_range().ok()?;
         let texels = mapped.chunks_exact(stride as usize).flat_map(|bytes| bytes[..row as usize].iter().copied()).collect();
         Some((texels, size))
@@ -282,12 +302,32 @@ mod tests {
         let mut display = ImageDisplay::new(&opened.device, &opened.queue, opened.health.clone()).expect("a compute adapter writes storage textures");
 
         for srgb in [true, false] {
-            let settings = DisplaySettings { channel: None, srgb, premultiplied: false, black_backdrop: false, factor: 1 };
+            let settings = DisplaySettings { channel: None, srgb, premultiplied: false, black_backdrop: false, background_mix: 0, factor: 1 };
             display.draw(&image, settings, None).expect("the plane is resident on this device");
             let (texels, _) = display.read_rgba8().expect("the picture reads back");
             let (pixels, _) = texels.as_chunks::<4>();
             assert_eq!(pixels[3], [255; 4], "srgb {srgb}: the white pixel");
             assert!(pixels[..3].iter().all(|pixel| *pixel == [0, 0, 0, 255]), "srgb {srgb}: {pixels:?}");
+
+            let background = Image::filled(2, 2, craft_texture::Kind::Color, [1.0, 0.0, 0.0, 1.0]);
+            let mixing = DisplaySettings { background_mix: MIX_ONE, ..settings };
+            display.draw(&image, mixing, Some(&background)).unwrap();
+            assert_eq!(display.read_rgba8().unwrap().0[..4], [255, 0, 0, 255]);
+            assert!(display.background.is_some());
+
+            display.draw(&image, mixing, None).unwrap();
+            assert_eq!(display.read_rgba8().unwrap().0, texels, "removing the background restores the source even at full mix");
+            assert!(display.background.is_none(), "the removed background's storage buffer is released");
+
+            display.draw(&image, mixing, Some(&background)).unwrap();
+            display.draw(&image, settings, Some(&background)).unwrap();
+            assert!(display.background.is_some(), "sliding to zero keeps the same upload reusable");
+
+            let replacement = Image::filled(2, 2, craft_texture::Kind::Color, [0.0, 1.0, 0.0, 1.0]);
+            display.draw(&image, settings, Some(&replacement)).unwrap();
+
+            assert!(display.background.is_none(), "a different image at zero mix releases the previous upload");
+            assert_eq!(display.read_rgba8().unwrap().0, texels);
         }
     }
 }

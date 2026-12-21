@@ -352,7 +352,7 @@ fn file_error(op: &str, path: &str, e: std::io::Error) -> AutomationError {
 /// Route file access through the workspace boundary
 pub fn authorize_command(id: &str, params: &Value) -> Result<(), AutomationError> {
     let has_path = ["path", "dir"].iter().any(|k| params.get(k).is_some_and(|v| !v.is_null()))
-        // The 2D view's background image is a file the window reads when it draws
+        // A background path also asks the window to read a host file
         || (id == "view.2d" && params.get("background").is_some_and(|v| !v.is_null()));
     let ok = match id {
         "material.cook" => !has_path && params.get("inputs").is_none_or(|v| v.is_null() || v.as_object().is_some_and(|o| o.is_empty())),

@@ -98,10 +98,12 @@ pub(crate) fn show(
     }
 
     let tokens = &Env::of(ui).tokens;
-    let side = tokens.size.control.md;
+    let control_height = tokens.size.control.md;
     let mut remaining = room;
     let mut moving = None;
+
     for &(toolbar, floating_width) in bars {
+        let side = toolbar.thickness(control_height);
         let target = BarTarget { toolbar, room, side, rail_width: side + 2.0 * tokens.space.pad.control, floating_width, dock_room: remaining };
         let place = *toolbar.place(&mut app.ui.view_toolbars);
         let rect = target.rect(place, &mut remaining);
@@ -115,9 +117,11 @@ pub(crate) fn show(
             moving = Some(target);
         }
     }
+
     if remaining.is_positive() {
         scene(app, &mut child(ui, remaining, "scene"));
     }
+
     if let Some(target) = moving {
         let landed = drop_in(ui, room, &target);
         if let Some((place, _)) = landed {
@@ -125,6 +129,7 @@ pub(crate) fn show(
             ui.ctx().request_repaint();
         }
     }
+
     ui.advance_cursor_after_rect(room);
 }
 

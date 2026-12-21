@@ -12,6 +12,9 @@ const SRGB_VALUES: u32 = 1u;
 const PREMULTIPLIED: u32 = 2u;
 const BLACK_BACKDROP: u32 = 4u;
 const ALL_CHANNELS: u32 = 4u;
+// The background's share in thousandths sits above the flag bits
+const MIX_SHIFT: u32 = 8u;
+const MIX_ONE: u32 = 1000u;
 
 @group(0) @binding(0) var<uniform> settings: Settings;
 @group(0) @binding(1) var<storage, read> source: array<u32>;
@@ -90,7 +93,7 @@ fn background_at(x: u32, y: u32) -> vec3<u32> {
 }
 
 // The premultiplied colour of source pixel (x, y) over the backdrop
-fn texel(x: u32, y: u32) -> vec4<u32> {
+fn picture_texel(x: u32, y: u32) -> vec4<u32> {
     var at = vec2(x, y);
     let extent = settings.background.zw;
     if any(extent != settings.source.xy) {
@@ -104,10 +107,16 @@ fn texel(x: u32, y: u32) -> vec4<u32> {
         rgb = vec3<u32>(premultiply(rgb.r, alpha), premultiply(rgb.g, alpha), premultiply(rgb.b, alpha));
     }
     if (settings.picture.w & BLACK_BACKDROP) == 0u { return vec4<u32>(rgb, alpha); }
-    let under = background_at(x, y);
-    let cover = 255u - alpha;
-    let over = min(rgb + (under * cover + vec3<u32>(127u)) / 255u, vec3<u32>(255u));
-    return vec4<u32>(over, 255u);
+    return vec4<u32>(rgb, 255u);
+}
+
+// The picture cross-faded with the background image, which is opaque over black
+fn texel(x: u32, y: u32) -> vec4<u32> {
+    let picture_color = picture_texel(x, y);
+    let mix_share = settings.picture.w >> MIX_SHIFT;
+    if mix_share == 0u { return picture_color; }
+    let under = vec4<u32>(background_at(x, y), 255u);
+    return (picture_color * (MIX_ONE - mix_share) + under * mix_share + vec4<u32>(MIX_ONE / 2u)) / MIX_ONE;
 }
 
 // Each picture texel is the rounded mean of the source pixels its block covers inside the image

@@ -188,8 +188,7 @@ fn close_with_focused_graph_text(native_close: bool) {
     assert!(!harness.state().session.modified);
 
     if !native_close {
-        // The harness must feed the close request back as egui-winit would
-        // Keep press and release in one frame to inspect every output
+        // The harness needs both key events in the frame whose output we inspect
         let events = &mut harness.input_mut().events;
         events.push(Event::ModifiersChanged(Modifiers::COMMAND));
         for pressed in [true, false] {
@@ -209,6 +208,7 @@ fn close_with_focused_graph_text(native_close: bool) {
         assert!(!status.contains("window.quit"), "Quit also reached the engine: {status}");
     }
 
+    // Supply the close event that the windowing layer would send back
     harness.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
     harness.run_steps(3);
 
