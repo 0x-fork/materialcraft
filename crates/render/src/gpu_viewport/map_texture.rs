@@ -19,6 +19,7 @@ const LUMINANCE: [f32; 3] = [0.2126, 0.7152, 0.0722];
 // Queue writes and the scalar unpack keep their staging data until the frame is submitted
 pub(super) fn fits(missing: impl Iterator<Item = MissingMap>, available: impl FnOnce() -> u64) -> bool {
     const STANDARD_MAP_BYTES: u64 = 4096 * 4096 * COLOR_TEXEL_BYTES;
+
     // One standard map uploaded from the host: its texture plus a staging copy with 256-byte-aligned rows
     const STANDARD_UPLOAD_BYTES: u64 = 2 * STANDARD_MAP_BYTES;
     let mut largest = 0;
@@ -85,10 +86,9 @@ impl MapTexture {
         (self.size == input.size()).then_some(self.texture)
     }
 
-    /// `pipeline` is the scalar unpack for scalar channels and the color unpack otherwise
+    /// Encode device conversions here. The caller uploads host maps once all channels are ready.
     pub fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pipeline: &wgpu::ComputePipeline,
         input: MaterialInput<'_>,
@@ -112,11 +112,9 @@ impl MapTexture {
                 unpack(device, encoder, pipeline, pixels, layout, &texture, &view)?;
                 Source::Device(Arc::downgrade(&image.plane))
             }
-            MaterialInput::Host(image) => {
-                upload_host(queue, &texture, image);
-                Source::Host(image.backing())
-            }
+            MaterialInput::Host(image) => Source::Host(image.backing()),
         };
+
         Some(Self { source, size, kind, texture, view })
     }
 }
@@ -247,7 +245,7 @@ pub(super) fn upload_environment(queue: &wgpu::Queue, texture: &wgpu::Texture, m
 
 const ROWS_PER_UPLOAD: u32 = 32;
 
-fn upload_host(queue: &wgpu::Queue, texture: &wgpu::Texture, image: &Image) {
+pub(super) fn upload_host(queue: &wgpu::Queue, texture: &wgpu::Texture, image: &Image) {
     // Stream small row groups without expanding the whole packed source on the host
     let width = image.width();
     let scalar = texture.format() == SCALAR_MAP_FORMAT;

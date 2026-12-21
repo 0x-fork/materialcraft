@@ -15,6 +15,8 @@ mod color_target;
 mod display_bar;
 mod environment_drag;
 mod frame;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use frame::collect_builds;
 mod frame_change;
 mod frame_job;
 mod frame_scene;
@@ -31,7 +33,7 @@ mod output;
 mod pinned_material;
 pub(crate) use output::displayed_mesh;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use output::{RenderExport, displayed_layers, poll_render};
+pub(crate) use output::{MeshExport, RenderExport, displayed_layers, poll_render};
 pub(crate) use pinned_material::{cook_graphs, is_pinned, refresh_pin, toggle_pin};
 mod overlay;
 mod overlay_line;

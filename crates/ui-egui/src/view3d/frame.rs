@@ -231,9 +231,10 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
         return;
     };
 
-    let (key, content) = content_key(app, size, frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point()), relief_shown);
+    let full_pixels = frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point());
+    let (key, content) = content_key(app, size, full_pixels, relief_shown);
 
-    // The frame on screen stays up while the mesh or lighting builds; a frame of the view as it was still lands, a CPU one is cancelled
+    // Keep the last picture while collecting work for the previous view
     if !ready {
         collect(app, ctx, key);
         #[cfg(not(target_arch = "wasm32"))]
@@ -241,8 +242,8 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
         return;
     }
 
-    // Unless the GPU draws the full-quality frame within a moving frame's budget, a content change during a drag waits like a camera move
-    // A one-shot change (a click, a pick, a cook result) starts the full frame at once, also within a released drag's pause
+    // Slow full frames wait for a content drag to rest like a camera move
+    // A one-shot content change clears the preceding content-drag pause
     let quick_full = quick_full_frame(app, ctx, key);
     let content_changed = app.view3d.content.replace(content).is_some_and(|last| last != content);
     let dragging_value = ctx.input(|input| input.pointer.any_down());
@@ -279,12 +280,12 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     let pause = rest_pause(quick_full, app.view3d.change, ctx.input(|input| input.predicted_dt));
     let wait = app.view3d.changed_at.map_or(0.0, |changed| pause - (now - changed));
 
-    // A content change that waits shows a quick frame first; a resize draws them on the GPU only
+    // Only the GPU draws intermediate frames during resize
     let unshown = app.view3d.key.is_none_or(|(shown, _)| shown != key);
     let quick = moving || unshown && wait > 0.0 && app.view3d.change == FrameChange::Content;
     let resizing = unshown && wait > 0.0 && app.view3d.change == FrameChange::Resize;
     if quick || resizing {
-        // As large as keeps the camera following the pointer, with 2×2 rays so edges are not stair-stepped
+        // Adapt preview resolution to the last moving frame
         let level = app.view3d.move_level.min(MOVE_LEVELS.len() - 1);
         let (scale, rays) = MOVE_LEVELS[level];
         let pixels = moving_pixels(&app.session.view3d, rect, ctx.pixels_per_point(), scale);
@@ -306,7 +307,7 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
     }
 
     if wait > 0.0 {
-        // Mid-resize, the camera just stopped or the content is still changing: the last frame stays up (see `frame_rect`)
+        // Keep the last frame until motion settles
         ctx.request_repaint_after(Duration::from_secs_f64(wait.min(SETTLE)));
         return;
     }
@@ -317,9 +318,8 @@ pub(super) fn render(app: &mut MaterialCraftApp, ctx: &egui::Context, rect: Rect
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let pixels = frame_pixels(&app.session.view3d, rect, ctx.pixels_per_point());
         let samples = resting_samples(&app.session.view3d);
-        if start_gpu(app, ctx, pixels, samples, (key, content), size, true) {
+        if start_gpu(app, ctx, full_pixels, samples, (key, content), size, true) {
             return;
         }
     }
@@ -416,19 +416,11 @@ fn lighting(app: &mut MaterialCraftApp, environment: &str) -> Arc<Lighting> {
     light
 }
 
-/// Whether the current view's plain scene and lighting are built. In the window each that is
-/// missing builds on a worker thread, one scene and one lighting at a time, while the frame on
-/// screen stays up; a headless view builds them in place when a frame needs them, so each of its
-/// frames shows what was asked.
+/// Collect completed scene and lighting work even when the view is hidden.
 #[cfg(not(target_arch = "wasm32"))]
-fn prepared(app: &mut MaterialCraftApp, ctx: &egui::Context) -> bool {
-    if !app.view3d.background_builds {
-        return true;
-    }
-
-    let scene_key = scene_key(app);
-    let environment = super::pinned_material::rendered_view(app).environment;
+pub(crate) fn collect_builds(app: &mut MaterialCraftApp) {
     if let Some(job) = app.view3d.scene_job.take() {
+        let scene_key = scene_key(app);
         match job.rx.try_recv() {
             // A scene no longer wanted is dropped; the cached one goes only when its successor lands
             Ok(scene) if job.key == scene_key && !scene_ready(app, &scene_key) => app.view3d.scene = Some((job.key, scene)),
@@ -450,12 +442,27 @@ fn prepared(app: &mut MaterialCraftApp, ctx: &egui::Context) -> bool {
             }
             Err(TryRecvError::Empty) => app.view3d.light_job = Some(job),
             Err(TryRecvError::Disconnected) => {
+                let environment = super::pinned_material::rendered_view(app).environment;
                 lighting(app, &environment);
             }
         }
     }
+}
 
-    // Keep one worker of each until it finishes; dropping the receiver cannot cancel it
+/// Whether the current view's plain scene and lighting are built. In the window each that is
+/// missing builds on a worker thread, one scene and one lighting at a time, while the frame on
+/// screen stays up; a headless view builds them in place when a frame needs them.
+#[cfg(not(target_arch = "wasm32"))]
+fn prepared(app: &mut MaterialCraftApp, ctx: &egui::Context) -> bool {
+    if !app.view3d.background_builds {
+        return true;
+    }
+
+    collect_builds(app);
+    let scene_key = scene_key(app);
+    let environment = super::pinned_material::rendered_view(app).environment;
+
+    // Dropping a receiver cannot cancel a running build
     if !scene_ready(app, &scene_key) && app.view3d.scene_job.is_none() {
         let (id, mesh) = scene_source(app);
         app.view3d.scene_job = spawn_build(ctx, scene_key.clone(), move || build_scene(&id, mesh));
@@ -560,27 +567,27 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
             Ok(Some(scene)) if Some(job.key) == wanted => app.view3d.displaced = Some((job.key, scene)),
             Ok(_) | Err(TryRecvError::Disconnected) => {}
 
-            // Keep one worker until it finishes; dropping the receiver cannot cancel it
+            // Keep the worker slot until the old build finishes
             Err(TryRecvError::Empty) => app.view3d.relief_job = Some(job),
         }
+    }
 
-        // The relief was turned off while the worker ran
-        if app.view3d.relief_job.is_none() && relief_off(app) {
-            release_relief(app);
-            return Ok(None);
-        }
+    // The height can disappear while a relief worker is still building the mesh
+    if wanted.is_none() && app.view3d.relief_job.is_none() {
+        release_relief(app);
+        return Ok(None);
     }
 
     let (Some(wanted), Some(height)) = (wanted, height) else { return Ok(None) };
 
-    // A device relief that gave no host copy would leave helpers off and CPU frames retrying for good,
-    // so it is raised again on the host; on the device it could fail the same way
+    // Raise on the host after a failed copy so helpers and CPU frames can recover
     if app.view3d.displaced.as_ref().is_some_and(|(key, scene)| *key == wanted && scene.host_copy_failed()) {
         app.view3d.relief_on_host = Some(wanted);
         app.view3d.displaced = None;
 
-        // The host relief comes back under the same content key, so the frame of the failed one must not count as shown
+        // Invalidate the failed frame because the host replacement reuses its content key
         app.view3d.key = None;
+        app.view3d.path_progress = None;
     }
 
     if app.view3d.displaced.as_ref().is_some_and(|(key, _)| *key == wanted) {
@@ -616,6 +623,7 @@ fn relief_off(app: &MaterialCraftApp) -> bool {
 /// Drop the displaced scene; the plain scene keeps the subdivided mesh only for the next height edit
 fn release_relief(app: &mut MaterialCraftApp) {
     app.view3d.displaced = None;
+    app.view3d.relief_on_host = None;
     if let Some((_, scene)) = &app.view3d.scene {
         scene.release_relief();
     }
@@ -653,6 +661,7 @@ fn build_relief(base: &Arc<Scene>, height: NodeOutput, has_normal: bool, view: &
     {
         return Some(raised);
     }
+
     #[cfg(target_arch = "wasm32")]
     let _ = on_device;
 
@@ -706,9 +715,10 @@ fn start_host_copy(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     if app.view3d.relief_job.is_some() {
         return;
     }
+
     let Some((key, scene)) = app.view3d.displaced.clone().filter(|(_, scene)| scene.host_copy_pending()) else { return };
 
-    // The copy holds the one relief worker: a relief wanted meanwhile starts after it, once per helper toggle
+    // Reusing the relief worker keeps concurrent mesh builds bounded
     if let Err(error) = spawn_relief(app, ctx, key, move || scene.on_host()) {
         log::warn!("could not start a 3D view relief thread ({error}); the relief stays on the GPU");
     }
@@ -852,7 +862,13 @@ fn inputs(app: &mut MaterialCraftApp, ctx: &egui::Context, supersample: u32, res
     let mut outputs = super::pinned_material::outputs(&app.view3d.pinned, &app.session);
     let channels = frame_maps(&settings, &outputs);
     let relief = materialcraft_render::relief_of(&scene.view).is_some_and(|value| value.depth > 0.0);
-    outputs.retain(|(usage, _)| (*usage == "height" && relief) || channels.contains(&(*usage, true)));
+    if relief && outputs.iter().any(|(usage, output)| *usage == "height" && height_unreadable(output)) {
+        report_map_error(app);
+        return None;
+    }
+
+    // Tessellation already consumed the height during mesh construction
+    outputs.retain(|(usage, _)| channels.contains(&(*usage, true)));
 
     // Limit simultaneous readbacks to one 4K color plane, or a single larger channel
     const READBACK_BYTES: u64 = 4096 * 4096 * size_of::<[u16; 4]>() as u64;
@@ -983,6 +999,7 @@ fn render_now(app: &mut MaterialCraftApp, ctx: &egui::Context, (width, height): 
             start_host_copy(app, ctx);
             return None;
         };
+
         scene.scene = host;
     }
 
@@ -1103,7 +1120,7 @@ mod tests {
     fn draw(app: &mut MaterialCraftApp, ctx: &egui::Context) {
         ctx.begin_pass(egui::RawInput::default());
         render(app, ctx, Rect::from_min_size(pos2(0.0, 0.0), vec2(16.0, 16.0)), false, false);
-        let _ = ctx.end_pass();
+        ctx.end_pass().textures_delta.clear();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1188,6 +1205,27 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn scene_and_lighting_jobs_finish_while_the_view_is_hidden() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.view3d.background_builds = true;
+        app.session.view3d.displacement = false;
+        let ctx = egui::Context::default();
+
+        draw(&mut app, &ctx);
+        assert!(finish(&mut app.view3d.scene_job));
+        assert!(finish(&mut app.view3d.light_job));
+
+        ctx.begin_pass(egui::RawInput::default());
+        app.step(&ctx);
+        ctx.end_pass().textures_delta.clear();
+
+        assert!(!app.view3d.busy(), "completed builds are still reported as busy");
+        assert!(app.view3d.scene.is_some());
+        assert!(app.view3d.lights.contains_key(&app.session.view3d.environment));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn a_content_change_on_the_cpu_renderer_waits_for_the_full_frame_only_while_a_value_is_dragged() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
         app.session.view3d.displacement = false;
@@ -1197,7 +1235,7 @@ mod tests {
         let render_at = |app: &mut MaterialCraftApp, time: f64, events: Vec<egui::Event>| {
             ctx.begin_pass(egui::RawInput { time: Some(time), events, ..Default::default() });
             render(app, &ctx, rect, false, false);
-            let _ = ctx.end_pass();
+            ctx.end_pass().textures_delta.clear();
         };
         render_at(&mut app, 0.0, Vec::new());
 
@@ -1221,7 +1259,7 @@ mod tests {
         render_at(&mut app, 2.0 + SETTLE * 2.0, Vec::new());
         assert!(app.view3d.job.as_ref().is_some_and(|job| quick.is_some_and(|(key, _)| key == job.key)), "the full frame did not follow the pause");
 
-        // A one-shot change (a cook result) after the release, within the drag's pause, starts the full frame at once
+        // A cook result after release must ignore the old drag pause
         app.session.view3d.exposure += 1.0;
         render_at(&mut app, 3.0, Vec::new());
         let release =
@@ -1354,6 +1392,11 @@ mod tests {
             let has_normal = app.session.material_outputs().iter().any(|(usage, _)| *usage == "normal");
             let expected = materialcraft_render::raised_height(&base, &full, has_normal, &view, relief_triangles(&view)).unwrap();
             assert_eq!(raised.mesh.positions, expected.mesh.positions, "{case}: the relief differs from the one the full plane raises");
+
+            // The CPU frame samples the raised mesh, so tessellation does not need the full height again
+            app.view3d.displaced = Some((job.key, raised));
+            assert!(render_now(&mut app, &ctx, (16, 16), 1, true).is_some(), "{case}: the CPU frame waited for an unused height transfer");
+            assert_eq!(plane.downloads.load(Ordering::Relaxed), full_reads, "{case}: the CPU frame read the full height");
         }
     }
 
@@ -1386,6 +1429,26 @@ mod tests {
         assert_eq!(update_relief(&mut app, &egui::Context::default()), Ok(None));
 
         assert!(app.view3d.relief_job.is_none() && !base.keeps_relief(), "collecting the worker kept the subdivided mesh with the relief off");
+    }
+
+    #[test]
+    fn removing_the_height_output_releases_the_kept_relief() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.view3d.displacement = true;
+        app.session.graph_mut().unwrap().size = [4; 2];
+        app.session.cook();
+        let (_, base) = base_scene(&mut app);
+        let view = super::super::pinned_material::rendered_view(&app);
+        let height = Image::gray(64, 64, |x, y| ((x * 7 + y * 13) % 101) as f32 / 100.0);
+        materialcraft_render::raised_height(&base, &height, false, &view, relief_triangles(&view)).unwrap();
+        assert!(base.keeps_relief());
+        assert!(app.session.material_outputs().iter().any(|(usage, _)| *usage == "height"));
+
+        app.run("view.3d.clear", serde_json::json!({})).unwrap();
+        assert!(!app.session.material_outputs().iter().any(|(usage, _)| *usage == "height"));
+        assert_eq!(update_relief(&mut app, &egui::Context::default()), Ok(None));
+
+        assert!(!base.keeps_relief(), "a view without a height output retained its subdivided mesh");
     }
 
     #[test]

@@ -88,8 +88,11 @@ pub struct Scene {
     /// there, while `mesh` and `bvh` are the unraised subdivided mesh and its tree, and `bounds`
     /// are those of the raised mesh. [`Scene::on_host`] gives the raised mesh and tree.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) on_device: Option<crate::gpu_viewport::relief::OnDevice>,
+    pub(crate) on_device: Option<crate::gpu_viewport::relief::DeviceRelief>,
 }
+
+// Keep camera and displacement scales nonzero for point-sized bounds
+const MIN_SCENE_RADIUS: f32 = 1e-3;
 
 impl Scene {
     pub fn new(mesh: Mesh) -> Scene {
@@ -113,7 +116,7 @@ impl Scene {
         let bvh = tree(&mesh);
         let (lo, hi) = mesh.bounds();
         let center = (lo + hi) * 0.5;
-        let radius = ((hi - lo).length() * 0.5).max(1e-3);
+        let radius = ((hi - lo).length() * 0.5).max(MIN_SCENE_RADIUS);
 
         Scene {
             mesh,
@@ -155,9 +158,21 @@ impl Scene {
     /// for the next ones, whose trees are refitted instead of built
     pub(crate) fn with_changing_height(&self, height: &Image, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Scene> {
         let displacement = self.displacement(uses_normal_map, relief, repeats, max_triangles)?;
-        let relief_mesh = self.relief_mesh(max_triangles);
-        let raised = relief_mesh.raise(height, &displacement);
-        Some(Scene::prepared(Arc::new(raised), |mesh| relief_mesh.tree(mesh)))
+        let relief_mesh = self.relief_mesh(max_triangles, true);
+        Some(Self::raise_from_relief(&relief_mesh, height, &displacement))
+    }
+
+    /// Reconstruct a displayed device relief without replacing or restoring the interactive cache.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_snapshot_height(&self, height: &Image, uses_normal_map: bool, relief: Relief, repeats: [f32; 2], max_triangles: usize) -> Option<Scene> {
+        let displacement = self.displacement(uses_normal_map, relief, repeats, max_triangles)?;
+        let relief_mesh = self.relief_mesh(max_triangles, false);
+        Some(Self::raise_from_relief(&relief_mesh, height, &displacement))
+    }
+
+    fn raise_from_relief(relief_mesh: &ReliefMesh, height: &Image, displacement: &Displacement) -> Scene {
+        let raised = relief_mesh.raise(height, displacement);
+        Scene::prepared(Arc::new(raised), |mesh| relief_mesh.tree(mesh))
     }
 
     /// Release the subdivided mesh kept for the next height edit, once the view no longer raises this scene
@@ -166,7 +181,7 @@ impl Scene {
     }
 
     /// Whether this scene keeps a subdivided mesh for the next height edit
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn keeps_relief(&self) -> bool {
         self.relief_mesh.lock().unwrap_or_else(PoisonError::into_inner).is_some()
     }
@@ -185,11 +200,11 @@ impl Scene {
         max_triangles: usize,
     ) -> Option<Scene> {
         let displacement = self.displacement(uses_normal_map, relief, repeats, max_triangles)?;
-        let relief_mesh = self.relief_mesh(max_triangles);
-        let recipe = crate::gpu_viewport::relief::Recipe { base: self.clone(), uses_normal_map, relief, repeats, max_triangles };
+        let relief_mesh = self.relief_mesh(max_triangles, true);
+        let recipe = crate::gpu_viewport::relief::ReliefRecipe { base: self.clone(), uses_normal_map, relief, repeats, max_triangles };
         let (on_device, (lo, hi), unraised) = crate::gpu_viewport::relief::raise(&relief_mesh, height, &displacement, recipe)?;
         let center = (lo + hi) * 0.5;
-        let radius = ((hi - lo).length() * 0.5).max(1e-3);
+        let radius = ((hi - lo).length() * 0.5).max(MIN_SCENE_RADIUS);
 
         Some(Scene {
             mesh: relief_mesh.mesh.clone(),
@@ -263,13 +278,18 @@ impl Scene {
         Some(Displacement { depth: relief.depth * self.radius, level: relief.level, repeats, max_triangles, shade_relief: !uses_normal_map })
     }
 
-    /// The subdivided mesh and spots of this scene's relief within `max_triangles`, built on the
-    /// first height and kept for the next ones until the subdivision level changes
-    fn relief_mesh(&self, max_triangles: usize) -> Arc<ReliefMesh> {
+    /// Reuse the subdivided mesh at this level, retaining a new one only for the interactive view.
+    fn relief_mesh(&self, max_triangles: usize, retain: bool) -> Arc<ReliefMesh> {
         let steps = subdivision_steps(&self.mesh, max_triangles);
         let mut kept = self.relief_mesh.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(relief_mesh) = kept.as_ref().filter(|relief_mesh| relief_mesh.steps == steps) {
             return relief_mesh.clone();
+        }
+
+        // A delayed snapshot may refer to a different level or a relief that has since been switched off
+        if !retain {
+            drop(kept);
+            return Arc::new(ReliefMesh::new(&self.mesh, steps));
         }
 
         // Release the other level before building this one

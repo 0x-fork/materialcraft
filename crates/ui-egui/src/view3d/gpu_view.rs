@@ -195,7 +195,7 @@ impl GpuView {
 
                 // A frame of another view still replaces an older picture when nothing was shown since it started
                 let newer = finished.frame.is_ok() && app.view3d.renders == pending.renders;
-                let allowed = (current || newer) && gpu.available() && app.session.cook_resources.gpu_filters;
+                let allowed = (current || newer) && !finished.scene.scene.host_copy_failed() && gpu.available() && app.session.cook_resources.gpu_filters;
                 if !allowed || finished.frame.is_err() {
                     finished.viewport.clear_path();
                     app.view3d.path_progress = None;
@@ -217,6 +217,7 @@ impl GpuView {
                             return;
                         }
                     };
+
                     // A frame of another view leaves the wanted view's refusal and retry in place
                     if current {
                         gpu.retry = None;
@@ -283,6 +284,7 @@ impl GpuView {
         let (key, area, full, content) = (job.key, job.area, job.full, job.content);
         let worker = std::thread::Builder::new().name("materialcraft-view3d-gpu".into()).spawn(move || {
             let start = std::time::Instant::now();
+
             // The first frame waits here, off the UI thread, for the pipelines compiling since the window opened
             let mut viewport =
                 viewport.or_else(|| warming.and_then(|warming| warming.recv().ok())).unwrap_or_else(|| GpuViewport::new(&device, &queue, health));
@@ -346,3 +348,6 @@ fn resting_ao_keeps_a_timed_out_moving_frame_retry() {
     assert!(retry_frame(&mut retry, 1, &ctx, &view, false), "the GPU draws the resting ambient occlusion frame");
     assert!(retry.is_some());
 }
+
+#[cfg(test)]
+mod tests;

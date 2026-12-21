@@ -99,6 +99,12 @@ pub struct View3dState {
 }
 
 impl View3dState {
+    /// An explicit selection supersedes any click still waiting for relief geometry.
+    pub(crate) fn set_selected(&mut self, selected: bool) {
+        self.pending_pick = None;
+        self.selected = selected;
+    }
+
     /// Discard a selection before its slot can be reused by a different material.
     pub(crate) fn reconcile_material(&mut self, command: &str, params: &serde_json::Value, remaining: usize, document_changed: bool) {
         let removed_or_shifted = command == "view.3d.material.remove"

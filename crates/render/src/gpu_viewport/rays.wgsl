@@ -285,13 +285,12 @@ fn hash_pair(x: u32, y: u32) -> vec2<f32> {
     return vec2(f32(h & 0xFFFFu), f32(h >> 16u)) / 65536.0;
 }
 
-/// The share of the hemisphere about `n` at `point` that nothing of the mesh covers within AO_REACH scene radii,
-/// cosine-weighted: the CPU renderer's `ambient_occlusion` ray for ray
+// Cosine-weighted open hemisphere within AO_REACH scene radii, matching the CPU rays
 fn ambient_open(point: vec3<f32>, n: vec3<f32>) -> f32 {
     let rays = u32(p[41].x);
 
-    // The tangent pair of glam's any_orthonormal_pair, which the CPU renderer spreads its rays with; its signum
-    // reads the sign bit, so a negative zero (a flipped axis-aligned face) turns the pair as on the CPU
+    // Match glam's any_orthonormal_pair used by the CPU renderer
+    // Reading the sign bit preserves the tangent pair of flipped axis-aligned faces
     let flip = select(1.0, -1.0, (bitcast<u32>(n.z) >> 31u) != 0u);
     let a = -1.0 / (flip + n.z);
     let b = n.x * n.y * a;

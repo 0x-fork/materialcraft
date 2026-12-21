@@ -4,6 +4,10 @@ use craft_behavior::value::{EditEvent, EditEvents, GestureId, Mixed};
 
 use crate::MaterialCraftApp;
 
+mod gesture_run;
+
+pub(crate) use gesture_run::GestureRun;
+
 /// Runs `command` for each event in order, closing the undo group as the event says, and returns the result of
 /// the last command it ran. `Begin` closes the open group; `Update` runs the command; `Commit` runs it, then
 /// closes the group; `Cancel` rolls back the gesture's merged edit, or without one runs the command with the prior
@@ -35,6 +39,7 @@ pub(crate) fn send<T>(
             }
             EditEvent::Cancel { before, .. } => {
                 app.gesture_run = None;
+
                 // Setting the old value back cannot undo all a drag did (a seed drag also clears the seed function)
                 if !app.session.cancel_edit()
                     && let Some(Mixed::Same(before)) = before
@@ -51,26 +56,6 @@ pub(crate) fn send<T>(
         }
     }
     last
-}
-
-/// The command a gesture's `Update` last ran through [`send`], and the session revision it left. A `Commit` carries
-/// the last proposed value, which that `Update` usually ran already (only an `Update` of the release's own pass is
-/// folded into the `Commit` and never ran). While the revision is unchanged nothing else edited the document since,
-/// so the same command with the same parameters would change nothing.
-pub(crate) struct GestureRun {
-    gesture: GestureId,
-    command: String,
-    params: serde_json::Value,
-    revision: u64,
-}
-
-impl GestureRun {
-    /// The gesture's last run was `command` with `params`, and the document is still as that run left it.
-    fn repeats(app: &MaterialCraftApp, gesture: GestureId, command: &str, params: &serde_json::Value) -> bool {
-        app.gesture_run
-            .as_ref()
-            .is_some_and(|run| run.gesture == gesture && run.command == command && run.revision == app.session.revision() && run.params == *params)
-    }
 }
 
 /// Runs a gesture's `Update` and remembers it when it edited the document, for [`GestureRun::repeats`]. A run that

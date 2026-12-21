@@ -254,11 +254,12 @@ impl GpuViewport {
                 if self.maps[index].is_none() {
                     let scalar = SCALAR_CHANNELS.contains(&index);
                     let unpack = if scalar { &self.unpack_scalar } else { &self.unpack };
-                    let map = MapTexture::new(&self.device, &self.queue, &mut encoder, unpack, input, scalar, reusable[index].take());
+                    let map = MapTexture::new(&self.device, &mut encoder, unpack, input, scalar, reusable[index].take());
                     converted[index] = Some(map.ok_or(RenderError::Unsupported)?);
                 }
             }
         }
+
         let lighting = Arc::downgrade(light);
         if self.environment.as_ref().is_none_or(|(owner, _)| !owner.ptr_eq(&lighting)) {
             self.environment = None;
@@ -270,6 +271,7 @@ impl GpuViewport {
             }
             self.environment = Some((lighting, texture.create_view(&Default::default())));
         }
+
         let (_, environment) = self.environment.as_ref().ok_or(RenderError::Unsupported)?;
         let backdrop = if settings.background == materialcraft_geom::view::Background::Environment
             && let Some(panorama) = &light.panorama
@@ -283,6 +285,7 @@ impl GpuViewport {
         } else {
             environment
         };
+
         if settings.path.is_some() && self.accumulation.is_none() {
             let bytes = Self::path_buffer_size(size).ok_or(RenderError::Unsupported)?;
             let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -293,6 +296,7 @@ impl GpuViewport {
             });
             self.accumulation = Some(PathAccumulation { buffer, size, samples: 0 });
         }
+
         let uniforms = uniform::make(scene, light, settings, size, map_flags, geometry.node_count);
         let params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Viewport camera and material"),
@@ -307,10 +311,12 @@ impl GpuViewport {
             contents: bytemuck::cast_slice(&material_rows),
             usage: wgpu::BufferUsages::STORAGE,
         });
+
         let frame = self.frames[frame_slot].get_or_insert_with(|| ViewportFrame::new(&self.device, &self.queue, &self.health, size));
         if frame.size != size {
             *frame = ViewportFrame::new(&self.device, &self.queue, &self.health, size);
         }
+
         let bindings = [
             params.as_entire_binding(),
             geometry.nodes.as_entire_binding(),
@@ -344,6 +350,14 @@ impl GpuViewport {
             compute.set_bind_group(0, &binding, &[]);
             compute.dispatch_workgroups(size[0].div_ceil(WORKGROUP_SIDE), size[1].div_ceil(WORKGROUP_SIDE), 1);
         }
+
+        // Queue writes retain their textures until submission, even if a later map fails
+        for (map, input) in converted.iter().zip(maps) {
+            if let (Some(map), Some(MaterialInput::Host(image))) = (map, input) {
+                map_texture::upload_host(&self.queue, &map.texture, image);
+            }
+        }
+
         let submission = self.queue.submit([encoder.finish()]);
 
         // Wait on the worker before publishing or reusing writable textures
@@ -362,6 +376,7 @@ impl GpuViewport {
                 *old = new;
             }
         }
+
         Ok(frame.clone())
     }
 
@@ -386,7 +401,7 @@ impl GpuViewport {
                 return Ok((frame, Some(summed)));
             }
 
-            // The next pass draws into this frame's slot once it is released; the other slot is on screen
+            // Release this slot for the next pass while the other stays on screen
             drop(frame);
             pass.done = summed;
             frame = self.render_with_memory(scene, maps, light, &Settings { path: Some(pass), ..*settings }, size, || None)?;
@@ -442,6 +457,51 @@ mod tests {
         let accepted = viewport_test_device(limited, false);
 
         assert!(accepted.is_none(), "a compute adapter without enough storage bindings was admitted");
+    }
+
+    #[test]
+    fn an_unavailable_resident_map_does_not_queue_the_other_uploads() {
+        use materialcraft_core::OutputFormat;
+        use materialcraft_nodes::atomic::MaterialImage;
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let settings = Settings::default();
+        let health = crate::DeviceHealth::new();
+        let plane = crate::compute::material_device::gray_plane(&device.device, &device.queue, health.clone(), [1; 2], &[0.5]);
+        let unavailable = MaterialImage::new([1; 2], Kind::Gray, OutputFormat::F32, plane, || None);
+        health.confirm_device_lost("stale map".into());
+        let allocations = || {
+            device.device.poll(wgpu::PollType::Poll).unwrap();
+            device
+                .device
+                .generate_allocator_report()
+                .map(|report| report.allocations.iter().filter(|item| item.name == "Viewport source texture").map(|item| item.size).sum::<u64>())
+        };
+
+        let first = gpu.render(&scene, [None; CHANNELS], &light, &settings, [32; 2]).unwrap();
+        let pixels = first.read_rgba8().unwrap();
+        let initial = allocations();
+        let mut counts = Vec::new();
+        for value in [0.1, 0.4, 0.7, 0.9] {
+            let host = Image::filled(512, 512, Kind::Gray, [value; 4]);
+            let mut maps = [None; CHANNELS];
+            maps[2] = Some(MaterialInput::Host(&host));
+            maps[3] = Some(MaterialInput::Device(&unavailable));
+
+            assert!(matches!(gpu.render(&scene, maps, &light, &settings, [32; 2]), Err(RenderError::Unsupported)));
+            counts.push(allocations());
+        }
+
+        eprintln!("Before {initial:?}, rejected map sets {counts:?}");
+        assert!(counts.iter().all(|snapshot| snapshot == &initial), "a rejected frame retained uploads");
+        let retried = gpu.render(&scene, [None; CHANNELS], &light, &settings, [32; 2]).unwrap();
+        assert_eq!(retried.read_rgba8().unwrap(), pixels);
+        assert_eq!(first.read_rgba8().unwrap(), pixels);
     }
 
     #[test]

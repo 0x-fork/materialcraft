@@ -7,7 +7,11 @@ use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
 
 mod destination;
 #[cfg(not(target_arch = "wasm32"))]
+mod mesh_export;
+#[cfg(not(target_arch = "wasm32"))]
 mod render_export;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use mesh_export::MeshExport;
 
 use destination::Destination;
 #[cfg(not(target_arch = "wasm32"))]
@@ -121,58 +125,69 @@ pub(super) fn save_render(app: &mut MaterialCraftApp, _: &egui::Context) {
     app.toast(tr("Saving a render needs the desktop app; copy it to the clipboard instead"), true);
 }
 
-/// Ask where to save the mesh the view shows, raised by the height output when it is, as an OBJ file
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn export_geometry(app: &mut MaterialCraftApp) {
-    let Some(mesh) = displayed_mesh(app) else {
-        app.toast(tr("The 3D view has not drawn a mesh yet"), true);
-        return;
+/// Capture the displayed scene before any worker or file picker can outlive the current frame.
+pub(super) fn request_mesh(app: &mut MaterialCraftApp, ctx: &egui::Context, command: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    match MeshExport::defer(app, ctx, command, None, None) {
+        Ok(true) => return,
+        Err(message) => {
+            app.toast(tr(message), true);
+            return;
+        }
+        Ok(false) => {}
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    let _ = ctx;
+    let snapshot = match command {
+        #[cfg(not(target_arch = "wasm32"))]
+        "view.3d.exportLayers" => displayed_layers(app),
+        _ => displayed_mesh(app).map(materialcraft_engine::DisplaySnapshot::geometry),
     };
 
-    let name = format!("{}.obj", materialcraft_engine::formats::safe_file_name(&super::frame::shown_label(app)));
-    let dialog = craft_host::PickRequest::save("export").file_name(name).filter("Wavefront OBJ", &["obj"]);
-    crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::ExportGeometry(mesh));
-}
-
-/// Ask where to save the mesh the view shows as an OBJ file with one group per part and its material, the MTL library
-/// beside it
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn export_layers(app: &mut MaterialCraftApp) {
-    let Some(snapshot) = displayed_layers(app) else {
-        app.toast(tr("The 3D view has not drawn a mesh yet"), true);
-        return;
-    };
-
-    let name = format!("{}.obj", materialcraft_engine::formats::safe_file_name(&super::frame::shown_label(app)));
-    let dialog = craft_host::PickRequest::save("export").file_name(name).filter("Wavefront OBJ", &["obj"]);
-    crate::native_dialogs::ask(app, dialog, crate::native_dialogs::Then::ExportLayers(snapshot));
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn displayed_layers(app: &MaterialCraftApp) -> Option<materialcraft_engine::DisplaySnapshot> {
-    let frame = app.view3d.shown_scene.as_ref()?;
-
-    // A relief raised on the device is raised on the host for the file
-    Some(materialcraft_engine::DisplaySnapshot::Layers { mesh: frame.scene.on_host()?.mesh.clone(), materials: frame.view.materials.clone(), path: None })
-}
-
-/// Keep the mesh the view shows, raised by the height output when it is, as an OBJ resource of the open package
-pub(super) fn create_resource(app: &mut MaterialCraftApp) {
-    let Some(mesh) = displayed_mesh(app) else {
-        app.toast(tr("The 3D view has not drawn a mesh yet"), true);
-        return;
-    };
-
-    let name = super::frame::shown_label(app);
-    let snapshot = materialcraft_engine::DisplaySnapshot::geometry(mesh);
-    if let Some(result) = app.run_with_display_snapshot("view.3d.createResource", serde_json::json!({"name": name}), snapshot).0 {
-        let created = result.get("name").and_then(|name| name.as_str()).unwrap_or_default();
-        app.toast(format!("{} {created}", tr("Created 3D resource")), false);
+    match snapshot {
+        Ok(snapshot) => deliver_mesh(app, command, super::frame::shown_label(app), snapshot),
+        Err(message) => app.toast(tr(message), true),
     }
 }
 
-pub(crate) fn displayed_mesh(app: &MaterialCraftApp) -> Option<std::sync::Arc<materialcraft_engine::geom::Mesh>> {
-    app.view3d.shown_scene.as_ref().and_then(|frame| frame.scene.on_host()).map(|scene| scene.mesh.clone())
+fn deliver_mesh(app: &mut MaterialCraftApp, command: &str, label: String, snapshot: materialcraft_engine::DisplaySnapshot) {
+    if command == "view.3d.createResource" {
+        if let Some(result) = app.run_with_display_snapshot(command, serde_json::json!({"name": label}), snapshot).0 {
+            let created = result.get("name").and_then(|name| name.as_str()).unwrap_or_default();
+            app.toast(format!("{} {created}", tr("Created 3D resource")), false);
+        }
+
+        return;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use crate::native_dialogs::Then;
+        let name = format!("{}.obj", materialcraft_engine::formats::safe_file_name(&label));
+        let dialog = craft_host::PickRequest::save("export").file_name(name).filter("Wavefront OBJ", &["obj"]);
+        let then = match snapshot {
+            materialcraft_engine::DisplaySnapshot::Geometry { mesh, .. } => Then::ExportGeometry(mesh),
+            layers => Then::ExportLayers(layers),
+        };
+
+        crate::native_dialogs::ask(app, dialog, then);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn displayed_layers(app: &MaterialCraftApp) -> Result<materialcraft_engine::DisplaySnapshot, &'static str> {
+    let mesh = displayed_mesh(app)?;
+    let frame = app.view3d.shown_scene.as_ref().ok_or("The 3D view has not drawn a mesh yet")?;
+
+    Ok(materialcraft_engine::DisplaySnapshot::Layers { mesh, materials: frame.view.materials.clone(), path: None })
+}
+
+pub(crate) fn displayed_mesh(app: &MaterialCraftApp) -> Result<std::sync::Arc<materialcraft_engine::geom::Mesh>, &'static str> {
+    let frame = app.view3d.shown_scene.as_ref().ok_or("The 3D view has not drawn a mesh yet")?;
+
+    // The window has already deferred any pending device reconstruction
+    frame.scene.on_host().map(|scene| scene.mesh.clone()).ok_or("The displayed 3D mesh could not be read from the GPU")
 }
 
 /// Ask where to save the view's state
@@ -218,7 +233,7 @@ mod tests {
         let request = json!({"id": "view.3d.exportLayers", "params": {"path": command_path}});
 
         let result = crate::control::handle(&mut app, &egui::Context::default(), "command.run", &request);
-        export_layers(&mut app);
+        request_mesh(&mut app, &egui::Context::default(), "view.3d.exportLayers");
         app.view3d.shown_scene = None;
         files.answer(Picked::Saved { path: picked_path.clone(), file_type: None }).unwrap();
         crate::native_dialogs::poll(&mut app);

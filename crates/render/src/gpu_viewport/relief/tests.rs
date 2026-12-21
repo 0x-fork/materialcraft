@@ -9,7 +9,7 @@ use materialcraft_nodes::atomic::MaterialImage;
 
 use super::*;
 use crate::gpu_viewport::{CHANNELS, GpuViewport, geometry, tests::compute_device};
-use crate::{Lighting, Settings, relief_triangles};
+use crate::{Lighting, Relief, Scene, Settings, relief_triangles};
 
 /// A resident gray height on `device`, a sawtooth with steep slopes and wrap cliffs
 fn resident(device: &craft_gpu_device::Opened, size: [u32; 2], seed: u32) -> MaterialImage {
@@ -24,7 +24,7 @@ fn resident_height(device: &craft_gpu_device::Opened, size: [u32; 2], height: im
 }
 
 /// The bytes of `buffer` as `T`s
-fn read<T: bytemuck::Pod>(raised: &OnDevice, buffer: &wgpu::Buffer) -> Vec<T> {
+fn read<T: bytemuck::Pod>(raised: &DeviceRelief, buffer: &wgpu::Buffer) -> Vec<T> {
     let readback = raised.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Relief test readback"),
         size: buffer.size(),
@@ -53,6 +53,7 @@ fn a_relief_raised_on_the_device_matches_the_host_relief() {
     let (relief, repeats) = (Relief { depth: 0.07, level: 0.3 }, [1.5, 2.25]);
     for id in ["cube", "sphere"] {
         let base = Arc::new(Scene::builtin(id));
+
         // Larger than the side a relief samples at whole-number ratios, so the host path reduces it like the device
         let height = resident(&device, [1024, 512], 0);
         for uses_normal_map in [false, true] {
@@ -106,8 +107,8 @@ fn a_relief_raised_on_the_device_keeps_tangents_near_the_host_mikktspace_tangent
     let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(device) = compute_device() else { return };
 
-    // One whole sine period across each side wraps without a cliff at repeats that are not whole numbers;
-    // larger than the side a relief samples at whole-number ratios, so the host path reduces it like the device
+    // A full sine period along each axis avoids a wrap discontinuity
+    // Whole-number downsampling ratios give the same reduction on host and device
     let (relief, repeats, size) = (Relief { depth: 0.07, level: 0.3 }, [1.5, 2.25], [1024, 512]);
     let wave = |texel: u32, side: u32| (std::f32::consts::TAU * texel as f32 / side as f32).sin();
     let height = resident_height(&device, size, |x, y| 0.5 + 0.25 * (wave(x, size[0]) + wave(y, size[1])));
@@ -131,6 +132,25 @@ fn a_relief_raised_on_the_device_keeps_tangents_near_the_host_mikktspace_tangent
     assert_eq!(rows.len(), expected.mesh.tangents.len());
     assert!(deviation <= 5.0, "a tangent is {deviation:.2} degrees from the host's MikkTSpace tangent");
     assert!(same_handedness, "a tangent's handedness differs from the host's");
+}
+
+#[test]
+fn a_texel_center_does_not_sample_its_nonfinite_neighbor() {
+    let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(device) = compute_device() else { return };
+    let mut mesh = materialcraft_geom::primitives::plane(1.0, 1);
+    mesh.uvs.fill(materialcraft_geom::glam::Vec2::new(0.25, 0.5));
+    let base = Arc::new(Scene::new(mesh));
+    let height = resident_height(&device, [2, 1], |x, _| if x == 0 { 0.25 } else { f32::INFINITY });
+    let relief = Relief { depth: 0.1, level: 0.25 };
+
+    let raised = base.with_height_on_device(&height, true, relief, [1.0; 2], 0).unwrap();
+    let on_device = raised.on_device.as_ref().unwrap();
+    let vertices: Vec<[[f32; 4]; 4]> = read(on_device, &on_device.vertices);
+    let host = Arc::new(raised).on_host().unwrap();
+
+    assert!(host.mesh.positions == base.mesh.positions);
+    assert!(vertices.iter().zip(&host.mesh.positions).all(|(row, position)| Vec4::from(row[0]).truncate() == *position));
 }
 
 /// Two height edits raised on the device after the first draw without uploading geometry or the
@@ -164,6 +184,83 @@ fn a_height_edit_on_the_device_uploads_no_geometry_and_reads_back_only_the_bound
         let host = gpu.render(&raised.on_host().unwrap(), [None; CHANNELS], &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
         let apart = frame.iter().zip(&host).filter(|(device, host)| device.abs_diff(**host) > 2).count();
         assert!(apart * 100 <= frame.len(), "{apart} of {} channel values differ from the host copy's frame", frame.len());
+    }
+}
+
+#[test]
+fn a_snapshot_of_an_old_relief_does_not_replace_the_topology_cache() {
+    let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(device) = compute_device() else { return };
+    let relief = Relief { depth: 0.07, level: 0.5 };
+
+    for id in ["cube", "torus"] {
+        let base = Arc::new(Scene::builtin(id));
+        let budget = base.mesh.triangle_count() * 4;
+        let first = Arc::new(base.with_height_on_device(&resident(&device, [64, 64], 0), true, relief, [1.0; 2], 0).unwrap());
+        let current = Arc::new(base.with_height_on_device(&resident(&device, [64, 64], 5), true, relief, [1.0; 2], budget).unwrap());
+        let uploaded = geometry::UPLOADED.with(std::cell::Cell::get);
+
+        let first_host = first.on_host().unwrap();
+        let next = base.with_height_on_device(&resident(&device, [64, 64], 11), true, relief, [1.0; 2], budget).unwrap();
+
+        assert_eq!(first_host.mesh.triangle_count(), first.mesh.triangle_count());
+        assert_eq!(next.mesh.triangle_count(), current.mesh.triangle_count());
+        let additional = geometry::UPLOADED.with(std::cell::Cell::get) - uploaded;
+        eprintln!("{id}: topology upload after reconstructing the old snapshot: {additional} bytes");
+        assert_eq!(additional, 0, "the old snapshot evicted the current topology");
+    }
+}
+
+#[test]
+fn a_displayed_relief_snapshot_does_not_restore_the_released_cache() {
+    let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(device) = compute_device() else { return };
+    let relief = Relief { depth: 0.07, level: 0.5 };
+    let allocations = || {
+        device.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(crate::gpu_wait::COOK_WAIT) }).unwrap();
+        device.device.generate_allocator_report().map(|report| {
+            let mut live: Vec<_> = report
+                .allocations
+                .into_iter()
+                .filter(|allocation| {
+                    allocation.name.starts_with("Relief ")
+                        || allocation.name.starts_with("Raised relief ")
+                        || allocation.name == "Viewport triangles"
+                        || allocation.name == "Material thumbnail pixels"
+                })
+                .map(|allocation| (allocation.name, allocation.size))
+                .collect();
+            live.sort();
+            live
+        })
+    };
+
+    for id in ["cube", "torus"] {
+        let floor = allocations();
+        let base = Arc::new(Scene::builtin(id));
+        let base_owner = Arc::downgrade(&base);
+        let budget = base.mesh.triangle_count() * 4;
+        let first = Arc::new(base.with_height_on_device(&resident(&device, [64, 64], 0), true, relief, [1.0; 2], budget).unwrap());
+        let next = Arc::new(base.with_height_on_device(&resident(&device, [64, 64], 5), true, relief, [1.0; 2], budget).unwrap());
+        let live = allocations();
+        drop(first);
+        base.release_relief();
+        let after_release = allocations();
+        assert!(!base.keeps_relief());
+
+        // A displayed relief can outlive the cached subdivision after the relief is switched off
+        let host = next.on_host().unwrap();
+        assert_eq!(host.mesh.triangle_count(), next.mesh.triangle_count());
+        assert!(!base.keeps_relief(), "the displayed snapshot restored the released cache");
+        drop(base);
+        assert!(base_owner.upgrade().is_some(), "the device relief lost its snapshot recipe");
+        drop((next, host));
+        assert!(base_owner.upgrade().is_none(), "the old base scene is still retained");
+        let after_drop = allocations();
+        if let (Some(floor), Some(after_drop)) = (&floor, &after_drop) {
+            assert_eq!(floor, after_drop, "relief buffers remained after dropping all scenes");
+        }
+        eprintln!("{id}: initial {floor:?}, two height results {live:?}, after cache release {after_release:?}, after drop {after_drop:?}");
     }
 }
 

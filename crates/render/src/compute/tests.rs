@@ -128,6 +128,7 @@ fn relief_height_reduces_on_the_device_like_the_host_resize() {
     use craft_texture::luminance;
 
     let gpu = BlurDevice::open(true).unwrap().opened;
+
     // The device sums in f32, the host resize in f64; heights outside 0..1 stay unclamped
     let close = |reduced: f32, expected: f32| (reduced - expected).abs() <= 1e-5 * expected.abs().max(1.0);
 
@@ -155,6 +156,54 @@ fn relief_height_reduces_on_the_device_like_the_host_resize() {
     assert!(within.reduced_gray(512).is_none());
     let resident = materialcraft_nodes::atomic::MaterialImage::new([256, 256], Kind::Gray, OutputFormat::F32, within, || None);
     assert!(material_device::reduced_gray_on_device(&resident, 512).is_some_and(|gray| gray.size == [256, 256]));
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn relief_height_reduction_preserves_large_finite_samples() {
+    let gpu = BlurDevice::open(true).unwrap().opened;
+    let values = [1e33_f32, -1e33, f32::MAX, -f32::MAX];
+    let height = Image::gray(1024, 1024, |x, y| values[((x / 2 + y / 2) % 4) as usize]);
+    let plane = material_device::gray_plane(&gpu.device, &gpu.queue, gpu.health.clone(), [1024, 1024], height.data());
+
+    let reduced = plane.reduced_gray(512).unwrap();
+    let expected = height.resize(512, 512, true);
+
+    assert!(reduced.data().iter().zip(expected.data()).all(|(&actual, &host)| actual.is_finite() && (actual / host - 1.0).abs() <= 1e-5));
+}
+
+#[test]
+#[cfg_attr(not(feature = "compute-adapter-tests"), ignore = "requires an admitted compute adapter")]
+fn a_float_color_scalar_map_preserves_luminance_before_half_conversion() {
+    use super::fx_map_float_plane::FxMapFloatPlane;
+    use crate::gpu_viewport::GpuViewport;
+    use crate::{Lighting, Scene, Settings};
+    use craft_texture::luminance;
+    use materialcraft_nodes::atomic::{MaterialImage, MaterialInput};
+
+    let gpu = BlurDevice::open(true).unwrap().opened;
+    let color = [100_000.0, (0.5 - 0.2126 * 100_000.0) / 0.7152, 0.0, 1.0];
+    let image = Image::filled(4, 4, Kind::Color, color);
+    let gray = Image::gray(4, 4, |_, _| luminance(color));
+    let stored = material_device::test_plane(&gpu.device, &gpu.queue, gpu.health.clone(), [4; 2], Kind::Color, image.data());
+    let plane = Arc::new(FxMapFloatPlane { stored, size: [4; 2], kind: Kind::Color, magnitude_bound: 100_000.0 });
+    let resident = MaterialImage::new([4; 2], Kind::Color, materialcraft_core::OutputFormat::F32, plane, || None);
+    let mut viewport = GpuViewport::new(&gpu.device, &gpu.queue, gpu.health.clone());
+    let scene = Arc::new(Scene::builtin("sphere"));
+    let lighting = Arc::new(Lighting::new("studio"));
+    let settings = Settings::default();
+    let mut draw = |input| {
+        let mut maps = std::array::from_fn(|_| None);
+        maps[2] = Some(input);
+        viewport.render(&scene, maps, &lighting, &settings, [32, 32]).unwrap().read_rgba8().unwrap()
+    };
+
+    let expected = draw(MaterialInput::Host(&gray));
+    let host = draw(MaterialInput::Host(&image));
+    let device = draw(MaterialInput::Device(&resident));
+
+    assert_eq!(host, expected);
+    assert!(device.iter().zip(&expected).all(|(actual, expected)| actual.abs_diff(*expected) <= 1));
 }
 
 #[test]

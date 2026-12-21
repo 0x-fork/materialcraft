@@ -30,7 +30,7 @@ pub(super) struct BufferPlane {
     pub(super) mean: OnceLock<Option<[f32; 4]>>,
     pub(super) histogram: Arc<OnceLock<wgpu::ComputePipeline>>,
     /// The device's 3D view relief pipelines, compiled for the first relief raised from one of its planes
-    pub(super) relief: Arc<OnceLock<crate::gpu_viewport::relief::Pipelines>>,
+    pub(super) relief: Arc<OnceLock<crate::gpu_viewport::relief::ReliefPipelines>>,
 }
 
 /// Buffer storage and encoding must match the generated function's binding.
@@ -213,6 +213,7 @@ impl BufferPlane {
         if self.size[0] <= side && self.size[1] <= side {
             return None;
         }
+
         let (encoder, output, [width, height]) = self.encode_gray_reduction(side, float_color)?;
         self.read(encoder, &output, |bytes| {
             Image::from_data(width, height, Kind::Gray, bytemuck::try_cast_slice::<_, f32>(bytes).ok()?.to_vec(), &Limits::default()).ok()
@@ -220,7 +221,7 @@ impl BufferPlane {
     }
 
     /// The plane reduced to at most `side` texels a side as one f32 gray value per texel, encoded
-    /// but not submitted, with its size. The thumbnail's area weights give the host resize's box
+    /// but not submitted, with its size. The block average matches the host resize's box
     /// average, up to f32 rounding, only at whole-number ratios, so other sizes give `None`
     pub(super) fn encode_gray_reduction(&self, side: u32, float_color: bool) -> Option<(wgpu::CommandEncoder, wgpu::Buffer, [u32; 2])> {
         let size = self.size.map(|length| length.min(side));
@@ -267,6 +268,7 @@ impl BufferPlane {
                 cache: None,
             })
         });
+
         let settings = [[self.size[0], self.size[1], side, self.display_layout(float_color)], [u32::from(gray), 0, 0, 0]];
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Material thumbnail settings"),
@@ -287,6 +289,7 @@ impl BufferPlane {
             compute.set_bind_group(0, &binding, &[]);
             compute.dispatch_workgroups(groups[0], groups[1], 1);
         }
+
         Some((encoder, output))
     }
 

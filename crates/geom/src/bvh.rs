@@ -6,7 +6,13 @@ use rayon::prelude::*;
 
 use crate::Mesh;
 
+mod bvh_bounds;
+mod bvh_builder;
+mod bvh_descendants;
 mod bvh_layout;
+
+use bvh_bounds::BvhBounds;
+use bvh_builder::BvhBuilder;
 
 pub use bvh_layout::BvhLayout;
 
@@ -105,198 +111,6 @@ fn area(lo: Vec3, hi: Vec3) -> f32 {
     d.x * d.y + d.y * d.z + d.z * d.x
 }
 
-/// Bounds of a set of triangles (`lo`, `hi`) and of their centroids (`clo`, `chi`).
-#[derive(Clone, Copy)]
-struct Bounds {
-    lo: Vec3,
-    hi: Vec3,
-    clo: Vec3,
-    chi: Vec3,
-}
-
-impl Bounds {
-    const EMPTY: Bounds = Bounds { lo: Vec3::splat(f32::MAX), hi: Vec3::splat(f32::MIN), clo: Vec3::splat(f32::MAX), chi: Vec3::splat(f32::MIN) };
-
-    fn merge(self, other: Bounds) -> Bounds {
-        Bounds { lo: self.lo.min(other.lo), hi: self.hi.max(other.hi), clo: self.clo.min(other.clo), chi: self.chi.max(other.chi) }
-    }
-}
-
-/// What the build reads per triangle, computed once: its bounds and its centroid.
-struct Builder {
-    bounds: Vec<[Vec3; 2]>,
-    cent: Vec<Vec3>,
-    parallel_min: usize,
-}
-
-/// The descendants of a node, numbered from 0 the way the serial loop numbers them: a split
-/// node's two children side by side, then everything below the right child, then everything
-/// below the left child. Inner nodes' `first` counts from the start of this list.
-enum Below {
-    /// Built by the serial loop.
-    Nodes(Vec<Node>),
-    /// Split in parallel: the left and right child, and what lies below each.
-    Split { children: [Node; 2], right: Box<Below>, left: Box<Below>, len: usize },
-}
-
-impl Below {
-    fn len(&self) -> usize {
-        match self {
-            Below::Nodes(nodes) => nodes.len(),
-            Below::Split { len, .. } => *len,
-        }
-    }
-
-    /// Copy into `out` (exactly [`Below::len`] long), whose first entry is node `base`.
-    fn write(self, out: &mut [Node], base: u32) {
-        let shifted = |n: Node| if n.is_leaf() { n } else { Node { first: n.first + base, ..n } };
-        match self {
-            Below::Nodes(nodes) => {
-                for (o, n) in out.iter_mut().zip(nodes) {
-                    *o = shifted(n);
-                }
-            }
-            Below::Split { children, right, left, .. } => {
-                let (pair, rest) = out.split_at_mut(2);
-                for (o, n) in pair.iter_mut().zip(children) {
-                    *o = shifted(n);
-                }
-
-                let right_len = right.len();
-                let (right_out, left_out) = rest.split_at_mut(right_len);
-                rayon::join(|| right.write(right_out, base + 2), || left.write(left_out, base + 2 + right_len as u32));
-            }
-        }
-    }
-}
-
-impl Builder {
-    fn of(&self, t: u32) -> Bounds {
-        let ([lo, hi], c) = (self.bounds[t as usize], self.cent[t as usize]);
-        Bounds { lo, hi, clo: c, chi: c }
-    }
-
-    /// The bin bounds give the same extrema, but ties between signed zeros must use the
-    /// last triangle in partition order, as in the serial builder's min/max fold.
-    fn child_bounds(&self, order: &[u32], mut bounds: Bounds) -> Bounds {
-        let mut lo_zero = bounds.lo.cmpeq(Vec3::ZERO);
-        let mut hi_zero = bounds.hi.cmpeq(Vec3::ZERO);
-        for &t in order.iter().rev() {
-            if !(lo_zero | hi_zero).any() {
-                break;
-            }
-            let [lo, hi] = self.bounds[t as usize];
-            let take_lo = lo_zero & lo.cmpeq(Vec3::ZERO);
-            let take_hi = hi_zero & hi.cmpeq(Vec3::ZERO);
-            bounds.lo = Vec3::select(take_lo, lo, bounds.lo);
-            bounds.hi = Vec3::select(take_hi, hi, bounds.hi);
-            lo_zero &= !take_lo;
-            hi_zero &= !take_hi;
-        }
-        bounds
-    }
-
-    /// Binned SAH split along the widest centroid axis, partitioning `order` in place: the left
-    /// count and the bounds of both sides, or `None` for a leaf.
-    fn split(&self, order: &mut [u32], b: &Bounds) -> Option<(usize, Bounds, Bounds)> {
-        let c = order.len();
-        if c <= LEAF {
-            return None;
-        }
-
-        let ext = b.chi - b.clo;
-        let axis = if ext.x >= ext.y && ext.x >= ext.z {
-            0
-        } else if ext.y >= ext.z {
-            1
-        } else {
-            2
-        };
-        if ext[axis] <= 1e-12 {
-            return None;
-        }
-
-        let bin_of = |t: u32| (((self.cent[t as usize][axis] - b.clo[axis]) / ext[axis] * BINS as f32) as usize).min(BINS - 1);
-        let mut bins = [(0u32, Bounds::EMPTY); BINS];
-        for &t in order.iter() {
-            let bin = &mut bins[bin_of(t)];
-            bin.0 += 1;
-            bin.1 = bin.1.merge(self.of(t));
-        }
-
-        let side = |r: std::ops::Range<usize>| bins[r].iter().fold((0u32, Bounds::EMPTY), |(n, acc), (bn, bb)| (n + bn, acc.merge(*bb)));
-        let (mut best, mut best_cost) = (0usize, f32::MAX);
-        for split in 1..BINS {
-            let (nl, l) = side(0..split);
-            let (nr, r) = side(split..BINS);
-            if nl == 0 || nr == 0 {
-                continue;
-            }
-            let cost = nl as f32 * area(l.lo, l.hi) + nr as f32 * area(r.lo, r.hi);
-            if cost < best_cost {
-                best_cost = cost;
-                best = split;
-            }
-        }
-        if best == 0 || best_cost >= c as f32 * area(b.lo, b.hi) {
-            return None;
-        }
-
-        let mut i = 0;
-        for j in 0..c {
-            if bin_of(order[j]) < best {
-                order.swap(i, j);
-                i += 1;
-            }
-        }
-        if i == 0 || i == c {
-            return None;
-        }
-
-        Some((i, self.child_bounds(&order[..i], side(0..best).1), self.child_bounds(&order[i..], side(best..BINS).1)))
-    }
-
-    /// [`Below`] for the node over `order`, whose first entry is triangle `first` of the tree.
-    fn below(&self, order: &mut [u32], first: u32, b: Bounds) -> Below {
-        let c = order.len();
-        if c < self.parallel_min {
-            return Below::Nodes(self.below_serial(order, first, b));
-        }
-
-        let Some((i, lb, rb)) = self.split(order, &b) else { return Below::Nodes(Vec::new()) };
-        let (lo, hi) = order.split_at_mut(i);
-        let (left, right) = rayon::join(|| self.below(lo, first, lb), || self.below(hi, first + i as u32, rb));
-
-        // A child with nothing below is a leaf; else its own children open its block
-        let child = |b: Bounds, first: u32, count: usize, below: &Below, block: usize| {
-            if below.len() == 0 { Node { lo: b.lo, hi: b.hi, first, count: count as u32 } } else { Node { lo: b.lo, hi: b.hi, first: block as u32, count: 0 } }
-        };
-        let children = [child(lb, first, i, &left, 2 + right.len()), child(rb, first + i as u32, c - i, &right, 2)];
-        let len = 2 + left.len() + right.len();
-        Below::Split { children, right: Box::new(right), left: Box::new(left), len }
-    }
-
-    /// [`Below`] built one node at a time: pops the right child before the left, so the right
-    /// child's descendants come first.
-    fn below_serial(&self, order: &mut [u32], first: u32, b: Bounds) -> Vec<Node> {
-        let mut nodes: Vec<Node> = Vec::new();
-        let mut stack = vec![(None, first, order.len() as u32, b)];
-        while let Some((at, f, c, b)) = stack.pop() {
-            let start = (f - first) as usize;
-            let Some((i, lb, rb)) = self.split(&mut order[start..start + c as usize], &b) else { continue };
-            let (i, left) = (i as u32, nodes.len());
-            nodes.push(Node { lo: lb.lo, hi: lb.hi, first: f, count: i });
-            nodes.push(Node { lo: rb.lo, hi: rb.hi, first: f + i, count: c - i });
-            if let Some(at) = at {
-                nodes[at] = Node { first: left as u32, count: 0, ..nodes[at] };
-            }
-            stack.push((Some(left), f, i, lb));
-            stack.push((Some(left + 1), f + i, c - i, rb));
-        }
-        nodes
-    }
-}
-
 impl Bvh {
     /// Nodes in depth-first order with the index after each subtree. A renderer can
     /// traverse these without a per-ray stack. Leaf ranges index `triangle_order`.
@@ -310,6 +124,7 @@ impl Bvh {
                 node.3 = next;
                 continue;
             }
+
             let node = self.nodes[index];
             let next = nodes.len();
             nodes.push((node.lo, node.hi, node.first..node.first + node.count, (next + 1) as u32));
@@ -317,6 +132,7 @@ impl Bvh {
                 stack.extend([(index, Some(next)), (node.first as usize + 1, None), (node.first as usize, None)]);
             }
         }
+
         nodes
     }
 
@@ -342,11 +158,11 @@ impl Bvh {
                 [lo, hi]
             })
             .collect();
-        let cent = tris.par_iter().map(|t| (t[0] + t[1] + t[2]) / 3.0).collect();
-        let builder = Builder { bounds, cent, parallel_min };
+        let centroids = tris.par_iter().map(|t| (t[0] + t[1] + t[2]) / 3.0).collect();
+        let builder = BvhBuilder { bounds, centroids, parallel_min };
 
         let mut order: Vec<u32> = (0..tris.len() as u32).collect();
-        let root = order.iter().fold(Bounds::EMPTY, |b, &t| b.merge(builder.of(t)));
+        let root = order.iter().fold(BvhBounds::EMPTY, |b, &t| b.merge(builder.of(t)));
         let below = builder.below(&mut order, 0, root);
         let mut nodes = vec![Node::default(); 1 + below.len()];
         nodes[0] = if below.len() == 0 {
@@ -359,6 +175,7 @@ impl Bvh {
 
         let tris: Vec<[Vec3; 3]> = order.par_iter().map(|t| tris[*t as usize]).collect();
         let edges = tris.par_iter().map(edges_of).collect();
+
         Bvh { nodes, tris, edges, order }
     }
 
@@ -378,86 +195,93 @@ impl Bvh {
         (&self.tris, &self.order)
     }
 
-    fn slab(n: &Node, o: Vec3A, inv: Vec3A, tmax: f32) -> Option<f32> {
-        let t0 = (Vec3A::from(n.lo) - o) * inv;
-        let t1 = (Vec3A::from(n.hi) - o) * inv;
-        // A ray lying in a slab plane gives 0·∞ = NaN: it is inside that slab, so the axis does
-        // not bound the hit.
+    fn slab(node: &Node, origin: Vec3A, inverse_direction: Vec3A, tmax: f32) -> Option<f32> {
+        let t0 = (Vec3A::from(node.lo) - origin) * inverse_direction;
+        let t1 = (Vec3A::from(node.hi) - origin) * inverse_direction;
+
+        // A ray on the slab plane gives 0 × infinity, so that axis imposes no bound
         let open = t0.is_nan_mask() | t1.is_nan_mask();
-        let tn = Vec3A::select(open, Vec3A::NEG_INFINITY, t0.min(t1)).max_element().max(0.0);
-        let tf = Vec3A::select(open, Vec3A::INFINITY, t0.max(t1)).min_element().min(tmax);
-        (tn <= tf).then_some(tn)
+        let entry = Vec3A::select(open, Vec3A::NEG_INFINITY, t0.min(t1)).max_element().max(0.0);
+        let exit = Vec3A::select(open, Vec3A::INFINITY, t0.max(t1)).min_element().min(tmax);
+        (entry <= exit).then_some(entry)
     }
 
     /// Möller–Trumbore, double sided, on vertex 0 and the edges to vertices 1 and 2.
-    fn hit_tri(&[t0, e1, e2]: &[Vec3; 3], o: Vec3, d: Vec3) -> Option<(f32, f32, f32)> {
-        let p = d.cross(e2);
+    fn hit_tri(&[t0, e1, e2]: &[Vec3; 3], origin: Vec3, direction: Vec3) -> Option<(f32, f32, f32)> {
+        let p = direction.cross(e2);
         let det = e1.dot(p);
-        if det.abs() < 1e-12 {
+
+        // Nearly parallel rays make the barycentric division unstable
+        const MIN_DETERMINANT: f32 = 1e-12;
+        if det.abs() < MIN_DETERMINANT {
             return None;
         }
+
         let inv = 1.0 / det;
-        let s = o - t0;
-        // A little slack on the edges: rays through a shared edge must not slip between its
-        // two triangles to a surface behind.
-        const EDGE: f32 = 1e-5;
+        let s = origin - t0;
+
+        // Allow rounding at shared edges so rays cannot slip through both triangles
+        const EDGE_SLACK: f32 = 1e-5;
         let u = s.dot(p) * inv;
-        if !(-EDGE..=1.0 + EDGE).contains(&u) {
+        if !(-EDGE_SLACK..=1.0 + EDGE_SLACK).contains(&u) {
             return None;
         }
+
         let q = s.cross(e1);
-        let v = d.dot(q) * inv;
-        if v < -EDGE || u + v > 1.0 + EDGE {
+        let v = direction.dot(q) * inv;
+        if v < -EDGE_SLACK || u + v > 1.0 + EDGE_SLACK {
             return None;
         }
-        let tt = e2.dot(q) * inv;
-        (tt > 0.0).then_some((tt, u, v))
+
+        let distance = e2.dot(q) * inv;
+        (distance > 0.0).then_some((distance, u, v))
     }
 
-    fn traverse(&self, o: Vec3, d: Vec3, mut tmax: f32, any: bool, filter: &dyn Fn(u32) -> bool) -> Option<Hit> {
+    fn traverse(&self, origin: Vec3, direction: Vec3, mut tmax: f32, any: bool, filter: &dyn Fn(u32) -> bool) -> Option<Hit> {
         let root = self.nodes.first().filter(|_| !self.tris.is_empty())?;
-        let (oa, inv) = (Vec3A::from(o), Vec3A::ONE / Vec3A::from(d));
+        let (ray_origin, inverse_direction) = (Vec3A::from(origin), Vec3A::ONE / Vec3A::from(direction));
         let mut best = None;
         let mut stack = Stack::default();
-        stack.push((0, Self::slab(root, oa, inv, tmax)?));
-        // Entries carry their entry distance: nodes behind a closer hit are skipped unopened.
-        while let Some((ni, tn)) = stack.pop() {
-            let Some(n) = self.nodes.get(ni as usize).filter(|_| tn <= tmax) else { continue };
-            if n.is_leaf() {
-                let (f, c) = (n.first as usize, n.count as usize);
-                for i in f..(f + c).min(self.edges.len()) {
-                    let (Some(tri), Some(&orig)) = (self.edges.get(i), self.order.get(i)) else { continue };
-                    if let Some((t, u, v)) = Self::hit_tri(tri, o, d)
+        stack.push((0, Self::slab(root, ray_origin, inverse_direction, tmax)?));
+
+        // Skip unopened nodes beyond the closest hit
+        while let Some((node_index, entry)) = stack.pop() {
+            let Some(node) = self.nodes.get(node_index as usize).filter(|_| entry <= tmax) else { continue };
+            if node.is_leaf() {
+                let (first, count) = (node.first as usize, node.count as usize);
+                for i in first..(first + count).min(self.edges.len()) {
+                    let (Some(tri), Some(&original)) = (self.edges.get(i), self.order.get(i)) else { continue };
+                    if let Some((t, u, v)) = Self::hit_tri(tri, origin, direction)
                         && t < tmax
-                        && filter(orig)
+                        && filter(original)
                     {
                         tmax = t;
-                        best = Some(Hit { t, tri: orig, u, v });
+                        best = Some(Hit { t, tri: original, u, v });
                         if any {
                             return best;
                         }
                     }
                 }
             } else {
-                // Visit the nearer child first.
-                let (l, r) = (n.first, n.first + 1);
-                let dl = self.nodes.get(l as usize).and_then(|c| Self::slab(c, oa, inv, tmax));
-                let dr = self.nodes.get(r as usize).and_then(|c| Self::slab(c, oa, inv, tmax));
-                match (dl, dr) {
+                let (left, right) = (node.first, node.first + 1);
+                let left_entry = self.nodes.get(left as usize).and_then(|child| Self::slab(child, ray_origin, inverse_direction, tmax));
+                let right_entry = self.nodes.get(right as usize).and_then(|child| Self::slab(child, ray_origin, inverse_direction, tmax));
+                match (left_entry, right_entry) {
                     (Some(a), Some(b)) if a <= b => {
-                        stack.push((r, b));
-                        stack.push((l, a));
+                        stack.push((right, b));
+                        stack.push((left, a));
                     }
                     (Some(a), Some(b)) => {
-                        stack.push((l, a));
-                        stack.push((r, b));
+                        stack.push((left, a));
+                        stack.push((right, b));
                     }
-                    (Some(a), None) => stack.push((l, a)),
-                    (None, Some(b)) => stack.push((r, b)),
+                    (Some(a), None) => stack.push((left, a)),
+                    (None, Some(b)) => stack.push((right, b)),
                     (None, None) => {}
                 }
             }
         }
+
         best
     }
 
@@ -480,35 +304,37 @@ impl Bvh {
     /// index): a [`Hit`] with the distance in `t` and the barycentrics of vertices 1 and 2.
     pub fn nearest(&self, p: Vec3, max_dist: f32, filter: &dyn Fn(u32) -> bool) -> Option<Hit> {
         let root = self.nodes.first().filter(|_| !self.tris.is_empty() && p.is_finite())?;
-        let pa = Vec3A::from(p);
-        let box_d2 = |n: &Node| (Vec3A::from(n.lo) - pa).max(pa - Vec3A::from(n.hi)).max(Vec3A::ZERO).length_squared();
-        let (mut best_d2, mut best) = (max_dist * max_dist, None);
+        let point = Vec3A::from(p);
+        let box_distance_squared = |node: &Node| (Vec3A::from(node.lo) - point).max(point - Vec3A::from(node.hi)).max(Vec3A::ZERO).length_squared();
+        let (mut best_distance_squared, mut best) = (max_dist * max_dist, None);
         let mut stack = Stack::default();
-        stack.push((0, box_d2(root)));
-        while let Some((ni, d2)) = stack.pop() {
-            let Some(n) = self.nodes.get(ni as usize).filter(|_| d2 <= best_d2) else { continue };
-            if n.count > 0 {
-                for i in n.first as usize..(n.first as usize + n.count as usize).min(self.tris.len()) {
-                    let (Some(tri), Some(&orig)) = (self.tris.get(i), self.order.get(i)) else { continue };
-                    if !filter(orig) {
+        stack.push((0, box_distance_squared(root)));
+        while let Some((node_index, d2)) = stack.pop() {
+            let Some(node) = self.nodes.get(node_index as usize).filter(|_| d2 <= best_distance_squared) else { continue };
+            if node.count > 0 {
+                for i in node.first as usize..(node.first as usize + node.count as usize).min(self.tris.len()) {
+                    let (Some(tri), Some(&original)) = (self.tris.get(i), self.order.get(i)) else { continue };
+                    if !filter(original) {
                         continue;
                     }
+
                     let (q, u, v) = closest_on_triangle(p, tri);
-                    let dd = (q - p).length_squared();
-                    if dd < best_d2 {
-                        best_d2 = dd;
-                        best = Some(Hit { t: dd.sqrt(), tri: orig, u, v });
+                    let distance_squared = (q - p).length_squared();
+                    if distance_squared < best_distance_squared {
+                        best_distance_squared = distance_squared;
+                        best = Some(Hit { t: distance_squared.sqrt(), tri: original, u, v });
                     }
                 }
             } else {
-                // Push the farther child first so the nearer one is searched first.
-                let child = |c: u32| self.nodes.get(c as usize).map(|n| (c, box_d2(n)));
-                let (Some(l), Some(r)) = (child(n.first), child(n.first + 1)) else { continue };
+                // Push the farther child first to tighten the search radius sooner
+                let child = |c: u32| self.nodes.get(c as usize).map(|node| (c, box_distance_squared(node)));
+                let (Some(l), Some(r)) = (child(node.first), child(node.first + 1)) else { continue };
                 let (near, far) = if l.1 <= r.1 { (l, r) } else { (r, l) };
                 stack.push(far);
                 stack.push(near);
             }
         }
+
         best
     }
 
@@ -516,22 +342,23 @@ impl Bvh {
     pub fn query_box(&self, lo: Vec3, hi: Vec3, mut f: impl FnMut(u32)) {
         let mut stack = vec![0u32];
         while let Some(i) = stack.pop() {
-            let Some(n) = self.nodes.get(i as usize) else { continue };
-            if self.tris.is_empty() || n.hi.cmplt(lo).any() || n.lo.cmpgt(hi).any() {
+            let Some(node) = self.nodes.get(i as usize) else { continue };
+            if self.tris.is_empty() || node.hi.cmplt(lo).any() || node.lo.cmpgt(hi).any() {
                 continue;
             }
-            if n.count > 0 {
-                for k in n.first as usize..(n.first + n.count) as usize {
-                    let (Some(t), Some(o)) = (self.tris.get(k), self.order.get(k)) else { continue };
-                    let tlo = t[0].min(t[1]).min(t[2]);
-                    let thi = t[0].max(t[1]).max(t[2]);
-                    if !(thi.cmplt(lo).any() || tlo.cmpgt(hi).any()) {
-                        f(*o);
+
+            if node.count > 0 {
+                for k in node.first as usize..(node.first + node.count) as usize {
+                    let (Some(t), Some(original)) = (self.tris.get(k), self.order.get(k)) else { continue };
+                    let triangle_low = t[0].min(t[1]).min(t[2]);
+                    let triangle_high = t[0].max(t[1]).max(t[2]);
+                    if !(triangle_high.cmplt(lo).any() || triangle_low.cmpgt(hi).any()) {
+                        f(*original);
                     }
                 }
             } else {
-                stack.push(n.first);
-                stack.push(n.first + 1);
+                stack.push(node.first);
+                stack.push(node.first + 1);
             }
         }
     }
@@ -667,8 +494,8 @@ mod tests {
                     }
                 }
 
-                // Next to a shared edge either triangle may be reported (a hit in the edge slack can
-                // lie just outside its leaf's box); the same triangle gives the same hit bit for bit
+                // Edge slack can accept a hit just outside its triangle's leaf box
+                // Hits on the same triangle must match bit for bit
                 match (fast, slow) {
                     (Some(f), Some(s)) if f.tri != s.tri => assert!((f.t - s.t).abs() < 1e-4, "ray {i}: {f:?} {s:?}"),
                     (f, s) => assert_eq!(
@@ -698,8 +525,8 @@ mod tests {
         let bvh = Bvh::new(&mesh);
         let hit = bvh.closest(Vec3::new(-0.5, 0.5, 2.0), Vec3::NEG_Z, 8.0).unwrap();
 
-        // Both children are hit at the same distance. Traversal visits the left child first
-        // in the original tree, whose first triangle has t = 2, u = 5/8 and v = 1/8.
+        // Both children tie, so traversal must visit the original tree's left child first
+        // Its first triangle has t = 2, u = 5/8 and v = 1/8
         assert_eq!((hit.tri, hit.t.to_bits(), hit.u.to_bits(), hit.v.to_bits()), (3, 2.0_f32.to_bits(), 0.625_f32.to_bits(), 0.125_f32.to_bits()));
     }
 
@@ -707,35 +534,37 @@ mod tests {
     /// the reference for the node numbering, bounds and triangle order.
     fn serial_reference(mesh: &Mesh) -> (Vec<Node>, Vec<u32>) {
         let tris: Vec<[Vec3; 3]> = (0..mesh.triangle_count()).map(|t| mesh.tri(t).unwrap().map(|i| mesh.positions[i])).collect();
-        let cent: Vec<Vec3> = tris.iter().map(|t| (t[0] + t[1] + t[2]) / 3.0).collect();
+        let centroids: Vec<Vec3> = tris.iter().map(|t| (t[0] + t[1] + t[2]) / 3.0).collect();
         let mut order: Vec<u32> = (0..tris.len() as u32).collect();
         let mut nodes = vec![Node { count: tris.len() as u32, ..Node::default() }];
         let mut stack = vec![0usize];
-        while let Some(ni) = stack.pop() {
-            let (f, c) = (nodes[ni].first as usize, nodes[ni].count as usize);
+        while let Some(node_index) = stack.pop() {
+            let (first, count) = (nodes[node_index].first as usize, nodes[node_index].count as usize);
             let empty = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-            let ((mut lo, mut hi), (mut clo, mut chi)) = (empty, empty);
-            for &t in &order[f..f + c] {
+            let ((mut lo, mut hi), (mut centroid_low, mut centroid_high)) = (empty, empty);
+            for &t in &order[first..first + count] {
                 for p in tris[t as usize] {
                     grow(&mut lo, &mut hi, p);
                 }
-                grow(&mut clo, &mut chi, cent[t as usize]);
+                grow(&mut centroid_low, &mut centroid_high, centroids[t as usize]);
             }
-            (nodes[ni].lo, nodes[ni].hi) = (lo, hi);
-            let ext = chi - clo;
-            let axis = if ext.x >= ext.y && ext.x >= ext.z {
+            (nodes[node_index].lo, nodes[node_index].hi) = (lo, hi);
+
+            let extent = centroid_high - centroid_low;
+            let axis = if extent.x >= extent.y && extent.x >= extent.z {
                 0
-            } else if ext.y >= ext.z {
+            } else if extent.y >= extent.z {
                 1
             } else {
                 2
             };
-            if c <= LEAF || ext[axis] <= 1e-12 {
+            if count <= LEAF || extent[axis] <= 1e-12 {
                 continue;
             }
-            let bin_of = |t: u32| (((cent[t as usize][axis] - clo[axis]) / ext[axis] * BINS as f32) as usize).min(BINS - 1);
+
+            let bin_of = |t: u32| (((centroids[t as usize][axis] - centroid_low[axis]) / extent[axis] * BINS as f32) as usize).min(BINS - 1);
             let mut bins = [(0u32, empty.0, empty.1); BINS];
-            for &t in &order[f..f + c] {
+            for &t in &order[first..first + count] {
                 let b = &mut bins[bin_of(t)];
                 b.0 += 1;
                 for p in tris[t as usize] {
@@ -745,29 +574,32 @@ mod tests {
             let side = |r: std::ops::Range<usize>| bins[r].iter().fold((0u32, empty.0, empty.1), |(n, l, h), b| (n + b.0, l.min(b.1), h.max(b.2)));
             let (mut best, mut best_cost) = (0usize, f32::MAX);
             for split in 1..BINS {
-                let ((nl, ll, lh), (nr, rl, rh)) = (side(0..split), side(split..BINS));
-                let cost = nl as f32 * area(ll, lh) + nr as f32 * area(rl, rh);
-                if nl > 0 && nr > 0 && cost < best_cost {
+                let ((left_count, left_low, left_high), (right_count, right_low, right_high)) = (side(0..split), side(split..BINS));
+                let cost = left_count as f32 * area(left_low, left_high) + right_count as f32 * area(right_low, right_high);
+                if left_count > 0 && right_count > 0 && cost < best_cost {
                     (best, best_cost) = (split, cost);
                 }
             }
-            if best == 0 || best_cost >= c as f32 * area(lo, hi) {
+            if best == 0 || best_cost >= count as f32 * area(lo, hi) {
                 continue;
             }
-            let slice = &mut order[f..f + c];
+
+            let slice = &mut order[first..first + count];
             let mut i = 0;
-            for j in 0..c {
+            for j in 0..count {
                 if bin_of(slice[j]) < best {
                     slice.swap(i, j);
                     i += 1;
                 }
             }
+
             let left = nodes.len();
-            nodes.push(Node { first: f as u32, count: i as u32, ..Node::default() });
-            nodes.push(Node { first: (f + i) as u32, count: (c - i) as u32, ..Node::default() });
-            (nodes[ni].first, nodes[ni].count) = (left as u32, 0);
+            nodes.push(Node { first: first as u32, count: i as u32, ..Node::default() });
+            nodes.push(Node { first: (first + i) as u32, count: (count - i) as u32, ..Node::default() });
+            (nodes[node_index].first, nodes[node_index].count) = (left as u32, 0);
             stack.extend([left, left + 1]);
         }
+
         (nodes, order)
     }
 

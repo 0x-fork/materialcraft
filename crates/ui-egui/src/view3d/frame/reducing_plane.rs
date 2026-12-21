@@ -23,6 +23,7 @@ impl MaterialPlane for ReducingPlane {
         if self.full.width() <= side && self.full.height() <= side {
             return None;
         }
+
         Some(self.full.resize(self.full.width().min(side), self.full.height().min(side), true))
     }
 

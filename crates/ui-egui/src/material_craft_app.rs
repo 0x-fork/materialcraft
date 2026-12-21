@@ -107,6 +107,9 @@ pub struct MaterialCraftApp {
     /// A snapshot of the displayed GPU frame being copied or saved.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) render_export: Option<view3d::RenderExport>,
+    /// The one displayed mesh being prepared for a menu or control request.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) mesh_export: Option<view3d::MeshExport>,
     /// The export downloads waiting for the open pick to be answered, each with its bytes.
     pub(crate) downloads: std::collections::VecDeque<(craft_host::PickRequest, Vec<u8>)>,
     /// The unsaved-changes prompt, while it is open.
@@ -365,6 +368,8 @@ impl MaterialCraftApp {
             picks: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             render_export: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            mesh_export: None,
             downloads: Default::default(),
             unsaved: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -997,6 +1002,8 @@ impl MaterialCraftApp {
 
         self.last_time = now;
 
+        #[cfg(not(target_arch = "wasm32"))]
+        view3d::collect_builds(self);
         control::poll(self, ctx);
         control_hooks::step(self, ctx);
         crate::native_dialogs::poll(self);

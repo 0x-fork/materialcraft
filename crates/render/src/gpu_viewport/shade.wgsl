@@ -332,7 +332,10 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
         // Distance to the nearest edge: each weight times the height of the triangle over that edge
         let doubled_area = length(outward);
         let sides = vec3(length(c.position.xyz - b.position.xyz), length(a.position.xyz - c.position.xyz), length(b.position.xyz - a.position.xyz));
-        let to_edges = w * doubled_area / max(sides, vec3(1e-12));
+
+        // Degenerate edges must not divide by zero
+        const MIN_EDGE_LENGTH = 1e-12;
+        let to_edges = w * doubled_area / max(sides, vec3(MIN_EDGE_LENGTH));
         let to_edge = min(to_edges.x, min(to_edges.y, to_edges.z));
         let camera_distance = wire_travelled + dot(ray.origin + ray.direction * hit.distance - wire_eye, ray.direction);
         if (to_edge > WIRE_HALF_WIDTH * (p[41].y + p[41].z * camera_distance)) { return Shaded(vec3(0.0), 0.0, vec3(1.0)); }
@@ -426,8 +429,7 @@ fn shade(hit: Hit, ray: Ray) -> Shaded {
     var bounced = vec3(0.0);
     if (path_mode()) { bounced = bounce(surface.point, surface.face, surface.n); }
 
-    // Traced ambient occlusion darkens the reflected light, weakened by the occlusion opacity, from where the CPU
-    // renderer starts its rays
+    // Trace ambient occlusion with the CPU's ray origin and occlusion opacity
     // The path tracer's bounced light already sees the mesh, so it traces none
     var occluded = 1.0;
     if (p[41].x > 0.0 && !path_mode()) { occluded = 1.0 - p[38].w * (1.0 - ambient_open(surface.point + face * p[5].w * 2e-4, face)); }

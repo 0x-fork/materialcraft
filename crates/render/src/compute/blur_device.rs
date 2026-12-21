@@ -40,7 +40,7 @@ pub(super) struct BlurDevice {
     pub(super) material_thumbnail: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     pub(super) material_mean: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
     pub(super) material_histogram: std::sync::Arc<std::sync::OnceLock<wgpu::ComputePipeline>>,
-    pub(super) relief_pipelines: std::sync::Arc<std::sync::OnceLock<crate::gpu_viewport::relief::Pipelines>>,
+    pub(super) relief_pipelines: std::sync::Arc<std::sync::OnceLock<crate::gpu_viewport::relief::ReliefPipelines>>,
     last: Option<(ImageBacking, wgpu::Buffer)>,
     warp_inputs: Vec<(ImageBacking, wgpu::Buffer)>,
     pub(super) scratch: super::scratch_planes::ScratchPlanes,

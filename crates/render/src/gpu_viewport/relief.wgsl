@@ -1,5 +1,4 @@
-// The 3D view's relief raised on the device: `ReliefMesh::raise` (relief_mesh.rs) and `BvhLayout::refit` (bvh_layout.rs)
-// step for step, so the raised vertices and the tree's boxes match the host's
+// Device implementation of ReliefMesh::raise and BvhLayout::refit
 
 struct Vertex { position: vec4<f32>, normal: vec4<f32>, tangent: vec4<f32>, uv: vec4<f32> }
 struct BoxNode { lo: vec4<f32>, hi: vec4<f32>, span: vec4<u32> }
@@ -8,11 +7,9 @@ struct BoxNode { lo: vec4<f32>, hi: vec4<f32>, span: vec4<u32> }
 struct Params {
     // Vertices, spots, triangles and tree nodes
     counts: vec4<u32>,
-    // Where `tables` holds the spot of each vertex, where each spot's samplers start, the samplers and each spot's
-    // direction (four words)
+    // Table offsets for vertex spots, sampler ranges, samplers and four-word spot directions
     spots: vec4<u32>,
-    // Where `tables` holds where each spot's corners start, the corners, each triangle's three vertices and the inner
-    // nodes level by level, deepest first
+    // Table offsets for spot corner ranges, corners, triangle vertices and inner nodes by level
     faces: vec4<u32>,
     // Where `scratch` holds each spot's offset, each triangle's face normal and each spot's normal
     scratch: vec4<u32>,
@@ -99,8 +96,15 @@ fn height_at(u: f32, v: f32) -> f32 {
     let t = f - corner;
     let x = i32(corner.x);
     let y = i32(corner.y);
-    return (1.0 - t.x) * (1.0 - t.y) * texel(x, y) + t.x * (1.0 - t.y) * texel(x + 1, y) + (1.0 - t.x) * t.y * texel(x, y + 1)
-        + t.x * t.y * texel(x + 1, y + 1);
+    let weights = vec4((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
+
+    // A zero-weight neighbor must not contaminate a finite sample with infinity or NaN
+    var total = 0.0;
+    if weights.x != 0.0 { total += weights.x * texel(x, y); }
+    if weights.y != 0.0 { total += weights.y * texel(x + 1, y); }
+    if weights.z != 0.0 { total += weights.z * texel(x, y + 1); }
+    if weights.w != 0.0 { total += weights.w * texel(x + 1, y + 1); }
+    return total;
 }
 
 /// A float's bits in an order that compares like the float: negative values below positive ones
@@ -109,8 +113,8 @@ fn ordered(value: f32) -> u32 {
     return select(bits | 0x80000000u, ~bits, (bits & 0x80000000u) != 0u);
 }
 
-/// Each spot moves along its direction by the depth times its samplers' mean height less the level; a spot without
-/// samplers stays
+// Each spot moves along its direction by depth times the mean height less the level
+// Spots without samplers stay in place
 @compute @workgroup_size(64)
 fn spot_offsets(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     let spot = item(id, groups);
@@ -194,8 +198,8 @@ fn spot_normals(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workg
     scratch[p.scratch.z + spot] = unit(sum);
 }
 
-/// Each vertex takes its spot's normal where the spot has one. Its tangent is the kept one made perpendicular to the
-/// normal, as the host's tangents end
+// Each vertex uses its spot's normal when one exists
+// Project the original tangent onto the raised surface's tangent plane
 @compute @workgroup_size(64)
 fn vertex_normals(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     let index = item(id, groups);

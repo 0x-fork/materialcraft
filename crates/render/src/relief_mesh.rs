@@ -41,7 +41,7 @@ pub(crate) struct ReliefMesh {
     layout: OnceLock<BvhLayout>,
     /// All of the above on the device of the last relief raised there
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) on_device: std::sync::Mutex<Option<Arc<crate::gpu_viewport::relief::Topology>>>,
+    pub(crate) on_device: std::sync::Mutex<Option<Arc<crate::gpu_viewport::relief::ReliefTopology>>>,
 }
 
 impl ReliefMesh {
@@ -54,18 +54,20 @@ impl ReliefMesh {
         if mesh.normals.len() != mesh.positions.len() {
             mesh.compute_normals();
         }
+
         for _ in 0..steps {
             mesh = mesh.subdivided();
         }
 
-        // Spots are numbered in the order their first vertex comes
+        // Quantize coincident seams to the same 0.1 mm spot
+        const SPOTS_PER_UNIT: f32 = 1e4;
         let mut numbers: HashMap<[i32; 3], u32> = HashMap::with_capacity(mesh.positions.len());
         let spot_of: Vec<u32> = mesh
             .positions
             .iter()
             .map(|p| {
                 let next = numbers.len() as u32;
-                *numbers.entry((*p * 1e4).round().as_ivec3().to_array()).or_insert(next)
+                *numbers.entry((*p * SPOTS_PER_UNIT).round().as_ivec3().to_array()).or_insert(next)
             })
             .collect();
         let spots = numbers.len();
@@ -115,6 +117,7 @@ impl ReliefMesh {
         if displacement.shade_relief {
             shade_spots(&mut mesh, &self.spot_of, &self.corner_starts, &self.corners);
         }
+
         mesh
     }
 
@@ -125,6 +128,7 @@ impl ReliefMesh {
         let offsets = self.spot_offsets(height, displacement);
         let ReliefMesh { mesh, spot_of, sampler_starts, samplers, directions, corner_starts, corners, layout, .. } = self;
         drop((sampler_starts, samplers, directions, layout));
+
         // Only a kept relief shares its mesh, so a one-off one takes it without a copy
         let mut mesh = Arc::unwrap_or_clone(mesh);
         move_spots(&mut mesh, &spot_of, &offsets);
@@ -133,6 +137,7 @@ impl ReliefMesh {
         if displacement.shade_relief {
             shade_spots(&mut mesh, &spot_of, &corner_starts, &corners);
         }
+
         mesh
     }
 
@@ -178,10 +183,15 @@ impl ReliefMesh {
 
 /// How often a relief subdivides `base`: while one more step stays within `max_triangles`
 pub(crate) fn subdivision_steps(base: &Mesh, max_triangles: usize) -> usize {
-    // The first step drops triangles with a missing corner; every step splits each triangle into four
+    let split_limit = max_triangles / 4;
+    if base.triangle_count() > split_limit {
+        return 0;
+    }
+
+    // Only the first split can discard triangles with missing corners
     let complete = base.indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|&i| (i as usize) < base.positions.len())).count();
     let (mut triangles, mut steps) = (base.triangle_count(), 0);
-    while triangles > 0 && triangles * 4 <= max_triangles {
+    while triangles > 0 && triangles <= split_limit {
         triangles = 4 * if steps == 0 { complete } else { triangles };
         steps += 1;
     }
@@ -306,11 +316,22 @@ mod tests {
         for (p, offset) in mesh.positions.iter_mut().zip(&offsets) {
             *p += *offset;
         }
+
         mesh
     }
 
     fn height() -> Image {
         Image::gray(96, 64, |x, y| ((x * 7 + y * 13) % 41) as f32 / 40.0)
+    }
+
+    #[test]
+    fn subdivision_stops_before_the_next_split_would_overflow() {
+        let base = builtin_mesh("cube");
+
+        let steps = subdivision_steps(&base, usize::MAX);
+
+        let triangles = (base.triangle_count() as u128) << (2 * steps);
+        assert!(triangles <= usize::MAX as u128 && triangles * 4 > usize::MAX as u128);
     }
 
     /// Every built-in mesh at the view's default budget, and a mesh with a broken triangle and UVs

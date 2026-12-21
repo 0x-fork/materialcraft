@@ -17,6 +17,7 @@ fn texel(index: u32) -> vec4<f32> {
         let rgba = bitcast<vec4<f32>>(vec4(pixels[i], pixels[i+1u], pixels[i+2u], pixels[i+3u]));
         return clamp(rgba, vec4(-HALF_MAX), vec4(HALF_MAX));
     }
+
     return vec4(unpack2x16unorm(pixels[index * 2u]), unpack2x16unorm(pixels[index * 2u + 1u]));
 }
 
@@ -31,6 +32,13 @@ fn scalar_value(x: u32, y: u32) -> f32 {
     if (x >= map_info.x) { return 0.0; }
     let index = y * map_info.x + x;
     if (map_info.z == 0u) { return clamp(bitcast<f32>(pixels[index]), -HALF_MAX, HALF_MAX); }
+    if (map_info.z == 2u) {
+        // Signed HDR components can cancel in luminance, so clamp the scalar instead of the components
+        let i = index * 4u;
+        let rgb = bitcast<vec3<f32>>(vec3(pixels[i], pixels[i + 1u], pixels[i + 2u]));
+        return clamp(rgb.r * LUMINANCE.r + rgb.g * LUMINANCE.g + rgb.b * LUMINANCE.b, -HALF_MAX, HALF_MAX);
+    }
+
     return clamp(dot(texel(index).rgb, LUMINANCE), -HALF_MAX, HALF_MAX);
 }
 

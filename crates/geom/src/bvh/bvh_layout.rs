@@ -57,8 +57,8 @@ impl BvhLayout {
             })
             .collect();
 
-        // A build numbers both children after their parent, so going backwards fits the children
-        // first. An empty tree's root has no children and keeps its empty box
+        // Children follow their parent, so refit in reverse index order
+        // An empty tree has no children and keeps its empty box
         for i in (0..nodes.len()).rev() {
             let parent = nodes[i];
             if parent.is_leaf() {
