@@ -153,6 +153,47 @@ fn a_texel_center_does_not_sample_its_nonfinite_neighbor() {
     assert!(vertices.iter().zip(&host.mesh.positions).all(|(row, position)| Vec4::from(row[0]).truncate() == *position));
 }
 
+fn check_large_constant_height(value: f32) {
+    let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(device) = compute_device() else { return };
+
+    // Sample fractional coordinates throughout a single texel interval
+    const FRACTIONS: usize = 100;
+    let mut mesh = materialcraft_geom::primitives::plane(1.0, FRACTIONS - 1);
+    for (index, uv) in mesh.uvs.iter_mut().enumerate() {
+        let u = (0.5 + (index % FRACTIONS) as f32 / FRACTIONS as f32) * 0.5;
+        let v = (0.5 + (index / FRACTIONS) as f32 / FRACTIONS as f32) * 0.5;
+        *uv = materialcraft_geom::glam::Vec2::new(u, v);
+    }
+    let base = Arc::new(Scene::new(mesh));
+    let height = resident_height(&device, [2, 2], |_, _| value);
+
+    // Keep the displacement itself small enough for meaningful finite geometry
+    let relief = Relief { depth: 1e-36, level: 0.0 };
+
+    let raised = base.with_height_on_device(&height, true, relief, [1.0; 2], 0).unwrap();
+    let on_device = raised.on_device.as_ref().unwrap();
+    let vertices: Vec<[[f32; 4]; 4]> = read(on_device, &on_device.vertices);
+    let host = Arc::new(raised).on_host().unwrap();
+
+    assert_eq!(vertices.len(), host.mesh.positions.len());
+    for (index, (row, position)) in vertices.iter().zip(&host.mesh.positions).enumerate() {
+        let device_position = Vec4::from(row[0]).truncate();
+        assert!(device_position.is_finite(), "nonfinite vertex {index} at {:?}", base.mesh.uvs[index]);
+        assert!((device_position - *position).abs().max_element() <= 1e-4, "vertex {index}: {device_position} differs from {position}");
+    }
+}
+
+#[test]
+fn fractional_positive_maximum_height_stays_finite() {
+    check_large_constant_height(f32::MAX);
+}
+
+#[test]
+fn fractional_negative_maximum_height_stays_finite() {
+    check_large_constant_height(-f32::MAX);
+}
+
 /// Two height edits raised on the device after the first draw without uploading geometry or the
 /// relief's topology and read back only the raised bounds; the frames match frames of the host copies
 #[test]

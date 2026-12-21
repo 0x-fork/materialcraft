@@ -96,15 +96,24 @@ fn height_at(u: f32, v: f32) -> f32 {
     let t = f - corner;
     let x = i32(corner.x);
     let y = i32(corner.y);
-    let weights = vec4((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
+
+    // Sum at half scale so rounded weights adding to more than one cannot overflow finite taps
+    let weights = 0.5 * vec4((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
 
     // A zero-weight neighbor must not contaminate a finite sample with infinity or NaN
-    var total = 0.0;
-    if weights.x != 0.0 { total += weights.x * texel(x, y); }
-    if weights.y != 0.0 { total += weights.y * texel(x + 1, y); }
-    if weights.z != 0.0 { total += weights.z * texel(x, y + 1); }
-    if weights.w != 0.0 { total += weights.w * texel(x + 1, y + 1); }
-    return total;
+    var half_total = 0.0;
+    if weights.x != 0.0 { half_total += weights.x * texel(x, y); }
+    if weights.y != 0.0 { half_total += weights.y * texel(x + 1, y); }
+    if weights.z != 0.0 { half_total += weights.z * texel(x, y + 1); }
+    if weights.w != 0.0 { half_total += weights.w * texel(x + 1, y + 1); }
+
+    // Clamp rounding overshoot before restoring the scale, preserving nonfinite contributing taps
+    if (finite(half_total)) {
+        let half_largest = 0.5 * bitcast<f32>(LARGEST_BITS);
+        return 2.0 * clamp(half_total, -half_largest, half_largest);
+    }
+
+    return half_total;
 }
 
 /// A float's bits in an order that compares like the float: negative values below positive ones

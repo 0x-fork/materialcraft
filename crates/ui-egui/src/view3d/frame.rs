@@ -416,7 +416,7 @@ fn lighting(app: &mut MaterialCraftApp, environment: &str) -> Arc<Lighting> {
     light
 }
 
-/// Collect completed scene and lighting work even when the view is hidden.
+/// Collect completed scene, lighting and relief work even when the view is hidden.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn collect_builds(app: &mut MaterialCraftApp) {
     if let Some(job) = app.view3d.scene_job.take() {
@@ -447,6 +447,8 @@ pub(crate) fn collect_builds(app: &mut MaterialCraftApp) {
             }
         }
     }
+
+    collect_relief(app);
 }
 
 /// Whether the current view's plain scene and lighting are built. In the window each that is
@@ -546,6 +548,8 @@ fn relief_on_device(app: &MaterialCraftApp) -> bool {
 
 /// Collect or start relief. A failed height read leaves the existing frame visible.
 fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Option<u64>, ()> {
+    collect_relief(app);
+
     if app.view3d.relief_job.is_none() && relief_off(app) {
         release_relief(app);
         return Ok(None);
@@ -560,16 +564,6 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
     // The plain scene shows while a different relief builds, so the old mesh can be released
     if app.view3d.displaced.as_ref().is_some_and(|(key, _)| Some(*key) != wanted) {
         app.view3d.displaced = None;
-    }
-
-    if let Some(job) = app.view3d.relief_job.take() {
-        match job.rx.try_recv() {
-            Ok(Some(scene)) if Some(job.key) == wanted => app.view3d.displaced = Some((job.key, scene)),
-            Ok(_) | Err(TryRecvError::Disconnected) => {}
-
-            // Keep the worker slot until the old build finishes
-            Err(TryRecvError::Empty) => app.view3d.relief_job = Some(job),
-        }
     }
 
     // The height can disappear while a relief worker is still building the mesh
@@ -614,6 +608,38 @@ fn update_relief(app: &mut MaterialCraftApp, ctx: &egui::Context) -> Result<Opti
     }
 
     Ok(None)
+}
+
+/// Drain finished relief work without starting a replacement, even while the panel is hidden.
+fn collect_relief(app: &mut MaterialCraftApp) {
+    let Some(job) = app.view3d.relief_job.take() else { return };
+    let result = match job.rx.try_recv() {
+        Err(TryRecvError::Empty) => {
+            // Keep the worker slot until the old build finishes
+            app.view3d.relief_job = Some(job);
+            return;
+        }
+        result => result,
+    };
+
+    // Only resolve the wanted key once a worker has finished
+    let scene_key = scene_key(app);
+    let outputs = super::pinned_material::outputs(&app.view3d.pinned, &app.session);
+    let has_height = outputs.iter().any(|(usage, _)| *usage == "height");
+    let has_normal = outputs.iter().any(|(usage, _)| *usage == "normal");
+    let wanted = relief_key_for_maps(app, &scene_key, has_height, has_normal);
+
+    if let Ok(Some(scene)) = result
+        && Some(job.key) == wanted
+    {
+        app.view3d.displaced = Some((job.key, scene));
+    }
+
+    if wanted.is_none() {
+        release_relief(app);
+    } else if app.view3d.displaced.as_ref().is_some_and(|(key, _)| Some(*key) != wanted) {
+        app.view3d.displaced = None;
+    }
 }
 
 fn relief_off(app: &MaterialCraftApp) -> bool {
@@ -1222,6 +1248,89 @@ mod tests {
         assert!(!app.view3d.busy(), "completed builds are still reported as busy");
         assert!(app.view3d.scene.is_some());
         assert!(app.view3d.lights.contains_key(&app.session.view3d.environment));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn hidden_relief_app() -> (MaterialCraftApp, u64) {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), crate::UiState::default());
+        app.session.view3d.displacement = true;
+        app.session.graph_mut().unwrap().size = [4; 2];
+        app.session.cook();
+        let (scene_key, _) = base_scene(&mut app);
+        let key = relief_key(&app, &scene_key, &Maps::from_usages(app.session.material_maps())).unwrap();
+        (app, key)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn step_hidden(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+        ctx.begin_pass(egui::RawInput::default());
+        app.step(ctx);
+        ctx.end_pass().textures_delta.clear();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn wanted_relief_finishes_while_the_view_is_hidden() {
+        let (mut app, key) = hidden_relief_app();
+        let ctx = egui::Context::default();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.view3d.relief_job = Some(ReliefJob { key, rx: receiver });
+        let scene = Arc::new(Scene::builtin("plane"));
+
+        step_hidden(&mut app, &ctx);
+        assert!(app.view3d.busy(), "pending work was lost");
+        sender.send(Some(scene.clone())).unwrap();
+        step_hidden(&mut app, &ctx);
+
+        assert!(!app.view3d.busy(), "completed relief still counts as busy");
+        assert!(app.view3d.displaced.as_ref().is_some_and(|(wanted, built)| *wanted == key && Arc::ptr_eq(built, &scene)));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn stale_relief_is_released_while_the_view_is_hidden() {
+        let (mut app, key) = hidden_relief_app();
+        let ctx = egui::Context::default();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.view3d.relief_job = Some(ReliefJob { key, rx: receiver });
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let scene_weak = Arc::downgrade(&scene);
+        let vertex_bytes = scene.mesh.positions.capacity() * std::mem::size_of::<materialcraft_engine::geom::glam::Vec3>();
+        app.session.view3d.height_scale += 0.001;
+
+        sender.send(Some(scene)).unwrap();
+        step_hidden(&mut app, &ctx);
+
+        let retained = scene_weak.upgrade().is_some();
+        eprintln!("stale scene position capacity: {vertex_bytes} bytes; retained after hidden step: {}", if retained { vertex_bytes } else { 0 });
+        assert!(!retained, "the completed stale scene is still owned");
+        assert!(!app.view3d.busy(), "the hidden view started more work");
+        assert!(app.view3d.displaced.is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn disabled_relief_releases_its_cache_when_the_hidden_worker_finishes() {
+        let (mut app, key) = hidden_relief_app();
+        let (_, base) = base_scene(&mut app);
+        let view = super::super::pinned_material::rendered_view(&app);
+        let height = Image::gray(4, 4, |_, _| 0.75);
+        let scene = Arc::new(materialcraft_render::raised_height(&base, &height, false, &view, relief_triangles(&view)).unwrap());
+        let scene_weak = Arc::downgrade(&scene);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.view3d.relief_job = Some(ReliefJob { key, rx: receiver });
+        app.session.view3d.displacement = false;
+        let ctx = egui::Context::default();
+
+        step_hidden(&mut app, &ctx);
+        assert!(app.view3d.busy() && base.keeps_relief());
+        sender.send(Some(scene)).unwrap();
+        step_hidden(&mut app, &ctx);
+
+        assert!(!app.view3d.busy());
+        assert!(scene_weak.upgrade().is_none());
+        assert!(!base.keeps_relief(), "the hidden view kept the disabled relief topology");
+        assert!(app.view3d.displaced.is_none());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
