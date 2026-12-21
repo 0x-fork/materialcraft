@@ -28,9 +28,12 @@ impl FunctionGraph {
     }
 
     pub fn add(&mut self, operation: &str, inputs: &[u32], value: Option<Value>) -> u32 {
+        const NODE_SPACING_PT: f32 = 140.0;
+
         let id = self.next_id();
-        let horizontal_position = self.nodes.len() as f32 * 140.0;
+        let horizontal_position = self.nodes.len() as f32 * NODE_SPACING_PT;
         let node = FunctionNode {
+            portal: None,
             id,
             missing: None,
             missing_data: String::new(),

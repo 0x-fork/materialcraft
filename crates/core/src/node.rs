@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Node {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portal: Option<Box<crate::DotPortal>>,
     pub id: NodeId,
     /// Catalog id, e.g. `blend`, `pixel_processor`, `output`, `input_color`, `graph_instance`
     pub def: String,
@@ -28,6 +30,9 @@ pub struct Node {
     pub functions: BTreeMap<String, crate::FunctionGraph>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub input_values: BTreeMap<String, crate::ValueType>,
+    /// Absent on legacy nodes, which derive their usage from the catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_metadata: Option<std::sync::Arc<crate::GraphPortMetadata>>,
     #[serde(default)]
     pub base: BaseParameters,
     /// A disabled node passes its first input through
@@ -37,7 +42,8 @@ pub struct Node {
 
 impl Node {
     pub fn new(id: NodeId, def: &str, pos: [f32; 2]) -> Node {
-        Node {
+        let mut node = Node {
+            portal: None,
             id,
             def: def.into(),
             instance: None,
@@ -47,8 +53,13 @@ impl Node {
             bindings: BTreeMap::new(),
             functions: BTreeMap::new(),
             input_values: BTreeMap::new(),
+            port_metadata: None,
             base: BaseParameters::default(),
             disabled: false,
+        };
+        if node.is_graph_port() {
+            node.set_usage_bindings(Vec::new());
         }
+        node
     }
 }

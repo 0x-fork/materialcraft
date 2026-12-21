@@ -11,6 +11,7 @@ fn a_blend_cropping_area_survives_a_round_trip_without_warnings() {
 
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
     let area = read.pkg.graphs[0].nodes[0].params.get("crop").and_then(Value::as_vec4);
+
     assert_eq!(area, Some([0.25, 0.75, 0.0, 0.5]));
 
     let saved = write_sbs(&read.pkg).unwrap();

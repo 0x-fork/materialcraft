@@ -41,7 +41,7 @@ fn save_all(session: &mut Session, _parameters: &Value) -> Result<Value> {
         .map(|(id, package, path, _)| (id, package.name.clone(), path.map(str::to_string)))
         .collect();
 
-    let (mut saved, mut without_file, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut saved, mut without_file, mut failed, mut warnings) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (document, name, path) in modified {
         let Some(path) = path.filter(|path| crate::file_cmds::check_save_path(path).is_ok()) else {
             without_file.push(name);
@@ -50,7 +50,13 @@ fn save_all(session: &mut Session, _parameters: &Value) -> Result<Value> {
 
         let result = session.switch_document(document).and_then(|()| crate::file_cmds::save_to_path(session, &path));
         match result {
-            Ok(reply) => saved.push(reply["path"].clone()),
+            Ok(reply) => {
+                if let Some(messages) = reply["warnings"].as_array() {
+                    warnings.extend(messages.iter().map(|message| json!({"path": reply["path"], "message": message})));
+                }
+
+                saved.push(reply["path"].clone());
+            }
             Err(error) => failed.push(json!({"package": name, "error": error.to_string()})),
         }
     }
@@ -59,5 +65,5 @@ fn save_all(session: &mut Session, _parameters: &Value) -> Result<Value> {
         session.switch_document(active)?;
     }
 
-    Ok(json!({"saved": saved, "withoutFile": without_file, "failed": failed}))
+    Ok(json!({"saved": saved, "withoutFile": without_file, "failed": failed, "warnings": warnings}))
 }

@@ -27,7 +27,7 @@ pub enum FunctionGraphTarget {
 }
 
 impl FunctionGraphTarget {
-    pub(crate) fn owner(&self) -> Option<NodeId> {
+    pub fn owner(&self) -> Option<NodeId> {
         match self {
             Self::Parameter { node, .. } | Self::Dynamic { node, .. } | Self::Base { node, .. } => Some(*node),
             Self::Pattern { owner, .. } => Some(*owner),
@@ -37,6 +37,11 @@ impl FunctionGraphTarget {
 
     pub fn variables(&self, session: &Session, id: u32) -> Result<Vec<crate::FunctionVariable>> {
         crate::function_variables::suggestions(self, session, id)
+    }
+
+    /// The scope this target's functions run in.
+    pub fn scope(&self, session: &Session) -> materialcraft_nodes::function::FunctionScope {
+        crate::function_variables::variable_scope(self, session)
     }
 
     /// All function targets accept the native catalog, including samplers for processor image inputs.

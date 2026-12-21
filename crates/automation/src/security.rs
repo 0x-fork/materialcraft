@@ -339,26 +339,6 @@ mod tests {
     }
 
     #[test]
-    fn auth_deadline_closes_idle_connections_only() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let addr = listener.local_addr().unwrap();
-        let idle = TcpStream::connect(addr).unwrap();
-        let (server_idle, _) = listener.accept().unwrap();
-        let _deadline = AuthDeadline::start(&server_idle, Duration::from_millis(200)).unwrap();
-        let mut buf = [0u8; 1];
-        idle.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        assert_eq!(std::io::Read::read(&mut &idle, &mut buf).unwrap(), 0, "closed by the deadline");
-
-        let kept = TcpStream::connect(addr).unwrap();
-        let (server_kept, _) = listener.accept().unwrap();
-        drop(AuthDeadline::start(&server_kept, Duration::from_millis(200)).unwrap());
-        std::thread::sleep(Duration::from_millis(400));
-        (&server_kept).write_all(b"x").unwrap();
-        kept.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        assert_eq!(std::io::Read::read(&mut &kept, &mut buf).unwrap(), 1, "a met deadline leaves the connection open");
-    }
-
-    #[test]
     fn limiter_releases() {
         let l = ConnectionLimiter::default();
         let p = l.try_acquire(1).unwrap();

@@ -85,4 +85,4 @@ xtask/  layers | wasm | ci | version | ico | icns
 - `session.inspect` lists open packages, graphs, nodes, parameters, connections, cook diagnostics, output sizes and means, and view state.
 
 ### Checks
-`cargo fmt --all`; `cargo test -p <crate> --release`; `cargo clippy -p <crate> --all-targets -- -D warnings`; `cargo xtask layers`; `cargo xtask wasm` for crates in L0-L5; `cargo test -p materialcraft-engine --test session panic_hunt` for commands (the crash-input sweep). UI snapshots: `MC_SNAPSHOT_DIR=<dir> cargo test -p materialcraft-ui-egui --release --test snapshot -- --ignored` (add `CRAFT_FONTS_DIR=<craft-fonts checkout>` for the release fonts).
+`cargo fmt --all`; `cargo test -p <crate> --release`; `cargo clippy -p <crate> --all-targets -- -D warnings`; `cargo xtask layers`; `cargo xtask wasm` for crates in L0-L5; `cargo test -p materialcraft-engine --test session panic_hunt` for commands (the crash-input sweep).

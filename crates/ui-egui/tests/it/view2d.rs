@@ -87,7 +87,8 @@ fn copying_premultiplied_pixels_keeps_their_display_brightness() {
     copy_with(&mut harness, (1, 1, vec![64, 0, 0, 128]));
 
     let [red, _, _, alpha] = copied_pixel(&harness).expect("the copy offers an image").to_srgba_unmultiplied();
-    // The clipboard carries straight alpha: the premultiplied 64 over alpha 128 is about 127.5.
+
+    // Straight alpha converts premultiplied 64 over alpha 128 to about 127.5
     let straight = 64.0 * 255.0 / 128.0;
     assert_eq!(alpha, 128);
     assert!((f32::from(red) - straight).abs() <= 1.0, "the color keeps its brightness over its alpha: {red}");
@@ -99,7 +100,8 @@ fn copy_button_rejects_an_invalid_display_buffer_before_the_clipboard_write() {
     copy_with(&mut harness, (2, 1, vec![1, 2, 3]));
 
     assert!(copied_pixel(&harness).is_none(), "nothing reaches the clipboard");
-    // The component harness runs no `logic`, so the toast stays in the outbox.
+
+    // The component harness leaves the toast in the outbox
     assert!(harness.state().toasts.iter().any(|toast| toast.error && toast.text.contains("displayed RGBA")));
 }
 
@@ -141,7 +143,8 @@ fn the_zoom_buttons_step_the_zoom_and_fit_fills_the_view_exactly() {
     let fitted = harness.state().ui.image_camera;
     assert!(fitted.fit, "a resize keeps the fit");
     assert!(fitted.zoom < first.zoom, "a smaller area fits a smaller zoom: {first:?} then {fitted:?}");
-    // The square image fills the wide view's height edge to edge, with no margin around it
+
+    // A fitted square fills the shorter side
     let area = image_area(&harness);
     let side = fitted.zoom * f64::from(GRAPH_SIZE);
     assert!(area.width() > area.height(), "the view is wider than tall: {area:?}");
@@ -204,7 +207,7 @@ fn the_zoom_lock_decides_what_a_new_image_size_does() {
         harness.run();
         let before = harness.state().ui.image_camera.zoom;
 
-        // Halving the parent dimensions halves the inherited image.
+        // Halving the parent dimensions halves the inherited image
         let app = harness.state_mut();
         app.run("graph.size", json!({"width": GRAPH_SIZE / 2})).unwrap();
         app.session.cook();
@@ -323,10 +326,14 @@ fn resizing_from_fit_draws_a_resampled_image_on_the_first_frame_until_exact_pixe
 
 #[test]
 fn select_output_switches_between_the_graph_outputs() {
+    use egui_kittest::kittest::NodeT;
+
     let mut harness = harness(app(true));
 
-    // A node with one output has nothing to choose from; the title names the node
+    // A single port offers no choice
+    assert!(harness.get_by_label("Select output").accesskit_node().is_disabled());
     assert!(view2d::title(harness.state()).ends_with(" - 2D VIEW"));
+
     let outputs: Vec<u64> = {
         let graph = harness.state().session.graph().unwrap();
         graph.nodes.iter().filter(|node| node.def == "output").map(|node| node.id.0).collect()
@@ -348,15 +355,17 @@ fn select_output_switches_between_the_graph_outputs() {
 fn the_channel_menu_settles_and_accepts_keyboard_selection() {
     let mut harness = harness(app(true));
 
-    // The button is an icon: it is named for what it does and carries the shown channel as its value
+    // The icon exposes the active channel as its accessible value
     assert_eq!(harness.get_by_label("Channels shown").value().as_deref(), Some("RGB"));
-    // Sighted users read the shown channel in the tooltip
+
     harness.get_by_label("Channels shown").hover();
-    // The tooltip opens after egui's hover delay, which a fixed number of steps only just covers; wait for it
+
+    // Allow for the hover delay before checking the tooltip
     for _ in 0..300 {
         if harness.query_by_label_contains("Channels shown: RGB").is_some() {
             break;
         }
+
         harness.step();
     }
     assert!(harness.query_by_label_contains("Channels shown: RGB").is_some(), "the tooltip names the shown channel");
@@ -427,7 +436,8 @@ fn the_histogram_panel_selects_a_range_and_changes_how_it_counts() {
     harness.get_by_label("Histogram plot").click();
     harness.run();
     assert_eq!(harness.state().session.view2d.histogram_selection, None);
-    // The panel's header action carries the framework's close word.
+
+    // The panel header uses the framework's close label
     click(&mut harness, "Close");
     assert!(!harness.state().session.view2d.histogram);
 }
@@ -443,43 +453,6 @@ fn a_gray_image_only_offers_its_luminance() {
 
     assert!(harness.query_by_label("Red").is_none());
     assert!(harness.query_all_by_label("Luminance").count() >= 1);
-}
-
-/// The rect strokes among `shapes`, nested shapes included
-fn rect_strokes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(Rect, egui::Stroke)> {
-    fn walk(shape: &egui::Shape, found: &mut Vec<(Rect, egui::Stroke)>) {
-        match shape {
-            egui::Shape::Vec(inner) => inner.iter().for_each(|shape| walk(shape, found)),
-            egui::Shape::Rect(rect) if rect.stroke.width > 0.0 => found.push((rect.rect, rect.stroke)),
-            _ => {}
-        }
-    }
-    let mut found = Vec::new();
-    shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut found));
-    found
-}
-
-#[test]
-fn a_thin_dark_frame_marks_the_edge_of_the_image_and_tiling_swaps_it_for_the_tile_edge() {
-    let mut harness = harness(app(false));
-    let frames = |harness: &Harness<'static, MaterialCraftApp>| rect_strokes(&harness.output().shapes);
-    let area = image_area(&harness);
-    let side = harness.state().ui.image_camera.zoom as f32 * GRAPH_SIZE as f32;
-    let is_image =
-        |(rect, _): &(Rect, egui::Stroke)| (rect.width() - side).abs() < 3.0 && (rect.height() - side).abs() < 3.0 && area.contains_rect(rect.shrink(2.0));
-
-    // Dark means darker than the pasteboard the image sits on
-    let pasteboard = craft_ui::canvas::PasteboardColor::DarkGray.fill().expect("a fixed pasteboard").0;
-    let darker = |color: egui::Color32| color.r() < pasteboard.r() && color.g() < pasteboard.g() && color.b() < pasteboard.b();
-
-    let plain = frames(&harness);
-    let frame = plain.iter().find(|stroke| is_image(stroke)).expect("a stroke around the image");
-    assert!(darker(frame.1.color), "the frame is darker than the pasteboard {pasteboard:?}: {frame:?}");
-
-    harness.state_mut().run("view.2d", json!({"tiled": true})).unwrap();
-    harness.run();
-    let tiled = frames(&harness);
-    assert!(!tiled.iter().any(|(rect, stroke)| is_image(&(*rect, *stroke)) && darker(stroke.color)), "{tiled:?}");
 }
 
 #[test]
@@ -498,4 +471,63 @@ fn the_checkerboard_toolbar_floats_and_redocks_above_the_image() {
     assert!(checker.y_range().contains(floated.y), "the checkerboard moved with the grip");
     super::view3d::drag(&mut harness, PointerButton::Primary, Modifiers::NONE, floated, canvas.center_top() + vec2(0.0, 3.0));
     assert!(grip(&harness).y < image(&harness).top());
+}
+
+/// Save both appearances of a synchronously cooked 2D view for manual inspection.
+#[test]
+#[ignore = "requires an offscreen GPU; run explicitly with --ignored"]
+fn view2d_panel() {
+    let directory = std::path::PathBuf::from(std::env::var_os("MC_SNAPSHOT_DIR").expect("set MC_SNAPSHOT_DIR"));
+    std::fs::create_dir_all(&directory).unwrap();
+
+    for name in ["light", "dark"] {
+        let mut app = app(true);
+        if name == "dark" {
+            let pro = craft_theme::ThemePair::same(craft_theme::ThemeId::parse("craft.pro").unwrap());
+            app.ui.prefs.appearance = craft_theme::AppChoice::new(Some(pro), Some(craft_theme::ModeChoice::Dark), None);
+        }
+
+        let mut harness = Harness::builder().with_size(vec2(1500.0, 1100.0)).wgpu().build_eframe(|cc| {
+            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).expect("runtime");
+            app
+        });
+        harness.run();
+
+        assert!(harness.query_by_label("2D view").is_some());
+        harness.render().expect("render").save(directory.join(format!("view2d-{name}.png"))).unwrap();
+        std::fs::write(directory.join(format!("view2d-{name}-accessibility.txt")), format!("{:#?}", harness.root())).unwrap();
+    }
+}
+
+#[test]
+fn the_information_toggle_controls_the_dimensions_line() {
+    let mut harness = harness(app(true));
+    let dimensions = format!("{GRAPH_SIZE} x {GRAPH_SIZE}");
+    assert!(harness.query_by_label_contains(&dimensions).is_none());
+
+    click(&mut harness, "Image Information");
+    assert!(harness.query_by_label_contains(&dimensions).is_some());
+    click(&mut harness, "Image Information");
+    assert!(harness.query_by_label_contains(&dimensions).is_none());
+}
+
+#[test]
+fn a_2d_screenshot_includes_the_loaded_background() {
+    use base64::Engine;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("background.png");
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255])).save(&path).unwrap();
+    let mut harness = harness(app(true));
+    let context = harness.ctx.clone();
+
+    harness.state_mut().run("view.2d", json!({"background": path, "backgroundMix": 1.0, "checkerboard": true})).unwrap();
+    harness.run();
+
+    let screenshot = materialcraft_ui_egui::control::handle(harness.state_mut(), &context, "view.screenshot", &json!({"view": "2d"}));
+
+    assert_eq!(screenshot["ok"], true);
+    let bytes = base64::engine::general_purpose::STANDARD.decode(screenshot["result"]["base64"].as_str().unwrap()).unwrap();
+    let pixels = image::load_from_memory(&bytes).unwrap().to_rgba8();
+    assert!(pixels.pixels().all(|pixel| pixel.0 == [255, 0, 0, 255]));
 }

@@ -129,8 +129,14 @@ impl MaterialPass {
     ) -> Option<(Kind, Arc<dyn MaterialPlane>, BlurExecution)> {
         let size = [context.w, context.h];
         let source = |i: usize| inputs.get(i).copied().flatten();
-        // The device blend covers the whole image; a cropped Blend cooks on the host
+
+        // Cropped Blend needs the host because the device fills the whole image
         if !normalized(context.format) || definition == "blend" && super::blend_crop(context.params).is_some() {
+            return None;
+        }
+
+        // Device warp supports only bilinear sampling without an offset
+        if definition == "directional_warp" && (context.b("nearest") || context.f("map_offset") != 0.0) {
             return None;
         }
 
@@ -299,6 +305,7 @@ impl MaterialPass {
         };
         let (plane, execution) = executor.material_pass(&pass, &sources, size, kind, context.format, cancel)?;
         crate::pattern::accumulate_execution(&mut stats, execution);
+
         Some((kind, plane, stats?))
     }
 
@@ -378,6 +385,16 @@ impl MaterialPass {
 
     /// Resolve a pass from the same parameters used by the CPU implementation.
     pub fn prepare(definition: &str, context: &CookContext<'_>, inputs: &[Option<MaterialInput<'_>>]) -> Option<(Self, Kind)> {
+        // Repeated addressing needs the host because device lookups clamp
+        if matches!(definition, "curve" | "gradient_map" | "gradient_dynamic") && context.b("repeat") {
+            return None;
+        }
+
+        // Device warp supports only bilinear sampling without an offset
+        if definition == "directional_warp" && (context.b("nearest") || context.f("map_offset") != 0.0) {
+            return None;
+        }
+
         if !matches!(context.format, OutputFormat::U8 | OutputFormat::U16 | OutputFormat::Inherit)
             || inputs.iter().enumerate().any(|(index, input)| {
                 let Some(input) = input else { return false };
@@ -408,6 +425,7 @@ impl MaterialPass {
                 let mode = context.i("mode");
                 let color_blending = context.i("color_blending");
                 let opacity = context.f("opacity");
+
                 // The device blend covers the whole image, with or without function-driven parameters
                 if !(0..crate::ops::BLEND_MODES.len() as i32).contains(&mode)
                     || !matches!(color_blending, 0..=3)
@@ -424,6 +442,15 @@ impl MaterialPass {
             }
             "distance" => super::distance::gpu_pass(context, input(0).map(|v| v.kind()), input(1).map(|v| v.kind())),
             "curve" => {
+                let identity = materialcraft_core::Curve::default();
+                if (context.b("expose") && input(0).is_none())
+                    || super::CURVE_CHANNELS[1..]
+                        .iter()
+                        .any(|(key, _)| matches!(context.value(key),Some(materialcraft_core::Value::Curve(curve)) if curve != &identity))
+                {
+                    return None;
+                }
+
                 let table = super::curve::lookup_table(&context.curve("curve")).ok()?;
                 table
                     .data()
@@ -490,7 +517,9 @@ impl MaterialPass {
             }
             "text" => {
                 let (kind, background) = Self::raster_background(context, input(0));
-                if background.is_some_and(|color| !color.into_iter().all(f32::is_finite)) {
+
+                // Only white text can use the device pass
+                if background.is_some_and(|color| !color.into_iter().all(f32::is_finite)) || context.v4("font_color") != super::text::WHITE {
                     return None;
                 }
 
@@ -500,7 +529,9 @@ impl MaterialPass {
             "sharpen" => {
                 let weights = super::sharpen::weights(context);
                 let kind = input(0)?.kind();
-                weights.into_iter().all(f32::is_finite).then_some((Self::Sharpen { weights, tile: context.tiling_axes() }, kind))
+
+                // Keeping alpha requires the host because the device sharpens every channel
+                (weights.into_iter().all(f32::is_finite) && !context.b("keep_alpha")).then_some((Self::Sharpen { weights, tile: context.tiling_axes() }, kind))
             }
             "emboss" if input(1)?.kind() == Kind::Gray => {
                 let kind = input(0)?.kind();

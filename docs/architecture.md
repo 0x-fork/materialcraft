@@ -187,10 +187,13 @@ Ordinary project saves copy resource bytes alongside the package, and byte-only 
 Unavailable resources retain their reference and missing state. Font resources first load their
 embedded data or their file relative to the SBS package, including user-supplied `cour.ttf`.
 Only a missing font uses `sbs://resources/LiberationMono-Regular.ttf`. The same precedence applies
-to direct Text font references and unresolved package font references; a blank reference keeps the
-built-in stroke font. Empty embedded data and empty files do not hide later font sources. If the
+to direct Text font references and unresolved package font references; a blank reference leaves the background untouched. Empty embedded data and empty files do not hide later font sources. If the
 fallback is also unavailable, the original SBS font name and reference remain available for repair.
-Resource loading and round trips preserve these fonts; the Text cook does not yet rasterize external fonts.
+The Text cook rasterizes resolved package fonts. Selecting the built-in stroke font stores the
+explicit `materialcraft://font/stroke` reference in the model. A MaterialCraft SBS extension
+preserves this option on reopen. To share visible lettering across applications, assign a package font.
+Older MaterialCraft builds that predate this extension may discard the explicit stroke-font choice
+when resaving SBS or MaterialCraft archives. Keep the original file when exchanging with such builds.
 
 The formats build reads Liberation Mono Regular and its OFL notice from the optional
 `CRAFT_FONTS_DIR/fonts/latin-manifest.txt` catalog, verifies its checksum, and embeds only that
@@ -353,9 +356,6 @@ adjust source ownership; package replacement clears old assignments.
 indices stay stable as choices are added; renderable channels remain a separate capability.
 Explorer and canvas node labels share display formatting without rewriting identifiers. Explorer
 lists every graph input/output, and graph drops dispatch the existing material assignment command.
-
-`crates/ui-egui/tests/snapshot.rs` renders the real UI offscreen with egui_kittest + wgpu for visual
-checks and README screenshots.
 
 The regular and function canvases separate drawing, geometry, navigation and input handling.
 Shared modules own node cards, selection and annotation gestures. The regular canvas borrows the

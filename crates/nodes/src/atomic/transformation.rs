@@ -9,10 +9,12 @@ pub(super) fn definition() -> NodeDefinition {
         .atomic()
         .any_in("input", "Input")
         .float2("offset", "Offset", [0.0; 2], -1.0, 1.0)
+        .slider_range(-0.5, 0.5)
         .float4("matrix", "Transform matrix", [1.0, 0.0, 0.0, 1.0], -10.0, 10.0)
         .choice("filtering", "Filtering", &["Bilinear", "Nearest"], 0)
         .choice("mip_mode", "Mipmap mode", &["Automatic", "Manual"], 0)
         .int("mip_level", "Mipmap level", 0, 0, 13)
+        .slider_range(0.0, 10.0)
         .color("matte", "Matte color", [0.0; 4])
         .any_out()
         .cook(transformation)
@@ -89,8 +91,8 @@ fn resize_intermediate_levels(
     let source = [input.width(), input.height()];
     let mut next = target.map(|n| n.clamp(1, craft_texture::MAX_SIDE));
     let mut levels = Vec::new();
-    // Work back from the output so axes with unequal ratios reach their final step together.
-    // For example, 16×16 to 64×32 passes through 32×16.
+
+    // Work backwards so unequal ratios reach the final step together
     while next != source {
         next = std::array::from_fn(|i| if next[i] > source[i] { next[i].div_ceil(2).max(source[i]) } else { next[i].saturating_mul(2).min(source[i]) });
         if next != source {

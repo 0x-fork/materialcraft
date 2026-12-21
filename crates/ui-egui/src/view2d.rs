@@ -3,6 +3,7 @@
 //! the Information and Histogram panels under it, and a toolbar below (channels, backdrop and
 //! color handling on the left; tiling, sizing and zoom on the right).
 
+mod background_mix;
 mod bottom_toolbar;
 #[cfg(not(target_arch = "wasm32"))]
 mod device_display;
@@ -10,6 +11,12 @@ mod device_display;
 mod device_picture;
 mod display;
 mod histogram;
+
+/// Channel counts shared by the image view and the Levels inspector.
+pub(crate) fn channel_bins(image: &materialcraft_engine::image::Image, channel: materialcraft_engine::HistogramChannel) -> Vec<[u32; histogram::BINS]> {
+    histogram::Histogram::of(image, channel).series
+}
+
 mod histogram_panel;
 mod histogram_selection;
 mod image_source;
@@ -113,6 +120,7 @@ fn image_name(app: &MaterialCraftApp) -> Option<String> {
 }
 
 pub(crate) use pinned_image::{active_target, is_pinned, pinned_source, refresh_pin, toggle_pin};
+pub(crate) use viewport::with_background;
 
 /// Pan in the same coordinates the viewport uses to display the physical image.
 pub(crate) fn current_view(app: &MaterialCraftApp, area: Rect) -> Option<craft_behavior::CanvasView> {
@@ -127,11 +135,8 @@ pub(crate) fn image_rect(app: &MaterialCraftApp, area: Rect) -> Option<Rect> {
     Some(Rect::from_two_pos(view.to_screen(Point::ZERO), view.to_screen(far)))
 }
 
-/// The user picked `path` in the Load Background Image dialog
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn pick_background(app: &mut MaterialCraftApp, path: &str) {
-    viewport::pick_background(app, path);
-}
+pub(crate) use viewport::pick_background;
 
 /// The exact displayed frame for clipboard callers, including commands received between draw passes
 pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcraft_engine::DisplaySnapshot>, &'static str> {
@@ -139,6 +144,7 @@ pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcra
     if shown.refining_to.is_some() {
         return Err(tr("The full-resolution image is not ready yet"));
     }
+
     if app.view2d.shown.is_none() && app.view2d.device_shown.is_none() {
         return Ok(None);
     }
@@ -149,17 +155,17 @@ pub(crate) fn copy_snapshot(app: &MaterialCraftApp) -> Result<Option<materialcra
         return Err(tr("The updated image has not been drawn yet"));
     }
 
-    // Copying explicitly requests a readback
+    // Delay a device readback until the displayed frame passes the revision checks
     let Some((width, height, pixels)) = app.view2d.copied_pixels()? else { return Ok(None) };
 
-    // A loaded background image is part of what the view draws, so it is part of the copy
-    let view = &app.session.view2d;
-    let share = viewport::background_share(view);
-    let background = app.view2d.background.as_ref().filter(|(path, _)| view.background.as_ref() == Some(path)).and_then(|(_, image)| image.as_deref());
-    if let Some(background) = background.filter(|_| view.channel == "rgba" && share > 0) {
-        let mixed = image_source::mixed_pixels([width, height], &pixels, app.view2d.shown_premultiplied, !view.checkerboard, background, share);
+    // The background in the displayed frame is also part of the copy
+    if let Some(background) = &app.view2d.shown_background {
+        let size = [width, height];
+        let mixed = background.pixels(size, size, &pixels, app.view2d.shown_premultiplied, false).ok_or_else(|| tr("Invalid displayed RGBA pixels"))?;
+
         return Ok(Some(materialcraft_engine::DisplaySnapshot::image(width, height, std::sync::Arc::new(mixed), true)));
     }
+
     Ok(Some(materialcraft_engine::DisplaySnapshot::image(width, height, pixels, app.view2d.shown_premultiplied)))
 }
 
@@ -188,6 +194,8 @@ pub(crate) fn fired(app: &mut MaterialCraftApp, id: &str) -> bool {
 /// The 2D view in `ui`: the top bar, the image, the panel row while an image shows with a panel on, the bottom bar.
 /// The bars take their content height and the image fills what they and the panel row leave.
 pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
+    const FLOATING_BAR_CONTROLS: f32 = 18.0;
+
     Shown::request_host(app, ui.ctx());
     let shown = Shown::current(app);
     if let (Some(pin), Some(shown)) = (&mut app.view2d.pinned, &shown) {
@@ -208,7 +216,7 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
         crate::viewport_toolbar::show(
             app,
             ui,
-            &[(bar, 18.0 * side)],
+            &[(bar, FLOATING_BAR_CONTROLS * side)],
             |_, app, ui, _| {
                 with_env(
                     ui,

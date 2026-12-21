@@ -1,4 +1,5 @@
 use super::{NodePalette, graph_destination::GraphDestination};
+use crate::function::FunctionTarget;
 use craft_theme::Rgba;
 use craft_ui::style::{StyleCx, rgba_color};
 use materialcraft_engine::{GraphTarget, Session, core::NodeId};
@@ -38,15 +39,26 @@ impl GraphHeaderSegment {
         self.graph == parent.graph && self.editor.exists(graph)
     }
 
-    pub(super) fn outline(&self, parent: Option<&Self>, session: &Session, cx: &StyleCx<'_>) -> egui::Stroke {
+    pub(super) fn outline(&self, rect: egui::Rect, parent: Option<&Self>, session: &Session, cx: &StyleCx<'_>) -> egui::Shape {
+        let contrast = |tone| craft_theme::ensure_contrast(tone, cx.tokens.color.surface.chrome, craft_theme::non_text_contrast_min(cx.contrast()));
+        let stroke = |width, color, kind| egui::Shape::rect_stroke(rect, egui::CornerRadius::ZERO, egui::Stroke::new(width, rgba_color(color)), kind);
+        if matches!(
+            &self.editor,
+            GraphDestination::Function { target: FunctionTarget::Base(_) | FunctionTarget::Dynamic(_) | FunctionTarget::Pattern { .. }, .. }
+        ) {
+            let white = stroke(cx.tokens.stroke.medium, Rgba::WHITE, egui::StrokeKind::Inside);
+            let edge = contrast(Rgba::WHITE);
+
+            // Keep the white outline visible against light toolbar surfaces
+            return if edge == Rgba::WHITE { white } else { egui::Shape::Vec(vec![stroke(cx.tokens.stroke.thin, edge, egui::StrokeKind::Outside), white]) };
+        }
+
         let owner = parent.and_then(|parent| self.entry().owner_type(&parent.editor, parent.graph.get(session).ok()?));
         let tone = match owner {
             Some(node) => NodePalette::from_style(cx).tone(node),
             None if self.graph.get(session).is_ok_and(|graph| graph.function.is_some()) => Rgba::WHITE,
             None => cx.tokens.color.line.outline,
         };
-
-        let ink = craft_theme::ensure_contrast(tone, cx.tokens.color.surface.chrome, craft_theme::non_text_contrast_min(cx.contrast()));
-        egui::Stroke::new(cx.tokens.stroke.medium, rgba_color(ink))
+        stroke(cx.tokens.stroke.medium, contrast(tone), egui::StrokeKind::Inside)
     }
 }

@@ -272,6 +272,10 @@ fn instance_parameter_functions_work_without_stored_literals_and_use_instance_si
     source.node_mut(color).unwrap().params.insert("color_mode".into(), Value::Bool(false));
     source.node_mut(color).unwrap().functions.insert("color".into(), FunctionGraph::input("amount", ValueType::Float4));
     source.exposed.push(materialcraft_engine::core::ExposedParameter {
+        user_data: String::new(),
+        widget: None,
+        visible_if: String::new(),
+        option_values: Vec::new(),
         connectable: false,
         description: String::new(),
         editor: None,
@@ -489,4 +493,18 @@ fn input_value_default_functions_follow_the_selected_value_type() {
     let result = &session.cook().nodes[&owner];
     assert_eq!(result.error, None);
     assert_eq!(result.outputs[0].as_value(), Some(&Value::Int2([3, 5])));
+}
+
+#[test]
+fn image_input_metadata_rejects_functions() {
+    let mut session = new_session();
+    for definition in ["input_color", "input_grayscale"] {
+        let owner = node(&mut session, definition);
+        for parameter in ["description", "group", "user_data"] {
+            let function = FunctionGraph::constant(Value::Text("Metadata".into()));
+
+            assert!(execute(&mut session, "graph.node.function", &json!({"id": owner, "param": parameter, "function": function})).is_err());
+            assert!(!session.graph().unwrap().node(owner).unwrap().functions.contains_key(parameter));
+        }
+    }
 }

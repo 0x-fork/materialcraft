@@ -8,6 +8,9 @@ pub struct ParameterDefinition {
     pub default: Value,
     pub min: f32,
     pub max: f32,
+    pub(crate) numeric_bounds: (f32, f32),
+    /// Left and right choices for a two-mode Boolean, with the true choice first.
+    pub modes: Option<[&'static str; 2]>,
     /// Labels of an enum parameter
     pub options: &'static [&'static str],
     /// Section heading in the Properties panel ("" = none)
@@ -21,7 +24,6 @@ pub struct ParameterDefinition {
 impl ParameterDefinition {
     /// Bounds for numeric controls with a finite slider range.
     pub fn hard_limits(&self) -> (f32, f32) {
-        let margin = crate::parameter::HARD_SPAN * (self.max - self.min);
-        (self.min - margin, self.max + margin)
+        self.numeric_bounds
     }
 }

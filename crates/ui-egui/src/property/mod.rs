@@ -9,17 +9,25 @@ mod input;
 #[cfg(test)]
 mod layout_tests;
 mod node;
+mod node_controls;
+pub(crate) use node::condition_number;
+pub(crate) use node_controls::NodeControls;
+mod graph_port;
 mod owner_properties;
+mod package;
 pub(crate) mod parameter;
 mod parameter_control;
 #[cfg(test)]
 mod pending_edit_tests;
 mod pinned_properties;
+pub(crate) mod portal;
 mod section;
+mod transform_action;
 
 pub(crate) use breadcrumb_properties::pattern_graph;
 pub(crate) use breadcrumb_properties::{BreadcrumbProperties, clear_breadcrumb, clear_stale_breadcrumb, inspect_graph, inspect_owner};
 pub(crate) use expose_parameter_dialog::ExposeParameterDialog;
+pub(crate) use input::edit_input_value;
 pub(crate) use owner_properties::{OwnerProperties, display_value};
 pub(crate) use parameter_control::expose;
 pub(crate) use pinned_properties::{PinnedProperties, is_pinned, refresh_pin, toggle_pin};
@@ -38,7 +46,7 @@ pub(crate) fn panel_context(app: &MaterialCraftApp) -> u64 {
     let mut hasher = DefaultHasher::new();
     let session = &app.session;
     (session.document_id, session.graph, &session.selection, app.graph.inspected_node, &app.inspected_folder).hash(&mut hasher);
-    format!("{:?} {:?}", app.inspected_graph, session.annotation_selection).hash(&mut hasher);
+    format!("{:?} {:?} {:?}", app.inspected_graph, app.inspected_package, session.annotation_selection).hash(&mut hasher);
     app.function_editor.as_ref().map(|editor| (editor.node, &editor.target)).hash(&mut hasher);
     app.pattern_editor.as_ref().map(|editor| editor.node).hash(&mut hasher);
     app.function_editor.as_ref().map(|editor| (&editor.selection, editor.inspected_node)).hash(&mut hasher);
@@ -58,6 +66,12 @@ pub fn title(app: &MaterialCraftApp) -> String {
 
     if let Some((_, path)) = &app.inspected_folder {
         return format!("{} - {}", path.rsplit('/').next().unwrap_or(path), tr("Properties"));
+    }
+
+    if let Some(document) = app.inspected_package
+        && let Ok(package) = app.session.package(document)
+    {
+        return format!("{} - {}", package.name, tr("Properties"));
     }
 
     if let Some(target) = app.inspected_graph
@@ -125,6 +139,30 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     );
 }
 
+/// Whether the selected canvas node owns the Properties panel, including explicit and pinned inspections.
+pub(crate) fn marks_owner(app: &MaterialCraftApp, owner: &OwnerProperties) -> bool {
+    let active = materialcraft_engine::GraphTarget::active(&app.session);
+    if let Some(pinned) = &app.pinned_properties {
+        return matches!(pinned, PinnedProperties::Owner(tab, pinned_owner) if tab.target == active && pinned_owner == owner);
+    }
+
+    if crate::view3d::inspected(app).is_some()
+        || app.inspected_folder.is_some()
+        || app.inspected_package.is_some_and(|document| app.session.package(document).is_ok())
+    {
+        return false;
+    }
+
+    if let Some(target) = app.inspected_graph.filter(|target| target.get(&app.session).is_ok()) {
+        return target == active && breadcrumb_properties::owner(app) == Some(owner);
+    }
+
+    match owner {
+        OwnerProperties::Material(_) => app.session.annotation_selection.is_none(),
+        _ => !EditorTarget::annotation_active(app),
+    }
+}
+
 fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(pinned) = app.pinned_properties.clone() {
         pinned.show(app, ui);
@@ -138,6 +176,15 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some((document, path)) = app.inspected_folder.clone() {
         inspect(app, ui, (document, path.clone()), |app, ui| folder::show(app, ui, document, &path));
         return;
+    }
+
+    if let Some(document) = app.inspected_package {
+        if app.session.package(document).is_ok() {
+            inspect(app, ui, (document, "package"), |app, ui| package::show(app, ui, document));
+            return;
+        }
+
+        app.inspected_package = None;
     }
 
     if let Some(target) = app.inspected_graph {
@@ -201,7 +248,7 @@ fn shown(app: &mut MaterialCraftApp, ui: &mut Ui) {
             modified: app.session.modified,
             ready: crate::cook::preview_ready(app),
             cooked: result.map(|result| (result.key, result.error.clone())),
-            linked_size: app.size_links.get(&(app.session.graph, id)).copied(),
+            linked_size: app.node_controls.get(&(materialcraft_engine::GraphTarget::active(&app.session), id)).and_then(|state| state.linked),
             language: app.ui.prefs.language.clone(),
             live_edit: (app.hooks.parameter_menu.is_some() || app.pending_text.is_some()).then(|| ui.ctx().cumulative_pass_nr()),
             app,
@@ -239,3 +286,6 @@ fn draw_node(view: &mut NodeInspector<'_>, ui: &mut Ui) {
         inspect(view.app, ui, (view.graph, Some(id)), |app, ui| node::show(app, ui, &node));
     }
 }
+
+/// A Properties field fills the row and its trailing action takes its measured width.
+pub(super) const FIELD_AND_ACTION: &[craft_behavior::ColumnWidth] = &[craft_behavior::ColumnWidth::fill(1.0), craft_behavior::ColumnWidth::Content];

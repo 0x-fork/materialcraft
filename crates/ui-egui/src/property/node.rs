@@ -1,3 +1,6 @@
+mod base_section;
+use base_section::base_section;
+
 use super::caption::marked;
 use super::{input::input_editor, parameter::param_row, section};
 use crate::graph::{NodePalette, NodeType};
@@ -6,7 +9,7 @@ use craft_behavior::IconId;
 use craft_theme::Srgba;
 use craft_theme::variant::Tone;
 use craft_ui::buttons::Button;
-use craft_ui::choice::{Checkbox, Swatch, SwatchShape};
+use craft_ui::choice::{Swatch, SwatchShape};
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::display::{Shade, Text};
 use craft_ui::layout_components::{Row, Stack};
@@ -23,28 +26,28 @@ use serde_json::json;
 pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
     let definition = materialcraft_engine::nodes::find(&node.def);
 
-    // Header: label (renamable) and description
-    let color = {
-        let env = Env::of(ui);
-        let cx = StyleCx::of_env(ui.ctx(), &env);
-        NodePalette::from_style(&cx).tone(NodeType::Material(&node.def))
-    };
+    if !definition.is_some_and(|definition| definition.atomic) {
+        let color = {
+            let env = Env::of(ui);
+            let cx = StyleCx::of_env(ui.ctx(), &env);
+            NodePalette::from_style(&cx).tone(NodeType::Material(&node.def))
+        };
 
-    let label = if node.label.is_empty() { crate::graph::node_label(node) } else { node.label.clone() };
-    let events = Row::new()
-        .show(ui, |ui, _| {
-            let _ = Swatch::new(tr("Node colour"), Srgba::from(color)).shape(SwatchShape::Bar).read_only(true).show(ui);
-            TextField::new(tr("Node label"), Bind::given(label.clone())).role(TypeRole::Heading).sizing(Sizing::FillWidth).show(ui).events.clone()
-        })
-        .inner
-        .unwrap_or_default();
-    let _ = edit_commit::send(app, &events, "graph.node.rename", |label| json!({"id": node.id.0, "label": label}));
-    if let Some(definition) = definition
-        && !definition.description.is_empty()
-    {
-        let _ = Text::new(definition.description.to_string()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+        let label = if node.label.is_empty() { crate::graph::node_label(node) } else { node.label.clone() };
+        let events = Row::new()
+            .show(ui, |ui, _| {
+                let _ = Swatch::new(tr("Node colour"), Srgba::from(color)).shape(SwatchShape::Bar).read_only(true).show(ui);
+                TextField::new(tr("Node label"), Bind::given(label.clone())).role(TypeRole::Heading).sizing(Sizing::FillWidth).show(ui).events.clone()
+            })
+            .inner
+            .unwrap_or_default();
+        let _ = edit_commit::send(app, &events, "graph.node.rename", |label| json!({"id": node.id.0, "label": label}));
+        if let Some(definition) = definition
+            && !definition.description.is_empty()
+        {
+            let _ = Text::new(definition.description.to_string()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+        }
     }
-
     if let Some(response) = app.session.cooked.nodes.get(&node.id)
         && let Some(entry) = &response.error
     {
@@ -52,57 +55,190 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
     }
 
     let saved = super::caption::saved_node(app, node.id).cloned();
-    let base_unsaved = |parameter: BaseParameter| saved.as_ref().is_some_and(|saved| parameter.value(&saved.base) != parameter.value(&node.base));
-    let title = marked(tr("Base parameters"), BaseParameter::ALL.into_iter().any(base_unsaved));
-    section(ui, "base", &title, |ui| base_params(app, ui, node));
+
+    // A node that makes no image has no image base parameters
+    if has_image_base(&node.def) {
+        let unsaved = BaseParameter::ALL.map(|p| saved.as_ref().is_some_and(|saved| p.value(&saved.base) != p.value(&node.base)));
+        base_section(app, ui, node, unsaved);
+    }
+
+    if node.is_graph_port() {
+        super::graph_port::show(app, ui, node);
+        return;
+    }
+
+    if node.def == "dot" {
+        section(ui, "specific", tr("Specific parameters"), |ui| {
+            let Ok(graph) = app.session.graph() else { return };
+            let options = graph.nodes.iter().filter(|n| n.id != node.id && n.def == "dot").filter_map(|n| Some((n.id.0, n.portal.as_deref()?.name.clone())));
+            let source = graph.input_of(node.id, "input").map(|w| w.from.0);
+            let (name, link) = super::portal::fields(ui, node.portal.as_deref(), source, options);
+            let _ = edit_commit::send(app, &name, "graph.node.portal", |v| json!({"id":node.id.0,"name":v}));
+            let _ = edit_commit::send(app, &link, "graph.node.portal", |v| json!({"id":node.id.0,"source":v}));
+        });
+        return;
+    }
+
+    // The node's parameters come before its value inputs
+    'own: {
+        // Compare against the saved package to mark unsaved parameters
+        let unsaved = |id: &str| saved.as_ref().is_some_and(|saved| saved.params.get(id) != node.params.get(id));
+        if node.def == "graph_instance" {
+            let any = saved.as_ref().is_some_and(|saved| saved.params != node.params);
+            section(ui, "instance", &marked(tr("Instance parameters"), any), |ui| instance_params(app, ui, node, saved.as_ref().map(|saved| &saved.params)));
+            break 'own;
+        }
+
+        let Some(definition) = definition else { break 'own };
+
+        if definition.params.is_empty() {
+            break 'own;
+        }
+
+        let parameters = inspector_parameters(definition);
+        let any = parameters.iter().any(|parameter| unsaved(parameter.id));
+        let mut auto = false;
+        let mut edit_pattern = false;
+        super::section::with_controls(
+            ui,
+            "specific",
+            &marked(tr("Specific parameters"), any),
+            |ui| {
+                if node.def == "fx_map" {
+                    let literal = !node.functions.contains_key("opacity") && !node.bindings.contains_key("opacity");
+                    auto |= Button::new(tr("Auto level")).enabled(literal).show(ui).clicked();
+                    edit_pattern |= Button::new(tr("Edit")).show(ui).clicked();
+                }
+            },
+            |ui| {
+                if node.def == "levels" {
+                    let mut values = app.controls_for(node.id).levels_values;
+                    let modes = [craft_ui::contract::Entry::new(false, tr("Histogram")), craft_ui::contract::Entry::new(true, tr("Values"))];
+                    let _ = craft_ui::choice::Segmented::new(tr("Levels view"), Bind::bound(&mut values), &modes).show(ui);
+                    app.controls_for(node.id).levels_values = values;
+                    if values {
+                        for key in ["in_low", "in_high", "in_mid", "out_low", "out_high", "clamp_intermediate"] {
+                            if let Some(p) = definition.param(key) {
+                                specific_row(app, ui, node, p, unsaved(key));
+                            }
+                        }
+                    } else {
+                        crate::levels_editor::show(app, ui, node);
+                    }
+                }
+
+                for parameter in &parameters {
+                    let driven = |id: &str| node.functions.contains_key(id) || node.bindings.contains_key(id);
+
+                    // A literal value; a driven one is known only when the graph cooks, so it gives none
+                    let value = |id: &str| {
+                        (!driven(id))
+                            .then(|| node.params.get(id).or_else(|| definition.params.iter().find(|other| other.id == id).map(|other| &other.default)))
+                            .flatten()
+                    };
+
+                    // Inactive settings stay visible but disabled
+                    // Keep driven rows editable so the function or binding can be removed
+                    let connected = |port: &str| app.session.graph().ok().and_then(|graph| graph.input_of(node.id, port)).is_some();
+                    let active = match (node.def.as_str(), parameter.id) {
+                        ("sharpen", "keep_alpha") => app.session.graph().is_ok_and(|g| {
+                            g.input_of(node.id, "input")
+                                .is_none_or(|wire| materialcraft_engine::nodes::graph_interface::output_type(g, wire.from, &wire.from_port) != 2)
+                        }),
+                        _ => applies(&node.def, parameter.id, value, connected),
+                    };
+                    ui.add_enabled_ui(driven(parameter.id) || active, |ui| {
+                        if parameter.id == "matrix" && matches!(node.def.as_str(), "transformation" | "text") && !driven(parameter.id) {
+                            let current = node.params.get(parameter.id).unwrap_or(&parameter.default);
+                            super::transform_action::show(app, ui, node.id, parameter.id, current);
+                            super::section::section_closed(ui, "transform-matrix", tr("Edit matrix values"), |ui| {
+                                specific_row(app, ui, node, parameter, unsaved(parameter.id));
+                            });
+                        } else {
+                            specific_row(app, ui, node, parameter, unsaved(parameter.id));
+                        }
+                    });
+                }
+                if node.def == "curve" {
+                    let graph = app.session.graph().ok();
+                    let color = graph
+                        .and_then(|g| {
+                            g.input_of(node.id, "input").map(|w| materialcraft_engine::nodes::graph_interface::output_type(g, w.from, &w.from_port) == 1)
+                        })
+                        .unwrap_or(false);
+                    let channels = materialcraft_engine::nodes::atomic::CURVE_CHANNELS;
+                    let choices: Vec<_> = if color {
+                        channels.iter().enumerate().map(|(i, (_, label))| craft_ui::contract::Entry::new(i, tr(label))).collect()
+                    } else {
+                        vec![craft_ui::contract::Entry::new(0, tr("Luminance"))]
+                    };
+                    let mut selected = if color { app.controls_for(node.id).curve_channel } else { 0 };
+                    let _ = craft_ui::pickers::Select::new(tr("Curve channel"), Bind::bound(&mut selected), &choices).show(ui);
+                    if color {
+                        app.controls_for(node.id).curve_channel = selected;
+                    }
+                    if let Some(p) = channels.get(selected).and_then(|(key, _)| definition.param(key)) {
+                        specific_row(app, ui, node, p, unsaved(p.id));
+                    }
+                }
+            },
+        );
+        if auto {
+            app.run("graph.node.fx_map.auto_level", json!({"id":node.id.0}));
+        }
+        if edit_pattern {
+            app.run("graph.select", json!({"ids":[node.id.0]}));
+            crate::graph::actions::invoke(app, ui.ctx(), "graph.node.edit", &serde_json::Value::Null);
+        }
+    }
     crate::value_input_editor::show(app, ui, node);
-    if node.def == "input_value"
-        && let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, "default")
+}
+
+/// Presentation order for composite inspectors. The catalog still owns the parameter types, ranges and editors.
+fn inspector_parameters(def: &materialcraft_engine::nodes::NodeDefinition) -> Vec<&materialcraft_engine::nodes::ParameterDefinition> {
+    let order: &[&str] = match def.id {
+        "bitmap" => &["color_mode", "resource", "resize_mode", "resize_method", "alignment", "padding"],
+        "blend" => &["opacity", "mode", "color_blending", "crop"],
+        "curve" => &["expose", "repeat"],
+        "distance" => &["color_mode", "distance", "combine", "metric"],
+        "gradient_dynamic" => &["repeat", "orientation", "position"],
+        "gradient_map" => &["color_mode", "repeat", "gradient"],
+        "fx_map" => &["color_mode", "background", "render_region", "tiling_region", "cull_outside", "roughness", "opacity"],
+        "pixel_processor" => &["color_mode", "function"],
+        "svg" => &["color_mode", "background", "resource"],
+        "text" => &["color_mode", "text", "fontdata", "fontsize", "alignment", "matrix", "position", "background", "font_color"],
+        "transformation" => &["matrix", "offset", "mip_mode", "mip_level", "matte", "filtering"],
+        // The histogram editor already edits and saves the five levels
+        "levels" => &[],
+        _ => return def.params.iter().collect(),
+    };
+
+    order.iter().filter_map(|id| def.param(id)).collect()
+}
+
+/// One node parameter's row; a parameter that accepts a function is drawn with its function control.
+pub(super) fn specific_row(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    node: &materialcraft_engine::core::Node,
+    parameter: &materialcraft_engine::nodes::ParameterDefinition,
+    changed: bool,
+) {
+    let current = node.params.get(parameter.id).cloned().unwrap_or_else(|| parameter.default.clone());
+    if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
+        && descriptor.supports_function
     {
         super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
-            super::caption::line(ui, |ui| super::caption::caption(ui, tr("Default value"), false), actions);
-            crate::value_input_editor::default_value(app, ui, node);
+            param_row(app, ui, node.id, &node.def, parameter, current.clone(), changed, actions)
         });
+    } else {
+        param_row(app, ui, node.id, &node.def, parameter, current, changed, &mut |_| {});
     }
+}
 
-    // Compare against the saved package to mark unsaved parameters
-    let unsaved = |id: &str| saved.as_ref().is_some_and(|saved| saved.params.get(id) != node.params.get(id));
-    if node.def == "graph_instance" {
-        let any = saved.as_ref().is_some_and(|saved| saved.params != node.params);
-        section(ui, "instance", &marked(tr("Instance parameters"), any), |ui| instance_params(app, ui, node));
-        return;
-    }
-
-    let Some(definition) = definition else { return };
-
-    if definition.params.is_empty() {
-        return;
-    }
-
-    let any = definition.params.iter().any(|parameter| unsaved(parameter.id));
-    section(ui, "specific", &marked(tr("Specific parameters"), any), |ui| {
-        if node.def == "levels" {
-            crate::levels_editor::show(app, ui, node);
-        }
-
-        for parameter in &definition.params {
-            if node.def == "input_value" && parameter.id == "default" {
-                continue;
-            }
-
-            let current = node.params.get(parameter.id).cloned().unwrap_or_else(|| parameter.default.clone());
-            let changed = unsaved(parameter.id);
-            if let Some(descriptor) = ParameterDescriptor::for_node(&app.session.pkg, node, parameter.id)
-                && descriptor.supports_function
-            {
-                super::parameter_control::row(app, ui, node, &descriptor, None, |app, ui, actions| {
-                    param_row(app, ui, node.id, parameter, current.clone(), changed, actions)
-                });
-            } else {
-                param_row(app, ui, node.id, parameter, current, changed, &mut |_| {});
-            }
-        }
-    });
+/// Whether the node produces an image of its own to which base parameters apply.
+fn has_image_base(def: &str) -> bool {
+    !matches!(def, "input_value" | "output" | "dot")
 }
 
 fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
@@ -129,59 +265,72 @@ fn base_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_eng
 
                 let value = if descriptor.options.is_empty() { value } else { Value::Enum(value.as_i32().unwrap_or(0).max(0) as u32) };
                 let input = ExposedParameter {
+                    user_data: String::new(),
+                    widget: None,
+                    visible_if: String::new(),
+                    option_values: Vec::new(),
                     connectable: false,
                     description: String::new(),
                     editor: None,
                     clamp: false,
                     step: None,
                     id: descriptor.id.clone(),
-                    label: if parameter == BaseParameter::RandomSeed { descriptor.label.clone() } else { tr("Value").into() },
+                    label: tr(&descriptor.label).into(),
                     group: String::new(),
                     default: descriptor.default,
                     min: descriptor.min,
                     max: descriptor.max,
                     options: descriptor.options,
                 };
-                // A stack, so the control fills the panel's width as production's does; a row would give it its content's.
+
+                // A stack lets the control fill the panel as in production
                 let _ = Stack::new().fill_width().enabled(editable).show(ui, |ui, _| {
-                    input_editor(app, ui, &input, &value, false, &mut |_| {}, |app, events| {
-                        let _ =
-                            edit_commit::send(app, events, "graph.node.base", |value| json!({"id": node.id, "param": parameter.identifier(), "value": value}));
-                    });
+                    let events = super::input::input_control(app, ui, &input, &value, &input.label.clone().into(), false);
+                    let _ = edit_commit::send(app, &events, "graph.node.base", |value| json!({"id": node.id, "param": parameter.identifier(), "value": value}));
                 });
-                if parameter == BaseParameter::RandomSeed && Button::new(tr("New random seed")).icon(IconSpec::svg(IconId::new("shuffle"))).show(ui).clicked() {
-                    let seed = (crate::now_ms() as u64 ^ node.id.0).wrapping_mul(2654435761) % 1000;
-                    app.run("graph.node.base", json!({"id": node.id, "param": parameter.identifier(), "value": seed}));
-                }
             }
         });
     }
 }
 
 fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
-    let key = (app.session.graph, node.id);
-    let mut linked = app.size_links.get(&key).copied().unwrap_or(node.base.size[0] == node.base.size[1]);
-    let toggled = Checkbox::new(Bind::given(linked)).label(tr("Link width and height")).show(ui).events;
-    if let Some(&on) = toggled.value() {
-        linked = on;
-        app.size_links.insert(key, on);
-    }
+    let key = (materialcraft_engine::GraphTarget::active(&app.session), node.id);
+    let mut linked = app.node_controls.get(&key).and_then(|state| state.linked).unwrap_or(node.base.size[0] == node.base.size[1]);
+    craft_ui::layout_components::Grid::new(super::FIELD_AND_ACTION).fill_width().show(ui, |ui, _| {
+        Stack::new().fill_width().show(ui, |ui, _| size_axes(app, ui, node, linked));
+        let original = linked;
+        let _ = craft_ui::text::link_toggle(tr("Link width and height"), Bind::bound(&mut linked)).tooltip(tr("Link width and height")).show(ui);
+        if linked != original {
+            app.controls_for(node.id).linked = Some(linked);
+        }
+    });
+}
 
-    let absolute = node.base.size_mode == materialcraft_engine::core::SizeMode::Absolute;
+fn size_axes(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node, linked: bool) {
+    use materialcraft_engine::core::{MAX_SIZE_LOG2, MIN_SIZE_LOG2, SizeMode};
+    const MIN_OFFSET: i32 = -12;
+
+    let absolute = node.base.size_mode == SizeMode::Absolute;
+    let from_input = node.base.size_mode == SizeMode::RelativeToInput && inherits_image_size(app, node);
     for (axis, label) in [(0, "Width"), (1, "Height")] {
-        let factor = 2f32.powi(node.base.size[axis].clamp(-12, 12));
-        // A relative size names what it scales, so "×2" reads as twice the input or twice the graph size
-        let caption = match node.base.size_mode {
-            materialcraft_engine::core::SizeMode::Absolute => format!("{}: {} px", tr(label), 1u32 << node.base.size[axis].clamp(4, 13)),
-            materialcraft_engine::core::SizeMode::RelativeToParent => {
-                crate::i18n::trf("{label}: parent ×{factor}", &[("label", &tr(label)), ("factor", &factor)])
-            }
-            materialcraft_engine::core::SizeMode::RelativeToInput => {
-                crate::i18n::trf("{label}: input ×{factor}", &[("label", &tr(label)), ("factor", &factor)])
-            }
+        let label = tr(label);
+        let readout = if absolute {
+            let pixels = 1u32 << node.base.size[axis].clamp(MIN_SIZE_LOG2 as i32, MAX_SIZE_LOG2 as i32);
+            crate::i18n::trf("{pixels} px", &[("pixels", &pixels)])
+        } else {
+            let factor = 2f32.powi(node.base.size[axis].clamp(MIN_OFFSET, MAX_SIZE_LOG2 as i32));
+            crate::i18n::trf(if from_input { "Input x {factor}" } else { "Parent x {factor}" }, &[("factor", &factor)])
         };
-        let range = if absolute { 4.0..=13.0 } else { -12.0..=12.0 };
-        let events = super::parameter::slider_row(ui, &caption, f64::from(node.base.size[axis]), range, 0);
+        super::caption::line(
+            ui,
+            |ui| super::caption::caption(ui, label, false),
+            |ui| {
+                let _ = Text::new(readout.clone()).shade(Shade::Muted).show(ui);
+            },
+        );
+        let minimum = if absolute { MIN_SIZE_LOG2 as i32 } else { MIN_OFFSET };
+        let range = f64::from(minimum)..=f64::from(MAX_SIZE_LOG2);
+        let events = super::parameter::slider(label, f64::from(node.base.size[axis]), range, 0).show(ui).edit.events;
         let _ = edit_commit::send(app, &events, "graph.node.base", |exponent| {
             let mut size = node.base.size;
             size[axis] = exponent.round() as i32;
@@ -194,13 +343,94 @@ fn size_control(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_en
     }
 }
 
-fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft_engine::core::Node) {
+/// The image connection that supplies this node's output dimensions, if it has one.
+fn inherits_image_size(app: &MaterialCraftApp, node: &materialcraft_engine::core::Node) -> bool {
+    let definition = materialcraft_engine::nodes::find(&node.def);
+    if !node.disabled && definition.is_some_and(|def| def.generator) {
+        return false;
+    }
+
+    let Ok(graph) = app.session.graph() else { return false };
+    let primary = definition.and_then(|def| if node.disabled { def.bypass_input } else { def.primary_input });
+    let (inputs, _) = materialcraft_engine::eval::ports(&app.session.pkg, graph, node);
+    inputs.iter().any(|port| {
+        port.kind != materialcraft_engine::nodes::PortKind::Value && primary.is_none_or(|id| id == port.id) && graph.input_of(node.id, &port.id).is_some()
+    })
+}
+
+/// An input's value as a visibility condition reads it: integers exactly, and a float as its shortest decimal, which is
+/// how the condition's own literals are read, so `input.amount == 0.1` holds for a stored 0.1.
+pub(crate) fn condition_number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Int(value) => Some(f64::from(*value)),
+        Value::Enum(value) => Some(f64::from(*value)),
+        other => other.as_f32()?.to_string().parse().ok(),
+    }
+}
+
+fn instance_params(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    node: &materialcraft_engine::core::Node,
+    saved: Option<&std::collections::BTreeMap<String, Value>>,
+) {
     let Some((_, subgraph)) = materialcraft_engine::eval::instance_graph(&app.session.pkg, node) else {
         let _ = Text::new(tr("The instanced graph is missing")).tone(Tone::Bad).show(ui);
         return;
     };
 
-    let exposed = subgraph.exposed.clone();
+    // The shared graph snapshot keeps widget declarations alive while a row edits the instance
+    let subgraph = subgraph.clone();
+    let exposes_inputs = !subgraph.exposed.is_empty();
+
+    // Sparse conditions cost less to scan than to index on every redraw
+    const INDEX_AFTER_CONDITIONS: usize = 128;
+    let indexed = subgraph.exposed.iter().filter(|entry| !entry.visible_if.is_empty()).nth(INDEX_AFTER_CONDITIONS).map(|_| {
+        let mut inputs = std::collections::HashMap::with_capacity(subgraph.exposed.len());
+        for entry in &subgraph.exposed {
+            inputs.entry(entry.id.as_str()).or_insert(entry);
+        }
+
+        inputs
+    });
+
+    // An input whose visibility condition is false for the current values is not drawn
+    let value = |id: &str| {
+        let entry = match &indexed {
+            Some(inputs) => *inputs.get(id)?,
+            None => subgraph.exposed.iter().find(|entry| entry.id == id)?,
+        };
+
+        // A driven input needs a current cook because its literal can be stale
+        if node.functions.contains_key(id) || node.bindings.contains_key(id) {
+            return super::parameter_control::evaluated(app, node.id, id, None).as_ref().and_then(condition_number);
+        }
+
+        if let Some(current) = node.params.get(id) {
+            return condition_number(current);
+        }
+
+        // Instance arguments from wires live on the source output, not in the instance's parameter map
+        if let Some(connection) = app.session.graph().ok()?.input_of(node.id, id) {
+            if !crate::cook::preview_ready(app) || app.session.cooked.nodes.get(&node.id)?.error.is_some() {
+                return None;
+            }
+
+            let source = app.session.cooked.nodes.get(&connection.from)?;
+            if source.error.is_some() {
+                return None;
+            }
+
+            let port = app.session.output_ports(connection.from).iter().position(|port| *port == connection.from_port)?;
+            return source.outputs.get(port)?.as_value().and_then(condition_number);
+        }
+
+        condition_number(subgraph.inputs.get(id).unwrap_or(&entry.default))
+    };
+    let exposed: Vec<&ExposedParameter> =
+        subgraph.exposed.iter().filter(|entry| materialcraft_engine::core::visibility::visible(&entry.visible_if, value)).collect();
+    drop(indexed);
+
     if Button::new(tr("Open graph")).icon(IconSpec::svg(IconId::new("open"))).show(ui).clicked() {
         app.run("graph.select", json!({"ids": [node.id.0]}));
         let ctx = ui.ctx().clone();
@@ -208,27 +438,75 @@ fn instance_params(app: &mut MaterialCraftApp, ui: &mut Ui, node: &materialcraft
         return;
     }
 
-    if exposed.is_empty() {
+    if !exposes_inputs {
         let _ = Text::new(tr("This graph exposes no inputs")).shade(Shade::Muted).show(ui);
     }
 
-    let saved = super::caption::saved_node(app, node.id).map(|saved| saved.params.clone());
-    for entry in exposed {
-        let unsaved = saved.as_ref().is_some_and(|saved| saved.get(&entry.id) != node.params.get(&entry.id));
-        let descriptor = ParameterDescriptor::for_node(&app.session.pkg, node, &entry.id);
-        let current = node.params.get(&entry.id).unwrap_or_else(|| descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default)).clone();
-        let literal = |app: &mut MaterialCraftApp, ui: &mut Ui, actions: super::parameter::Actions<'_>| {
-            input_editor(app, ui, &entry, &current, unsaved, actions, |app, events| {
-                let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
-            });
-        };
-        if let Some(descriptor) = descriptor
-            && descriptor.supports_function
-        {
-            super::parameter_control::row(app, ui, node, &descriptor, None, literal);
-        } else {
-            literal(app, ui, &mut |_| {});
+    let mut groups = std::collections::BTreeMap::<&str, Vec<&ExposedParameter>>::new();
+    for entry in &exposed {
+        if !entry.group.is_empty() {
+            groups.entry(entry.group.as_str()).or_default().push(entry);
         }
+    }
+
+    // Render each named section at its first input and leave ungrouped rows in place
+    for entry in &exposed {
+        let group = entry.group.as_str();
+        if group.is_empty() {
+            instance_param(app, ui, node, entry, saved);
+        } else if let Some(entries) = groups.remove(group) {
+            section(ui, &format!("instance-group-{group}"), group, |ui| {
+                for &entry in &entries {
+                    instance_param(app, ui, node, entry, saved);
+                }
+            });
+        }
+    }
+}
+
+/// One exposed input of an instance, with its function actions when the input accepts a function.
+fn instance_param(
+    app: &mut MaterialCraftApp,
+    ui: &mut Ui,
+    node: &materialcraft_engine::core::Node,
+    entry: &ExposedParameter,
+    saved: Option<&std::collections::BTreeMap<String, Value>>,
+) {
+    let unsaved = saved.is_some_and(|saved| saved.get(&entry.id) != node.params.get(&entry.id));
+    let descriptor = ParameterDescriptor::for_node(&app.session.pkg, node, &entry.id);
+    let current = node.params.get(&entry.id).unwrap_or_else(|| descriptor.as_ref().map_or(&entry.default, |descriptor| &descriptor.default)).clone();
+    let literal = |app: &mut MaterialCraftApp, ui: &mut Ui, actions: super::parameter::Actions<'_>| {
+        ui.push_id(node.id, |ui| {
+            input_editor(app, ui, entry, &current, unsaved, actions, |app, events| {
+                let _ = edit_commit::send(app, events, "graph.node.param", |value| json!({"id": node.id.0, "param": entry.id, "value": value}));
+            })
+        });
+    };
+    if let Some(descriptor) = descriptor
+        && descriptor.supports_function
+    {
+        super::parameter_control::row(app, ui, node, &descriptor, None, literal);
+    } else {
+        literal(app, ui, &mut |_| {});
+    }
+}
+
+/// Whether parameter `id` of a `def` node affects the result, given the node's other values. Rows that do not are
+/// shown disabled, as the cook functions ignore them.
+fn applies<'a>(def: &str, id: &str, value: impl Fn(&str) -> Option<&'a Value>, connected: impl Fn(&str) -> bool) -> bool {
+    match (def, id) {
+        // Only fitted images can both leave padding and resample the source
+        ("bitmap", "alignment" | "padding") => value("resize_mode").is_none_or(|mode| mode.as_i32() != Some(0)),
+        ("bitmap", "resize_method") => value("resize_mode").is_none_or(|mode| mode.as_i32() != Some(2)),
+        // Combining needs a source image to combine with
+        ("distance", "combine") => connected("source"),
+        ("curve", "expose") => !connected("input"),
+        // The matte level only fills transparent pixels when alpha is flattened
+        // A driven controller (no literal value) keeps the row enabled
+        ("grayscale_conversion", "matte") => value("flatten_alpha").is_none_or(|flatten| flatten.as_bool() == Some(true)),
+        // The fixed mip level applies only in manual mip mode
+        ("transformation", "mip_level") => value("mip_mode").is_none_or(|mode| mode.as_i32() == Some(1)),
+        _ => true,
     }
 }
 
@@ -241,6 +519,29 @@ mod tests {
         kittest::{By, NodeT as _, Queryable},
     };
     use materialcraft_engine::core::NodeId;
+
+    /// Guards rows whose controller is driven: the cook may switch them on, so they stay enabled.
+    #[test]
+    fn a_driven_controller_keeps_its_dependent_row_enabled() {
+        let off = Value::Bool(false);
+        let literal = |id: &str| (id == "flatten_alpha").then_some(&off);
+
+        assert!(!applies("grayscale_conversion", "matte", literal, |_| true), "a literal off disables the row");
+        assert!(applies("grayscale_conversion", "matte", |_| None, |_| true), "a driven controller keeps it enabled");
+    }
+
+    #[test]
+    fn bitmap_placement_controls_follow_the_resize_mode() {
+        for (mode, placed, resampled) in
+            [(Some(Value::Enum(0)), false, true), (Some(Value::Enum(1)), true, true), (Some(Value::Enum(2)), true, false), (None, true, true)]
+        {
+            let value = |id: &str| (id == "resize_mode").then_some(mode.as_ref()).flatten();
+
+            assert_eq!(applies("bitmap", "padding", value, |_| false), placed);
+            assert_eq!(applies("bitmap", "alignment", value, |_| false), placed);
+            assert_eq!(applies("bitmap", "resize_method", value, |_| false), resampled);
+        }
+    }
 
     /// Guards each base enum showing its own value: a fresh node's Pixel ratio reads production's default, Stretch,
     /// whatever the dropdowns before it show.
@@ -291,19 +592,23 @@ mod tests {
                 move |ui, app: &mut MaterialCraftApp| {
                     let node = app.session.graph().unwrap().node(instance).unwrap().clone();
                     base_params(app, ui, &node);
-                    instance_params(app, ui, &node);
+                    instance_params(app, ui, &node, None);
                 },
                 app,
             );
+
         harness.run();
 
         for label in ["Gap", "Middle size", "Output format"] {
             let shown = harness.get_all(By::new().label(label)).filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Label).count();
+
             assert_eq!(shown, 1, "{label} shows one caption");
         }
         let starts: Vec<f32> = harness.get_all(By::new().role(egui::accesskit::Role::Slider).label("X")).map(|slider| slider.rect().left()).collect();
+
         assert!(starts.len() >= 2 && starts.iter().all(|start| (start - starts[0]).abs() < 0.5), "the vector sliders start in one column: {starts:?}");
         let select = harness.get_all(By::new().role(egui::accesskit::Role::ComboBox)).map(|select| select.rect().width()).fold(0.0, f32::max);
+
         assert!(select > width / 2.0, "a base enum's select fills the panel: {select}");
     }
 
@@ -322,7 +627,7 @@ mod tests {
         let mut harness = Harness::builder().with_size(egui::vec2(420.0, 200.0)).with_context_setup(install_decimal_point_runtime).build_ui_state(
             move |ui, app: &mut MaterialCraftApp| {
                 let node = app.session.graph().unwrap().node(instance).unwrap().clone();
-                instance_params(app, ui, &node);
+                instance_params(app, ui, &node, None);
             },
             app,
         );
@@ -341,6 +646,260 @@ mod tests {
         assert!((shown_amount(&harness).unwrap() - 0.5).abs() < DISPLAY_TOLERANCE);
     }
 
+    /// Guards #452: inputs the instanced graph groups appear under their group's heading, so equal labels in
+    /// different groups stay apart, and ungrouped inputs stay outside any group.
+    #[test]
+    fn instance_inputs_appear_under_their_graph_groups() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mix", "label": "Mix", "default": 0.5})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "diffuse_contrast", "label": "Contrast", "group": "Diffuse", "default": 0.25})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "opacity", "label": "Opacity", "default": 0.5})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "height_contrast", "label": "Contrast", "group": "Height", "default": 0.25})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "diffuse_hue", "label": "Hue", "group": "Diffuse", "default": 0.5})).unwrap();
+
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 900.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node, None);
+                },
+                app,
+            );
+
+        harness.run();
+        let top = |label: &str| harness.get_all(By::new().label(label)).map(|node| node.rect().min.y).fold(f32::INFINITY, f32::min);
+        let fields: Vec<f32> = harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Contrast")).map(|node| node.rect().min.y).collect();
+        let (diffuse, hue, opacity, height) = (top("Diffuse"), top("Hue"), top("Opacity"), top("Height"));
+
+        assert_eq!(fields.len(), 2);
+        assert!(top("Mix") < diffuse, "the ungrouped input comes before the groups");
+        assert!(fields.iter().any(|&y| y > diffuse && y < hue), "the first Contrast precedes Hue in Diffuse");
+        assert!(hue < opacity && opacity < height, "Opacity stays between the complete Diffuse group and Height");
+        assert!(fields.iter().any(|&y| y > height), "the other sits in Height");
+    }
+
+    /// Guards #453: an instance hides an input while its visibility condition is false and shows it once the
+    /// controlling input changes.
+    #[test]
+    fn instance_inputs_follow_their_visibility_conditions() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mode", "label": "Mode", "default": 0})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "amount", "label": "Amount", "default": 0.5})).unwrap();
+        let graph = app.session.graph_mut().unwrap();
+        if let Some(amount) = graph.exposed.iter_mut().find(|entry| entry.id == "amount") {
+            amount.visible_if = "input[\"mode\"] == 1".into();
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node, None);
+                },
+                app,
+            );
+
+        harness.run();
+        let shown = |harness: &Harness<'_, MaterialCraftApp>| harness.query_all(By::new().label("Amount")).count() > 0;
+
+        assert!(!shown(&harness), "hidden while mode is 0");
+
+        harness.state_mut().run("graph.node.param", json!({"id": instance, "param": "mode", "value": 1})).unwrap();
+        harness.run();
+
+        assert!(shown(&harness), "shown once mode is 1");
+    }
+
+    #[test]
+    fn instance_visibility_reads_a_wired_value_and_keeps_literal_priority() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mode", "label": "Mode", "default": {"t": "int", "v": 0}})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "amount", "label": "Amount", "default": 0.5})).unwrap();
+        app.run("graph.node.add", json!({"def": "input_value", "params": {"identifier": "mode", "default": {"t": "int", "v": 0}}})).unwrap();
+        app.session.graph_mut().unwrap().exposed.iter_mut().find(|entry| entry.id == "amount").unwrap().visible_if = "input[\"mode\"] == 1".into();
+        app.run("file.new", json!({"name": "Target", "template": "empty", "size": 16})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let source = NodeId(app.run("graph.node.add", json!({"def": "value_processor"})).unwrap()["id"].as_u64().unwrap());
+        let function = materialcraft_engine::core::FunctionGraph::constant(Value::Int(1));
+        app.run("graph.function.set", json!({"target": {"kind": "parameter", "node": source, "parameter": "function"}, "function": function})).unwrap();
+        app.run("graph.connect", json!({"from": source, "to": instance, "toPort": "mode"})).unwrap();
+        app.session.cook();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node, None);
+                },
+                app,
+            );
+        harness.run();
+        let shown = |harness: &Harness<'_, MaterialCraftApp>| harness.query_all(By::new().label("Amount")).count() > 0;
+
+        assert!(harness.state().session.cooked.nodes[&instance].error.is_none());
+        assert_eq!(harness.state().session.cooked.value(source, 0), Some(&Value::Int(1)));
+        assert!(shown(&harness), "mode is supplied by the cooked wire");
+
+        harness.state_mut().run("graph.function.set", json!({"target": {"kind": "parameter", "node": source, "parameter": "function"}, "function": materialcraft_engine::core::FunctionGraph::constant(Value::Int(0))})).unwrap();
+        harness.state_mut().session.cook();
+        harness.run();
+
+        assert!(!shown(&harness), "the new cooked wire hides the input");
+
+        harness.state_mut().session.dirty = true;
+        harness.run();
+
+        assert!(shown(&harness), "an unavailable cooked value leaves the input visible");
+
+        let function = materialcraft_engine::core::FunctionGraph::constant(Value::Int(1));
+        harness
+            .state_mut()
+            .run("graph.function.set", json!({"target": {"kind": "parameter", "node": source, "parameter": "function"}, "function": function}))
+            .unwrap();
+        harness.state_mut().run("graph.node.param", json!({"id": instance, "param": "mode", "value": 0})).unwrap();
+        harness.state_mut().session.cook();
+        harness.run();
+
+        assert!(harness.state().session.cooked.nodes[&instance].error.is_none());
+        assert_eq!(harness.state().session.cooked.value(source, 0), Some(&Value::Int(1)));
+        assert!(!shown(&harness), "a stored argument takes priority over the wire");
+    }
+
+    /// Guards the review of #453: a condition reads an integer exactly and a float as the decimal it was typed as.
+    #[test]
+    fn visibility_conditions_compare_stored_numbers_exactly() {
+        let shown = |condition: &str, value: Value| materialcraft_engine::core::visibility::visible(condition, |_| condition_number(&value));
+
+        assert!(shown("input.x == 16777217", Value::Int(16777217)));
+        assert!(shown("input.x == 0.1", Value::Float(0.1)));
+        assert!(!shown("input.x == 0.1", Value::Float(0.2)));
+    }
+
+    /// Guards the review of #453: an input a function drives is not judged by its stale literal, so it stays shown while
+    /// no cooked value is current.
+    #[test]
+    fn a_driven_input_stays_shown_while_it_has_no_cooked_value() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "mode", "label": "Mode", "default": 0})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "amount", "label": "Amount", "default": 0.5})).unwrap();
+        let graph = app.session.graph_mut().unwrap();
+        if let Some(amount) = graph.exposed.iter_mut().find(|entry| entry.id == "amount") {
+            amount.visible_if = "input[\"mode\"] == 1".into();
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        if let Some(node) = app.session.graph_mut().unwrap().nodes.iter_mut().find(|node| node.id == instance) {
+            node.functions.insert("mode".into(), Default::default());
+        }
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node, None);
+                },
+                app,
+            );
+
+        harness.run();
+
+        assert!(harness.query_all(By::new().label("Amount")).count() > 0);
+    }
+
+    /// Guards #454: an integer list whose stored values skip numbers shows its option names, not a number slider.
+    #[test]
+    fn an_instance_list_with_its_own_values_shows_the_option_names() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        app.session.graph_mut().unwrap().name = "Source".into();
+        app.run("graph.node.add", json!({"def": "output"})).unwrap();
+        app.run("graph.exposed.add", json!({"id": "startup", "label": "Startup", "default": {"t": "int", "v": 10}})).unwrap();
+        let graph = app.session.graph_mut().unwrap();
+        if let Some(startup) = graph.exposed.iter_mut().find(|entry| entry.id == "startup") {
+            startup.options = vec!["First".into(), "Tenth".into(), "Custom".into()];
+            startup.option_values = vec![0, 10, 1000];
+        }
+        app.run("file.new", json!({"name": "Target", "template": "empty"})).unwrap();
+        let instance = NodeId(app.run("graph.instance.add", json!({"document": 0, "graph": "Source"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(420.0, 300.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(instance).unwrap().clone();
+                    instance_params(app, ui, &node, None);
+                },
+                app,
+            );
+
+        harness.run();
+
+        assert!(
+            harness.query_all(By::new().value("Tenth")).count() + harness.query_all(By::new().label("Tenth")).count() > 0,
+            "the stored 10 shows as its name"
+        );
+        assert_eq!(harness.query_all(By::new().role(egui::accesskit::Role::SpinButton).label("Startup")).count(), 0, "no number field");
+    }
+
+    /// Guards #462: the matte level is disabled until flatten alpha is on, as the cook ignores it before.
+    #[test]
+    fn the_matte_level_is_disabled_until_alpha_is_flattened() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let id = NodeId(app.run("graph.node.add", json!({"def": "grayscale_conversion"})).unwrap()["id"].as_u64().unwrap());
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(320.0, 1400.0))
+            .with_context_setup(|ctx| {
+                MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+            })
+            .build_ui_state(
+                move |ui, app: &mut MaterialCraftApp| {
+                    let node = app.session.graph().unwrap().node(id).unwrap().clone();
+                    show(app, ui, &node);
+                },
+                app,
+            );
+
+        harness.run();
+        let check = |harness: &Harness<'_, MaterialCraftApp>, disabled: bool| {
+            use egui::accesskit::Role;
+            for (role, label) in [(Role::ColorWell, "Matte level"), (Role::Slider, "Grayscale"), (Role::SpinButton, "Grayscale")] {
+                let control = harness.get_by_role_and_label(role, label);
+
+                assert_eq!(control.accesskit_node().is_disabled(), disabled, "{label} ({role:?})");
+            }
+        };
+        check(&harness, true);
+        harness.state_mut().run("graph.node.param", json!({"id": id, "param": "flatten_alpha", "value": true})).unwrap();
+        harness.run();
+        check(&harness, false);
+    }
+
     /// The node properties of a fresh Blur in a harness.
     fn blur_harness() -> Harness<'static, MaterialCraftApp> {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
@@ -354,6 +913,80 @@ mod tests {
             },
             app,
         )
+    }
+
+    #[test]
+    fn size_captions_include_the_smallest_absolute_size() {
+        let mut harness = blur_harness();
+        let graph = harness.state_mut().session.graph_mut().unwrap();
+        graph.nodes[0].base.size_mode = materialcraft_engine::core::SizeMode::Absolute;
+        graph.nodes[0].base.size = [0, 1];
+
+        harness.run();
+
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Slider, "Width").is_some());
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Label, "1 px").is_some());
+    }
+
+    #[test]
+    fn size_captions_include_the_largest_relative_offset() {
+        let mut harness = blur_harness();
+        let graph = harness.state_mut().session.graph_mut().unwrap();
+        graph.nodes[0].base.size_mode = materialcraft_engine::core::SizeMode::RelativeToInput;
+        graph.nodes[0].base.size = [13, 0];
+
+        harness.run();
+
+        let width = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Width").rect();
+        let scale = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Parent x 8192").rect();
+
+        assert!(scale.left() >= width.right() && scale.y_range().intersects(width.y_range()));
+
+        let app = harness.state_mut();
+        let blur = app.session.graph().unwrap().nodes[0].id;
+        let source = app.run("graph.node.add", json!({"def":"uniform"})).unwrap()["id"].as_u64().unwrap();
+        app.run("graph.connect", json!({"from":source,"fromPort":"output","to":blur.0,"toPort":"input"})).unwrap();
+        harness.run();
+
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Label, "Input x 8192").is_some());
+    }
+
+    #[test]
+    fn width_link_is_local_to_the_package_with_the_selected_node() {
+        use egui::accesskit::Toggled;
+
+        let mut harness = blur_harness();
+
+        harness.run();
+        let original = harness.state().session.document_id;
+        let link = By::new().role(egui::accesskit::Role::Button).label("Link width and height");
+        let lock = harness.get(link.clone()).rect();
+        let tracks: Vec<_> = harness
+            .query_all(By::new().role(egui::accesskit::Role::Slider))
+            .filter(|n| matches!(n.accesskit_node().label().as_deref(), Some("Width" | "Height")))
+            .map(|n| n.rect())
+            .collect();
+
+        assert_eq!(tracks.len(), 2);
+        assert!(tracks.iter().all(|r| r.right() <= lock.left()));
+        assert!(lock.center().y >= tracks[0].top() && lock.center().y <= tracks[1].bottom());
+        harness.get(link.clone()).click();
+        harness.run();
+
+        assert_eq!(harness.get(link.clone()).accesskit_node().data().toggled(), Some(Toggled::False));
+
+        let app = harness.state_mut();
+        app.run("file.new", json!({"name": "Other", "template": "empty", "newPackage": true})).unwrap();
+        app.run("graph.node.add", json!({"def": "blur"})).unwrap();
+
+        harness.run();
+
+        assert_eq!(harness.get(link.clone()).accesskit_node().data().toggled(), Some(Toggled::True));
+
+        harness.state_mut().run("package.activate", json!({"document": original})).unwrap();
+        harness.run();
+
+        assert_eq!(harness.get(link).accesskit_node().data().toggled(), Some(Toggled::False));
     }
 
     /// Guards the review's parameter layout (#347): a parameter's caption sits above its control, and a slider's track
@@ -386,19 +1019,20 @@ mod tests {
         }
     }
 
-    /// Guards the review's decimals (#347): a slider's number keeps the zeros of its step, as 0.4.1's did ("3.0", not "3").
+    /// Ordinary material scalars show the shortest text that round-trips to the stored float.
     #[test]
-    fn a_parameter_slider_shows_the_decimals_of_its_step() {
+    fn a_parameter_slider_shows_whole_numbers_and_preserves_fractional_precision() {
         let mut harness = blur_harness();
         harness.run();
         let id = harness.state().session.graph().unwrap().nodes.last().map(|node| node.id).unwrap();
+        for value in [3.0_f32, 3.12567] {
+            harness.state_mut().run("graph.node.param", json!({"id": id.0, "param": "intensity", "value": value})).unwrap();
+            harness.run();
+            let field = harness.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Intensity");
 
-        harness.state_mut().run("graph.node.param", json!({"id": id.0, "param": "intensity", "value": 3.0})).unwrap();
-        harness.run();
-
-        let number = harness.get_all(By::new().role(egui::accesskit::Role::SpinButton).label("Intensity")).next().expect("number");
-        let text = number.value().unwrap_or_default();
-        assert!(text.split_once('.').is_some_and(|(_, decimals)| !decimals.is_empty()), "the number shows its decimals: {text}");
+            assert_eq!(field.value().as_deref(), Some(value.to_string().as_str()));
+            assert_eq!(field.accesskit_node().numeric_value().map(|shown| shown as f32), Some(value));
+        }
     }
 
     /// Guards the review's unsaved marks (#347): an edited parameter's caption and its section title end with " *"

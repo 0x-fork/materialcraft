@@ -4,6 +4,8 @@ use crate::Value;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FunctionNode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portal: Option<Box<crate::DotPortal>>,
     pub id: u32,
     // Zero requests type inference
     #[serde(default)]
@@ -31,8 +33,9 @@ pub struct FunctionNode {
 
 impl FunctionNode {
     fn same_fields(&self, other: &Self) -> bool {
-        let Self { id, type_code, op, missing, missing_data, instance, source: _, inputs, value, pos } = self;
+        let Self { id, type_code, op, missing, missing_data, instance, source: _, inputs, value, pos, portal } = self;
         *id == other.id
+            && *portal == other.portal
             && *type_code == other.type_code
             && *op == other.op
             && *missing == other.missing

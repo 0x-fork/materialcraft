@@ -9,7 +9,7 @@ use craft_menu::Node;
 #[cfg(not(target_arch = "wasm32"))]
 use craft_menu::{Item, MenuBar};
 use craft_tracked::Tracked;
-use craft_ui::runtime::commands::{AppCatalog, CommandDefError, CommandSet as _, CommandState, CommandStates, FirePhase, FireSource, Fired};
+use craft_ui::runtime::commands::{AppCatalog, CommandDefError, CommandSet as _, CommandState, CommandStates, FirePhase, FireSource, Fired, QuitCommand};
 use materialcraft_engine::LibraryEntry;
 use serde_json::{Value, json};
 
@@ -535,6 +535,11 @@ fn press_only(id: &str) -> bool {
 /// still edits (a linked graph instance with that preference off).
 pub(crate) fn run_fired(app: &mut MaterialCraftApp, ctx: &egui::Context, fired: &[Fired]) {
     for fire in fired {
+        // The runtime handles Quit before dispatch reaches the engine
+        if QuitCommand::from_ref(&fire.command).is_some() {
+            continue;
+        }
+
         let id = fire.command.id.as_str();
         let runs = match fire.phase {
             FirePhase::Press => true,
@@ -544,6 +549,7 @@ pub(crate) fn run_fired(app: &mut MaterialCraftApp, ctx: &egui::Context, fired: 
         if !runs || (fire.source == FireSource::Key && !crate::graph::editor_actions::shortcut_enabled(app, id)) {
             continue;
         }
+
         run(app, ctx, &fire.command);
     }
 }
@@ -659,7 +665,7 @@ pub(crate) fn menu_bar(app: &mut MaterialCraftApp, modality: Modality) {
 fn quit_row(nodes: &mut [Node]) {
     for node in nodes {
         match node {
-            Node::Item(item) if item.command.id == "ui.quit" => item.command = craft_ui::runtime::commands::QuitCommand::Quit.into(),
+            Node::Item(item) if item.command.id == "ui.quit" => item.command = QuitCommand::Quit.into(),
             Node::Submenu { children, .. } => quit_row(children),
             _ => {}
         }

@@ -317,6 +317,8 @@ fn a_rejected_2d_display_setting_changes_nothing() {
         json!({"checkerboard": true, "histogramSelection": [0.1, 0.2, 0.3]}),
         json!({"checkerboard": true, "background": ""}),
         json!({"checkerboard": true, "background": 7}),
+        json!({"checkerboard": true, "backgroundMix": "half"}),
+        json!({"checkerboard": true, "backgroundMix": null}),
     ] {
         assert!(execute(&mut session, "view.2d", &rejected).is_err(), "{rejected}");
         assert_eq!(session.view2d, before, "{rejected}");
@@ -333,6 +335,10 @@ fn the_sampler_and_the_histogram_selection_stay_inside_the_image_and_null_remove
 
     let result = execute(&mut session, "view.2d", &json!({"sampler": null, "histogramSelection": null, "background": null})).unwrap();
     assert!(result["sampler"].is_null() && result["histogramSelection"].is_null() && result["background"].is_null());
+
+    for (requested, expected) in [(-1.0, 0.0), (2.0, 1.0)] {
+        assert_eq!(execute(&mut session, "view.2d", &json!({"backgroundMix": requested})).unwrap()["backgroundMix"], expected);
+    }
 
     // Histogram bits of 0 go back to following the image
     execute(&mut session, "view.2d", &json!({"histogramBits": 32})).unwrap();

@@ -1,13 +1,15 @@
 //! The 2D view's picture as the raster display reads it: the shown image's display pixels over what shows through
 //! their transparency.
 
-use std::cell::OnceCell;
-
 use craft_behavior::PixelSize;
 use craft_ui::canvas::{PixelRect, RasterSource};
 use craft_ui::primitives::Revision;
 use egui::{Color32, ColorImage};
-use materialcraft_engine::image::Image;
+
+use super::background_mix::BackgroundMix;
+
+/// Shares use the same thousandths as the device shader
+pub(super) const MIX_ONE: u32 = 1000;
 
 /// What lies under the image's transparent pixels in the texels themselves.
 pub(super) enum Backdrop {
@@ -26,23 +28,19 @@ pub(super) struct ImageSource<'a> {
     /// The pixels already carry their colour multiplied by their alpha.
     premultiplied: bool,
     backdrop: Backdrop,
-    /// A background image stretched over the image's own rect and how much of it replaces the picture, in
-    /// thousandths.
-    mixed: Option<(&'a Image, u32)>,
+    mixed: Option<&'a BackgroundMix>,
     revision: Revision,
-    /// The background image's display pixels, decoded on the first read of the pass that needs them.
-    background: OnceCell<Vec<u8>>,
 }
 
 impl<'a> ImageSource<'a> {
     /// The source of `pixels` with `backdrop` under them, at `revision`.
     pub(super) fn new(size: [u32; 2], pixels: &'a [u8], premultiplied: bool, backdrop: Backdrop, revision: Revision) -> Self {
-        ImageSource { source: size, width: size[0], height: size[1], pixels, premultiplied, backdrop, mixed: None, revision, background: OnceCell::new() }
+        ImageSource { source: size, width: size[0], height: size[1], pixels, premultiplied, backdrop, mixed: None, revision }
     }
 
-    /// The image cross-faded with `background`, which is `share` thousandths of what shows.
-    pub(super) fn mixed_with(mut self, background: Option<&'a Image>, share: u32) -> Self {
-        self.mixed = background.filter(|_| share > 0).map(|background| (background, share.min(1000)));
+    /// Cross-fade with the background of the displayed frame
+    pub(super) fn mixed_with(mut self, background: Option<&'a BackgroundMix>) -> Self {
+        self.mixed = background.filter(|mix| mix.share > 0);
         self
     }
 
@@ -52,16 +50,21 @@ impl<'a> ImageSource<'a> {
             [self.width, self.height] = size;
             self.revision = Revision::of(&(self.revision, size));
         }
+
         self
     }
 
     /// The premultiplied colour of the image pixel `(x, y)` over the backdrop, cross-faded with the background.
-    fn texel(&self, x: u32, y: u32) -> [u32; 4] {
-        let picture = self.picture_texel(x, y);
-        let Some((background, share)) = self.mixed else { return picture };
-        let [r, g, b] = self.background_at(background, x, y);
+    pub(super) fn texel(&self, x: u32, y: u32) -> [u32; 4] {
+        let Some(mix) = self.mixed else { return self.picture_texel(x, y) };
+        let [r, g, b] = self.background_at(mix, x, y);
         let under = [r, g, b, 255];
-        std::array::from_fn(|channel| (picture[channel] * (1000 - share) + under[channel] * share + 500) / 1000)
+        if mix.share >= MIX_ONE {
+            return under;
+        }
+
+        let picture = self.picture_texel(x, y);
+        std::array::from_fn(|channel| (picture[channel] * (MIX_ONE - mix.share) + under[channel] * mix.share + MIX_ONE / 2) / MIX_ONE)
     }
 
     /// The premultiplied colour of the image pixel `(x, y)` over the backdrop.
@@ -76,6 +79,7 @@ impl<'a> ImageSource<'a> {
         if a == u8::MAX {
             return [r, g, b, a].map(u32::from);
         }
+
         let [r, g, b] = if self.premultiplied { [r, g, b].map(u32::from) } else { [r, g, b].map(|c| premultiply(c, a)) };
         let alpha = u32::from(a);
         match &self.backdrop {
@@ -86,12 +90,13 @@ impl<'a> ImageSource<'a> {
 
     /// The background image's premultiplied colour (over black) under the image pixel `(x, y)`: the background is
     /// stretched over the whole image.
-    fn background_at(&self, background: &Image, x: u32, y: u32) -> [u32; 3] {
-        let (width, height) = (background.width(), background.height());
+    fn background_at(&self, mix: &BackgroundMix, x: u32, y: u32) -> [u32; 3] {
+        let (width, height) = (mix.image.width(), mix.image.height());
         if width == 0 || height == 0 || self.width == 0 || self.height == 0 {
             return [0; 3];
         }
-        let pixels = self.background.get_or_init(|| background.to_rgba8_display());
+
+        let pixels = mix.display_pixels();
         let bx = (u64::from(x) * u64::from(width) / u64::from(self.width)).min(u64::from(width - 1));
         let by = (u64::from(y) * u64::from(height) / u64::from(self.height)).min(u64::from(height - 1));
         let at = ((by * u64::from(width) + bx) * 4) as usize;
@@ -100,17 +105,6 @@ impl<'a> ImageSource<'a> {
             _ => [0; 3],
         }
     }
-}
-
-/// The display pixels of a `size` image cross-faded with `background` (`share` thousandths of it), as the view draws
-/// them and premultiplied, for an explicit copy. The background is stretched over the image; `black` composes
-/// transparent pixels over black first, as the view does without its checkerboard.
-pub(super) fn mixed_pixels(size: [u32; 2], pixels: &[u8], premultiplied: bool, black: bool, background: &Image, share: u32) -> Vec<u8> {
-    let backdrop = if black { Backdrop::Black } else { Backdrop::Clear };
-    let source = ImageSource::new(size, pixels, premultiplied, backdrop, Revision::new(0)).mixed_with(Some(background), share);
-    let mut mixed = ColorImage::filled([size[0] as usize, size[1] as usize], Color32::TRANSPARENT);
-    source.read(PixelRect::of_size(source.size()), 1, &mut mixed);
-    mixed.pixels.iter().flat_map(|pixel| pixel.to_array()).collect()
 }
 
 /// `channel` multiplied by `alpha`, both 8-bit.
@@ -136,6 +130,7 @@ impl RasterSource for ImageSource<'_> {
         let factor = factor.max(1) as i32;
         let [columns, rows] = out.size;
         let (width, height) = (self.width as i32, self.height as i32);
+
         // The ordinary full-resolution upload reads one stored pixel per texel
         if factor == 1
             && columns > 0
@@ -184,6 +179,7 @@ impl RasterSource for ImageSource<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use materialcraft_engine::image::Image;
 
     #[test]
     fn the_detail_tile_revision_follows_the_grid_it_samples() {
@@ -191,6 +187,7 @@ mod tests {
         let source = || ImageSource::new([2, 1], &pixels, false, Backdrop::Clear, Revision::new(17));
         let narrow = source().resized([4, 1]);
         let wide = source().resized([8, 1]);
+
         assert_ne!(narrow.texel(2, 0), wide.texel(2, 0));
         assert_ne!(narrow.revision(), wide.revision());
         assert_eq!(source().revision(), source().resized([2, 1]).revision());
@@ -199,12 +196,15 @@ mod tests {
     #[test]
     fn full_resolution_uploads_match_the_clipped_read_on_the_same_source_pixels() {
         let pixels = [255, 0, 0, 255, 90, 60, 20, 128, 30, 90, 80, 255, 10, 20, 30, 0];
-        let background = Image::filled(1, 1, materialcraft_engine::image::Kind::Color, [0.3, 0.6, 0.8, 0.5]);
+        let image = Image::filled(1, 1, materialcraft_engine::image::Kind::Color, [0.3, 0.6, 0.8, 0.5]);
+        let background = BackgroundMix::new(image.into(), 500, false);
+
         for (backdrop, mixed) in [(Backdrop::Clear, None), (Backdrop::Black, None), (Backdrop::Black, Some(&background)), (Backdrop::Clear, Some(&background))]
         {
-            let source = ImageSource::new([2, 2], &pixels, false, backdrop, Revision::new(1)).mixed_with(mixed, 500);
+            let source = ImageSource::new([2, 2], &pixels, false, backdrop, Revision::new(1)).mixed_with(mixed);
             let mut tile = ColorImage::filled([1, 2], Color32::WHITE);
             let mut clipped = ColorImage::filled([2, 2], Color32::WHITE);
+
             source.read(PixelRect::new(1, 0, 2, 2), 1, &mut tile);
             source.read(PixelRect::new(1, 0, 3, 2), 1, &mut clipped);
 

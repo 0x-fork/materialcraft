@@ -17,7 +17,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Graph attributes",
             [],
             None,
-            "{graph?, document?, label?, category?, description?, author?, authorUrl?, tags?, group?, userData?}",
+            "{graph?, document?, label?, category?, description?, author?, authorUrl?, tags?, group?, userData?, hideInLibrary?, type? (a graph type id from materialcraft_core::GRAPH_TYPES, material graphs only)}",
             always,
             attributes
         ),
@@ -26,8 +26,30 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 
 fn attributes(session: &mut Session, parameters: &Value) -> Result<Value> {
     let target = GraphTarget::resolve(session, parameters)?;
+    let graph_type = match parameters.get("type") {
+        Some(value) => {
+            let id = value.as_str().ok_or_else(|| bad("graph.attributes", "`type` must be text"))?;
+            if !materialcraft_core::GRAPH_TYPES.iter().any(|(known, _)| *known == id) {
+                return Err(bad("graph.attributes", format!("unknown graph type `{id}`")));
+            }
+
+            // A function graph is saved without a graph type, so the edit would be lost on reopening
+            if target.get(session)?.function.is_some() {
+                return Err(bad("graph.attributes", "a function graph has no graph type"));
+            }
+
+            Some(id.to_string())
+        }
+        None => None,
+    };
     target.edit(session, "Graph attributes", |package| {
         let attributes = &mut package.graph_mut(target.graph)?.attributes;
+        if let Some(graph_type) = graph_type {
+            attributes.graph_type = graph_type;
+        }
+        if let Some(hidden) = parameters.get("hideInLibrary") {
+            attributes.hide_in_library = hidden.as_bool().ok_or_else(|| bad("graph.attributes", "`hideInLibrary` must be true or false"))?;
+        }
         for (key, slot) in [
             ("label", &mut attributes.label),
             ("category", &mut attributes.category),

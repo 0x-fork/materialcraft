@@ -59,7 +59,7 @@ impl ResolvedBaseParameters {
             size_underflow,
             seed: resolve_seed(graph.seed_mode, graph.seed, parent.map_or(0, |base| base.seed)),
             format: match graph.format {
-                OutputFormat::Inherit => parent.map_or(OutputFormat::Inherit, |base| base.format),
+                OutputFormat::Inherit => parent.map_or(OutputFormat::U16, |base| base.format),
                 explicit => explicit,
             },
             tiling: graph.tiling_mode.resolve(graph.tiling, options.parent_tiling, options.parent_tiling.unwrap_or(graph.tiling)),

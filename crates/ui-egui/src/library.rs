@@ -28,7 +28,7 @@ use craft_ui::list::{List, ListRow, RowInk, ThumbAspect, ThumbPoints, ThumbSize}
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::primitives::{ContentPainterCx, IconSpec, Priority, StrokeWidth, TextureState, ThumbPaint, ThumbRequest};
 use craft_ui::runtime::env::Env;
-use craft_ui::style::{DataColor, Ink, StyleCx, SurfaceKind, TokenGroup, rgba_color};
+use craft_ui::style::{DataColor, StyleCx, SurfaceKind, TokenGroup, rgba_color};
 use craft_ui::text::TextField;
 use craft_ui::tile_grid::{BadgeKind, BadgeSlot, CaptionPlace, CaptionType, GridZoom, Tile, TileBadge, TileGrid, TileStatus};
 use egui::{Rect, Response, Ui, vec2};
@@ -373,7 +373,7 @@ fn search_row(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget) {
 fn search_start(app: &mut MaterialCraftApp, ui: &mut Ui, target: &LibraryTarget, fill: bool) {
     // Omit the grip when it would occupy a line of its own
     if !fill {
-        let _ = Icon::new(IconSpec::svg(IconId::new("grip")).ink(Ink::Muted)).show(ui);
+        let _ = Icon::new(crate::viewport_toolbar::grip_icon()).show(ui);
     }
 
     let hint = match target.canvas {

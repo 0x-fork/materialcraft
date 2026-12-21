@@ -1,5 +1,5 @@
 //! A drag in a colour picker edits the colour live and the release sets it.
-use egui::{Event, Modifiers, PointerButton, Pos2, vec2};
+use egui::{Event, Modifiers, PointerButton, Pos2, accesskit::Role, vec2};
 use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
@@ -39,7 +39,9 @@ fn color(h: &Harness<'static, MaterialCraftApp>, id: NodeId) -> [f32; 4] {
 
 /// Opens the Color parameter's well: the node shows a caption named Color over it.
 fn open_well(h: &mut Harness<'static, MaterialCraftApp>) {
-    h.get_all_by_label("Color").find(|node| node.accesskit_node().role() != egui::accesskit::Role::Label).expect("the Color well").click();
+    h.get_by_role_and_label(Role::ColorWell, "Color").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ColorWell, "Color").click();
     h.run_steps(6);
 }
 
@@ -77,4 +79,145 @@ fn a_drag_in_the_parameter_colour_picker_edits_live_and_sets_the_colour() {
         assert_eq!(color(&h, id), live, "start {start:?}: the release keeps the colour the drag showed");
         assert_ne!(live, start, "start {start:?}: the drag set a new colour");
     }
+}
+
+fn choose_mode(h: &mut Harness<'static, MaterialCraftApp>, choice: &str) {
+    h.get_by_role_and_label(Role::RadioButton, choice).scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::RadioButton, choice).click();
+    h.run_steps(4);
+}
+
+fn type_channel(h: &mut Harness<'static, MaterialCraftApp>, label: &str, text: &str) {
+    h.get_by_role_and_label(Role::SpinButton, label).scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::SpinButton, label).click();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+    h.event(Event::Text(text.to_owned()));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+}
+
+#[test]
+fn alpha_edits_preserve_stored_hdr_rgb_and_survive_sbs_and_undo() {
+    let start = [-0.14, 0.2137, 2.25, 0.0];
+    let (mut h, id) = harness(start);
+    type_channel(&mut h, "Alpha", "0.25");
+    let rgba = color(&h, id);
+
+    assert_eq!(&rgba[..3], &start[..3]);
+    assert_eq!(rgba[3], 0.25);
+    let bytes = materialcraft_engine::formats::sbs::write_sbs(&h.state().session.pkg).unwrap();
+    let pkg = materialcraft_engine::formats::sbs::read_sbs(&bytes, "edited.sbs", &|_| None).unwrap().pkg;
+    let saved = pkg.graphs[0].nodes.iter().find(|n| n.def == "uniform").unwrap();
+
+    assert_eq!(saved.params["color"], Value::Color(rgba));
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+
+    assert_eq!(color(&h, id), start);
+    assert!(!h.state().session.can_undo());
+}
+
+#[test]
+fn grayscale_mode_preserves_rgba_until_its_luminance_is_edited() {
+    let start = [0.125, 0.5, 0.875, 0.25];
+    let (mut h, id) = harness(start);
+
+    assert_eq!(h.get_by_role_and_label(Role::Slider, "Value").accesskit_node().numeric_value(), Some(f64::from(start[2])));
+    choose_mode(&mut h, "Grayscale");
+
+    assert_eq!(color(&h, id), start);
+    for name in ["sRGB", "Float"] {
+        let caption = h.get_by_role_and_label(Role::Label, name).rect();
+        let checkbox = h.get_by_role_and_label(Role::CheckBox, name).rect();
+
+        assert!(caption.width() > 0.0 && caption.height() <= checkbox.height(), "{name} caption must fit on one line");
+    }
+    let luminance = |h: &Harness<'static, MaterialCraftApp>| h.get_by_role_and_label(Role::Slider, "Grayscale").accesskit_node().numeric_value();
+
+    assert_eq!(luminance(&h), Some(0.5));
+    h.get_by_role_and_label(Role::CheckBox, "sRGB").click();
+    h.run_steps(3);
+
+    assert_eq!(luminance(&h), Some(0.5));
+    assert!(h.query_by_role_and_label(Role::Slider, "Alpha").is_none());
+    choose_mode(&mut h, "Color");
+
+    assert_eq!(color(&h, id), start);
+    choose_mode(&mut h, "Grayscale");
+    type_channel(&mut h, "Grayscale", "0.25");
+    let [r, g, b, a] = color(&h, id);
+
+    assert_eq!(r, 0.25);
+    assert_eq!([g, b, a], [r, r, 1.0]);
+    let bytes = materialcraft_engine::formats::sbs::write_sbs(&h.state().session.pkg).unwrap();
+    let pkg = materialcraft_engine::formats::sbs::read_sbs(&bytes, "gray.sbs", &|_| None).unwrap().pkg;
+    let saved = pkg.graphs[0].nodes.iter().find(|n| n.def == "uniform").unwrap();
+
+    assert_eq!(saved.params["color"], Value::Color([r, r, r, 1.0]));
+    assert_eq!(saved.params["color_mode"], Value::Bool(false));
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+
+    assert_eq!(color(&h, id), start);
+}
+
+#[test]
+fn graph_image_input_pickers_edit_the_selected_default() {
+    let (mut h, _) = harness([0.0; 4]);
+    let rgb = NodeId(h.state_mut().run("graph.node.add", json!({"def":"input_color"})).unwrap()["id"].as_u64().unwrap());
+    let original = [0.2, 0.4, 0.85, 0.0];
+    h.state_mut().run("graph.node.param", json!({"id":rgb,"param":"default","value":original})).unwrap();
+    h.run_steps(6);
+    type_channel(&mut h, "Alpha", "0.375");
+    let stored = |h: &Harness<'static, MaterialCraftApp>, node| h.state().session.graph().unwrap().node(node).unwrap().params["default"].as_vec4().unwrap();
+
+    assert_eq!(stored(&h, rgb), [original[0], original[1], original[2], 0.375]);
+    let gray = NodeId(h.state_mut().run("graph.node.add", json!({"def":"input_grayscale"})).unwrap()["id"].as_u64().unwrap());
+    h.run_steps(6);
+
+    assert!(h.query_by_role_and_label(Role::Slider, "Alpha").is_none());
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Path").is_some());
+    type_channel(&mut h, "Grayscale", "0.375");
+
+    assert_eq!(stored(&h, gray), [0.375, 0.375, 0.375, 1.0]);
+    assert_eq!(stored(&h, rgb), [original[0], original[1], original[2], 0.375]);
+}
+
+#[test]
+fn grayscale_dialog_displays_alpha_without_changing_the_stored_color() {
+    let original = [0.125, 0.5, 0.875, 0.375];
+    let (mut h, id) = harness(original);
+    choose_mode(&mut h, "Grayscale");
+    open_well(&mut h);
+
+    assert!(h.query_by_role_and_label(Role::Dialog, "Color Editor").is_some());
+    type_channel(&mut h, "Alpha", "0.25");
+
+    assert_eq!(color(&h, id), original);
+}
+
+#[test]
+fn instance_color_editor_keeps_float4_alpha_separate_from_rgb_vectors() {
+    use materialcraft_engine::core::Graph;
+    let (mut h, _) = harness([0.0; 4]);
+    let mut source = Graph::new("Paint");
+    let fill = source.add_node("uniform", [0.0; 2]);
+    let output = source.add_node("output", [200.0, 0.0]);
+    source.connect(fill, "output", output, "input").unwrap();
+    let start = [0.125, 0.25, 0.75, 0.0];
+    for (id, default) in [("Tint", Value::Float4(start)), ("RGB", Value::Float3([0.2, 0.3, 0.4]))] {
+        source.exposed.push(serde_json::from_value(json!({"id":id,"label":id,"default":default,"editor":"color","min":0,"max":1,"options":[]})).unwrap());
+    }
+    let app = h.state_mut();
+    app.session.pkg.graphs.push(source);
+    let node = NodeId(app.run("graph.instance.add", json!({"document":app.session.document_id,"graph":"Paint"})).unwrap()["id"].as_u64().unwrap());
+    h.run_steps(6);
+
+    assert_eq!(h.query_all_by_role_and_label(Role::Slider, "Alpha").count(), 1);
+    type_channel(&mut h, "Alpha", "0.325");
+    let node = h.state().session.graph().unwrap().node(node).unwrap();
+
+    assert_eq!(node.params.get("Tint"), Some(&Value::Float4([start[0], start[1], start[2], 0.325])));
+    assert!(!node.params.contains_key("RGB"));
 }

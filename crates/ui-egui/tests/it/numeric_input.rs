@@ -94,7 +94,12 @@ fn offset_x_commits_on_enter_and_focus_loss_with_undo() {
             harness.key_press(Key::Enter);
             harness.step();
         } else {
-            harness.get_by_label("Node label").click();
+            harness
+                .get_by_role_and_label(egui::Role::Group, "Specific parameters")
+                .get_all(By::new().role(egui::Role::SpinButton).label("Y"))
+                .next()
+                .unwrap()
+                .click();
             harness.step();
         }
         harness.run_steps(5);
@@ -148,26 +153,30 @@ fn clicking_the_canvas_and_switching_nodes_keep_the_right_values() {
 }
 
 #[test]
-fn invalid_input_is_ignored_and_values_are_clamped() {
+fn offset_accepts_values_past_the_track_and_rejects_invalid_text() {
     let (mut h, id) = harness(false);
     focus_x(&mut h, 0);
     type_text(&mut h, "NaN");
     h.key_press(Key::Enter);
     h.step();
     h.run_steps(4);
+
     assert_eq!(pair(&h, id, "offset"), [0.0, 0.0]);
     focus_x(&mut h, 0);
-    type_text(&mut h, "123");
+    let separator = decimal_separator();
+    type_text(&mut h, &format!("123{separator}45678"));
     h.key_press(Key::Enter);
     h.step();
     h.run_steps(4);
-    assert_eq!(pair(&h, id, "offset"), [1.0, 0.0]);
+
+    assert_eq!(pair(&h, id, "offset"), [123.45678, 0.0]);
     focus_x(&mut h, 0);
     type_text(&mut h, "-");
     h.key_press(Key::Escape);
     h.step();
     h.run_steps(4);
-    assert_eq!(pair(&h, id, "offset"), [1.0, 0.0]);
+
+    assert_eq!(pair(&h, id, "offset"), [123.45678, 0.0]);
 }
 
 #[test]

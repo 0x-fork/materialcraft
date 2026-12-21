@@ -3,7 +3,7 @@ use super::input_resize::{InputResize, converted_color, resized_input};
 use crate::ops;
 use crate::ops::{BLEND_MODES, SWITCH_BLEND_MODE};
 use crate::{CookContext, CookResult, NodeDefinition, node};
-use craft_texture::{Image, Kind};
+use craft_texture::{Image, Kind, StoredSamples};
 use materialcraft_core::OutputFormat;
 
 pub(super) fn definition() -> NodeDefinition {
@@ -42,6 +42,7 @@ pub fn blend_selected_input(context: &CookContext) -> Option<usize> {
     if context.input(2).is_some() || !(0..=8).contains(&mode) || blend_crop(context.params).is_some() {
         return None;
     }
+
     if opacity <= 0.0 {
         Some(1)
     } else if opacity >= 1.0 && (mode == SWITCH_BLEND_MODE || (mode == 0 && context.input(0).is_some_and(Image::is_gray))) {
@@ -76,7 +77,8 @@ fn blend(context: &CookContext) -> CookResult {
 /// Cook with the resolved opacity and whether its expression reads an exposed graph parameter.
 pub fn blend_with_opacity(context: &CookContext, dynamic_opacity: bool) -> CookResult {
     let (mode, opacity) = (context.i("mode"), context.f("opacity"));
-    // Stored graphs can compute an opacity outside the slider range. Bound it before applying the mask.
+
+    // Bound computed opacity to the mode's range before applying the mask
     let opacity = if (0..=8).contains(&mode) { opacity.clamp(0.0, 1.0) } else { opacity };
     let selected = blend_selected_input(context);
     if mode == SWITCH_BLEND_MODE
@@ -84,28 +86,38 @@ pub fn blend_with_opacity(context: &CookContext, dynamic_opacity: bool) -> CookR
     {
         return Ok(vec![image]);
     }
+
     if mode == SWITCH_BLEND_MODE
         && let Some(slot) = selected
         && matches!(context.format, OutputFormat::Inherit | OutputFormat::U8 | OutputFormat::U16)
         && context.inputs.iter().take(2).flatten().all(|image| {
-            // In this domain the zero-weight input cannot introduce NaN or a signed zero.
-            image.is_gray() && image.integer_sampling() && image.data().iter().all(|v| v.to_bits() <= 1.0_f32.to_bits())
+            // In this domain the zero-weight input cannot introduce NaN or a signed zero
+            image.is_gray()
+                && image.integer_sampling()
+                && match image.stored_samples() {
+                    StoredSamples::U8(_) | StoredSamples::U16(_) => true,
+                    _ => image.data().iter().all(|value| value.to_bits() <= 1.0_f32.to_bits()),
+                }
         })
         && let Some(image) = resized_input(context, slot, InputResize::Copy)
     {
         return Ok(vec![image]);
     }
+
     let copies_foreground = selected == Some(0);
     let foreground = resized_input(context, 0, if copies_foreground { InputResize::Copy } else { InputResize::Filter });
     let background = resized_input(context, 1, if opacity == 0.0 { InputResize::Copy } else { InputResize::Filter });
     let crop = blend_crop(context.params);
+
     // Outside a crop without a background the result is transparent, which only a color image can hold
     let transparent_outside = crop.is_some() && background.is_none();
     let kind =
         if transparent_outside || [&foreground, &background].iter().any(|i| i.as_ref().is_some_and(|i| !i.is_gray())) { Kind::Color } else { Kind::Gray };
-    let foreground = foreground.unwrap_or_else(|| Image::filled(context.w, context.h, kind, [0.0, 0.0, 0.0, 0.0]));
+
+    // Clamped reads broadcast a single pixel for a missing input
+    let foreground = foreground.unwrap_or_else(|| Image::filled(1, 1, kind, [0.0, 0.0, 0.0, 0.0]));
     let connected_background = background.is_some();
-    let background = background.unwrap_or_else(|| Image::filled(context.w, context.h, kind, [0.0, 0.0, 0.0, 1.0]));
+    let background = background.unwrap_or_else(|| Image::filled(1, 1, kind, [0.0, 0.0, 0.0, 1.0]));
     let mask = resized_input(context, 2, InputResize::Filter).map(|m| m.to_gray());
     let color_blending = context.i("color_blending");
     let blend_alpha = context.b("alpha") && !foreground.is_gray();
@@ -122,8 +134,10 @@ pub fn blend_with_opacity(context: &CookContext, dynamic_opacity: bool) -> CookR
         if !inside {
             return if connected_background { background.get(x, y, false) } else { [0.0; 4] };
         }
+
         let m = mask.as_ref().map_or(1.0, |m| m.get_gray(x, y, false));
-        // These modes read the mask through its transparency before applying global opacity.
+
+        // These modes read the mask through its transparency before applying global opacity
         let m = if ((0..=2).contains(&mode) && color_blending == 0) || matches!(mode, 3 | 7 | 8) || (matches!(mode, 4..=6) && color_blending != 2) {
             1.0 - (1.0 - m)
         } else {
@@ -352,10 +366,12 @@ mod tests {
     #[test]
     fn a_cropping_area_blends_inside_and_keeps_the_background_outside() {
         let background = || Some(Image::filled(4, 4, Kind::Color, [0.8, 0.8, 0.8, 1.0]));
+
         // Multiply, and Switch at full weight, which otherwise forwards the foreground
         for mode in [3, SWITCH_BLEND_MODE as u32] {
             let image = cropped(mode, [0.0, 0.5, 0.0, 0.5], background());
             let outside = background().unwrap().get(3, 3, false);
+
             assert_ne!(image.get(0, 0, false), outside, "mode {mode}: the top-left quarter blends");
             for (x, y) in [(2, 0), (0, 2), (3, 3)] {
                 assert_eq!(image.get(x, y, false), outside, "mode {mode}: ({x}, {y}) is outside");
@@ -364,16 +380,19 @@ mod tests {
 
         // Reversed left and right leave the horizontal axis unrestricted
         let image = cropped(3, [0.75, 0.25, 0.0, 0.5], background());
+
         assert_eq!(image.get(0, 0, false), image.get(3, 0, false));
         assert_ne!(image.get(3, 0, false), image.get(3, 3, false));
 
         // Without a background the area outside is transparent
         let image = cropped(0, [0.0, 0.5, 0.0, 1.0], None);
+
         assert!(image.get(0, 0, false)[3] > 0.0);
         assert_eq!(image.get(3, 0, false), [0.0; 4]);
 
         // A grayscale foreground still leaves the area outside transparent
         let image = cropped_over(Image::filled(4, 4, Kind::Gray, [0.5, 0.5, 0.5, 1.0]), 0, [0.0, 0.5, 0.0, 1.0], None);
+
         assert!(image.get(0, 0, false)[3] > 0.0);
         assert_eq!(image.get(3, 0, false), [0.0; 4]);
     }
@@ -391,6 +410,7 @@ mod tests {
         }
 
         let empty = cropped_over(gray(), 0, [0.5, 0.5, 0.0, 1.0], None);
+
         assert_eq!(empty.get(0, 0, false), [0.0; 4], "equal edges still select an empty interval");
     }
 
@@ -399,6 +419,7 @@ mod tests {
         // Straight alpha would multiply and divide these by the small alpha and change the last bit
         let pixel = [0.003, 0.003, 0.003, 0.007];
         let image = cropped(3, [0.0, 0.5, 0.0, 0.5], Some(Image::filled(4, 4, Kind::Color, pixel)));
+
         assert_eq!(image.get(3, 3, false).map(f32::to_bits), pixel.map(f32::to_bits));
     }
 }

@@ -61,8 +61,25 @@ fn pixel_and_value_processor_suggestions_include_position() {
         let session = Session::new(package);
         let target = FunctionGraphTarget::Parameter { node: owner, parameter: "function".into() };
         let variables = target.variables(&session, 1).unwrap();
+
         assert_eq!(variables.iter().map(|variable| variable.name.as_str()).collect::<Vec<_>>(), ["$size", "$sizelog2", "$pos"]);
     }
+}
+
+#[test]
+fn a_set_node_suggests_local_names_of_its_connected_type() {
+    let mut function = FunctionGraph::default();
+    let number = function.add("get_float1", &[], Some(Value::Text("gain".into())));
+    function.add("get_integer1", &[], Some(Value::Text("count".into())));
+    function.add("set", &[number], Some(Value::Text("$time".into())));
+    let set = function.add("set", &[number], Some(Value::Text("local".into())));
+    function.output = Some(set);
+    let mut session = new_session();
+    execute(&mut session, "file.new", &json!({"kind":"function","name":"Variables"})).unwrap();
+    execute(&mut session, "graph.function.set", &json!({"function":function})).unwrap();
+    let names = FunctionGraphTarget::Graph.variables(&session, set).unwrap();
+
+    assert_eq!(names.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["$time", "gain", "local"]);
 }
 
 #[test]
@@ -332,4 +349,26 @@ fn reusable_functions_cannot_author_context_that_belongs_to_their_caller() {
 
     assert!(error.to_string().contains("caller's evaluation context"));
     assert_eq!(session.pkg, original);
+}
+
+#[test]
+fn separate_graph_context_requests_have_separate_undo_steps() {
+    use materialcraft_engine::commands::execute_request;
+
+    let mut session = new_session();
+    let initial = session.graph().unwrap().physical_size;
+    let first = [initial[0] + 1.0, initial[1], initial[2]];
+    let second = [first[0] + 1.0, first[1], first[2]];
+
+    for size in [first, second] {
+        execute_request(&mut session, "graph.context", &json!({"physicalSize": size})).unwrap();
+
+        assert_eq!(session.graph().unwrap().physical_size, size);
+    }
+
+    for expected in [first, initial] {
+        execute_request(&mut session, "edit.undo", &json!({})).unwrap();
+
+        assert_eq!(session.graph().unwrap().physical_size, expected);
+    }
 }

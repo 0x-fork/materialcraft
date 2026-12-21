@@ -1,7 +1,10 @@
+mod embedded_editor_key;
+
 use crate::UiState;
 use crate::{
     appearance, commands, control, control_hooks, cook, docking, function, graph, i18n, now_ms, pattern, thumbs, toolbar, view2d, view3d, web_files, windows,
 };
+use embedded_editor_key::EmbeddedEditorKey;
 use materialcraft_engine::Session;
 use serde_json::Value;
 use std::sync::Arc;
@@ -132,6 +135,12 @@ pub struct MaterialCraftApp {
     pub(crate) breadcrumb_properties: Option<crate::properties::BreadcrumbProperties>,
     pub(crate) pinned_properties: Option<crate::properties::PinnedProperties>,
     pub(crate) inspected_folder: Option<(u64, String)>,
+    /// The document of the package row picked in the Explorer
+    pub(crate) inspected_package: Option<u64>,
+    /// The selection the last frame saw, so a change to it can end an Explorer inspection
+    seen_selection: Vec<materialcraft_engine::core::NodeId>,
+    /// The embedded editor's selection the last frame saw: the FX-Map and function editors keep their own
+    seen_editor: Option<(EmbeddedEditorKey, Vec<u32>)>,
     pub(crate) expose_parameter_dialog: Option<crate::properties::ExposeParameterDialog>,
     pub(crate) graph_parents: Vec<graph::graph_parent::GraphParent>,
     pub(crate) view_tabs: graph::view_tabs::ViewTabs,
@@ -149,8 +158,11 @@ pub struct MaterialCraftApp {
     /// The material export jobs, queued through the host (desktop only)
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) material_export: crate::export::PublishJobs,
-    /// Whether a node's width and height are linked, per graph and node
-    pub(crate) size_links: std::collections::HashMap<(usize, materialcraft_engine::core::NodeId), bool>,
+    /// At most one point or stop gesture can be active in Properties.
+    pub(crate) parameter_gesture: egui::util::IdTypeMap,
+    /// Per-node choices follow the lifetime of the graph and its nodes.
+    pub(crate) node_controls:
+        std::collections::HashMap<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId), Box<crate::properties::NodeControls>>,
     /// The name typed for a new preset
     pub(crate) preset_name: String,
     /// The unapplied Function JSON text, by the graph, node and parameter it was typed for
@@ -158,7 +170,8 @@ pub struct MaterialCraftApp {
     /// Attribute text typed and not committed yet
     pub(crate) pending_text: Option<crate::edit_commit::PendingText>,
     /// The Levels editor's histograms, per cook result and output port
-    pub(crate) levels_histograms: std::collections::HashMap<(u64, usize), Arc<craft_imaging::ui::histogram::HistogramData>>,
+    pub(crate) levels_histograms:
+        std::collections::HashMap<(u64, usize, materialcraft_engine::HistogramChannel), Arc<craft_imaging::ui::histogram::HistogramData>>,
     /// What Copy or Cut put on the clipboard this frame, for the system clipboard
     pub(crate) system_clipboard: Option<String>,
     /// The version this build names itself with: the Launcher's feed identity for a Nightly.
@@ -364,6 +377,9 @@ impl MaterialCraftApp {
             breadcrumb_properties: None,
             pinned_properties: None,
             inspected_folder: None,
+            inspected_package: None,
+            seen_selection: Vec::new(),
+            seen_editor: None,
             expose_parameter_dialog: None,
             graph_parents: Vec::new(),
             view_tabs: Default::default(),
@@ -378,7 +394,8 @@ impl MaterialCraftApp {
             updates_rt: crate::updates_ui::Runtime::default(),
             #[cfg(not(target_arch = "wasm32"))]
             material_export: crate::export::PublishJobs::new(Arc::new(craft_host::InlineJobs), craft_host::Wake::new(|| {})),
-            size_links: Default::default(),
+            node_controls: Default::default(),
+            parameter_gesture: Default::default(),
             preset_name: String::new(),
             function_json: Default::default(),
             pending_text: None,
@@ -539,9 +556,9 @@ impl MaterialCraftApp {
 
         let view_before_edit = graph::view_tabs::before_edit(self, id);
         let previous_document = self.session.has_package().then_some(self.session.document_id);
-        match cook::execute_guarded(&mut self.session, id, &params) {
+        match view2d::with_background(self, id, &params, |session| cook::execute_guarded(session, id, &params)) {
             Ok(v) => {
-                // The desktop sends no Paste event while the system clipboard is empty, so Copy and Cut fill it
+                // A system clipboard entry enables desktop Paste events
                 if matches!(id, "edit.copy" | "edit.cut")
                     && let Some(clip) = v.get("clip")
                 {
@@ -552,12 +569,18 @@ impl MaterialCraftApp {
                     && let Some(materialcraft_engine::AnnotationSelection::Pin(pin)) = self.session.annotation_selection
                 {
                     self.graph.pin_description_focus = Some(pin);
-                    self.inspected_folder = None;
-                    self.inspected_graph = None;
+                    self.clear_inspection();
                     self.ui.dock.focus(docking::Panel::Properties);
                 }
 
+                if matches!(id, "file.save" | "file.saveAs" | "file.saveCopyAs") {
+                    for warning in v["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                        self.toast_only(crate::i18n::tr(warning).to_owned(), false);
+                    }
+                }
+
                 self.after_command(id, &params, previous_document, view_before_edit);
+                self.show_pattern_selection(id, &params, &v);
                 if id == "graph.node.function.edit"
                     && let Ok(target) = serde_json::from_value::<materialcraft_engine::FunctionGraphTarget>(v["target"].clone())
                 {
@@ -631,12 +654,79 @@ impl MaterialCraftApp {
         }
     }
 
+    pub(crate) fn controls_for(&mut self, node: materialcraft_engine::core::NodeId) -> &mut crate::properties::NodeControls {
+        let key = (materialcraft_engine::GraphTarget::active(&self.session), node);
+        self.node_controls.entry(key).or_default()
+    }
+
+    fn refresh_node_controls(&mut self, command: &str) {
+        if matches!(
+            command,
+            "file.reload"
+                | "file.open"
+                | "graph.delete"
+                | "folder.remove"
+                | "package.close"
+                | "package.closeAll"
+                | "edit.delete"
+                | "edit.deleteRelink"
+                | "edit.cut"
+                | "edit.undo"
+                | "edit.redo"
+        ) {
+            self.parameter_gesture.clear();
+            self.levels_histograms.clear();
+        }
+
+        if self.node_controls.is_empty() {
+            return;
+        }
+
+        let active = materialcraft_engine::GraphTarget::active(&self.session);
+        match command {
+            "file.reload" | "graph.delete" | "folder.remove" => {
+                // Graph indices can be reused or shifted in the affected package
+                self.node_controls.retain(|(target, _), _| target.document != active.document);
+            }
+            "package.close" | "package.closeAll" | "file.open" => {
+                self.node_controls.retain(|(target, _), _| target.get(&self.session).is_ok());
+            }
+            "edit.delete" | "edit.deleteRelink" | "edit.cut" | "edit.undo" | "edit.redo" => {
+                let Ok(graph) = self.session.graph() else { return };
+
+                // Check only nodes with inspector state
+                let mut removed: std::collections::HashSet<_> = self.node_controls.keys().filter(|(target, _)| *target == active).copied().collect();
+                for node in &graph.nodes {
+                    if removed.is_empty() {
+                        break;
+                    }
+
+                    removed.remove(&(active, node.id));
+                }
+
+                for key in removed {
+                    self.node_controls.remove(&key);
+                }
+            }
+            _ => {}
+        }
+
+        if self.node_controls.is_empty() {
+            self.node_controls = Default::default();
+        }
+    }
+
     pub(crate) fn close_subgraph_after(&mut self, command: &str) {
+        self.refresh_node_controls(command);
+        crate::view3d::property_colors::refresh(self, command);
         crate::properties::refresh_pin(self, command);
         crate::view2d::refresh_pin(self, command);
         crate::view3d::refresh_pin(self, command);
         graph::view_tabs::reconcile(self, command);
-        if matches!(command, "graph.select" | "graph.annotation.select" | "edit.selectAll" | "edit.selectNone") {
+        if matches!(command, "graph.select" | "graph.annotation.select" | "edit.selectAll" | "graph.selectUpstream" | "graph.selectDownstream") {
+            self.clear_inspection();
+            crate::properties::clear_breadcrumb(self);
+        } else if command == "edit.selectNone" {
             crate::properties::clear_breadcrumb(self);
         }
 
@@ -650,8 +740,7 @@ impl MaterialCraftApp {
             || matches!(command, "file.open" | "file.reload" | "graph.open" | "graph.delete" | "graph.duplicate" | "folder.remove" | "explorer.paste")
         {
             self.graph.inspected_node = None;
-            self.inspected_graph = None;
-            self.inspected_folder = None;
+            self.clear_inspection();
             self.graph_parents.clear();
             crate::graph::graph_header::reset(self, command);
             self.pattern_editor = None;
@@ -670,6 +759,88 @@ impl MaterialCraftApp {
         }
     }
 
+    /// A selection command aimed at the open FX-Map graph (`pattern` names its owner) selects in that editor too, as its own
+    /// clicks do, so Properties and `ui.inspect` show what an agent selected.
+    pub(crate) fn show_pattern_selection(&mut self, command: &str, params: &Value, result: &Value) {
+        if !matches!(command, "graph.select" | "edit.selectAll" | "edit.selectNone" | "graph.selectUpstream" | "graph.selectDownstream") {
+            return;
+        }
+
+        let Some(owner) = params.get("pattern").and_then(Value::as_u64) else { return };
+        let graph = params.get("graph").and_then(Value::as_u64).map_or(self.session.graph, |graph| graph as usize);
+        let Some(editor) = self.pattern_editor.as_mut().filter(|editor| editor.node.0 == owner && editor.graph == graph) else { return };
+        if let Some(ids) = result.get("ids").and_then(|ids| serde_json::from_value::<Vec<u32>>(ids.clone()).ok()) {
+            // Clear the annotation so Properties follows the node selection
+            if !ids.is_empty() {
+                self.session.annotation_selection = None;
+            }
+            editor.selection = ids;
+        }
+    }
+
+    /// Ends any Explorer inspection: Properties follows the selection again
+    pub(crate) fn clear_inspection(&mut self) {
+        self.inspected_graph = None;
+        self.inspected_folder = None;
+        self.inspected_package = None;
+        self.seen_selection = Vec::new();
+        self.seen_editor = None;
+    }
+
+    /// Ends any inspection before a new one starts, and takes the current selections as seen, so a selection made
+    /// earlier in the same poll does not end the new inspection.
+    pub(crate) fn begin_inspection(&mut self) {
+        crate::properties::clear_breadcrumb(self);
+        self.clear_inspection();
+        self.seen_selection.clone_from(&self.session.selection);
+        self.seen_editor = self.embedded_selection().map(|(key, selection)| (key, selection.to_vec()));
+    }
+
+    /// The selection of the embedded editor in use, with which editor it is, as an FX-Map or a function parameter editor
+    /// keeps it apart from the material's.
+    fn embedded_selection(&self) -> Option<(EmbeddedEditorKey, &[u32])> {
+        match graph::editor_target::EditorTarget::resolve(self) {
+            graph::editor_target::EditorTarget::Pattern => {
+                self.pattern_editor.as_ref().map(|editor| (EmbeddedEditorKey::Pattern(editor.node, editor.graph), editor.selection.as_slice()))
+            }
+            graph::editor_target::EditorTarget::Function => self
+                .function_editor
+                .as_ref()
+                .filter(|editor| editor.target != function::FunctionTarget::Graph)
+                .map(|editor| (EmbeddedEditorKey::Function(editor.node, editor.graph, editor.target.clone()), editor.selection.as_slice())),
+            graph::editor_target::EditorTarget::Material => None,
+        }
+    }
+
+    /// Selecting nodes, in the material or in an embedded editor, by the canvas or a command, shows them in Properties
+    /// instead of an inspected graph, folder or package
+    fn end_inspection_on_selection(&mut self) {
+        if self.inspected_graph.is_none() && self.inspected_folder.is_none() && self.inspected_package.is_none() {
+            self.clear_inspection();
+            return;
+        }
+
+        if !self.session.selection.is_empty() && self.session.selection != self.seen_selection {
+            self.clear_inspection();
+            return;
+        }
+
+        // Clearing a selection lets a later pick of the same nodes end the inspection
+        if self.session.selection.is_empty() {
+            self.seen_selection = Vec::new();
+        }
+
+        let previous = self.seen_editor.as_ref().map(|(key, selection)| (key, selection.as_slice()));
+        match self.embedded_selection() {
+            Some((key, selection)) if !selection.is_empty() => {
+                if previous != Some((&key, selection)) {
+                    self.clear_inspection();
+                }
+            }
+            _ => self.seen_editor = None,
+        }
+    }
+
     pub(crate) fn reconcile_editors(&mut self) {
         crate::properties::clear_stale_breadcrumb(self);
         if self
@@ -678,6 +849,10 @@ impl MaterialCraftApp {
             .is_some_and(|(document, path)| !self.session.package(*document).is_ok_and(|package| package.folder_paths().contains(path)))
         {
             self.inspected_folder = None;
+        }
+
+        if self.inspected_package.is_some_and(|document| self.session.package(document).is_err()) {
+            self.inspected_package = None;
         }
 
         if self.inspected_graph.is_some_and(|target| target.get(&self.session).is_err()) {
@@ -870,6 +1045,7 @@ impl MaterialCraftApp {
         let modality = crate::shell::modality::Modality::capture(self, ctx);
         commands::menu_bar(self, modality);
 
+        self.end_inspection_on_selection();
         self.reconcile_editors();
         graph::view_tabs::release_hidden_previews(self);
         graph::view_export::cancel_if_unavailable(self);

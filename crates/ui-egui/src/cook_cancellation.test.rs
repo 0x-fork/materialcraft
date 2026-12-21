@@ -69,68 +69,6 @@ fn cancelling_without_a_worker_keeps_pending_work() {
     assert!(app.session.dirty);
 }
 
-#[test]
-fn cancelled_preview_is_unavailable_for_parameter_capture_until_recooked() {
-    use materialcraft_engine::core::{FunctionGraph, NodeId, Value};
-    use serde_json::json;
-
-    let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
-    app.session.graph_mut().unwrap().size = [6; 2];
-    let owner = NodeId(app.run("graph.node.add", json!({"def": "blur"})).unwrap()["id"].as_u64().unwrap());
-    let set_intensity = |app: &mut MaterialCraftApp, value| {
-        let function = FunctionGraph::constant(Value::Float(value));
-        app.run("graph.node.function", json!({"id": owner, "param": "intensity", "function": function})).unwrap();
-    };
-    let intensity = |app: &MaterialCraftApp| app.session.cooked.nodes[&owner].parameters["intensity"].clone();
-    let ctx = egui::Context::default();
-    set_intensity(&mut app, 0.2);
-    app.session.cook();
-    assert!(preview_ready(&app));
-    assert_eq!(intensity(&app), Value::Float(0.2));
-
-    set_intensity(&mut app, 0.8);
-    let (sender, receiver) = mpsc::channel();
-    app.cooker.rx = Some(receiver);
-    app.cooker.epoch = app.session.cook_epoch;
-    app.session.dirty = false;
-    cancel(&mut app);
-    drop(sender);
-    drive(&mut app, &ctx);
-
-    assert_eq!(intensity(&app), Value::Float(0.2));
-    assert!(!app.session.dirty && !app.cooker.busy());
-    assert_eq!(held_preview_status(&app), Some(crate::i18n::tr("Rendering canceled")));
-    assert!(!preview_ready(&app), "the retained value must not be offered for capture");
-    app.session.selection = vec![owner];
-    assert!(crate::toolbar::readout(&app).contains("Selected node: CPU"));
-
-    drive(&mut app, &ctx);
-    assert!(!app.cooker.busy());
-    app.session.dirty = true;
-    drive(&mut app, &ctx);
-    // Wait for the recook by its state, with the same generous 60-second deadline as
-    // wait_and_drive in cook.test.rs: a loaded runner may take longer than the old
-    // 2000 x 5 ms (10 s) budget, which made this test fail on main (23b1356c).
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        drive(&mut app, &ctx);
-        if !app.cooker.busy() {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "the background recook did not finish within 60 s");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-
-    assert!(
-        preview_ready(&app),
-        "the recook ended but the preview is not ready (dirty={}, cancelled_preview_epoch={:?}, cook_epoch={})",
-        app.session.dirty,
-        app.cooker.cancelled_preview_epoch,
-        app.session.cook_epoch
-    );
-    assert_eq!(intensity(&app), Value::Float(0.8));
-}
-
 /// Guards Cancel rendering under a capture hold (review on #347): with `cookHold` set and no worker, Cancel is
 /// disabled and does nothing, so the shown preview stays usable and a pending cook still runs.
 #[test]

@@ -138,7 +138,8 @@ fn a_fast_drag_of_joined_nodes_keeps_every_card_on_its_wires() {
         let view = frames.app.graph.view;
         for (id, card) in frames.app.graph.rects.iter().filter(|(_, card)| view.contains_rect(*card)) {
             let titled =
-                frames.canvas_runs.iter().any(|(_, run, _)| card.x_range().contains(run.center().x) && (run.top() - card.top()).abs() < card.height() * 0.25);
+                frames.canvas_runs.iter().any(|(_, run, ..)| card.x_range().contains(run.center().x) && (run.top() - card.top()).abs() < card.height() * 0.25);
+
             assert!(titled, "{when}: node {id:?}'s title is painted at the top of its card {card:?}: {:?}", frames.canvas_runs);
         }
     };
@@ -161,6 +162,9 @@ fn a_fast_drag_of_joined_nodes_keeps_every_card_on_its_wires() {
     for _ in 0..4 {
         frames.run(Vec::new(), Modifiers::NONE);
     }
+
+    // Move off the canvas so hover cannot hide a standard card title
+    frames.run(vec![Event::PointerGone], Modifiers::NONE);
     on_cards(&frames, "after the drag");
 }
 
@@ -178,4 +182,117 @@ fn fit_layers_leaves_what_fit_on_screen_leaves() {
     let zoom_of_padded = f64::from(room.x) / (layers.width() + 2.0 * super::canvas::FIT_PAD);
     assert!((zoom_of_frame - zoom_of_padded).abs() < 1e-9, "{zoom_of_frame} against {zoom_of_padded}");
     assert!(frame.width() > layers.width(), "the frame has room around the nodes");
+}
+
+#[test]
+fn selecting_a_node_ends_the_graph_inspection_started_in_the_explorer() {
+    let (mut f, [noise, checker, _]) = three_nodes();
+    let inspect_graph = |f: &mut Frames| {
+        let target = crate::explorer::ExplorerTarget::Graph { document: f.app.session.document_id, index: f.app.session.graph };
+        crate::explorer::select(&mut f.app, target);
+        f.run(Vec::new(), egui::Modifiers::NONE);
+
+        assert!(f.app.inspected_graph.is_some(), "an inspection stands while the selection is unchanged");
+    };
+
+    inspect_graph(&mut f);
+    f.app.run("graph.select", json!({"ids": [noise.0]}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+
+    assert_eq!(f.app.session.selection, vec![noise]);
+    assert!(f.app.inspected_graph.is_none());
+
+    inspect_graph(&mut f);
+    f.app.inspected_folder = Some((f.app.session.document_id, "Folder".into()));
+    let at = f.center(checker);
+    f.click(at, egui::Modifiers::NONE);
+
+    assert_eq!(f.app.session.selection, vec![checker]);
+    assert!(f.app.inspected_graph.is_none() && f.app.inspected_folder.is_none());
+}
+
+#[test]
+fn an_inspection_an_explorer_action_requests_after_activating_a_package_is_kept() {
+    let (mut f, [noise, ..]) = three_nodes();
+    let source = f.app.session.document_id;
+    f.app.run("graph.select", json!({"ids": [noise.0]}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+
+    // The other package, with no selection, is the active one; the source keeps its selected node
+    f.app.run("file.newPackage", json!({"name": "Other"}));
+    f.run(Vec::new(), egui::Modifiers::NONE);
+
+    assert!(f.app.session.document_id != source && f.app.session.selection.is_empty());
+
+    crate::explorer::invoke(&mut f.app, &f.ctx, crate::explorer::ExplorerTarget::Package { document: source }, "folder.create").unwrap();
+    f.run(Vec::new(), egui::Modifiers::NONE);
+
+    assert!(!f.app.session.selection.is_empty(), "the activated package keeps its selection");
+    assert!(f.app.inspected_folder.is_some(), "the new folder stays inspected");
+}
+
+#[test]
+fn inspected_node_marker_follows_properties_target() {
+    let (mut frames, [first, second, _]) = three_nodes();
+    frames.app.run("graph.select", json!({"ids": [first, second]})).unwrap();
+
+    assert!(frames.paints_inspected_marker(first));
+
+    let document = frames.app.session.document_id;
+    crate::explorer::select(&mut frames.app, crate::explorer::ExplorerTarget::Package { document });
+
+    assert!(!frames.paints_inspected_marker(first));
+    assert_eq!(frames.app.session.selection, [first, second]);
+
+    frames.app.clear_inspection();
+    let target = materialcraft_engine::GraphTarget::active(&frames.app.session);
+    crate::properties::inspect_graph(&mut frames.app, target);
+
+    assert!(crate::properties::toggle_pin(&mut frames.app));
+    frames.app.clear_inspection();
+
+    assert!(!frames.paints_inspected_marker(first));
+}
+
+#[test]
+fn function_node_marker_respects_the_3d_inspection() {
+    use materialcraft_engine::core::{FunctionGraph, Value};
+
+    let mut frames = Frames::new(materialcraft_engine::new_session());
+    frames.app.run("file.new", json!({"kind": "function"})).unwrap();
+    let mut graph = FunctionGraph::default();
+    let first = graph.add("const_float1", &[], Some(Value::Float(0.25)));
+    let second = graph.add("const_float1", &[], Some(Value::Float(0.5)));
+    frames.app.run("graph.function.set", json!({"function": graph})).unwrap();
+    frames.app.run("graph.select", json!({"ids": [first, second]})).unwrap();
+    frames.run(Vec::new(), egui::Modifiers::NONE);
+
+    assert!(frames.paints_inspected_marker(NodeId(u64::from(first))));
+
+    crate::view3d::inspect(&mut frames.app, crate::view3d::Subject::Camera);
+
+    assert!(!frames.paints_inspected_marker(NodeId(u64::from(first))));
+    assert_eq!(crate::view3d::inspected(&frames.app), Some(crate::view3d::Subject::Camera));
+}
+
+#[test]
+fn pattern_node_marker_respects_the_3d_inspection() {
+    use materialcraft_engine::core::{PatternGraph, PatternNodeKind};
+
+    let mut frames = Frames::new(materialcraft_engine::new_session());
+    let owner = NodeId(frames.app.run("graph.node.add", json!({"def": "fx_map"})).unwrap()["id"].as_u64().unwrap());
+    let mut pattern = PatternGraph::with_root(PatternNodeKind::Quadrant);
+    let first = pattern.nodes[0].id;
+    let second = pattern.add(PatternNodeKind::Quadrant).unwrap();
+    frames.app.run("graph.pattern.set", json!({"id": owner, "pattern": pattern})).unwrap();
+    frames.app.pattern_editor = Some(crate::pattern::PatternEditor::new(frames.app.session.graph, owner));
+    frames.app.run("graph.select", json!({"pattern": owner, "ids": [first, second]})).unwrap();
+    frames.run(Vec::new(), egui::Modifiers::NONE);
+
+    assert!(frames.paints_inspected_marker(NodeId(u64::from(first))));
+
+    crate::view3d::inspect(&mut frames.app, crate::view3d::Subject::Camera);
+
+    assert!(!frames.paints_inspected_marker(NodeId(u64::from(first))));
+    assert_eq!(crate::view3d::inspected(&frames.app), Some(crate::view3d::Subject::Camera));
 }

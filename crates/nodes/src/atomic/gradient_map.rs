@@ -11,6 +11,7 @@ pub(super) fn definition() -> NodeDefinition {
         .gradient("gradient", "Gradient", Gradient::default())
         .choice("interpolation", "Interpolation", &["Linear", "Smooth"], 0)
         .boolean("color_mode", "Color output", true)
+        .boolean("repeat", "Repeat outside 0 to 1", false)
         .any_out()
         .cook(gradient_map)
 }
@@ -21,9 +22,10 @@ fn gradient_map(context: &CookContext) -> CookResult {
     let kind = if gray { Kind::Gray } else { Kind::Color };
     let table = lookup_table(context.gradient("gradient"), context.i("interpolation") == 1, context.format, gray)?;
     let width = table.width() as f32;
+    let repeat = context.b("repeat");
     Ok(vec![input.map(kind, |p| {
-        let u = (p[0].clamp(0.0, 1.0) * (width - 1.0) + 0.5) / width;
-        texture_sampler::sample(&table, [u, 0.5], [false; 2], OutputFormat::F32, None)
+        let u = super::lookup_coordinate(p[0], width, repeat);
+        texture_sampler::sample(&table, [u, 0.5], [repeat, false], OutputFormat::F32, None)
     })])
 }
 

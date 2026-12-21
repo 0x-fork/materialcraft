@@ -1,16 +1,15 @@
 //! The editor of one exposed graph input's value: a framework control per value type. The control's edit events go
 //! to the caller's `send`, which decides the command, the commit-only route or the draft they reach.
 
-use super::parameter::{from_picked, to_picked};
+use crate::view3d::property_colors::{self, Channels};
 use craft_behavior::value::EditEvents;
-use craft_color_ui::ui::ColorPopover;
-use craft_ui::choice::Checkbox;
+use craft_ui::choice::{Checkbox, Segmented};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui::form::{FieldDecimals, SliderField, SliderFieldLayout};
 use craft_ui::layout_components::Stack;
 use craft_ui::pickers::Select;
 use craft_ui::runtime::env::Label;
-use craft_ui::text::NumberField;
+use craft_ui::text::{NumberField, TextField};
 use egui::Ui;
 use materialcraft_engine::core::{ExposedParameter, ParameterEditor, Value};
 use std::ops::RangeInclusive;
@@ -35,14 +34,16 @@ pub(super) fn input_editor(
     let stack = if exposed.description.is_empty() { stack } else { stack.tooltip(exposed.description.clone()) };
     let events = stack
         .show(ui, |ui, _| {
-            // A check box names itself beside its box; every other control has the caption over it. The check box's label
-            // is its accessible name too, so it carries no unsaved mark.
-            if let Value::Bool(value) = current {
+            // Leave the unsaved mark out of the accessible checkbox label
+            if let Value::Bool(value) = current
+                && exposed.widget.as_ref().is_none_or(|w| w.name != "enumbuttons")
+            {
                 let line = super::caption::line(ui, |ui| Checkbox::new(Bind::given(*value)).label(label.clone()).show(ui).events, &mut *actions);
                 return line.unwrap_or_default().map(Value::Bool);
             }
+
             super::caption::line(ui, |ui| super::caption::caption(ui, label.as_str(), unsaved), &mut *actions);
-            edit(ui, exposed, current, &label)
+            input_control(app, ui, exposed, current, &label, false)
         })
         .inner
         .unwrap_or_default();
@@ -51,62 +52,123 @@ pub(super) fn input_editor(
     }
 }
 
-fn edit(ui: &mut Ui, exposed: &ExposedParameter, current: &Value, label: &Label) -> EditEvents<Value> {
+pub(crate) fn edit_input_value(
+    app: &mut crate::MaterialCraftApp,
+    ui: &mut Ui,
+    exposed: &ExposedParameter,
+    current: &Value,
+    label: &Label,
+) -> EditEvents<Value> {
+    input_control(app, ui, exposed, current, label, true)
+}
+
+pub(super) fn input_control(
+    app: &mut crate::MaterialCraftApp,
+    ui: &mut Ui,
+    exposed: &ExposedParameter,
+    current: &Value,
+    label: &Label,
+    wire_default: bool,
+) -> EditEvents<Value> {
+    if let Some(widget) = exposed.widget.as_ref().filter(|w| w.name == "enumbuttons") {
+        if let Value::Bool(on) = current {
+            let text = |key: &str, fallback: &str| {
+                widget.options.iter().find(|(k, _)| k == key).map(|(_, s)| s.clone()).unwrap_or_else(|| crate::i18n::tr(fallback).to_owned())
+            };
+            let entries = [Entry::new(false, text("label0", "False")), Entry::new(true, text("label1", "True"))];
+            return Segmented::new(label.clone(), Bind::given(*on), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Bool);
+        }
+
+        if let Value::Int(n) = current {
+            let mut entries: Vec<_> = exposed.option_values.iter().copied().zip(&exposed.options).map(|(n, l)| Entry::new(n, l.clone())).collect();
+            if !exposed.option_values.contains(n) {
+                entries.push(Entry::new(*n, n.to_string()));
+            }
+            return Segmented::new(label.clone(), Bind::given(*n), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Int);
+        }
+    }
+    if let Value::Float(v) = current {
+        match exposed.editor() {
+            ParameterEditor::Angle => {
+                let (track, limits) = ranges(exposed);
+                let limits = limits.unwrap_or_else(|| track.clone());
+                return super::parameter::angle_control(ui, &exposed.id, label.as_str(), f64::from(*v), track, limits, false).map(Value::Float);
+            }
+            ParameterEditor::Color => return property_colors::grayscale(app, ui, &exposed.id, label.as_str(), *v).map(Value::Float),
+            _ => {}
+        }
+    }
     if exposed.editor() == ParameterEditor::Input {
-        return numeric_fields(ui, exposed, current);
+        return numeric_fields(ui, exposed, current, label, wire_default);
     }
 
     if exposed.editor() == ParameterEditor::Color
         && let Some(value) = current.as_vec4().filter(|_| matches!(current, Value::Float3(_) | Value::Float4(_)))
     {
-        let events = ColorPopover::new(label.clone(), Bind::given(to_picked([value[0], value[1], value[2], 1.0]))).wide().show(ui).events;
         let four = matches!(current, Value::Float4(_));
-        return events.map(|picked| {
-            let [r, g, b] = from_picked(&picked);
-            if four { Value::Float4([r, g, b, value[3]]) } else { Value::Float3([r, g, b]) }
-        });
+        let events = property_colors::graph_input(app, ui, &exposed.id, label.as_str(), value, if four { Channels::Rgba } else { Channels::Rgb });
+        return events.map(|[r, g, b, a]| if four { Value::Float4([r, g, b, a]) } else { Value::Float3([r, g, b]) });
+    }
+
+    // A list whose stored values are not 0, 1, 2, … keeps an integer value and shows its option names
+    if let Value::Int(selected) = current
+        && exposed.editor() == ParameterEditor::Dropdown
+    {
+        let mut entries = Vec::new();
+        let mut listed = false;
+        for (index, option) in exposed.options.iter().enumerate() {
+            let stored = exposed.option_values.get(index).copied().unwrap_or(index as i32);
+            listed |= stored == *selected;
+            entries.push(Entry::new(stored, option.clone()));
+        }
+        if !listed {
+            entries.push(Entry::new(*selected, selected.to_string()));
+        }
+        return Select::new(label.clone(), Bind::given(*selected), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Int);
     }
 
     match current {
-        Value::Float(value) => {
-            slider(exposed, label.as_str(), f64::from(*value)).layout(SliderFieldLayout::Inline).show(ui).edit.events.map(|shown| Value::Float(shown as f32))
-        }
-        Value::Int(value) => slider(exposed, label.as_str(), f64::from(*value))
+        Value::Float(value) => slider(ui, exposed, label.as_str(), f64::from(*value), false, wire_default)
+            .layout(SliderFieldLayout::Inline)
+            .show(ui)
+            .edit
+            .events
+            .map(|shown| Value::Float(shown as f32)),
+        Value::Int(value) => slider(ui, exposed, label.as_str(), f64::from(*value), true, false)
             .layout(SliderFieldLayout::Inline)
             .show(ui)
             .edit
             .events
             .map(|shown| Value::Int(shown.round() as i32)),
         Value::Bool(value) => Checkbox::new(Bind::given(*value)).label(label.clone()).show(ui).events.map(Value::Bool),
+        Value::Text(text) => TextField::new(label.clone(), Bind::given(text.clone())).sizing(Sizing::FillWidth).show(ui).events.map(Value::Text),
         Value::Enum(selected) => {
-            // The options are the input author's words, shown as they are.
-            let entries: Vec<Entry<u32>> = exposed.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, option.clone())).collect();
+            // The options are the input author's words, shown as they are
+            let mut entries: Vec<Entry<u32>> = exposed.options.iter().enumerate().map(|(index, option)| Entry::new(index as u32, option.clone())).collect();
+            if *selected as usize >= entries.len() {
+                entries.push(Entry::new(*selected, selected.to_string()));
+            }
             Select::new(label.clone(), Bind::given(*selected), &entries).sizing(Sizing::FillWidth).show(ui).events.map(Value::Enum)
         }
-        Value::Color(color) => {
-            let color = *color;
-            let events = ColorPopover::new(label.clone(), Bind::given(to_picked(color))).wide().show(ui).events;
-            events.map(|picked| {
-                let [r, g, b] = from_picked(&picked);
-                Value::Color([r, g, b, color[3]])
-            })
-        }
-        other => numeric_fields(ui, exposed, other),
+        Value::Color(color) => property_colors::graph_input(app, ui, &exposed.id, label.as_str(), *color, Channels::Rgba).map(Value::Color),
+        other => numeric_fields(ui, exposed, other, label, wire_default),
     }
 }
 
 /// The track and typed range of a number: the limits the input author set, with a limit that is not a number
-/// replaced by `0.0` or `1.0` (the framework asserts finite bounds). With clamp off the track widens to hold the
-/// value and typing is unbounded, as the field's own range holds typed values.
-fn ranges(exposed: &ExposedParameter, value: f64) -> (RangeInclusive<f64>, Option<RangeInclusive<f64>>) {
+/// replaced by `0.0` or `1.0`. A value typed beyond a soft limit extends that end of the track.
+fn ranges(exposed: &ExposedParameter) -> (RangeInclusive<f64>, Option<RangeInclusive<f64>>) {
     let finite = |limit: f32, fallback: f64| if limit.is_finite() { f64::from(limit) } else { fallback };
     let (min, max) = (finite(exposed.min, 0.0), finite(exposed.max, 1.0));
-    if exposed.clamp {
-        return (min..=max, None);
-    }
-    // Reversed limits are ordered here so that widening keeps a track.
     let (low, high) = (min.min(max), min.max(max));
-    (low.min(value)..=high.max(value), Some(f64::NEG_INFINITY..=f64::INFINITY))
+    if exposed.clamp { (low..=high, None) } else { (low..=high, Some(f64::from(f32::MIN)..=f64::from(f32::MAX))) }
+}
+
+/// The whole-number bounds used by the model's clamp, with a single value for an empty interval.
+fn integer_bounds(range: &RangeInclusive<f64>) -> RangeInclusive<f64> {
+    let min = range.start().ceil() as i32;
+    let max = (range.end().floor() as i32).max(min);
+    f64::from(min)..=f64::from(max)
 }
 
 /// The input's step as the decimal it was written as: an `f32` step widened as is reads 0.1 as 0.100000001490116, and
@@ -116,12 +178,28 @@ fn step_of(exposed: &ExposedParameter) -> f64 {
     step.to_string().parse().unwrap_or(f64::from(step))
 }
 
-/// A slider field named `name` for one number of `exposed`, moving and snapping typed values by its step.
-// No `typed_decimals`: it stops typed values snapping to the step, and the step is the grid typed values land on.
-fn slider<'a>(exposed: &ExposedParameter, name: &str, value: f64) -> SliderField<'a> {
-    let (track, typed) = ranges(exposed, value);
-    // The field shows the step's decimals, zeros included ("1.0" for a step of 0.1), as 0.4.1's sliders did.
-    let field = SliderField::new(name.to_owned(), Bind::given(value), track).step(step_of(exposed)).field_decimals(FieldDecimals::Step);
+/// A wire default retains the entire stored float. Published controls can specify a snapping step.
+fn slider<'a>(ui: &Ui, exposed: &ExposedParameter, name: &str, value: f64, integer: bool, exact_float: bool) -> SliderField<'a> {
+    let (mut track, mut typed) = ranges(exposed);
+    if integer {
+        if exposed.clamp {
+            track = integer_bounds(&track);
+        } else {
+            typed = Some(f64::from(i32::MIN)..=f64::from(i32::MAX));
+        }
+    }
+
+    let track = match &typed {
+        Some(limits) => super::parameter::soft_track(ui, (&exposed.id, name), track, value, limits, false),
+        None => track,
+    };
+
+    // Preserve trailing zeros at the step precision
+    let step = step_of(exposed);
+    let step = if integer { step.round().max(1.0) } else { step };
+    let field = SliderField::new(name.to_owned(), Bind::given(value), track).step(step).pointer_model_step(step).field_decimals(FieldDecimals::Step);
+    let field = if integer { field.typed_decimals(0) } else { field };
+    let field = if exact_float { field.round_trip_f32(true) } else { field };
     match typed {
         Some(typed) => field.typed_range(typed),
         None => field,
@@ -147,27 +225,47 @@ fn split(value: &Value) -> Option<(Vec<f64>, bool)> {
 
 /// One field per number of `value`, each edit carrying the whole value; a value that is no number goes to the
 /// function value editor.
-fn numeric_fields(ui: &mut Ui, exposed: &ExposedParameter, value: &Value) -> EditEvents<Value> {
+fn numeric_fields(ui: &mut Ui, exposed: &ExposedParameter, value: &Value, label: &Label, wire_default: bool) -> EditEvents<Value> {
     let Some((numbers, integer)) = split(value) else { return crate::value_editor::show(ui, value) };
-    let names: &[&'static str] = if numbers.len() == 1 { &["Value"] } else { &AXES[..numbers.len()] };
+    let scalar_label = [label.as_str()];
+    let names: &[&str] = if numbers.len() == 1 { &scalar_label } else { &AXES[..numbers.len()] };
     let mut events = EditEvents::new();
     for (index, (number, name)) in numbers.into_iter().zip(names.iter().copied()).enumerate() {
-        events.extend(number_field(ui, exposed, name, number, integer).map(|typed| crate::value_editor::with_component(value, index, typed)));
+        let key = format!("label{index}");
+        let name = if names.len() > 1 {
+            exposed.widget.as_ref().and_then(|w| w.options.iter().find(|(k, v)| *k == key && !v.is_empty())).map_or(name, |(_, v)| v.as_str())
+        } else {
+            name
+        };
+        events.extend(number_field(ui, exposed, name, number, integer, wire_default).map(|typed| crate::value_editor::with_component(value, index, typed)));
     }
     events
 }
 
 /// A number field named `name`, or a slider field when the input's editor is a slider. A vector's component slider
 /// spans the row as every other slider of the panel does, named by its axis.
-fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &'static str, number: f64, integer: bool) -> EditEvents<f64> {
+fn number_field(ui: &mut Ui, exposed: &ExposedParameter, name: &str, number: f64, integer: bool, wire_default: bool) -> EditEvents<f64> {
     if exposed.editor() == ParameterEditor::Slider {
-        return slider(exposed, name, number).layout(SliderFieldLayout::Inline).show(ui).edit.events;
+        return slider(ui, exposed, name, number, integer, wire_default && !integer).layout(SliderFieldLayout::Inline).show(ui).edit.events;
     }
-    let (track, _) = ranges(exposed, number);
-    let field = NumberField::new(name, Bind::given(Some(number)));
-    let field = if integer { field.scrub_step(step_of(exposed)).fixed_decimals(0).commit_decimals(0) } else { field.step(step_of(exposed)) };
-    // The range holds typed values only when the input clamps.
-    let field = if exposed.clamp { field.range(track) } else { field };
+
+    let (track, _) = ranges(exposed);
+    let track = if integer { integer_bounds(&track) } else { track };
+    let field = NumberField::new(name.to_owned(), Bind::given(Some(number))).sizing(Sizing::FillWidth);
+    let field = if integer {
+        field.scrub_step(step_of(exposed)).fixed_decimals(0).commit_decimals(0)
+    } else {
+        field.step(step_of(exposed)).round_trip_f32(wire_default)
+    };
+
+    // The range holds typed values only when the input clamps
+    let field = if exposed.clamp {
+        field.range(track)
+    } else if integer {
+        field.range(f64::from(i32::MIN)..=f64::from(i32::MAX))
+    } else {
+        field
+    };
     field.show(ui).edit.events.map(|typed| typed.unwrap_or(number))
 }
 
@@ -241,6 +339,53 @@ mod tests {
             harness.run();
 
             assert_eq!(harness.state().value, Value::Float(expected), "clamp={clamp}");
+        }
+    }
+
+    #[test]
+    fn integer_slider_emits_whole_values_inside_fractional_clamps() {
+        check_integer_input(ParameterEditor::Slider, Value::Int(1), "Amount");
+    }
+
+    #[test]
+    fn integer_field_emits_whole_values_inside_fractional_clamps() {
+        check_integer_input(ParameterEditor::Input, Value::Int2([1, 2]), "X");
+    }
+
+    fn check_integer_input(editor: ParameterEditor, initial: Value, label: &str) {
+        let mut input = ExposedParameter::new("amount", initial.clone());
+        input.label = "Amount".into();
+        input.min = 0.2;
+        input.max = 2.8;
+        input.clamp = true;
+        input.editor = Some(editor);
+        let state = State { app: MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default()), value: initial.clone() };
+        let mut harness = Harness::builder().with_context_setup(install_decimal_point_runtime).build_ui_state(
+            |ui, state: &mut State| {
+                let State { app, value } = state;
+                let shown = value.clone();
+                let events = edit_input_value(app, ui, &input, &shown, &Label::from("Amount"));
+                for event in events.iter() {
+                    event.apply(value);
+                }
+            },
+            state,
+        );
+        harness.run();
+
+        for (typed, expected) in [("9", 2), ("-9", 1)] {
+            let field = harness
+                .get_all(By::new().label(label))
+                .find(|node| matches!(node.accesskit_node().role(), egui::accesskit::Role::TextInput | egui::accesskit::Role::SpinButton))
+                .unwrap();
+            field.click();
+            harness.run();
+            harness.key_combination_modifiers(egui::Modifiers::COMMAND, &[egui::Key::A]);
+            harness.event(egui::Event::Text(typed.into()));
+            harness.key_press(egui::Key::Enter);
+            harness.run();
+
+            assert_eq!(harness.state().value, crate::value_editor::with_component(&initial, 0, f64::from(expected)), "{editor:?}: {typed}");
         }
     }
 

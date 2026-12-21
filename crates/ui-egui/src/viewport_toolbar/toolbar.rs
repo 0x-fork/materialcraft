@@ -25,8 +25,10 @@ impl Toolbar {
     /// How deep the bar is docked at an edge of the view whose controls are `control` high: the 2D view's display bar
     /// leaves room around its pressed-in plates
     pub(super) fn thickness(self, control: f32) -> f32 {
+        const IMAGE_BAR_PADDING_POINTS: f32 = 6.0;
+
         match self {
-            Self::Image => control + 6.0,
+            Self::Image => control + IMAGE_BAR_PADDING_POINTS,
             Self::Tools | Self::Display => control,
         }
     }

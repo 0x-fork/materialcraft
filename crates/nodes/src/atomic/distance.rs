@@ -14,7 +14,8 @@ pub(super) fn definition() -> NodeDefinition {
         .boolean("color_mode", "Color output", false)
         .float("distance", "Maximum distance", 10.0, 0.0, 256.0)
         .choice("metric", "Distance metric", &["Euclidean", "Manhattan", "Chebyshev"], 0)
-        .boolean("combine", "Combine distance with source", true)
+        .boolean("combine", "Distance output", true)
+        .modes(["Combine with source", "Source only"])
         .any_out()
         .cook(distance)
 }

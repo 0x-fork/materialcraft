@@ -66,7 +66,7 @@ fn bound<'n>(node: &'n Node, id: &str, base: Option<BaseParameter>, graph: Optio
 }
 
 /// The cooked value of a parameter, when the preview is current and the node cooked without error.
-fn evaluated(app: &MaterialCraftApp, node: NodeId, id: &str, base: Option<BaseParameter>) -> Option<Value> {
+pub(super) fn evaluated(app: &MaterialCraftApp, node: NodeId, id: &str, base: Option<BaseParameter>) -> Option<Value> {
     crate::cook::preview_ready(app)
         .then(|| app.session.cooked.nodes.get(&node))
         .flatten()
@@ -138,7 +138,7 @@ pub(super) fn row(
     let evaluated = evaluated(app, node.id, &descriptor.id, base);
     let rows = actions(node, descriptor, base, app.session.graph().ok(), evaluated.as_ref());
 
-    // A request naming this row opens its menu; the request stays until that menu reports closed.
+    // Keep the scripted request until its menu closes
     let request =
         app.hooks.parameter_menu.as_ref().is_some_and(|request| request.node == node.id && request.param == descriptor.id && request.base == base.is_some());
     let inheritance_request = request && base.is_some() && app.hooks.parameter_menu.as_ref().is_some_and(|request| request.inheritance);
@@ -146,7 +146,7 @@ pub(super) fn row(
         app.hooks.parameter_menu_shown = true;
     }
 
-    // The open binding exists only while a request holds the menu open; the user opens it through its button.
+    // Only scripted requests hold the menu open
     let hold_actions = request && !inheritance_request;
     let mut menu_open = hold_actions;
     let mut inheritance_menu_open = inheritance_request;
@@ -155,14 +155,19 @@ pub(super) fn row(
     let mut inheritance_picked = None;
     let mut menu_closed = false;
     let label = tr(&descriptor.label).to_owned();
-    // The caption this row draws (a base or driven parameter's) is italic with " *" while the value is unsaved.
+
+    // Unsaved base and driven values share the italic caption and asterisk
     let unsaved = super::caption::saved_node(app, node.id).is_some_and(|saved| match base {
         Some(parameter) => parameter.value(&saved.base) != parameter.value(&node.base),
         None => saved.params.get(&descriptor.id) != node.params.get(&descriptor.id),
     });
     let actions_name = format!("{}: {}", tr("Parameter actions"), descriptor.label);
+    let mut randomize_seed = false;
     ui.push_id((node.id, base.is_some(), &descriptor.id), |ui| {
         let mut actions = |ui: &mut Ui| {
+            if base == Some(BaseParameter::RandomSeed) && !driven {
+                randomize_seed |= IconButton::new(IconId::new("shuffle")).label(tr("New random seed")).tooltip(tr("New random seed")).show(ui).clicked();
+            }
             if let Some(parameter) = base {
                 let held = inheritance_request.then_some(&mut inheritance_menu_open);
                 let shown = inheritance_menu(ui, parameter.label(), parameter.inheritance(&node.base), held);
@@ -205,6 +210,14 @@ pub(super) fn row(
         });
     }
 
+    if randomize_seed {
+        // Spread consecutive ticks across the three-digit seed range
+        const SEED_MULTIPLIER: u64 = 2_654_435_761;
+        const SEED_COUNT: u64 = 1000;
+
+        let seed = (crate::now_ms() as u64 ^ node.id.0).wrapping_mul(SEED_MULTIPLIER) % SEED_COUNT;
+        crate::edit_commit::run_alone(app, "graph.node.base", json!({"id":node.id,"param":BaseParameter::RandomSeed.identifier(),"value":seed}));
+    }
     if edit_clicked {
         edit(app, node, descriptor, base);
     }
@@ -234,7 +247,10 @@ fn run(app: &mut MaterialCraftApp, node: &Node, descriptor: &ParameterDescriptor
             }
         }
         Action::EditFunction => edit(app, node, descriptor, base),
-        Action::EditInput => app.inspected_graph = Some(materialcraft_engine::GraphTarget::active(&app.session)),
+        Action::EditInput => {
+            app.begin_inspection();
+            app.inspected_graph = Some(materialcraft_engine::GraphTarget::active(&app.session));
+        }
         Action::Expose => super::ExposeParameterDialog::open(app, node.id, &descriptor.id, &descriptor.label, evaluated),
         Action::Bind(input) => {
             app.run("graph.node.bind", json!({"id": node.id, "param": descriptor.id, "base": base.is_some(), "input": input}));

@@ -34,7 +34,9 @@ pub use crate::atomic::input_resize::direct_background_sample;
 pub use crate::texture_sampler::next_filter_size;
 pub use catalog::{definition, definitions};
 pub(crate) use evaluation::{accumulate_execution, cook};
-pub use evaluation::{cook_with_base_level_inputs, cook_with_bound_properties, cook_with_executor, cook_with_image_dependencies, cook_with_material_inputs};
+pub use evaluation::{
+    cook_with_base_level_inputs, cook_with_bound_properties, cook_with_executor, cook_with_image_dependencies, cook_with_material_inputs, image_pattern,
+};
 pub use gpu_raster::{GpuRaster, TILE_SIDE};
 pub use gpu_traversal::{BLOCK_STATUS_BYTES, GpuTraversal, TRAVERSAL_WORDS};
 

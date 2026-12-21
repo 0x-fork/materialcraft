@@ -38,6 +38,8 @@ pub struct View2dState {
     pub shown_premultiplied: bool,
     /// Cooked image and display settings used to populate the displayed pixels
     pub(super) shown_revision: Option<Revision>,
+    /// Cooked image, channel and encoding used to create the raw host RGBA buffer
+    pub(super) source_revision: Option<Revision>,
     /// Logical dimensions of a resized preview, independent of its backing pixels
     pub(super) provisional_size: Option<[u32; 2]>,
     /// The histogram of the shown image, keyed by the image and the counted channel
@@ -46,6 +48,8 @@ pub struct View2dState {
     pub(super) background: Option<(String, Option<Arc<Image>>)>,
     /// How many background files were loaded, so the picture follows a file loaded again from the same path
     pub(super) background_generation: u64,
+    /// Background and mix used by the previous display pass
+    pub(super) shown_background: Option<super::background_mix::BackgroundMix>,
     /// Width and height of the image shown last frame
     pub(super) image_size: Option<[u32; 2]>,
     /// Document, graph and Parent Size on the last painted pass
@@ -62,10 +66,21 @@ pub struct View2dState {
 impl View2dState {
     /// Materialize the displayed grid only when a caller requests a screenshot.
     pub fn screenshot_pixels(&self) -> Option<(u32, u32, Arc<Vec<u8>>)> {
-        let shown = self.native_pixels()?;
-        let Some(size) = self.provisional_size else { return Some(shown) };
-        let (width, height, source) = shown;
-        let pixels = super::display::resize_preview(&source, [width, height], size);
+        self.shown_revision?;
+        let (width, height, source) = self.native_pixels()?;
+        let source_size = [width, height];
+        let size = self.provisional_size.unwrap_or(source_size);
+
+        if let Some(background) = &self.shown_background {
+            let pixels = background.pixels(source_size, size, &source, self.shown_premultiplied, true)?;
+            return Some((size[0], size[1], Arc::new(pixels)));
+        }
+
+        if size == source_size {
+            return Some((width, height, source));
+        }
+
+        let pixels = super::display::resize_preview(&source, source_size, size);
         Some((size[0], size[1], Arc::new(pixels)))
     }
 
@@ -91,13 +106,23 @@ impl View2dState {
         }
     }
 
+    /// Only a loaded background contributing to this channel needs a device upload
+    pub(super) fn active_background(&self, view: &View2d) -> Option<&Arc<Image>> {
+        let (path, image) = self.background.as_ref()?;
+        if view.background.as_ref() != Some(path) || view.channel != "rgba" || super::viewport::background_share(view) == 0 {
+            return None;
+        }
+
+        image.as_ref()
+    }
+
     /// The window draws `image` on its own device, so the view needs no host copy to show it
-    pub(crate) fn device_shows(&self, image: &MaterialImage) -> bool {
+    pub(super) fn device_shows(&self, image: &MaterialImage, view: &View2d) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.gpu.as_ref().is_some_and(|gpu| gpu.shows(image));
+        return self.gpu.as_ref().is_some_and(|gpu| gpu.shows(image, self.active_background(view).map(Arc::as_ref)));
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = image;
+            let _ = (image, view);
             false
         }
     }
@@ -125,10 +150,12 @@ impl Default for View2dState {
             readouts: [None; 2],
             shown_premultiplied: false,
             shown_revision: None,
+            source_revision: None,
             provisional_size: None,
             histogram: None,
             background: None,
             background_generation: 0,
+            shown_background: None,
             image_size: None,
             parent_size: None,
             hover: None,

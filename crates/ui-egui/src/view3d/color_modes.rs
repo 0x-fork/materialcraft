@@ -1,3 +1,4 @@
+use super::area_edit::AreaEdit;
 use craft_theme::{Hsb, Srgba};
 
 #[derive(Clone, Copy)]
@@ -8,11 +9,13 @@ pub(super) struct ColorModes {
     // Preserve hue on grays and saturation on black, where RGB cannot store them
     pub(super) hue: f32,
     pub(super) saturation: f32,
+    /// The exact field coordinates while the host is presenting this drag's original or updated color.
+    pub(super) area_edit: Option<AreaEdit>,
 }
 
 impl Default for ColorModes {
     fn default() -> Self {
-        Self { srgb: true, float: false, hsv: false, hue: 0.0, saturation: 0.0 }
+        Self { srgb: true, float: false, hsv: false, hue: 0.0, saturation: 0.0, area_edit: None }
     }
 }
 

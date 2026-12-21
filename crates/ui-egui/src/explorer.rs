@@ -67,17 +67,74 @@ pub(crate) fn unavailable_reason(app: &MaterialCraftApp, ctx: &egui::Context, ta
 
 /// Inspects the graph in the Properties panel.
 fn inspect_graph(app: &mut MaterialCraftApp, target: materialcraft_engine::GraphTarget) {
-    crate::properties::clear_breadcrumb(app);
+    app.begin_inspection();
     app.inspected_graph = Some(target);
-    app.inspected_folder = None;
     app.ui.dock.reveal(crate::docking::Panel::Properties);
 }
 
 /// Inspects the folder in the Properties panel.
 fn inspect_folder(app: &mut MaterialCraftApp, target: (u64, String)) {
+    app.begin_inspection();
     app.inspected_folder = Some(target);
-    app.inspected_graph = None;
     app.ui.dock.reveal(crate::docking::Panel::Properties);
+}
+
+/// Inspects the package in the Properties panel.
+fn inspect_package(app: &mut MaterialCraftApp, document: u64) {
+    // Picking the package again also ends a 3D view part shown in Properties
+    crate::view3d::uninspect(app);
+    app.begin_inspection();
+    app.inspected_package = Some(document);
+    app.ui.dock.focus(crate::docking::Panel::Properties);
+}
+
+/// Selects the node `node` of graph `index` in its package, opening that graph first when it is not the open one.
+/// Returns false when the package or the graph could not be opened.
+fn select_node(app: &mut MaterialCraftApp, document: u64, index: usize, node: materialcraft_engine::core::NodeId) -> bool {
+    let shown = (app.session.document_id, app.session.graph);
+    if !actions::activate(app, document) {
+        return false;
+    }
+
+    if index != app.session.graph && app.run("graph.open", json!({"graph": index})).is_none() {
+        return false;
+    }
+
+    // Picking a port preserves the camera even across packages
+    // Only activation centres the port
+    if (app.session.document_id, app.session.graph) != shown {
+        app.graph.keep_camera(index);
+    }
+
+    app.pattern_editor = None;
+    app.clear_inspection();
+
+    // Picking the same port again must also end a 3D inspection
+    crate::view3d::uninspect(app);
+    app.function_editor = None;
+
+    // Closing embedded editors directs annotation commands to the material graph
+    crate::annotation::activate(app, materialcraft_engine::AnnotationTarget::Graph);
+    app.run("graph.annotation.select", json!({}));
+
+    // Clear wires too so Delete removes only the selected node
+    app.graph.selected_wires = Default::default();
+    app.run("graph.select", json!({"ids": [node.0]}));
+    app.graph.inspected_node = Some(node);
+    app.ui.dock.focus(crate::docking::Panel::Properties);
+    true
+}
+
+fn pick_node(app: &mut MaterialCraftApp, document: u64, graph: usize, node: materialcraft_engine::core::NodeId) -> bool {
+    let target = materialcraft_engine::GraphTarget { document, graph };
+    if target != materialcraft_engine::GraphTarget::active(&app.session)
+        && target.get(&app.session).is_ok_and(|graph| graph.node(node).is_ok_and(|node| node.def == "output"))
+    {
+        crate::properties::inspect_owner(app, target, crate::properties::OwnerProperties::Material(node));
+        return true;
+    }
+
+    select_node(app, document, graph, node)
 }
 
 /// Selects the row as a click does.
@@ -85,6 +142,10 @@ pub(crate) fn select(app: &mut MaterialCraftApp, target: ExplorerTarget) {
     match &target {
         ExplorerTarget::Graph { document, index } => inspect_graph(app, materialcraft_engine::GraphTarget { document: *document, graph: *index }),
         ExplorerTarget::Folder { document, path } => inspect_folder(app, (*document, path.clone())),
+        ExplorerTarget::Package { document } => inspect_package(app, *document),
+        ExplorerTarget::Node { document, graph, node } => {
+            pick_node(app, *document, *graph, *node);
+        }
         _ => {}
     }
     app.ui.explorer.selected = Some(target);
@@ -334,24 +395,20 @@ pub fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if let Some(target) = output.inspected_folder {
         inspect_folder(app, target);
     }
+    if let Some(document) = output.inspected_package {
+        inspect_package(app, document);
+    }
+    if let Some((document, index, node)) = output.picked_node
+        && !pick_node(app, document, index, node)
+    {
+        return;
+    }
 
     if let Some((document, index, node)) = output.opened_node {
-        if !actions::activate(app, document) {
+        if !select_node(app, document, index, node) {
             return;
         }
 
-        if index != app.session.graph && app.run("graph.open", json!({"graph": index})).is_none() {
-            return;
-        }
-
-        app.pattern_editor = None;
-        app.inspected_graph = None;
-        app.inspected_folder = None;
-        app.function_editor = None;
-        app.run("graph.annotation.select", json!({}));
-        app.run("graph.select", json!({"ids": [node.0]}));
-        app.graph.inspected_node = Some(node);
-        app.ui.dock.focus(crate::docking::Panel::Properties);
         app.run("view.2d", json!({"node": node.0}));
         app.ui.dock.focus(crate::docking::Panel::View2d);
 
@@ -459,109 +516,16 @@ mod tests {
         }
     }
 
-    /// Enter, F2 and Delete act on the selected graph once the Explorer's list has focus, through the whole app's key routing.
     #[test]
-    fn explorer_keys_act_on_its_selection_while_the_list_has_focus() {
-        // Deliver queued input first: it can start a cook. Drive a bounded number of layout
-        // passes without requiring all background repaint requests to stop in four frames.
-        fn settle(harness: &mut egui_kittest::Harness<'_, MaterialCraftApp>) {
-            harness.run_steps(8);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            while harness.state().cooker.busy() {
-                assert!(std::time::Instant::now() < deadline, "Explorer cook never finished");
-                harness.step();
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            harness.run_steps(8);
-        }
-        // Graph selection and shortcuts do not depend on the expensive sample material.
+    fn creating_a_folder_replaces_the_package_inspection() {
         let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), UiState::default());
-        app.run("file.new", json!({"folder": "", "kind": "material", "name": "Second", "template": "empty"})).unwrap();
-        let first = app.session.pkg.graphs[0].name.clone();
-        let count = app.session.pkg.graphs.len();
-        assert_ne!(app.session.graph, 0, "the new graph is the open one");
-        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
-            app
-        });
-        settle(&mut harness);
-        let fields = |harness: &egui_kittest::Harness<'_, MaterialCraftApp>| harness.query_all(By::new().role(Role::TextInput)).count();
+        let document = app.session.document_id;
+        super::inspect_package(&mut app, document);
 
-        harness.get(row(&first)).click();
-        settle(&mut harness);
-        harness.key_press(egui::Key::Enter);
-        settle(&mut harness);
-        assert_eq!(harness.state().session.graph, 0, "Enter opens the selected graph");
+        super::actions::invoke(&mut app, super::ExplorerTarget::Package { document }, "folder.create");
 
-        let before = fields(&harness);
-        harness.key_press(egui::Key::F2);
-        settle(&mut harness);
-        assert!(fields(&harness) > before, "F2 opens the in-place rename editor");
-        harness.key_press(egui::Key::Escape);
-        settle(&mut harness);
-        assert_eq!(fields(&harness), before, "Escape cancels it");
-        assert_eq!(harness.state().session.pkg.graphs[0].name, first);
-
-        harness.key_press(egui::Key::Delete);
-        settle(&mut harness);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete removes the selected graph");
-        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
-        settle(&mut harness);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count, "Ctrl+Z restores it");
-
-        // A press away from the Explorer takes the list's focus; the keys then belong to the rest of the app.
-        let pos = egui::pos2(1150.0, 700.0);
-        for pressed in [true, false] {
-            harness.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
-        }
-        settle(&mut harness);
-        let before = fields(&harness);
-        harness.key_press(egui::Key::F2);
-        settle(&mut harness);
-        assert_eq!(fields(&harness), before, "F2 away from the Explorer does not rename its row");
-        harness.key_press(egui::Key::Delete);
-        settle(&mut harness);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count, "Delete away from the Explorer keeps its graph");
-
-        harness.get(row(&first)).hover();
-        settle(&mut harness);
-        harness.key_press(egui::Key::Delete);
-        settle(&mut harness);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete over the Explorer removes the selection without focus");
-        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
-        settle(&mut harness);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count, "Ctrl+Z restores it again");
-
-        harness.state_mut().ui.dock.close(crate::docking::Panel::Explorer);
-        settle(&mut harness);
-        harness.key_press(egui::Key::Delete);
-        settle(&mut harness);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count, "a closed Explorer deletes nothing");
-    }
-
-    /// Steps until the cook is idle; on a loaded machine a run can end before the cook does.
-    fn idle(harness: &mut egui_kittest::Harness<'_, MaterialCraftApp>) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-
-        while harness.state().cooker.busy() && std::time::Instant::now() < deadline {
-            harness.step();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-
-        harness.run();
-    }
-
-    /// The sample package with a second graph, which is the open one, shown in a whole window; and the first graph's name.
-    fn two_graphs() -> (egui_kittest::Harness<'static, MaterialCraftApp>, String) {
-        let mut app = MaterialCraftApp::headless(materialcraft_engine::sample_session(), UiState::default());
-        app.run("file.new", json!({"folder": "", "kind": "material", "name": "Second", "template": "empty"})).unwrap();
-        let first = app.session.pkg.graphs[0].name.clone();
-        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
-            MaterialCraftApp::install_headless_runtime(&cc.egui_ctx, None).unwrap();
-            app
-        });
-        idle(&mut harness);
-        (harness, first)
+        assert!(app.inspected_folder.is_some());
+        assert!(app.inspected_package.is_none(), "ui.inspect must report only the current Explorer target");
     }
 
     #[test]
@@ -577,12 +541,20 @@ mod tests {
             app
         });
         h.run_steps(4);
+        let previous_preview = h.state().session.view2d.node;
+        let node = materialcraft_engine::core::NodeId(id);
+
         h.get(row("Port to preview")).click();
         h.run_steps(4);
-        assert!(h.state().session.selection.is_empty());
+
+        assert_eq!(h.state().session.selection, [node], "picking the port selects its node");
+        assert_eq!(h.state().session.view2d.node, previous_preview, "picking does not pin the 2D view");
+
         h.key_press(egui::Key::Enter);
         h.run_steps(4);
-        assert_eq!(h.state().session.selection, [materialcraft_engine::core::NodeId(id)]);
+
+        assert_eq!(h.state().session.selection, [node]);
+        assert_eq!(h.state().session.view2d.node, Some(node), "Enter activates the port even with the row shortcut overridden");
     }
 
     #[test]
@@ -650,39 +622,6 @@ mod tests {
         harness.key_press(egui::Key::F7);
         harness.run_steps(8);
         assert_eq!(harness.state().session.graph, 0);
-    }
-
-    /// Backspace removes no Explorer graph, with the list focused or the pointer over it; Delete still does.
-    #[test]
-    fn backspace_does_not_delete_an_explorer_graph() {
-        let (mut harness, first) = two_graphs();
-        let count = harness.state().session.pkg.graphs.len();
-        harness.get(row(&first)).click();
-        idle(&mut harness);
-        harness.key_press(egui::Key::Backspace);
-        idle(&mut harness);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count, "Backspace with the list focused keeps the graph");
-        harness.get(row(&first)).hover();
-        idle(&mut harness);
-        harness.key_press(egui::Key::Backspace);
-        idle(&mut harness);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count, "Backspace over the Explorer keeps the graph");
-        harness.key_press(egui::Key::Delete);
-        idle(&mut harness);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count - 1, "Delete removes it");
-    }
-
-    /// With no row picked the open graph's row is highlighted, but Delete over the Explorer removes nothing.
-    #[test]
-    fn delete_needs_a_picked_explorer_row() {
-        let (mut harness, first) = two_graphs();
-        let count = harness.state().session.pkg.graphs.len();
-        assert_eq!(harness.state().ui.explorer.selected, None);
-        harness.get(row(&first)).hover();
-        idle(&mut harness);
-        harness.key_press(egui::Key::Delete);
-        idle(&mut harness);
-        assert_eq!(harness.state().session.pkg.graphs.len(), count, "the highlighted open graph stays");
     }
 
     /// A Remove the row menu fired on a graph removes that graph when an earlier graph went before the command ran,

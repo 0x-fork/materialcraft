@@ -7,6 +7,7 @@
 //! Dragging orbits the camera, the middle button pans, the wheel and the right button zoom; see
 //! [`navigation`] for the rest. The picture is kept up to date by [`frame`].
 
+mod area_edit;
 mod color_modes;
 mod color_target;
 mod display_bar;

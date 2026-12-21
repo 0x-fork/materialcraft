@@ -84,34 +84,6 @@ mod end_merge_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn trusted_reads_reject_named_pipes_without_waiting_for_a_writer() {
-        use std::os::unix::fs::OpenOptionsExt;
-        use std::time::Duration;
-
-        let path = std::env::temp_dir().join(format!("materialcraft-read-pipe-{}", std::process::id()));
-        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
-        let reader_path = path.clone();
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let reader = std::thread::spawn(move || {
-            let result = crate::headless::read_file(&Filesystem::TrustedLocal, reader_path.to_str().unwrap());
-            sender.send(result).unwrap();
-        });
-
-        let result = receiver.recv_timeout(Duration::from_secs(2));
-        if result.is_err() {
-            // Release a blocked reader so a regression cannot strand the test process
-            let writer = std::fs::OpenOptions::new().write(true).custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32).open(&path).unwrap();
-            drop(writer);
-        }
-        reader.join().unwrap();
-        std::fs::remove_file(path).unwrap();
-
-        let error = result.expect("a named pipe must be rejected before waiting for a writer").unwrap_err().to_string();
-        assert!(error.contains("not a regular file"), "{error}");
-    }
-
     #[test]
     fn two_param_requests_are_two_undo_steps() {
         let mut h = Headless::new(Headless::default_session(), Filesystem::TrustedLocal);

@@ -40,12 +40,9 @@ The native GPU editor replays compare CPU, GPU and automatic routing across
 graph sizes and device memory budgets. The reports record the route, hardware,
 work counts and output checks. [Optimization results](optimization/README.md) · [GPU editor replay](optimization/gpu-preview-replay.md)
 
-The repository instructions give commands for the engine `session` and UI
-`snapshot` targets. [AGENTS.md](../AGENTS.md)
-The UI `normal_maps` and `resize` targets isolate render waits from unrelated
-tests that share the Rayon pool. Tests in the shared executable can run
-concurrently across modules. Give each test its own temporary paths and keep
-process-wide settings out of that group.
+The repository instructions give commands for the engine checks. [AGENTS.md](../AGENTS.md)
+Tests in the shared executable can run concurrently across modules. Give each test
+its own temporary paths and keep process-wide settings out of that group.
 
 CI uses the shared gate workflow and `cargo xtask ci` on Linux and Windows.
 Each leg runs formatting, layering, Clippy, workspace tests including doctests,
@@ -160,13 +157,8 @@ the CPU reference. Measure inspection separately because exact means can
 trigger readback. [GPU replay acceptance checks](optimization/gpu-preview-replay.md#boundaries-and-acceptance) · [Automation commands](control-protocol.md)
 
 Select an offscreen case that checks the affected presentation or readback.
-The linked preview case checks that an edit and undo reach the 2D view.
 For a GPU speed claim, measure on physical hardware and record the adapter
-and backend. [Offscreen replay](optimization/audit.md#editor-and-browser-replay)
-
-```sh
-cargo test --locked -p materialcraft-ui-egui --release --test snapshot linked_preview_delivers -- --ignored --nocapture --test-threads=1
-```
+and backend.
 
 For graph rendering, record relevant work such as visible cards, shapes or
 uploads where those counts are available. The graph widget benchmark prints

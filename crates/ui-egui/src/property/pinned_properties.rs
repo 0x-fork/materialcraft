@@ -1,4 +1,4 @@
-use super::{OwnerProperties, breadcrumb_properties, folder, graph, inspect, pattern_graph};
+use super::{OwnerProperties, breadcrumb_properties, folder, graph, inspect, package, pattern_graph};
 use crate::{
     MaterialCraftApp,
     graph::{editor_target::EditorTarget, node_selection},
@@ -14,6 +14,7 @@ pub(crate) enum PinnedProperties {
     Pattern(GraphTab, NodeId),
     Annotation(GraphTab, AnnotationTarget, AnnotationSelection),
     Folder(u64, String),
+    Package(u64),
     View3d(crate::view3d::Subject),
 }
 
@@ -25,6 +26,10 @@ impl PinnedProperties {
 
         if let Some((document, path)) = &app.inspected_folder {
             return Some(Self::Folder(*document, path.clone()));
+        }
+
+        if let Some(document) = app.inspected_package.filter(|document| app.session.package(*document).is_ok()) {
+            return Some(Self::Package(document));
         }
 
         let target = app.inspected_graph.unwrap_or_else(|| GraphTarget::active(&app.session));
@@ -74,6 +79,7 @@ impl PinnedProperties {
             }
             Self::Annotation(tab, canvas, selection) => crate::annotation::label_at(tab.target.get(&app.session).ok()?, canvas, *selection)?.into(),
             Self::Folder(_, path) => path.rsplit('/').next()?.into(),
+            Self::Package(document) => app.session.package(*document).ok()?.name.clone(),
             Self::View3d(subject) => tr(subject.properties_label(app)).into(),
         })
     }
@@ -87,6 +93,7 @@ impl PinnedProperties {
                 crate::annotation::show_at(app, ui, tab.target, canvas, *selection);
             }),
             Self::Folder(document, path) => inspect(app, ui, (*document, path), |app, ui| folder::show(app, ui, *document, path)),
+            Self::Package(document) => inspect(app, ui, (*document, "package"), |app, ui| package::show(app, ui, *document)),
             Self::View3d(subject) => crate::view3d::properties::show_subject(app, ui, *subject),
         }
     }

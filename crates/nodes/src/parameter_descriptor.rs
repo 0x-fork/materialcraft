@@ -36,7 +36,7 @@ impl ParameterDescriptor {
 
     pub fn for_node(package: &Package, node: &Node, parameter: &str) -> Option<Self> {
         if node.def == "grayscale_conversion" && parameter == "weights" {
-            // A single function can drive the four channel controls together.
+            // A single function can drive the four channel controls together
             return Some(Self {
                 id: parameter.into(),
                 label: "RGBA weights".into(),
@@ -118,13 +118,13 @@ impl ParameterDescriptor {
             supports_function: !definition.resource
                 && ValueType::of(&definition.default).is_some()
                 && !matches!(parameter, "identifier" | "graph")
-                && !output_metadata(&node.def, parameter),
+                && !constant_metadata(&node.def, parameter),
         })
     }
 }
 
-/// An output node's descriptive texts. Files store them only as constants, so a function or binding on one would be
-/// lost on save.
-fn output_metadata(definition: &str, parameter: &str) -> bool {
-    definition == "output" && matches!(parameter, "description" | "group" | "user_data")
+/// Files store image port metadata only as constants, so functions or bindings would be lost on save.
+fn constant_metadata(definition: &str, parameter: &str) -> bool {
+    matches!(definition, "output" | "input_color" | "input_grayscale") && matches!(parameter, "description" | "group" | "user_data")
+        || definition == "output" && matches!(parameter, "export_format" | "mipmaps")
 }
