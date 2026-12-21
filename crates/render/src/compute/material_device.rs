@@ -1,3 +1,7 @@
+mod device_gray;
+
+pub(crate) use device_gray::DeviceGray;
+
 mod levels_tables;
 mod metal_partitions;
 mod pipelines;
@@ -53,6 +57,28 @@ pub(crate) fn resident_plane<'a>(image: &'a materialcraft_nodes::atomic::Materia
     (&plane.device == device && plane.health.is_ok() && image.size == plane.size && image.kind == plane.kind).then_some((&plane.buffer, layout))
 }
 
+/// [`MaterialPlane::reduced_gray`] without the readback: the plane reduced to at most `side`
+/// texels a side, left on the device. A plane within the side is kept at its size, which that read
+/// leaves to the host; `None` for a plane that is not resident or not a whole multiple of the side
+pub(crate) fn reduced_gray_on_device(image: &materialcraft_nodes::atomic::MaterialImage, side: u32) -> Option<DeviceGray> {
+    let float = image.plane.as_any().downcast_ref::<super::fx_map_float_plane::FxMapFloatPlane>();
+    let plane = float.map_or(&image.plane, |fx| &fx.stored).as_any().downcast_ref::<BufferPlane>()?;
+    if !(plane.health.is_ok() && image.size == plane.size && image.kind == plane.kind) {
+        return None;
+    }
+
+    let (encoder, texels, size) = plane.encode_gray_reduction(side, float.is_some())?;
+    Some(DeviceGray {
+        device: plane.device.clone(),
+        queue: plane.queue.clone(),
+        health: plane.health.clone(),
+        encoder,
+        texels,
+        size,
+        pipelines: plane.relief.clone(),
+    })
+}
+
 /// A gray plane holding exactly `values` on `device`, for tests that need stored floats no pass would write (NaN)
 #[cfg(test)]
 pub(crate) fn gray_plane(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHealth, size: [u32; 2], values: &[f32]) -> Arc<dyn MaterialPlane> {
@@ -72,7 +98,7 @@ pub(super) fn test_plane(
 }
 
 /// Uploads a display fixture in the same buffer layout as a resident U16 cook.
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub fn resident_test_plane(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHealth, image: &Image) -> Arc<dyn MaterialPlane> {
     let size = [image.width(), image.height()];
     let kind = image.kind();
@@ -98,6 +124,7 @@ fn test_plane_bytes(device: &wgpu::Device, queue: &wgpu::Queue, health: DeviceHe
         health,
         thumbnail: Arc::default(),
         histogram: Arc::default(),
+        relief: Arc::default(),
         normalized: None,
         mean_pipeline: Arc::default(),
         mean: OnceLock::new(),
@@ -121,7 +148,7 @@ pub(super) fn map_readback<T>(
     read_submitted(device, health, submission, readback, cancelled, decode)
 }
 
-pub(super) fn read_submitted<T>(
+pub(crate) fn read_submitted<T>(
     device: &wgpu::Device,
     health: &DeviceHealth,
     submission: wgpu::SubmissionIndex,
@@ -259,6 +286,7 @@ impl BlurDevice {
             health: self.opened.health.clone(),
             thumbnail: Arc::clone(&self.material_thumbnail),
             histogram: Arc::clone(&self.material_histogram),
+            relief: Arc::clone(&self.relief_pipelines),
             normalized: Some(self.normalized.clone()),
             mean_pipeline: Arc::clone(&self.material_mean),
             mean: OnceLock::new(),

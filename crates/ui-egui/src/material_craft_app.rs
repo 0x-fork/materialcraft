@@ -107,6 +107,9 @@ pub struct MaterialCraftApp {
     /// A snapshot of the displayed GPU frame being copied or saved.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) render_export: Option<view3d::RenderExport>,
+    /// The one displayed mesh being prepared for a menu or control request.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) mesh_export: Option<view3d::MeshExport>,
     /// The export downloads waiting for the open pick to be answered, each with its bytes.
     pub(crate) downloads: std::collections::VecDeque<(craft_host::PickRequest, Vec<u8>)>,
     /// The unsaved-changes prompt, while it is open.
@@ -169,6 +172,8 @@ pub struct MaterialCraftApp {
     pub(crate) function_json: std::collections::HashMap<(materialcraft_engine::GraphTarget, materialcraft_engine::core::NodeId, String), String>,
     /// Attribute text typed and not committed yet
     pub(crate) pending_text: Option<crate::edit_commit::PendingText>,
+    /// The command the open gesture last ran, so its release does not run it again
+    pub(crate) gesture_run: Option<crate::edit_commit::GestureRun>,
     /// The Levels editor's histograms, per cook result and output port
     pub(crate) levels_histograms:
         std::collections::HashMap<(u64, usize, materialcraft_engine::HistogramChannel), Arc<craft_imaging::ui::histogram::HistogramData>>,
@@ -242,6 +247,12 @@ impl MaterialCraftApp {
         log::info!("settings loaded from {:?}", report.source);
 
         let mut app = Self::for_platform(session, settings.get().clone(), craft_ui::runtime::windows::os_of(&cc.egui_ctx));
+
+        // The window keeps its 3D frame up while a new mesh or environment builds on a worker thread
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            app.view3d.background_builds = true;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(display) = &cc.wgpu_render_state {
             let health = app.view3d.attach_gpu(display);
@@ -357,6 +368,8 @@ impl MaterialCraftApp {
             picks: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             render_export: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            mesh_export: None,
             downloads: Default::default(),
             unsaved: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -399,6 +412,7 @@ impl MaterialCraftApp {
             preset_name: String::new(),
             function_json: Default::default(),
             pending_text: None,
+            gesture_run: None,
             levels_histograms: Default::default(),
             system_clipboard: None,
             build_version: materialcraft_engine::VERSION.to_owned(),
@@ -988,6 +1002,8 @@ impl MaterialCraftApp {
 
         self.last_time = now;
 
+        #[cfg(not(target_arch = "wasm32"))]
+        view3d::collect_builds(self);
         control::poll(self, ctx);
         control_hooks::step(self, ctx);
         crate::native_dialogs::poll(self);
@@ -1007,7 +1023,10 @@ impl MaterialCraftApp {
 
         crate::edit_commit::step_pending_text(self);
         #[cfg(not(target_arch = "wasm32"))]
-        if !self.viewport_gpu_available() {
+        if self.viewport_gpu_available() {
+            // The pipelines compile only once the 3D view may draw on the GPU
+            self.view3d.warm_up_gpu();
+        } else {
             self.view3d.release_gpu();
         }
         cook::drive(self, ctx);

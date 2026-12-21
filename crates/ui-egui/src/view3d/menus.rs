@@ -128,12 +128,14 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
         }
         scene_meshes(app, ui, group);
     }
+
     let custom = app.session.custom_mesh.as_ref().map(|(name, _)| name.clone());
     if let Some(name) = custom
         && MenuItem::new(name).check(app.session.view3d.scene == "custom").show(ui).ran
     {
         app.run("view.3d", json!({"scene": "custom"}));
     }
+
     Menu::submenu_row(ui, tr("More meshes"), |ui, _| {
         scene_meshes(app, ui, &["hollow_box", "inner_box"]);
         if MenuItem::new(tr("Load mesh...")).show(ui).ran {
@@ -146,9 +148,10 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
     if MenuItem::new(tr("Display UVs in 2D View")).check(uv).show(ui).ran {
         app.run("view.2d", json!({"uv": !uv}));
     }
+
     Divider::horizontal().show(ui);
     if MenuItem::new(tr("Create 3D Resource From Current Scene...")).show(ui).ran {
-        super::output::create_resource(app);
+        super::output::request_mesh(app, ui.ctx(), "view.3d.createResource");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -160,6 +163,7 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
             }
         }
     }
+
     Divider::horizontal().show(ui);
     #[cfg(not(target_arch = "wasm32"))]
     if MenuItem::new(tr("Save Current State...")).show(ui).ran {
@@ -173,11 +177,11 @@ fn scene(app: &mut MaterialCraftApp, ui: &mut Ui) {
     {
         Divider::horizontal().show(ui);
         if MenuItem::new(tr("Export tessellated mesh...")).show(ui).ran {
-            super::output::export_geometry(app);
+            super::output::request_mesh(app, ui.ctx(), "view.3d.exportGeometry");
         }
 
         if MenuItem::new(tr("Export scene with layers...")).show(ui).ran {
-            super::output::export_layers(app);
+            super::output::request_mesh(app, ui.ctx(), "view.3d.exportLayers");
         }
     }
 

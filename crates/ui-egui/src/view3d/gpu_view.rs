@@ -22,6 +22,9 @@ pub(super) struct GpuView {
     display: RenderState,
     pub(super) health: materialcraft_render::DeviceHealth,
     viewport: Option<GpuViewport>,
+    /// The viewport whose pipelines compile on a worker thread from the first frame the 3D view may
+    /// draw on the GPU, until the first GPU frame takes it
+    warming: Option<mpsc::Receiver<GpuViewport>>,
     pending: Option<Pending>,
     shown: Option<ViewportFrame>,
     texture: Option<egui::TextureId>,
@@ -31,7 +34,6 @@ pub(super) struct GpuView {
 }
 
 /// Only bypass a finished CPU frame if a retry can actually replace it.
-/// Ambient occlusion, for example, is only restored when the camera rests.
 fn retry_frame(retry: &mut Option<(u64, Instant)>, key: u64, ctx: &egui::Context, view: &materialcraft_engine::View3d, moving: bool) -> bool {
     if retry.is_none_or(|(pose, _)| pose != key) {
         return false;
@@ -43,6 +45,17 @@ fn retry_frame(retry: &mut Option<(u64, Instant)>, key: u64, ctx: &egui::Context
     }
 
     deadline_reached(*retry, key, ctx)
+}
+
+/// Compile the viewport's pipelines on a worker thread, so the first frame does not wait for them
+fn warm_up(display: &RenderState, health: &materialcraft_render::DeviceHealth) -> Option<mpsc::Receiver<GpuViewport>> {
+    let (sender, receiver) = mpsc::channel();
+    let (device, queue, health) = (display.device.clone(), display.queue.clone(), health.clone());
+    let worker = std::thread::Builder::new().name("materialcraft-view3d-pipelines".into()).spawn(move || {
+        let _ = sender.send(GpuViewport::new(&device, &queue, health));
+    });
+
+    worker.ok().map(|_| receiver)
 }
 
 fn deadline_reached(retry: Option<(u64, Instant)>, key: u64, ctx: &egui::Context) -> bool {
@@ -57,17 +70,30 @@ fn deadline_reached(retry: Option<(u64, Instant)>, key: u64, ctx: &egui::Context
 
 impl GpuView {
     pub fn new(display: &RenderState) -> Option<Self> {
-        GpuViewport::available(&display.device, &display.adapter).then(|| Self {
-            display: display.clone(),
-            health: materialcraft_render::DeviceHealth::new(),
-            viewport: None,
-            pending: None,
-            shown: None,
-            texture: None,
-            declined: None,
-            retry: None,
-            memory_wait: MemoryWait::default(),
+        GpuViewport::available(&display.device, &display.adapter).then(|| {
+            let health = materialcraft_render::DeviceHealth::new();
+            Self {
+                display: display.clone(),
+                warming: None,
+                health,
+                viewport: None,
+                pending: None,
+                shown: None,
+                texture: None,
+                declined: None,
+                retry: None,
+                memory_wait: MemoryWait::default(),
+            }
         })
+    }
+
+    /// Start compiling the viewport's pipelines on a worker thread unless they are compiled,
+    /// compiling or held by a running frame. Called only while the 3D view may draw on the GPU, so
+    /// a view with GPU drawing off compiles nothing.
+    pub fn start_warm_up(&mut self) {
+        if self.viewport.is_none() && self.warming.is_none() && self.pending.is_none() {
+            self.warming = warm_up(&self.display, &self.health);
+        }
     }
 
     pub fn available(&self) -> bool {
@@ -104,6 +130,7 @@ impl GpuView {
     pub fn release(&mut self) {
         self.hide();
         self.viewport = None;
+        self.warming = None;
         self.declined = None;
         self.retry = None;
         self.memory_wait.clear();
@@ -164,8 +191,11 @@ impl GpuView {
 
         match pending.result.try_recv() {
             Ok(mut finished) => {
-                let allowed = pending.key == wanted || !pending.full && moving_content == Some(pending.content);
-                let allowed = allowed && gpu.available() && app.session.cook_resources.gpu_filters;
+                let current = pending.key == wanted || !pending.full && moving_content == Some(pending.content);
+
+                // A frame of another view still replaces an older picture when nothing was shown since it started
+                let newer = finished.frame.is_ok() && app.view3d.renders == pending.renders;
+                let allowed = (current || newer) && !finished.scene.scene.host_copy_failed() && gpu.available() && app.session.cook_resources.gpu_filters;
                 if !allowed || finished.frame.is_err() {
                     finished.viewport.clear_path();
                     app.view3d.path_progress = None;
@@ -187,8 +217,12 @@ impl GpuView {
                             return;
                         }
                     };
-                    gpu.retry = None;
-                    gpu.declined = None;
+
+                    // A frame of another view leaves the wanted view's refusal and retry in place
+                    if current {
+                        gpu.retry = None;
+                        gpu.declined = None;
+                    }
                     let mut renderer = gpu.display.renderer.write();
                     if let Some(texture) = gpu.texture {
                         renderer.update_egui_texture_from_wgpu_texture(&gpu.display.device, &frame.view, wgpu::FilterMode::Linear, texture);
@@ -201,13 +235,16 @@ impl GpuView {
                     app.view3d.tex = None;
                     app.view3d.shown = None;
                     app.view3d.render_ms = finished.milliseconds;
+                    if pending.full {
+                        app.view3d.full_ms = Some(finished.milliseconds / finished.passes.max(1) as f32);
+                    }
 
-                    // A path tracer pass adds to the frame its view has so far: the time counts all its passes
+                    // A path tracer job adds to the frame its view has so far: the time counts all its passes
                     let before = app.view3d.path_progress.filter(|(key, ..)| *key == pending.key).map_or(0.0, |(.., milliseconds)| milliseconds);
-                    if pending.summed.is_some() {
+                    if finished.summed.is_some() {
                         app.view3d.render_ms += before;
                     }
-                    app.view3d.path_progress = pending.summed.map(|summed| (pending.key, summed, app.view3d.render_ms));
+                    app.view3d.path_progress = finished.summed.map(|summed| (pending.key, summed, app.view3d.render_ms));
                     app.view3d.renders += 1;
                     app.view3d.gpu_renders += 1;
                     app.view3d.shown_scene = Some(finished.scene);
@@ -231,7 +268,8 @@ impl GpuView {
         }
     }
 
-    pub fn start(&mut self, ctx: &egui::Context, job: ViewportJob) -> bool {
+    /// Start `job` on a worker thread unless one is running; `renders` counts the frames shown so far
+    pub fn start(&mut self, ctx: &egui::Context, job: ViewportJob, renders: u64) -> bool {
         if self.pending.is_some() {
             return true;
         }
@@ -241,20 +279,46 @@ impl GpuView {
         let queue = self.display.queue.clone();
         let health = self.health.clone();
         let viewport = self.viewport.take();
+        let warming = self.warming.take();
         let (repaint, viewport_id) = (ctx.clone(), ctx.viewport_id());
-        let (key, area, full, content, summed) = (job.key, job.area, job.full, job.content, job.summed);
+        let (key, area, full, content) = (job.key, job.area, job.full, job.content);
         let worker = std::thread::Builder::new().name("materialcraft-view3d-gpu".into()).spawn(move || {
             let start = std::time::Instant::now();
-            let mut viewport = viewport.unwrap_or_else(|| GpuViewport::new(&device, &queue, health));
+
+            // The first frame waits here, off the UI thread, for the pipelines compiling since the window opened
+            let mut viewport =
+                viewport.or_else(|| warming.and_then(|warming| warming.recv().ok())).unwrap_or_else(|| GpuViewport::new(&device, &queue, health));
             let maps = job.maps.each_ref().map(|m| match m {
                 Some(NodeOutput::Device(image)) => Some(MaterialInput::Device(image)),
                 Some(output) => output.ready_image().map(MaterialInput::Host),
                 None => None,
             });
             let memory = || job.executor.as_ref().and_then(|executor| executor.preview_memory());
-            let frame = viewport.render_with_memory(&job.scene.scene, maps, &job.light, &job.settings, job.pixels, memory);
+
+            // Path tracer passes follow back to back while the next one, as long as the last, ends within the budget
+            let (mut passes, mut pass_start) = (1, start);
+            let more = || {
+                let now = Instant::now();
+                let fits = now.duration_since(start) + now.duration_since(pass_start) <= job.budget;
+                pass_start = now;
+                passes += u32::from(fits);
+                fits
+            };
+            let rendered = viewport
+                .render_with_memory(&job.scene.scene, maps, &job.light, &job.settings, job.pixels, memory)
+                .and_then(|frame| viewport.add_path_passes(frame, &job.scene.scene, maps, &job.light, &job.settings, more));
             let milliseconds = start.elapsed().as_secs_f32() * 1_000.0;
-            let _ = sender.send(Finished { viewport, frame, scene: job.scene, milliseconds });
+            let (frame, summed) = match rendered {
+                Ok((frame, summed)) => (Ok(frame), summed),
+                Err(error) => (Err(error), None),
+            };
+
+            // The Samples overlay counts the rays summed so far
+            let mut scene = job.scene;
+            if let Some(summed) = summed {
+                scene.view.samples = summed;
+            }
+            let _ = sender.send(Finished { viewport, frame, scene, milliseconds, summed, passes });
             repaint.request_repaint_of(viewport_id);
         });
         if worker.is_err() {
@@ -262,7 +326,7 @@ impl GpuView {
             return false;
         }
 
-        self.pending = Some(Pending { key, full, area, content, summed, result });
+        self.pending = Some(Pending { key, full, area, content, renders, result });
         true
     }
 }
@@ -276,11 +340,14 @@ impl Drop for GpuView {
 }
 
 #[test]
-fn resting_ao_retires_a_timed_out_moving_frame_retry() {
+fn resting_ao_keeps_a_timed_out_moving_frame_retry() {
     let view = materialcraft_engine::View3d { ambient_occlusion: 1, shadows: false, ..Default::default() };
     let ctx = egui::Context::default();
     let mut retry = Some((1, Instant::now()));
     assert!(retry_frame(&mut retry, 1, &ctx, &view, true));
-    assert!(!retry_frame(&mut retry, 1, &ctx, &view, false));
-    assert!(retry.is_none());
+    assert!(retry_frame(&mut retry, 1, &ctx, &view, false), "the GPU draws the resting ambient occlusion frame");
+    assert!(retry.is_some());
 }
+
+#[cfg(test)]
+mod tests;

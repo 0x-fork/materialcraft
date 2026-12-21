@@ -199,7 +199,7 @@ impl SetKeys {
             view.display_tools_hidden = hidden;
         }
         if let Some(selected) = self.selected {
-            view.selected = selected;
+            view.set_selected(selected);
         }
         match self.inspected {
             Some(Some(subject)) => crate::view3d::inspect(app, subject),

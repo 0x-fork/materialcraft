@@ -10,11 +10,13 @@ use craft_ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolKey, ToolPath, T
 use craft_ui::primitives::Draw;
 use egui::{Pos2, Rect, Vec2};
 use materialcraft_engine::View3d;
+use materialcraft_engine::geom::glam::Vec3;
 use materialcraft_engine::geom::view::PointLight;
 use materialcraft_render::Settings;
 use serde_json::json;
 
 use super::Tool;
+use super::pending_pick::PendingPick;
 use super::sight::Sight;
 use crate::MaterialCraftApp;
 use crate::gesture::{Button, Gesture, Pointer};
@@ -119,7 +121,7 @@ impl CanvasTool for ViewTool<'_> {
         if self.app.view3d.selection_tool && pointer.button == PointerButton::Primary
             || Gesture::SelectMesh.matches(&self.app.ui.prefs, craft_ui::runtime::windows::os_of(&self.ctx), input)
         {
-            self.app.view3d.selected = hits_mesh(self.app, pointer.pos, self.area);
+            pick(self.app, pointer.pos, self.area);
         } else if pointer.button == PointerButton::Primary && pointer.clicks == 2 {
             self.app.run("view.3d.resetCamera", json!({}));
         }
@@ -129,11 +131,12 @@ impl CanvasTool for ViewTool<'_> {
         self.app.view3d.press = Press::default();
     }
 
-    /// Escape on the focused picture clears the mesh selection; with none it stays the scopes' around the canvas.
+    /// Escape on the focused picture clears the mesh selection and a click still waiting to select; with neither it
+    /// stays the scopes' around the canvas.
     fn key(&mut self, key: &ToolKey, _cx: &mut ToolContext<'_>) -> bool {
-        let deselects = matches!(key, ToolKey::Cancel) && self.app.view3d.selected;
+        let deselects = matches!(key, ToolKey::Cancel) && (self.app.view3d.selected || self.app.view3d.pending_pick.is_some());
         if deselects {
-            self.app.view3d.selected = false;
+            self.app.view3d.set_selected(false);
         }
         deselects
     }
@@ -192,16 +195,76 @@ fn move_light(app: &mut MaterialCraftApp, delta: Vec2) {
     }
 }
 
-/// The ray from the camera through the pointer meets the mesh
-fn hits_mesh(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) -> bool {
+/// Select the mesh when the ray from the camera through the pointer meets it. A relief raised on the device is
+/// tested on its host copy; while the relief worker builds that, a ray that misses the raised bounds selects
+/// nothing and one that meets them waits for the copy ([`settle_click`]) and leaves the selection as it is
+fn pick(app: &mut MaterialCraftApp, pointer: Pos2, area: Rect) {
+    app.view3d.pending_pick = None;
     if area.width() <= 0.0 || area.height() <= 0.0 {
-        return false;
+        app.view3d.selected = false;
+        return;
     }
 
-    let scene = super::frame::shown_scene(app);
-    let sight = Sight::of(&scene, super::frame::shown_view(app), area.width() / area.height());
+    let Some(shown) = super::frame::shown_scene(app) else {
+        app.view3d.selected = false;
+        return;
+    };
+
+    let sight = Sight::of(&shown, super::frame::shown_view(app), area.width() / area.height());
     let ray = sight.ray([(pointer.x - area.left()) / area.width(), (pointer.y - area.top()) / area.height()]);
-    scene.bvh.closest(ray.origin, ray.dir, f32::MAX).is_some()
+    let click = PendingPick { scene: shown, ray };
+    match click.hit() {
+        Some(hit) => app.view3d.selected = hit,
+        None if meets_box(ray.origin, ray.dir, click.scene.bounds) => app.view3d.pending_pick = Some(click),
+        None => app.view3d.selected = false,
+    }
+}
+
+/// Select the mesh from outside the viewport (the scene browser); a click still waiting for its host copy is
+/// older than this choice, so it is dropped instead of settling over it
+pub(super) fn select_mesh(app: &mut MaterialCraftApp) {
+    app.view3d.set_selected(true);
+}
+
+/// Settle a click that waits for the host copy of the device relief it met the bounds of: once the copy is
+/// built, the click selects the mesh when its ray meets the surface and nothing when it passes through a gap.
+/// A click whose relief left the screen or is no longer the current relief, or gave no host copy, is dropped
+/// and clears the selection: nothing would build the copy it waits for
+pub(super) fn settle_click(app: &mut MaterialCraftApp) {
+    let Some(click) = &app.view3d.pending_pick else { return };
+    let scene = click.scene.clone();
+    let host = scene.on_host_if_built();
+    let shown = super::frame::shown_scene(app)
+        .is_some_and(|shown| std::sync::Arc::ptr_eq(&shown, &scene) || host.as_ref().is_some_and(|host| std::sync::Arc::ptr_eq(host, &shown)));
+    if !shown {
+        app.view3d.set_selected(false);
+        return;
+    }
+
+    let Some(click) = &app.view3d.pending_pick else { return };
+    if let Some(hit) = click.hit() {
+        app.view3d.set_selected(hit);
+        return;
+    }
+
+    if !waits_on_current_relief(app) || scene.host_copy_failed() {
+        // The click could not be settled, so it does not leave the earlier selection standing
+        app.view3d.set_selected(false);
+    }
+}
+
+/// A click waits on the relief the view keeps now, the only one whose host copy the relief worker builds
+pub(super) fn waits_on_current_relief(app: &MaterialCraftApp) -> bool {
+    let current = app.view3d.displaced.as_ref().map(|(_, scene)| scene);
+    app.view3d.pending_pick.as_ref().is_some_and(|click| current.is_some_and(|scene| std::sync::Arc::ptr_eq(scene, &click.scene)))
+}
+
+/// The ray from `origin` along `dir` meets the box from `low` to `high`
+fn meets_box(origin: Vec3, dir: Vec3, (low, high): (Vec3, Vec3)) -> bool {
+    let (to_low, to_high) = ((low - origin) / dir, (high - origin) / dir);
+    let enter = to_low.min(to_high).max_element();
+    let exit = to_low.max(to_high).min_element();
+    enter <= exit && exit >= 0.0
 }
 
 /// Runs the 3D view's command `id` (`view3d.frame`, `view3d.resetCamera`, `view3d.saveRender`, ...); true when the
@@ -232,5 +295,93 @@ pub(super) fn reset_selected(app: &mut MaterialCraftApp) {
         app.run("view.3d", json!({key: {"yaw": home.yaw, "pitch": home.pitch, "distance": home.distance}}));
     } else {
         app.run("view.3d.resetCamera", json!({"properties": true}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use materialcraft_engine::geom::Ray;
+    use materialcraft_render::Scene;
+
+    use super::*;
+
+    /// A click that met a relief's raised bounds selects the mesh only when its ray meets the surface
+    /// of the host copy: through the torus's hole it selects nothing, on the ring it selects the mesh
+    #[test]
+    fn a_click_waiting_on_the_bounds_selects_only_when_the_host_copy_is_hit() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let torus = Arc::new(Scene::builtin("torus"));
+        app.view3d.shown_scene = Some(super::super::frame_scene::FrameScene { scene: torus.clone(), view: app.session.view3d.clone(), label: "Torus".into() });
+        let (low, high) = torus.bounds;
+        let middle = (low + high) / 2.0;
+
+        // Off the vertex column at the middle's depth, so the ray does not run along a triangle edge
+        let depth = middle.z + (high.z - middle.z) * 0.01;
+        let above = |x: f32| Ray { origin: Vec3::new(x, high.y + 1.0, depth), dir: Vec3::NEG_Y };
+
+        // The hole spans about half the torus's width, so three quarters out from the middle lies on the ring
+        let (hole, ring) = (above(middle.x), above(middle.x + (high.x - middle.x) * 0.75));
+
+        for (ray, hits) in [(hole, false), (ring, true)] {
+            assert!(meets_box(ray.origin, ray.dir, torus.bounds), "the ray misses the bounds");
+            app.view3d.selected = !hits;
+            app.view3d.pending_pick = Some(PendingPick { scene: torus.clone(), ray });
+
+            settle_click(&mut app);
+
+            assert_eq!(app.view3d.selected, hits, "the click at {:?} settled wrongly", ray.origin);
+            assert!(app.view3d.pending_pick.is_none(), "the settled click kept waiting");
+        }
+    }
+
+    /// Choosing the mesh in the scene browser drops a click that still waits, so its miss cannot clear the choice
+    #[test]
+    fn selecting_the_mesh_in_the_browser_drops_a_waiting_click() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let torus = Arc::new(Scene::builtin("torus"));
+
+        // Through the hole, so the click would settle as a miss
+        let middle = (torus.bounds.0 + torus.bounds.1) / 2.0;
+        let ray = Ray { origin: Vec3::new(middle.x, torus.bounds.1.y + 1.0, middle.z), dir: Vec3::NEG_Y };
+        app.view3d.pending_pick = Some(PendingPick { scene: torus, ray });
+
+        select_mesh(&mut app);
+        settle_click(&mut app);
+
+        assert!(app.view3d.selected && app.view3d.pending_pick.is_none(), "the waiting click outlived the browser's choice");
+    }
+
+    #[test]
+    fn a_completed_pick_cannot_select_a_replacement_scene() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let cube = Arc::new(Scene::builtin("cube"));
+        let ray = Ray { origin: Vec3::new(0.0, cube.bounds.1.y + 1.0, 0.0), dir: Vec3::NEG_Y };
+        let click = PendingPick { scene: cube, ray };
+        assert_eq!(click.hit(), Some(true));
+        app.view3d.pending_pick = Some(click);
+        app.view3d.shown_scene =
+            Some(super::super::frame_scene::FrameScene { scene: Arc::new(Scene::builtin("torus")), view: app.session.view3d.clone(), label: "Torus".into() });
+
+        settle_click(&mut app);
+
+        assert!(!app.view3d.selected);
+        assert!(app.view3d.pending_pick.is_none());
+    }
+
+    #[test]
+    fn selection_from_control_drops_a_waiting_click() {
+        let mut app = MaterialCraftApp::headless(materialcraft_engine::new_session(), crate::UiState::default());
+        let torus = Arc::new(Scene::builtin("torus"));
+        let middle = (torus.bounds.0 + torus.bounds.1) / 2.0;
+        let ray = Ray { origin: Vec3::new(middle.x, torus.bounds.1.y + 1.0, middle.z), dir: Vec3::NEG_Y };
+        app.view3d.pending_pick = Some(PendingPick { scene: torus, ray });
+
+        let result = crate::control::handle(&mut app, &egui::Context::default(), "ui.set", &json!({"view3d": {"selected": true}}));
+        assert_eq!(result["ok"], true);
+        settle_click(&mut app);
+
+        assert!(app.view3d.selected && app.view3d.pending_pick.is_none());
     }
 }

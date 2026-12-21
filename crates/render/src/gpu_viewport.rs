@@ -1,7 +1,9 @@
 //! Native ray-traced viewport. The cook and the window share one wgpu device.
 mod geometry;
 mod map_texture;
+mod missing_map;
 mod path_accumulation;
+pub(crate) mod relief;
 mod render_error;
 mod source;
 mod uniform;
@@ -21,6 +23,8 @@ pub use render_error::RenderError;
 pub use viewport_frame::ViewportFrame;
 
 const CHANNELS: usize = 10;
+// Roughness, metallic, occlusion, opacity, height and scattering: the shader reads one value from each
+const SCALAR_CHANNELS: [usize; 6] = [2, 3, 4, 6, 7, 8];
 const WORKGROUP_SIDE: u32 = 8;
 const FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 // Software drivers can spend over a minute compiling a cold viewport dispatch
@@ -35,6 +39,7 @@ pub struct GpuViewport {
     next_frame_wait: std::time::Duration,
     pipeline: wgpu::ComputePipeline,
     unpack: wgpu::ComputePipeline,
+    unpack_scalar: wgpu::ComputePipeline,
     geometry: Option<Geometry>,
     maps: [Option<MapTexture>; CHANNELS],
     empty: wgpu::TextureView,
@@ -118,6 +123,7 @@ impl GpuViewport {
                 traversal,
             ),
             unpack: pipeline("Viewport resident plane to texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_map", &[]),
+            unpack_scalar: pipeline("Viewport resident plane to scalar texture", include_str!("gpu_viewport/convert.wgsl"), "unpack_scalar_map", &[]),
             geometry: None,
             maps: std::array::from_fn(|_| None),
             empty: map_texture::texture(device, [1; 2], 1).create_view(&Default::default()),
@@ -136,14 +142,9 @@ impl GpuViewport {
         }
     }
 
-    /// Features that still need the exact CPU renderer.
+    /// Features that still need the exact CPU renderer: only the headless key light.
     pub fn supports(settings: &Settings) -> bool {
-        use materialcraft_geom::view::Shader;
-        !settings.wireframe
-            && settings.ao_rays == 0
-            && settings.key_light == 0.0
-            && settings.look.shader != Shader::MeshInfo
-            && settings.materials.assigned().all(|look| look.shader != Shader::MeshInfo)
+        settings.key_light == 0.0
     }
 
     /// Whether the device can bind one path-tracing sum per pixel for this viewport.
@@ -213,16 +214,23 @@ impl GpuViewport {
             .ok_or(RenderError::Timeout)?;
 
         // Displayed frames own their output, so release obsolete maps before allocating replacements
-        for (old, input) in self.maps.iter_mut().zip(maps) {
+        // A replacement of the same size refills the old texture instead of allocating and clearing a new one
+        let mut reusable: [Option<wgpu::Texture>; CHANNELS] = std::array::from_fn(|_| None);
+        for ((old, input), reuse) in self.maps.iter_mut().zip(maps).zip(&mut reusable) {
             if !input.is_some_and(|input| old.as_ref().is_some_and(|map| map.matches(input))) {
-                *old = None;
+                *reuse = old.take().zip(input).and_then(|(map, input)| map.reusable_for(input));
             }
         }
 
         // Account for every missing channel before queuing the first texture write
-        let missing = self.maps.iter().zip(maps).filter_map(|(old, input)| {
+        let missing = self.maps.iter().zip(maps).zip(&reusable).enumerate().filter_map(|(index, ((old, input), reuse))| {
             let input = input?;
-            old.is_none().then(|| (input.size(), matches!(input, MaterialInput::Host(_))))
+            old.is_none().then(|| missing_map::MissingMap {
+                size: input.size(),
+                scalar: SCALAR_CHANNELS.contains(&index),
+                allocate: reuse.is_none(),
+                host: matches!(input, MaterialInput::Host(_)),
+            })
         });
         let reserved = || self.device.generate_allocator_report().map(|report| report.total_reserved_bytes);
         if let Err(error) = map_texture::admit(missing, memory, reserved) {
@@ -244,10 +252,14 @@ impl GpuViewport {
             if let Some(input) = input {
                 map_flags |= 1 << index;
                 if self.maps[index].is_none() {
-                    converted[index] = Some(MapTexture::new(&self.device, &self.queue, &mut encoder, &self.unpack, input).ok_or(RenderError::Unsupported)?);
+                    let scalar = SCALAR_CHANNELS.contains(&index);
+                    let unpack = if scalar { &self.unpack_scalar } else { &self.unpack };
+                    let map = MapTexture::new(&self.device, &mut encoder, unpack, input, scalar, reusable[index].take());
+                    converted[index] = Some(map.ok_or(RenderError::Unsupported)?);
                 }
             }
         }
+
         let lighting = Arc::downgrade(light);
         if self.environment.as_ref().is_none_or(|(owner, _)| !owner.ptr_eq(&lighting)) {
             self.environment = None;
@@ -259,6 +271,7 @@ impl GpuViewport {
             }
             self.environment = Some((lighting, texture.create_view(&Default::default())));
         }
+
         let (_, environment) = self.environment.as_ref().ok_or(RenderError::Unsupported)?;
         let backdrop = if settings.background == materialcraft_geom::view::Background::Environment
             && let Some(panorama) = &light.panorama
@@ -272,6 +285,7 @@ impl GpuViewport {
         } else {
             environment
         };
+
         if settings.path.is_some() && self.accumulation.is_none() {
             let bytes = Self::path_buffer_size(size).ok_or(RenderError::Unsupported)?;
             let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -282,6 +296,7 @@ impl GpuViewport {
             });
             self.accumulation = Some(PathAccumulation { buffer, size, samples: 0 });
         }
+
         let uniforms = uniform::make(scene, light, settings, size, map_flags, geometry.node_count);
         let params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Viewport camera and material"),
@@ -296,10 +311,12 @@ impl GpuViewport {
             contents: bytemuck::cast_slice(&material_rows),
             usage: wgpu::BufferUsages::STORAGE,
         });
+
         let frame = self.frames[frame_slot].get_or_insert_with(|| ViewportFrame::new(&self.device, &self.queue, &self.health, size));
         if frame.size != size {
             *frame = ViewportFrame::new(&self.device, &self.queue, &self.health, size);
         }
+
         let bindings = [
             params.as_entire_binding(),
             geometry.nodes.as_entire_binding(),
@@ -333,6 +350,14 @@ impl GpuViewport {
             compute.set_bind_group(0, &binding, &[]);
             compute.dispatch_workgroups(size[0].div_ceil(WORKGROUP_SIDE), size[1].div_ceil(WORKGROUP_SIDE), 1);
         }
+
+        // Queue writes retain their textures until submission, even if a later map fails
+        for (map, input) in converted.iter().zip(maps) {
+            if let (Some(map), Some(MaterialInput::Host(image))) = (map, input) {
+                map_texture::upload_host(&self.queue, &map.texture, image);
+            }
+        }
+
         let submission = self.queue.submit([encoder.finish()]);
 
         // Wait on the worker before publishing or reusing writable textures
@@ -351,7 +376,36 @@ impl GpuViewport {
                 *old = new;
             }
         }
+
         Ok(frame.clone())
+    }
+
+    /// After a path tracer pass drew `frame`, run more passes back to back on this thread, each
+    /// adding at most `settings.supersample` rays per pixel, until the frame sums the pass's target
+    /// or `more` declines another pass. Returns the last frame and the rays per pixel it sums;
+    /// settings without a path pass keep `frame` as it is
+    pub fn add_path_passes(
+        &mut self,
+        mut frame: ViewportFrame,
+        scene: &Arc<Scene>,
+        maps: [Option<MaterialInput<'_>>; CHANNELS],
+        light: &Arc<Lighting>,
+        settings: &Settings,
+        mut more: impl FnMut() -> bool,
+    ) -> Result<(ViewportFrame, Option<u32>), RenderError> {
+        let Some(mut pass) = settings.path else { return Ok((frame, None)) };
+        let size = frame.size;
+        loop {
+            let summed = self.accumulation.as_ref().map_or(0, |sum| sum.samples);
+            if summed >= pass.target || !more() {
+                return Ok((frame, Some(summed)));
+            }
+
+            // Release this slot for the next pass while the other stays on screen
+            drop(frame);
+            pass.done = summed;
+            frame = self.render_with_memory(scene, maps, light, &Settings { path: Some(pass), ..*settings }, size, || None)?;
+        }
     }
 }
 
@@ -361,7 +415,7 @@ mod tests {
     use craft_gpu_device::{Preference, Request};
     use craft_texture::{Image, Kind};
 
-    fn compute_device() -> Option<craft_gpu_device::Opened> {
+    pub(super) fn compute_device() -> Option<craft_gpu_device::Opened> {
         let required = std::env::var_os("MC_VIEWPORT_GPU_REQUIRED").filter(|value| !value.is_empty());
         assert!(required.as_ref().is_none_or(|value| value == "1"), "set MC_VIEWPORT_GPU_REQUIRED to 1 or leave it empty");
         let required = required.is_some();
@@ -406,6 +460,51 @@ mod tests {
     }
 
     #[test]
+    fn an_unavailable_resident_map_does_not_queue_the_other_uploads() {
+        use materialcraft_core::OutputFormat;
+        use materialcraft_nodes::atomic::MaterialImage;
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let settings = Settings::default();
+        let health = crate::DeviceHealth::new();
+        let plane = crate::compute::material_device::gray_plane(&device.device, &device.queue, health.clone(), [1; 2], &[0.5]);
+        let unavailable = MaterialImage::new([1; 2], Kind::Gray, OutputFormat::F32, plane, || None);
+        health.confirm_device_lost("stale map".into());
+        let allocations = || {
+            device.device.poll(wgpu::PollType::Poll).unwrap();
+            device
+                .device
+                .generate_allocator_report()
+                .map(|report| report.allocations.iter().filter(|item| item.name == "Viewport source texture").map(|item| item.size).sum::<u64>())
+        };
+
+        let first = gpu.render(&scene, [None; CHANNELS], &light, &settings, [32; 2]).unwrap();
+        let pixels = first.read_rgba8().unwrap();
+        let initial = allocations();
+        let mut counts = Vec::new();
+        for value in [0.1, 0.4, 0.7, 0.9] {
+            let host = Image::filled(512, 512, Kind::Gray, [value; 4]);
+            let mut maps = [None; CHANNELS];
+            maps[2] = Some(MaterialInput::Host(&host));
+            maps[3] = Some(MaterialInput::Device(&unavailable));
+
+            assert!(matches!(gpu.render(&scene, maps, &light, &settings, [32; 2]), Err(RenderError::Unsupported)));
+            counts.push(allocations());
+        }
+
+        eprintln!("Before {initial:?}, rejected map sets {counts:?}");
+        assert!(counts.iter().all(|snapshot| snapshot == &initial), "a rejected frame retained uploads");
+        let retried = gpu.render(&scene, [None; CHANNELS], &light, &settings, [32; 2]).unwrap();
+        assert_eq!(retried.read_rgba8().unwrap(), pixels);
+        assert_eq!(first.read_rgba8().unwrap(), pixels);
+    }
+
+    #[test]
     fn viewport_shades_the_maps_and_keeps_a_displayed_frame_unchanged() {
         let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(device) = compute_device() else { return };
@@ -431,6 +530,108 @@ mod tests {
     }
 
     #[test]
+    fn a_color_map_on_a_scalar_channel_shades_as_its_luminance_from_the_host_and_the_device() {
+        use materialcraft_core::OutputFormat;
+        use materialcraft_nodes::atomic::MaterialImage;
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        // An odd width leaves a padded staging row and a half-filled last word in the scalar unpack
+        // Fifteenths and thirds divide 65535, so the resident U16 codes hold the same samples as the host image
+        let size = [13, 7];
+        let rgb = |x: u32, y: u32| [x as f32 / 15.0, y as f32 / 15.0, ((x + y) % 4) as f32 / 3.0];
+        let color = Image::generate(size[0], size[1], Kind::Color, |x, y| {
+            let [r, g, b] = rgb(x, y);
+            [r, g, b, 1.0]
+        });
+        let luminance = Image::gray(size[0], size[1], |x, y| {
+            let [r, g, b] = rgb(x, y);
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        });
+        let red = Image::gray(size[0], size[1], |x, y| rgb(x, y)[0]);
+        let resident = |image: &Image| {
+            let plane = crate::compute::material_device::resident_test_plane(&device.device, &device.queue, device.health.clone(), image);
+            MaterialImage::new(size, image.kind(), OutputFormat::U16, plane, || None)
+        };
+        let resident_color = resident(&color);
+        let resident_luminance = resident(&luminance);
+
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let settings = Settings::default();
+        let mut draw = |roughness: MaterialInput<'_>| {
+            let mut maps = [None; CHANNELS];
+            maps[2] = Some(roughness);
+            gpu.render(&scene, maps, &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap()
+        };
+        let expected = draw(MaterialInput::Host(&luminance));
+        let cases = [
+            ("host color", MaterialInput::Host(&color)),
+            ("device color", MaterialInput::Device(&resident_color)),
+            ("device gray", MaterialInput::Device(&resident_luminance)),
+        ];
+
+        // Each case starts from a texture that holds one channel, so a refill it skips keeps the wrong picture
+        for (case, roughness) in cases {
+            let red_only = draw(MaterialInput::Host(&red));
+            assert!(red_only.iter().zip(&expected).any(|(red, expected)| red.abs_diff(*expected) > 1), "the fixture must tell luminance from one channel");
+
+            let frame = draw(roughness);
+            assert!(frame.iter().zip(&expected).all(|(shown, expected)| shown.abs_diff(*expected) <= 1), "{case} roughness differs from its luminance");
+        }
+    }
+
+    #[test]
+    fn a_recooked_scalar_map_refills_its_half_float_texture() {
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("sphere"));
+        let light = Arc::new(Lighting::new("studio"));
+        let settings = Settings::default();
+        let side = 512;
+        let smooth = Image::filled(side, side, Kind::Gray, [0.1; 4]);
+        let rough = Image::filled(side, side, Kind::Gray, [0.9; 4]);
+        let source_allocations = || {
+            device.device.generate_allocator_report().map(|report| {
+                report
+                    .allocations
+                    .into_iter()
+                    .filter(|allocation| allocation.name == "Viewport source texture")
+                    .map(|allocation| allocation.size)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let roughness = |image| {
+            let mut maps = [None; CHANNELS];
+            maps[2] = Some(MaterialInput::Host(image));
+            maps
+        };
+
+        gpu.render(&scene, [None; CHANNELS], &light, &settings, [64, 64]).unwrap();
+        let without_map = source_allocations();
+        let first = gpu.render(&scene, roughness(&smooth), &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
+        let texture = gpu.maps[2].as_ref().unwrap().texture.clone();
+        let with_map = source_allocations();
+        let second = gpu.render(&scene, roughness(&rough), &light, &settings, [64, 64]).unwrap().read_rgba8().unwrap();
+        let after_recook = source_allocations();
+
+        assert!(first != second, "the refilled texture kept the old map");
+        assert!(gpu.maps[2].as_ref().unwrap().texture == texture, "the same-size recook allocated another texture");
+        if let (Some(without_map), Some(with_map), Some(after_recook)) = (without_map, with_map, after_recook) {
+            let added: u64 = with_map.iter().sum::<u64>() - without_map.iter().sum::<u64>();
+            let texels = u64::from(side) * u64::from(side);
+
+            // Drivers may pad an optimally tiled image, but far less than the four halves per texel of a color map
+            assert!((2 * texels..4 * texels).contains(&added), "a scalar map took {added} bytes for {texels} texels");
+            assert_eq!(after_recook, with_map, "the recook changed the source texture allocations");
+        }
+    }
+
+    #[test]
     fn viewport_finds_the_nearest_surface_where_parts_hide_each_other() {
         let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(device) = compute_device() else { return };
@@ -450,6 +651,109 @@ mod tests {
 
         // Edge pixels may round either way
         assert!(differing * 100 < 3 * (side * side) as usize, "{differing} pixels show another surface than on the CPU");
+    }
+
+    /// Pixels whose color differs by more than 8 of 255 in any channel
+    fn differing(first: &[u8], second: &[u8]) -> usize {
+        first.chunks(4).zip(second.chunks(4)).filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > 8)).count()
+    }
+
+    #[test]
+    fn viewport_traces_the_cpu_ambient_occlusion_rays() {
+        use materialcraft_geom::view::{Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        // The ball rests on its base, so the rays find the mesh around where they meet
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("material_ball"));
+        let light = Arc::new(Lighting::new("studio"));
+        let side = 96;
+        let pixels = (side * side) as usize;
+
+        // Rays that graze an edge may decide either way, but far fewer pixels than the rays darken
+        // One ray leaves a pixel open or covered, so a seed or tangent unlike the CPU's flips many pixels
+        // Two samples take the Hammersley offsets, four the 2×2 grid
+        for (rays, supersample, slack) in [(8, 4, 4), (1, 1, 10), (1, 2, 10)] {
+            let view =
+                View3d { pitch: 20.0, shader: Shader::Lambert, shadows: false, ambient_occlusion: rays, ambient_occlusion_opacity: 1.0, ..Default::default() };
+            let settings = Settings { supersample, ..Settings::for_view(&view) };
+
+            let shown = gpu.render(&scene, [None; CHANNELS], &light, &settings, [side, side]).unwrap().read_rgba8().unwrap();
+            let cpu = crate::render(&scene, &crate::Maps::default(), &light, &settings, side, side);
+            let open = crate::render(&scene, &crate::Maps::default(), &light, &Settings { ao_rays: 0, ..settings }, side, side);
+
+            let occluded = differing(&open, &cpu);
+            let off = differing(&shown, &cpu);
+            assert!(occluded * 100 > pixels, "{rays} rays at {supersample} samples: the fixture must have occluded surfaces");
+            assert!(
+                off * 100 < 3 * pixels && off * slack < occluded,
+                "{rays} rays at {supersample} samples: {off} pixels are occluded otherwise than on the CPU, {occluded} by the rays"
+            );
+        }
+    }
+
+    #[test]
+    fn viewport_wireframe_matches_the_cpu_lines() {
+        use materialcraft_geom::view::{Projection, Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("cube"));
+        let light = Arc::new(Lighting::new("studio"));
+        let side = 96;
+        let pixels = (side * side) as usize;
+        for projection in [Projection::Perspective, Projection::Orthographic] {
+            let view = View3d { pitch: 30.0, yaw: 30.0, shader: Shader::Lambert, shadows: false, wireframe: true, projection, ..Default::default() };
+            let settings = Settings::for_view(&view);
+
+            let shown = gpu.render(&scene, [None; CHANNELS], &light, &settings, [side, side]).unwrap().read_rgba8().unwrap();
+            let cpu = crate::render(&scene, &crate::Maps::default(), &light, &settings, side, side);
+            let solid = crate::render(&scene, &crate::Maps::default(), &light, &Settings { wireframe: false, ..settings }, side, side);
+
+            // The lines change about 7% (orthographic) to 10% (perspective) of this cube's pixels
+            assert!(differing(&solid, &cpu) * 20 > pixels, "the wireframe must change the faces");
+
+            // Pixels on the edge of a line may round either way
+            let off = differing(&shown, &cpu);
+            assert!(off * 100 < 3 * pixels, "{projection:?}: {off} pixels differ from the CPU lines");
+        }
+    }
+
+    #[test]
+    fn viewport_mesh_info_matches_the_cpu_alone_and_beside_another_material() {
+        use materialcraft_geom::view::{MeshInfo, SceneMaterial, Shader, View3d};
+
+        let _adapter_test = crate::NATIVE_ADAPTER_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(device) = compute_device() else { return };
+
+        let mut gpu = GpuViewport::new(&device.device, &device.queue, device.health.clone());
+        let scene = Arc::new(Scene::builtin("crate"));
+        let light = Arc::new(Lighting::new("studio"));
+        let side = 64;
+        let pixels = (side * side) as usize;
+        let mut draw = |view: &View3d| {
+            let settings = Settings { materials: crate::MeshMaterials::of(view, &scene.mesh), ..Settings::for_view(view) };
+            let shown = gpu.render(&scene, [None; CHANNELS], &light, &settings, [side, side]).unwrap().read_rgba8().unwrap();
+            (shown, crate::render(&scene, &crate::Maps::default(), &light, &settings, side, side))
+        };
+
+        for &mesh_info in MeshInfo::ALL {
+            let alone = View3d { pitch: 35.0, shader: Shader::MeshInfo, mesh_info, ..Default::default() };
+
+            // An unlit default with Mesh Info on the lid mixes a color with data in one frame
+            // With no lit material in it the ground plane stays off
+            let mut beside = View3d { shader: Shader::Unlit, ground_plane: true, ..alone.clone() };
+            beside.materials.push(SceneMaterial { parts: vec!["Lid".into()], shader: Shader::MeshInfo, ..Default::default() });
+            for (case, view) in [("alone", alone), ("beside unlit", beside)] {
+                let (shown, cpu) = draw(&view);
+                let off = differing(&shown, &cpu);
+                assert!(off * 100 < 3 * pixels, "{mesh_info:?} {case}: {off} pixels differ from the CPU");
+            }
+        }
     }
 
     #[test]
@@ -694,6 +998,28 @@ mod tests {
         let split = gpu.render(&scene, [None; CHANNELS], &light, &settings, size).unwrap().read_rgba8().unwrap();
 
         assert!(single.iter().zip(&split).all(|(single, split)| single.abs_diff(*split) <= 1), "the last pass added rays beyond the target");
+
+        // One job that runs its passes back to back sums the same rays as a single pass
+        let batch = 3;
+        let path = crate::PathPass { done: 0, ..path };
+        let settings = Settings { supersample: batch, path: Some(path), ..settings };
+        let first = gpu.render(&scene, [None; CHANNELS], &light, &settings, size).unwrap();
+        let (one, one_summed) = gpu.add_path_passes(first, &scene, [None; CHANNELS], &light, &settings, || false).unwrap();
+        assert_eq!(one_summed, Some(batch), "a declined pass still ran");
+        drop(one);
+
+        let first = gpu.render(&scene, [None; CHANNELS], &light, &settings, size).unwrap();
+        let mut passes = 1;
+        let (job, summed) = gpu
+            .add_path_passes(first, &scene, [None; CHANNELS], &light, &settings, || {
+                passes += 1;
+                true
+            })
+            .unwrap();
+        let job = job.read_rgba8().unwrap();
+
+        assert_eq!((summed, passes), (Some(target), target.div_ceil(batch)), "the job stopped before the target or passed it");
+        assert!(single.iter().zip(&job).all(|(single, job)| single.abs_diff(*job) <= 1), "back-to-back passes differ from one pass");
     }
 
     #[test]

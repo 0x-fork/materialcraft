@@ -1,8 +1,11 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::TextureHandle;
 use materialcraft_render::{Lighting, Scene};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::build_job::BuildJob;
 use super::frame_job::FrameJob;
 use super::frame_scene::FrameScene;
 use super::overlay::Overlay;
@@ -17,11 +20,24 @@ pub struct View3dState {
     pub(super) pinned: Option<super::pinned_material::PinnedMaterial>,
     pub(crate) viewport: Option<egui::Rect>,
     pub(super) scene: Option<(String, Arc<Scene>)>,
+    /// The plain scene building on a worker thread
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) scene_job: Option<BuildJob<Scene>>,
     /// The scene displaced by the height output, keyed by what it was built from
     pub(super) displaced: Option<(u64, Arc<Scene>)>,
     /// The displaced scene building on a worker thread
     pub(super) relief_job: Option<ReliefJob>,
-    pub(super) light: Option<Arc<Lighting>>,
+    /// The relief key whose device relief gave no host copy: it is raised on the host instead
+    pub(super) relief_on_host: Option<u64>,
+    /// The lighting of each environment shown so far, so switching back does not prefilter it again
+    pub(super) lights: HashMap<String, Arc<Lighting>>,
+    /// The lighting building on a worker thread
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) light_job: Option<BuildJob<Lighting>>,
+    /// A new scene or lighting builds on worker threads while the frame on screen stays up (the
+    /// window); otherwise it builds when a frame needs it (headless)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) background_builds: bool,
     pub(super) tex: Option<TextureHandle>,
     /// What the texture shows: (content key, full quality)
     pub(super) key: Option<(u64, bool)>,
@@ -31,6 +47,12 @@ pub struct View3dState {
     pub(super) size: Option<(u32, u32)>,
     /// When the view's size or the camera last changed (app seconds)
     pub(super) changed_at: Option<f64>,
+    /// What that change was
+    pub(super) change: super::frame_change::FrameChange,
+    /// The content key of the view on the last frame (everything but the camera pose)
+    pub(super) content: Option<u64>,
+    /// Milliseconds the last full-quality frame took (per pass for the path tracer)
+    pub(super) full_ms: Option<f32>,
     /// The full-quality frame rendering on a worker thread
     pub(super) job: Option<FrameJob>,
     pub render_ms: f32,
@@ -68,6 +90,8 @@ pub struct View3dState {
     pub display_tools_hidden: bool,
     /// The mesh is selected
     pub selected: bool,
+    /// A selecting click that waits for the host copy of the device relief it met the bounds of
+    pub(super) pending_pick: Option<super::pending_pick::PendingPick>,
     /// The lines drawn over the frame, with the key of what they were made for
     pub(super) overlay: Option<(u64, Arc<Overlay>)>,
     /// The 3D tool's running press (b2-8: gesture state lives in app state)
@@ -75,6 +99,12 @@ pub struct View3dState {
 }
 
 impl View3dState {
+    /// An explicit selection supersedes any click still waiting for relief geometry.
+    pub(crate) fn set_selected(&mut self, selected: bool) {
+        self.pending_pick = None;
+        self.selected = selected;
+    }
+
     /// Discard a selection before its slot can be reused by a different material.
     pub(crate) fn reconcile_material(&mut self, command: &str, params: &serde_json::Value, remaining: usize, document_changed: bool) {
         let removed_or_shifted = command == "view.3d.material.remove"
@@ -109,9 +139,16 @@ impl View3dState {
         }
     }
 
-    /// A frame or its displaced geometry is still being built in the background
+    /// A frame, its displaced geometry, or a new scene or lighting is still being built in the background
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.relief_job.is_some() || self.gpu_busy()
+        self.job.is_some() || self.relief_job.is_some() || self.building() || self.gpu_busy()
+    }
+
+    fn building(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.scene_job.is_some() || self.light_job.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
     }
 
     /// The fraction of the shown frame's sample budget, while the path tracer is still gathering rays
@@ -133,6 +170,14 @@ impl View3dState {
     pub(crate) fn attach_gpu(&mut self, display: &eframe::egui_wgpu::RenderState) -> Option<materialcraft_render::DeviceHealth> {
         self.gpu = super::gpu_view::GpuView::new(display);
         self.gpu.as_ref().map(|gpu| gpu.health.clone())
+    }
+
+    /// Start compiling the GPU viewport's pipelines ahead of its first frame
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn warm_up_gpu(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.start_warm_up();
+        }
     }
 
     pub(crate) fn gpu_available(&self) -> bool {

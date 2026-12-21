@@ -363,7 +363,8 @@ to inspect the child nodes individually. A node's existing `error` field reports
 
 In the desktop window, `ui.inspect` reports the displayed 3D frame's `render3dBackend`
 (`gpu`, `cpu`, or `none`), its render time in `render3dMs`, `render3dFrames`,
-`render3dGpuFrames` and whether a frame or relief mesh is still in flight (`render3dBusy`).
+`render3dGpuFrames` and whether a frame, a relief mesh, or a new scene or
+environment lighting is still in flight (`render3dBusy`).
 These fields describe the live view without downloading its pixels.
 
 ## Node library

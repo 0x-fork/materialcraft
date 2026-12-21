@@ -14,13 +14,16 @@ mod light;
 mod look;
 mod mesh_materials;
 mod relief;
+mod relief_mesh;
 mod view_settings;
 pub use displacement::Displacement;
 pub use light::Light;
 pub use look::Look;
 pub use mesh_materials::{MATERIAL_GROUPS, MeshMaterials};
 pub use relief::Relief;
-pub use view_settings::{raised, raised_height, relief_of, relief_triangles, uv_repeats};
+#[cfg(not(target_arch = "wasm32"))]
+pub use view_settings::raised_height_on_device;
+pub use view_settings::{RELIEF_HEIGHT_SIDE, raised, raised_height, relief_of, relief_triangles, uv_repeats};
 
 pub use preview::{Ground, Lighting, Maps, PathPass, Scene, Settings, VIEW_TRIANGLES, builtin_mesh, camera, pan, render, render_cancellable};
 

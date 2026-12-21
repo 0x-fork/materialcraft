@@ -49,7 +49,7 @@ pub(super) fn show(app: &mut MaterialCraftApp, ui: &mut Ui) {
                     SceneItem::Environment => super::inspect(app, Subject::Environment),
                     SceneItem::Light(_) => super::inspect(app, Subject::Lights),
                     SceneItem::Mesh => {
-                        app.view3d.selected = true;
+                        super::navigation::select_mesh(app);
                         super::inspect(app, Subject::Mesh);
                     }
                     SceneItem::Material(index) | SceneItem::Input(index, _) => {

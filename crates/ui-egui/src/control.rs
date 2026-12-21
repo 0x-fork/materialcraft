@@ -58,7 +58,7 @@ const NO_WRITE_ROOT: &str = "ui.screenshot writes no file: this app has no autom
 /// The `ui.inspect` keys the framework's widget listing reads ([`access::inspect`] refuses any other).
 const WIDGET_FILTERS: [&str; 4] = ["query", "role", "focused", "limit"];
 
-/// The next `ui.screenshot` token: each pending capture needs its own.
+/// Each pending capture or mesh request needs its own token.
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 fn ok(v: Value) -> Value {
@@ -75,21 +75,38 @@ fn err(e: impl std::fmt::Display) -> Value {
 pub fn poll(app: &mut MaterialCraftApp, ctx: &egui::Context) {
     let host = WindowHost::of(ctx);
     let settle = screenshot::settle_ms(ctx.global_style().animation_time);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(agents) = app.agents.as_mut() {
+            agents.sync(ctx);
+        }
+
+        crate::view3d::MeshExport::poll(app, ctx);
+    }
+
     let mut ran = false;
     if let Some(mut channel) = app.control.take() {
-        // The app has one window and no document identity a capture could be attributed to.
+        // Captures belong to the window, independently of the active package
         channel.captures.note_windows(&host, None);
         let finished = channel.captures.drain(motion::now(), None);
         channel.finish_captures(finished, &mut refuse_write);
         while let Some(request) = channel.next_request() {
-            let reply = dispatch(app, ctx, &host, &request.method, &request.params);
+            let reply = dispatch(
+                app,
+                ctx,
+                &host,
+                &request.method,
+                &request.params,
+                #[cfg(not(target_arch = "wasm32"))]
+                None,
+            );
             channel.settle(request, reply, None, settle);
             ran = true;
         }
         app.control = Some(channel);
     }
-    // The agent link's server (the ArtCraft Launcher's switch) feeds the same methods, held to the agent folders, also
-    // in a window started without `--control`
+
+    // The agent link also serves windows started without `--control`
     ran |= poll_agents(app, ctx, &host, settle);
     if ran {
         ctx.request_repaint();
@@ -130,8 +147,8 @@ fn channel_pass(channel: &mut craft_automation::ControlChannel, ctx: &egui::Cont
 #[cfg(not(target_arch = "wasm32"))]
 fn poll_agents(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, settle: f64) -> bool {
     let Some(agents) = app.agents.as_mut() else { return false };
-    agents.sync(ctx);
-    // Without a scope nothing an agent sends may run.
+
+    // Only an active scope can authorize an agent request
     let Some((mut channel, scope)) = agents.take_channel() else { return false };
     channel.captures.note_windows(host, None);
     let finished = channel.captures.drain(motion::now(), None);
@@ -163,19 +180,19 @@ fn dispatch_agent(
     ctx: &egui::Context,
     host: &WindowHost,
     request: &mut craft_automation::ControlRequest,
-    scope: &crate::agents::AgentScope,
+    scope: &std::sync::Arc<crate::agents::AgentScope>,
 ) -> Reply {
     let (method, params) = (request.method.clone(), request.params.clone());
     if let Some(reply) = agent_only(app, &method, &params, scope) {
         return Reply::Done(reply);
     }
+
     app.agent_request = true;
-    let reply = dispatch(app, ctx, host, &method, &params);
+    let reply = dispatch(app, ctx, host, &method, &params, Some(scope));
     app.agent_request = false;
     match reply {
         Reply::AfterInput => app.agent_input = true,
         Reply::Screenshot { .. } => request.reply = fitted_replies(request.reply.clone()),
-        // A view's capture is answered at once, at the view's own size
         Reply::Done(answer) if method == "view.screenshot" => return Reply::Done(fit_capture(answer)),
         _ => {}
     }
@@ -381,8 +398,32 @@ fn refuse_write(_path: &str, _png: &[u8]) -> Result<(), String> {
 
 /// The reply to one request: the framework's screenshot, input and dialog methods, `ui.input`, the app's table,
 /// then the control hooks.
-fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, method: &str, params: &Value) -> Reply {
-    // No canvas maps document points yet: a request in document coordinates is refused (`synthetic::NO_DOCUMENT`).
+fn dispatch(
+    app: &mut MaterialCraftApp,
+    ctx: &egui::Context,
+    host: &WindowHost,
+    method: &str,
+    params: &Value,
+    #[cfg(not(target_arch = "wasm32"))] agent: Option<&std::sync::Arc<crate::agents::AgentScope>>,
+) -> Reply {
+    #[cfg(not(target_arch = "wasm32"))]
+    if method == "command.run"
+        && let Some(id @ ("view.3d.exportGeometry" | "view.3d.exportLayers" | "view.3d.createResource")) = params.get("id").and_then(Value::as_str)
+    {
+        let job = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+        let arguments = params.get("params").unwrap_or(&Value::Null);
+        let deferred = crate::cook::guard("mesh request", || {
+            crate::edit_commit::flush_pending_text(app);
+            crate::view3d::MeshExport::defer(app, ctx, id, Some((job, arguments)), agent).map_err(str::to_owned)
+        });
+        match deferred {
+            Ok(true) => return Reply::AfterJob(job),
+            Err(message) => return Reply::Done(err(message)),
+            Ok(false) => {}
+        }
+    }
+
+    // No canvas maps document coordinates yet
     let documents = |_: usize, _: Pos2| -> Option<Pos2> { None };
     match method {
         "ui.screenshot" => return screenshot_request(params),
@@ -390,8 +431,9 @@ fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, 
             let Some(list) = params.get("events").and_then(Value::as_array) else {
                 return Reply::from_result(Err("`events` (an array) is required".into()));
             };
+
             let queued = parse_events(list).and_then(|calls| {
-                // Every call was checked as the framework reads it, so none is refused part way.
+                // Validate the whole input sequence before queuing its first event
                 calls.iter().try_for_each(|(method, params)| {
                     synthetic::input_method(method, params, host, ViewportId::ROOT, &documents)
                         .unwrap_or_else(|| Err(format!("`{method}` is not an input method")))
@@ -414,12 +456,15 @@ fn dispatch(app: &mut MaterialCraftApp, ctx: &egui::Context, host: &WindowHost, 
     if let Some(queued) = synthetic::input_method(method, params, host, ViewportId::ROOT, &documents) {
         return after_input(queued);
     }
+
     if let Some(result) = WindowDialogs::of(ctx, &WindowKey::main()).with(|dialog_host| dialogs::dialog_method(dialog_host, ctx, method, params)) {
         return Reply::from_result(result);
     }
+
     if let Some(reply) = app_method(app, ctx, method, params) {
         return Reply::Done(reply);
     }
+
     crate::control_hooks::handle(app, ctx, method, params).unwrap_or_else(|| Reply::Done(err(format!("unknown method `{method}`"))))
 }
 
@@ -927,10 +972,14 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
         "view.3d.exportGeometry" | "view.3d.exportLayers" => {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                if id == "view.3d.exportLayers" {
+                let snapshot = if id == "view.3d.exportLayers" {
                     crate::view3d::displayed_layers(app)
                 } else {
                     crate::view3d::displayed_mesh(app).map(DisplaySnapshot::geometry)
+                };
+                match snapshot {
+                    Ok(snapshot) => Some(snapshot),
+                    Err(message) => return err(message),
                 }
             }
             #[cfg(target_arch = "wasm32")]
@@ -938,20 +987,38 @@ fn displayed_command(app: &mut MaterialCraftApp, ctx: &egui::Context, id: &str, 
                 return err("exporting geometry by path needs the desktop app");
             }
         }
-        "view.3d.createResource" => crate::view3d::displayed_mesh(app).map(DisplaySnapshot::geometry),
+        "view.3d.createResource" => match crate::view3d::displayed_mesh(app) {
+            Ok(mesh) => Some(DisplaySnapshot::geometry(mesh)),
+            Err(message) => return err(message),
+        },
         "view.2d.copyImage" => match crate::view2d::copy_snapshot(app) {
             Ok(snapshot) => snapshot,
             Err(message) => return err(message),
         },
         _ => return err(format!("unknown display command `{id}`")),
     };
+
     let Some(snapshot) = snapshot else { return err("that view has not drawn anything yet") };
+
+    run_displayed(app, ctx, id, params, snapshot)
+}
+
+/// Execute the same command for immediate and worker-prepared display snapshots.
+pub(crate) fn run_displayed(
+    app: &mut MaterialCraftApp,
+    ctx: &egui::Context,
+    id: &str,
+    params: &Value,
+    snapshot: materialcraft_engine::DisplaySnapshot,
+) -> Value {
+    use materialcraft_engine::DisplaySnapshot;
 
     app.session.begin_display_handoff(snapshot);
     let result = crate::cook::guard("command request", || {
         Ok(materialcraft_engine::commands::execute_request(&mut app.session, id, params).map_err(|error| error.to_string()))
     });
     let output = app.session.finish_display_handoff();
+
     match result {
         Ok(Ok(value)) if id == "view.2d.copyImage" => {
             let Some((width, height, pixels, premultiplied)) = output.and_then(DisplaySnapshot::into_image) else {
@@ -1445,7 +1512,9 @@ mod tests {
         app.view3d.shown = Some((side, 4, std::sync::Arc::new(vec![200; side as usize * 4 * 4])));
         let (mut request, _answers) = craft_automation::ControlRequest::new("view.screenshot", json!({}));
 
-        let Reply::Done(answer) = dispatch_agent(&mut app, &ctx, &host, &mut request, &scope) else { panic!("the capture is answered at once") };
+        let Reply::Done(answer) = dispatch_agent(&mut app, &ctx, &host, &mut request, &std::sync::Arc::new(scope)) else {
+            panic!("the capture is answered at once")
+        };
 
         let result = &answer["result"];
         assert!(result["width"].as_u64().is_some_and(|width| width <= u64::from(MAX_PNG_SIDE)), "{answer}");

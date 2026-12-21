@@ -30,6 +30,15 @@ pub trait MaterialPlane: Any + Send + Sync {
         None
     }
 
+    /// Gray copy reduced on the device to at most `side` texels per axis, the same box average as
+    /// `Image::resize(min(width, side), min(height, side), true)` of the full plane up to f32
+    /// rounding (color as its Rec. 709 luminance). `None` when the backend cannot reduce this plane
+    /// that way or the plane is already within `side` on both axes; the caller then reads the full
+    /// plane.
+    fn reduced_gray(&self, _side: u32) -> Option<Image> {
+        None
+    }
+
     /// Keep a device preview for a later thumbnail request at this side.
     /// The returned plane cannot supply full-resolution image data.
     fn compact_thumbnail(&self, _side: u32) -> Option<Arc<dyn MaterialPlane>> {

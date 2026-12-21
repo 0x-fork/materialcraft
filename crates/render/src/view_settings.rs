@@ -66,15 +66,33 @@ pub fn uv_repeats(view: &View3d) -> [f32; 2] {
 }
 
 /// `scene` raised by the view's height output and subdivided to at most `triangles`, or `None`
-/// while nothing moves
+/// while nothing moves. Built once: nothing is kept for a later height.
 pub fn raised(scene: &Scene, maps: &Maps, view: &View3d, triangles: usize) -> Option<Scene> {
-    raised_height(scene, maps.height.as_ref()?, maps.normal.is_some(), view, triangles)
+    scene.with_height(maps.height.as_ref()?, maps.normal.is_some() && view.uses("geometryNormal"), relief_of(view)?, uv_repeats(view), triangles)
 }
 
-/// The height plane is the only texture the host geometry builder needs.
+/// The height plane is the only texture the host geometry builder needs. The scene keeps the
+/// subdivided mesh, so the next height for the same scene and level skips the subdivision.
 pub fn raised_height(scene: &Scene, height: &craft_texture::Image, has_normal: bool, view: &View3d, triangles: usize) -> Option<Scene> {
-    scene.with_height(height, has_normal && view.uses("geometryNormal"), relief_of(view)?, uv_repeats(view), triangles)
+    scene.with_changing_height(height, has_normal && view.uses("geometryNormal"), relief_of(view)?, uv_repeats(view), triangles)
 }
+
+/// [`raised_height`] raised on the device from a resident height, so no height and no geometry
+/// cross to the host: `None` where the device cannot, and the caller raises it on the host
+#[cfg(not(target_arch = "wasm32"))]
+pub fn raised_height_on_device(
+    scene: &std::sync::Arc<Scene>,
+    height: &materialcraft_nodes::atomic::MaterialImage,
+    has_normal: bool,
+    view: &View3d,
+    triangles: usize,
+) -> Option<Scene> {
+    scene.with_height_on_device(height, has_normal && view.uses("geometryNormal"), relief_of(view)?, uv_repeats(view), triangles)
+}
+
+/// The largest height side a relief samples: a larger height map is reduced to it first,
+/// so detail finer than the mesh (left to the normal map) does not spike the silhouette
+pub const RELIEF_HEIGHT_SIDE: u32 = 512;
 
 /// The triangle budget of the view's displaced mesh
 pub fn relief_triangles(view: &View3d) -> usize {

@@ -182,6 +182,7 @@ fn close_with_focused_graph_text(native_close: bool) {
         harness.state_mut().ui.shortcut_overrides.insert("window.quit", vec!["Cmd+Q".into()]);
         harness.state_mut().apply_prefs();
     }
+
     select(&mut harness, "Helper");
     type_field(&mut harness, "Label", "Pending label");
     assert!(!harness.state().session.modified);

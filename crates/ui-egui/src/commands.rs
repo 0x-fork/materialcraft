@@ -535,7 +535,7 @@ fn press_only(id: &str) -> bool {
 /// still edits (a linked graph instance with that preference off).
 pub(crate) fn run_fired(app: &mut MaterialCraftApp, ctx: &egui::Context, fired: &[Fired]) {
     for fire in fired {
-        // The runtime handles Quit before dispatch reaches the engine
+        // The runtime already requested a window close, so skip engine dispatch
         if QuitCommand::from_ref(&fire.command).is_some() {
             continue;
         }

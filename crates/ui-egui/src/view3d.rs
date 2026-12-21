@@ -8,11 +8,16 @@
 //! [`navigation`] for the rest. The picture is kept up to date by [`frame`].
 
 mod area_edit;
+#[cfg(not(target_arch = "wasm32"))]
+mod build_job;
 mod color_modes;
 mod color_target;
 mod display_bar;
 mod environment_drag;
 mod frame;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use frame::collect_builds;
+mod frame_change;
 mod frame_job;
 mod frame_scene;
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,12 +33,13 @@ mod output;
 mod pinned_material;
 pub(crate) use output::displayed_mesh;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use output::{RenderExport, displayed_layers, poll_render};
+pub(crate) use output::{MeshExport, RenderExport, displayed_layers, poll_render};
 pub(crate) use pinned_material::{cook_graphs, is_pinned, refresh_pin, toggle_pin};
 mod overlay;
 mod overlay_line;
 mod overlay_mark;
 mod overlays;
+mod pending_pick;
 pub(crate) mod properties;
 mod relief_job;
 mod scene_browser;
@@ -224,11 +230,12 @@ fn picture_with_graph_drop(app: &mut MaterialCraftApp, ui: &mut Ui, accepting_en
                 let rect = body.rect;
                 app.view3d.viewport = Some(rect);
 
+                navigation::settle_click(app);
                 let mut tool = navigation::tool_for(app, &ctx, rect);
                 let reply = ToolHost::new().run(ui, &pass, &mut tool);
                 let wheeled = tool.wheeled;
                 let moving = wheeled || reply.gesture.is_some_and(|phase| matches!(phase, GesturePhase::Begin | GesturePhase::Update));
-                frame::render(app, &ctx, rect, moving);
+                frame::render(app, &ctx, rect, moving, wheeled);
 
                 let env = Env::of(ui);
                 let style_cx = StyleCx::of_env(&ctx, &env);
